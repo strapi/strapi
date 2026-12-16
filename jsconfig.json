@@ -14,13 +14,11 @@
     "**/dist/*",
     "**/build/*",
     "**/*.test.js",
-    "**/*.test.api.js",
     "docs",
     "examples",
     "templates",
     ".github",
     "packages",
-    "scripts",
-    "tests"
+    "scripts"
   ]
 }

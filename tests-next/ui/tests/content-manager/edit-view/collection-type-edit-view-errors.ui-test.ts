@@ -2,11 +2,12 @@ import type { AdminPermission } from '@strapi/tests-shared';
 
 import { accessToken, expect, logIn, test } from '../../../fixtures';
 import { ComponentField, EditViewPage, ListViewPage } from '../../../pages';
+import { Notifications } from '../../../components';
 
 const PRODUCT_UID = 'api::product.product';
 
 test.describe('Edit View', () => {
-  // Each test creates an entry with a fixed title or slug: back to an empty database before each.
+  // Each test creates entries of its own: back to an empty database before each one.
   test.use({ resetScope: 'test' });
 
   test.beforeEach(async ({ page }) => {
@@ -29,7 +30,7 @@ test.describe('Edit View', () => {
       await entry.publishButton.click();
 
       await expect(
-        entry.errorNotification(
+        new Notifications(page).error(
           'There are validation errors in your document. Please fix them before saving.'
         )
       ).toBeVisible();
@@ -76,38 +77,36 @@ test.describe('Edit View', () => {
         'plugin::content-manager.explorer.publish'
       );
 
-      // `unique`: the role name and code are new on every run of the test (the admin rejects a
-      // duplicate name), and each email has its own login rate limit.
-      const roleName = unique('Product editor');
-      const roleCode = roleName.toLowerCase().replace(/\s+/g, '-');
+      // A `unique` email: a database reset doesn't clear its login rate limit.
       const credentials = { email: `${unique('editor')}@tests.strapi.io`, password: 'Testing123!' };
       await seed({
-        adminRoles: [{ name: roleName, code: roleCode, permissions }],
+        adminRoles: [{ name: 'Product editor', code: 'product-editor', permissions }],
         adminUsers: [
-          { ...credentials, firstname: 'Product', lastname: 'Editor', roles: [roleCode] },
+          { ...credentials, firstname: 'Product', lastname: 'Editor', roles: ['product-editor'] },
         ],
-        // The draft the Super Admin saved with its slug only.
+        // A draft with its slug only: its required `name` is empty.
         entries: [{ uid: PRODUCT_UID, locale: 'en', data: { slug } }],
       });
 
-      // As the user without read permission for the name field, try to publish the entry
       const { storageState } = await logIn(server, credentials);
       const context = await browser.newContext({ storageState });
-      const editorPage = await context.newPage();
-      await editorPage.goto('/admin');
+      try {
+        const editorPage = await context.newPage();
+        await editorPage.goto('/admin');
 
-      const list = new ListViewPage(editorPage);
-      await list.open('Products');
-      await list.openEntry(slug);
-      const entry = new EditViewPage(editorPage);
-      await entry.publishButton.click();
+        const list = new ListViewPage(editorPage);
+        await list.open('Products');
+        await list.openEntry(slug);
+        await new EditViewPage(editorPage).publishButton.click();
 
-      await expect(
-        entry.errorNotification(
-          'Your current permissions prevent access to certain required fields. Please request access from an administrator to proceed.'
-        )
-      ).toBeVisible();
-      await context.close();
+        await expect(
+          new Notifications(editorPage).error(
+            'Your current permissions prevent access to certain required fields. Please request access from an administrator to proceed.'
+          )
+        ).toBeVisible();
+      } finally {
+        await context.close();
+      }
     });
   });
 });

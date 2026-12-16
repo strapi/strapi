@@ -45,6 +45,8 @@ export abstract class AbstractCoreRouteValidator<
   /**
    * Retrieves an enum schema constructed from the keys of the scalar fields.
    *
+   * @deprecated The core route schemas no longer use it: they check query shapes, and `validateQuery` checks attribute names at runtime. Build the enum from the model attributes if you need it.
+   *
    * @return A Zod enum containing the keys from the scalar fields.
    */
   public get scalarFieldsEnum() {
@@ -53,6 +55,8 @@ export abstract class AbstractCoreRouteValidator<
 
   /**
    * Retrieves an enum schema constructed from the keys of fields that can be populated (relations, components, files, etc.)
+   *
+   * @deprecated The core route schemas no longer use it: they check query shapes, and `validateQuery` checks attribute names at runtime. Build the enum from the model attributes if you need it.
    *
    * @return A ZodEnum object containing the list of populatable field keys.
    */
@@ -63,6 +67,8 @@ export abstract class AbstractCoreRouteValidator<
   /**
    * Retrieves an array representation of the scalar fields.
    *
+   * @deprecated The core route schemas no longer use it: they check query shapes, and `validateQuery` checks attribute names at runtime. Use `queryParams(['fields'])` for the `fields` query parameter.
+   *
    * @return An array containing the scalar fields as defined by {@link scalarFieldsEnum}.
    */
   public get scalarFieldsArray() {
@@ -71,6 +77,8 @@ export abstract class AbstractCoreRouteValidator<
 
   /**
    * Retrieves an array of populatable fields.
+   *
+   * @deprecated The core route schemas no longer use it: they check query shapes, and `validateQuery` checks attribute names at runtime. Use `queryParams(['populate'])` for the `populate` query parameter.
    *
    * @return A Zod array schema representing the available populatable fields as defined by {@link populatableFieldsEnum}.
    */
@@ -126,6 +134,9 @@ export abstract class AbstractCoreRouteValidator<
 
   /**
    * Creates a sparse Zod record with scalar fields as keys and the specified type as values.
+   *
+   * @deprecated The core route schemas no longer use it: they check query shapes, and `validateQuery` checks attribute names at runtime. Use `queryParams(['sort'])` or `queryParams(['filters'])` for those query
+   * parameters.
    *
    * @param type - The Zod type to use for the record's values.
    * @return A sparse Zod record schema with scalar fields as keys and the specified type as values.

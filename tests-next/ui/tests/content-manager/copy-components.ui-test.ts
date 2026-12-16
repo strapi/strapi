@@ -145,7 +145,7 @@ test.describe('Copy components from existing entries', () => {
     const dynamicZone = new DynamicZone(page, 'dynamic_zone');
     await dynamicZone.useExistingComponent('Component-category', 'component');
 
-    const modal = new CopyComponentDialog(page);
+    const modal = new CopyComponentDialog(page, 'Copy existing component');
     await modal.pickEntry(SOURCE_COMPLEX);
     await modal.useContent();
     // the component of `complex.dynamic_zone` is named "component"
@@ -206,7 +206,7 @@ test.describe('Copy components from existing entries', () => {
     await list.openEntry(REPLACE_TARGET);
 
     await entry.button('Use existing content…').click();
-    const modal = new CopyComponentDialog(page);
+    const modal = new CopyComponentDialog(page, 'Copy an existing component_single');
     await modal.pickEntry(REPLACE_SOURCE);
     await modal.useContent();
     await new Notifications(page).dismiss(`copied from ${REPLACE_SOURCE}`);

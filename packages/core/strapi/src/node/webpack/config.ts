@@ -14,9 +14,13 @@ import { loadStrapiMonorepo } from '../core/monorepo';
 import type { BuildContext } from '../create-build-context';
 import { getUserConfig } from '../core/config';
 import { getLinkedDesignSystemPath } from '../core/linked-packages';
-import { getMonorepoAliases } from '../core/aliases';
+import { getMonorepoAliases, mergeMonorepoAliases } from '../core/aliases';
 import { getModulePath } from '../core/resolve-module';
-import { buildSingletonAliasEntries, getSubpathEntries } from '../core/admin-vite-aliases';
+import {
+  buildSingletonAliasEntries,
+  getStrapiAdminEntries,
+  getSubpathEntries,
+} from '../core/admin-vite-aliases';
 
 // esbuild's support table does not recognize current browserslist versions, so the
 // intersection of those targets is reported as missing arbitrary module namespace
@@ -72,6 +76,8 @@ const resolveBaseConfig = async (ctx: BuildContext, nodeEnv: 'development' | 'pr
           getSubpathEntries('@strapi/design-system').map(([key, file]) => [`${key}$`, file])
         ),
         '@strapi/design-system': getModulePath('@strapi/design-system'),
+        // Plugins must use the admin copy of @strapi/strapi, or they read other React contexts (#27933)
+        ...Object.fromEntries(getStrapiAdminEntries().map(([key, file]) => [`${key}$`, file])),
         // Force a single CodeMirror instance (resolved from design-system's closure) so the JSON
         // custom field does not crash on cross-copy instanceof checks. Tolerant: unresolvable
         // optional/transitive CodeMirror packages are skipped
@@ -221,10 +227,7 @@ const resolveDevelopmentConfig = async (ctx: BuildContext): Promise<Configuratio
     },
     resolve: {
       ...baseConfig.resolve,
-      alias: {
-        ...baseConfig.resolve.alias,
-        ...getMonorepoAliases({ monorepo }),
-      },
+      alias: mergeMonorepoAliases(baseConfig.resolve.alias, getMonorepoAliases({ monorepo })),
     },
     entry: {
       ...baseConfig.entry,

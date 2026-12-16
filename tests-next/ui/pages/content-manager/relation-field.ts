@@ -1,7 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 
-/** `text` as a regular expression source that matches it literally. */
-export const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+import { escapeRegExp } from '../regexp';
 
 /**
  * A relation field of the Content Manager, by its attribute name: its combobox, the options of
@@ -52,6 +51,15 @@ export class RelationField {
     return status
       ? option.filter({ has: this.page.getByRole('status', { name: status }) })
       : option;
+  }
+
+  optionContent(title: string) {
+    const option = this.option(title);
+    return {
+      label: option.getByText(title, { exact: true }),
+      icon: option.getByRole('img'),
+      status: option.getByRole('status'),
+    };
   }
 
   /** Points the field to an existing entry: opens the combobox and picks its option. */

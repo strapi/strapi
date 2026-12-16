@@ -1,30 +1,30 @@
 ---
 name: test-suites-migration
-description: Use when migrating a test domain from `tests/` to `tests-next/`, or when deciding whether a new API or E2E test goes in `tests/` or `tests-next/` while both exist. Not for writing a test in a domain already in `tests-next/` (use the `test-suites` skill).
+description: Use when an open PR, a branch or a request still adds or changes a test under the deleted `tests/` folder (`tests/e2e/tests/`, `tests/api/`), to move it to `tests-next/`. Not for writing a new test (use the `test-suites` skill).
 ---
 
-# Test suites migration (`tests/` → `tests-next/`)
+# Test suites migration (old `tests/` → `tests-next/`)
+
+The legacy `tests/` folder is deleted: the ui and api suites live in `tests-next/`, and every new test goes there, with the `test-suites` skill.
 
 ## Where a domain lives
 
-Migration is per suite (api, ui). In each suite, a domain (`settings`, `i18n`, `content-releases`…) lives in one tree:
+In each suite (api, ui), a domain (`settings`, `i18n`, `content-releases`…) is at the path its old folder had, under `tests-next/<suite>/tests/` ("Same place, new suffix" in the suite README):
 
-- its old folder: ui `tests/e2e/tests/<domain>`, api `tests/api/core/<domain>` or `tests/api/plugins/<domain>`;
-- or its new folder, at the same path under `tests-next/<suite>/tests/` ("Same place, new suffix" in the suite README).
+- ui: `tests/e2e/tests/<domain>` → `tests-next/ui/tests/<domain>`;
+- api: `tests/api/core/<domain>` or `tests/api/plugins/<domain>` → `tests-next/api/tests/core/<domain>` or `tests-next/api/tests/plugins/<domain>`.
 
 Old names can differ from the domain (`media-library` and `upload`): match by what the tests cover, and ask when unsure. Folders that test the suite or its helpers (`app/`, `db/`, `edition/`, `requests/`, `fixtures/`, `auth/`…) are not domains.
 
-## Where a new test goes
+## Open PRs that still target `tests/`
 
-- Domain in `tests-next/`: there, with the `test-suites` skill.
-- Domain still in `tests/`, or with no tests yet: in `tests/`, with the old patterns.
-- Migration PR open for the domain: stop and tell the user. New tests for that domain are agreed with the PR's author and migrated in that PR. Find such a PR by the paths it changes (`[]` means none; keep `--limit` above the number of open PRs):
+A test an open PR adds under `tests/e2e/tests/` or `tests/api/` moves to `tests-next/` in that PR: the old runners are gone, so CI no longer runs it, and `scripts/check-legacy-test-paths.mjs` fails the PR until it moves. Find such PRs by the paths they change (`[]` means none; keep `--limit` above the number of open PRs):
 
 ```bash
 gh pr list --repo strapi/strapi --state open --limit 1000 --json number,title,files \
-  --jq '[.[] | select(any(.files[]; .path | startswith("tests-next/<suite>/tests/<path>/"))) | {number, title}]'
+  --jq '[.[] | select(any(.files[]; .path | startswith("tests/api/") or startswith("tests/e2e/tests/"))) | {number, title}]'
 ```
 
-## Migrate a domain
+## Move a test
 
-Follow the suite README: ui [Migrating a domain](../../../tests-next/ui/README.md#migrating-a-domain), api [Migrating a domain](../../../tests-next/api/README.md#migrating-a-domain) and [Coming from `tests/api`](../../../tests-next/api/README.md#coming-from-testsapi). Write the new tests with the `test-suites` skill. Don't change CI in a migration PR.
+Follow the suite README: ui [Migrating a domain](../../../tests-next/ui/README.md#migrating-a-domain), api [Migrating a domain](../../../tests-next/api/README.md#migrating-a-domain) and [Coming from `tests/api`](../../../tests-next/api/README.md#coming-from-testsapi). Write the new test with the `test-suites` skill. Keep its assertions, and check that it can fail. Don't change CI in a migration PR.

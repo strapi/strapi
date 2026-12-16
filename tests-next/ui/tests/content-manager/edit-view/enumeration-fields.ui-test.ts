@@ -1,5 +1,6 @@
 import { expect, test } from '../../../fixtures';
 import { EditViewPage, ListViewPage } from '../../../pages';
+import { Notifications } from '../../../components';
 import { addFieldsToContentType } from '../../content-type-builder/fields';
 
 test.describe('Edit View - Enumeration Fields Testing', () => {
@@ -31,7 +32,7 @@ test.describe('Edit View - Enumeration Fields Testing', () => {
 
     await entry.textField('name').fill('Zoe');
     await entry.publishButton.click();
-    await entry.dismissError('There are validation errors');
+    await new Notifications(page).dismissError('There are validation errors');
 
     await entry.selectEnum('hair', 'White');
     await entry.selectEnum('personality', 'friendly');

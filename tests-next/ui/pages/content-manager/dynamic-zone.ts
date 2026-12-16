@@ -36,14 +36,10 @@ export class DynamicZone {
   /**
    * Adds a component at the end of the zone, from the picker, by its category and name:
    * `addComponent('Page-blocks', 'Product carousel')`. On a single type the component's tile adds
-   * it at once (on a collection type it opens a menu: empty, or a copy of an existing one).
+   * it at once (on a collection type it opens a menu: see `openComponentMenu`).
    */
   async addComponent(category: string, component: string) {
-    await this.addComponentButton.click();
-    await this.page
-      .getByRole('region', { name: category, exact: true })
-      .getByRole('button', { name: component, exact: true })
-      .click();
+    await this.openComponentMenu(category, component);
   }
 
   /**
@@ -84,23 +80,21 @@ export class DynamicZone {
   ) {
     const item = this.item(relativeTo);
     await expect(item).toHaveCount(1);
-    await item.getByRole('button', { name: 'More actions' }).click();
+    await item.getByRole('button', { name: 'More actions', exact: true }).click();
     await this.page.getByRole('menuitem', { name: `Add component ${position}` }).click();
     // Radix nested menus: a real click opens the sub-menu, the leaf item takes a dispatched click.
     await this.page.getByRole('menuitem', { name: component }).dispatchEvent('click');
   }
 
   /**
-   * Moves a component up the zone with the keyboard, from its `Drag` button: Space grabs it, each
-   * ArrowUp moves it one place, Space drops it.
+   * Moves a component one place up the zone with the keyboard, from its `Drag` button: Space
+   * grabs it, ArrowUp moves it, Space drops it.
    */
-  async moveUp(header: string | RegExp, places = 1) {
+  async moveUp(header: string | RegExp) {
     const drag = this.item(header).getByRole('button', { name: 'Drag' });
     await drag.focus();
     await drag.press('Space');
-    for (let place = 0; place < places; place += 1) {
-      await drag.press('ArrowUp');
-    }
+    await drag.press('ArrowUp');
     await drag.press('Space');
   }
 }

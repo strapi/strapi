@@ -12,7 +12,7 @@ description: Use when writing, fixing or reviewing a test in `tests-next/` (`*.a
 - ui: [tests-next/ui/README.md](../../../tests-next/ui/README.md), with "Writing a test", roles, seeding and Page Objects.
 - cli: its README if `tests-next/cli/README.md` exists. Otherwise `tests-next/cli/tests/helpers.ts` and the tests in `tests-next/cli/tests/strapi/`.
 
-A **new** test file in `tests-next/`: while `tests/` exists, first check that its domain is migrated in that suite, with the `test-suites-migration` skill.
+A test that an open PR still adds under the deleted `tests/` folder moves to `tests-next/`: see the `test-suites-migration` skill.
 
 ## Rules the READMEs don't state
 

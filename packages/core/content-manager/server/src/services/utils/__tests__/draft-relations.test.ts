@@ -1,4 +1,4 @@
-import { sumDraftCounts } from '../draft';
+import { sumDraftCounts, sumManyDraftCounts } from '../draft';
 import { isBidirectionalManyToMany } from '../draft-relations';
 
 describe('draft-relations utils', () => {
@@ -220,6 +220,66 @@ describe('draft-relations utils', () => {
       expect(findMany).toHaveBeenCalledWith(
         expect.objectContaining({ select: ['documentId', 'locale'] })
       );
+    });
+
+    it('sumManyDraftCounts returns the sum of the per-entity counts with one query per target', async () => {
+      // Published versions in the database, by target content type
+      const publishedRows: Record<string, Array<{ documentId: string; locale?: string }>> = {
+        'api::tag.tag': [{ documentId: 'published-tag', locale: 'en' }],
+        'api::author.author': [{ documentId: 'published-author' }],
+      };
+      const query = jest.fn((uid: string) => ({
+        findMany: jest.fn(async ({ where }: any) =>
+          publishedRows[uid].filter((row) => where.documentId.$in.includes(row.documentId))
+        ),
+      }));
+      const strapi = { ...strapiMock, db: { query } };
+
+      const entities = [
+        {
+          locale: 'en',
+          category: { documentId: 'draft-tag', locale: 'en' },
+          tags: [
+            { documentId: 'published-tag', locale: 'en' },
+            { documentId: 'draft-tag', locale: 'en' },
+          ],
+          authors: [{ documentId: 'draft-author' }, { documentId: 'published-author' }],
+        },
+        {
+          // Links without a locale use the locale of the entry
+          locale: 'fr',
+          category: { documentId: 'published-tag' },
+          tags: [{ documentId: 'draft-tag' }],
+          authors: [{ documentId: 'draft-author' }],
+        },
+        { locale: 'en' },
+        { locale: 'en', tags: [{ documentId: 'published-tag', locale: 'en' }] },
+      ];
+
+      const perEntity = await Promise.all(
+        entities.map((entity) => sumDraftCounts(strapi, entity, 'api::article.article'))
+      );
+      const expected = perEntity.reduce(
+        (total, counts) => total + counts.unpublishedRelations + counts.draftM2mLinks,
+        0
+      );
+      query.mockClear();
+
+      const total = await sumManyDraftCounts(strapi, entities, 'api::article.article');
+
+      // en: category draft-tag, tag draft-tag, author draft-author
+      // fr: category published-tag (published only in en), tag draft-tag, author draft-author
+      expect(total).toBe(6);
+      expect(total).toBe(expected);
+      expect(query.mock.calls.map(([uid]) => uid).sort()).toEqual([
+        'api::author.author',
+        'api::tag.tag',
+      ]);
+    });
+
+    it('sumManyDraftCounts returns 0 without a query when there are no entities', async () => {
+      await expect(sumManyDraftCounts(strapiMock, [], 'api::article.article')).resolves.toBe(0);
+      expect(findMany).not.toHaveBeenCalled();
     });
   });
 });
