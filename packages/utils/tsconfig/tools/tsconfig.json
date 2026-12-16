@@ -1,8 +1,12 @@
 {
   "$schema": "http://json.schemastore.org/tsconfig",
-  "extends": "@tsconfig/node20",
   "compilerOptions": {
+    "lib": ["es2023"],
+    "target": "es2023",
     "module": "node20",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
     "resolveJsonModule": true,
     "allowJs": true,
     "checkJs": true,

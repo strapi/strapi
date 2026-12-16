@@ -16,7 +16,7 @@ export default defineConfig({
     hookTimeout: 180_000,
     watch: false,
     // In CI, a JUnit report next to the generated apps, uploaded as an artifact.
-    reporters: process.env.CI ? ['default', 'junit'] : ['default'],
+    reporters: process.env['CI'] ? ['default', 'junit'] : ['default'],
     outputFile: {
       junit: path.join(__dirname, '../../test-apps/next/reports/junit/api.xml'),
     },

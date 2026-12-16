@@ -15,7 +15,7 @@ const config = {
     'node/no-unsupported-features/node-builtins': 'off',
     'node/no-unsupported-features/es-builtins': 'off',
   },
-  ignorePatterns: ['node_modules/', '.eslintrc.cjs', 'lint-staged.config.mjs'],
+  ignorePatterns: ['node_modules/', '.eslintrc.cjs', 'lint-staged.config.mjs', 'vitest.config.ts'],
   overrides: [
     {
       // Server scripts: CommonJS copied into the test apps and loaded by Strapi as is

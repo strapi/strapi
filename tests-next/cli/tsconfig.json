@@ -1,6 +1,6 @@
 {
   "extends": "tsconfig/base.json",
-  "include": ["tests", "vitest.config.ts"],
+  "include": ["tests"],
   "compilerOptions": {
     "types": ["node"]
   }

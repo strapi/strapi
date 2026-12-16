@@ -16,6 +16,7 @@ Provides reusable TypeScript configurations for the Strapi monorepo. Sets strict
 
 - **Base config**: Enables strict mode, declaration maps, and ESNext modules. Sets `lib` and `target` to `es2023`, because the typescript-eslint parser used by `yarn lint` does not support `es2024`. See [base.json](https://github.com/strapi/strapi/tree/develop/packages/utils/tsconfig).
 - **Client config**: Additional configuration for client-side code.
+- **Tools config** (`tools/tsconfig.json`): Strict Node program for repository tool files (`vitest.config.ts`, `.eslintrc.cjs`, `rollup.config.mjs`, root scripts…). The root `tsconfig.json` extends it and `yarn test:ts:tools` runs it. Package programs leave `vitest.config.ts` out because its types pull `lib.dom` in through `@types/jsdom`.
 - **Consumed by**: Core packages (`@strapi/database`, `@strapi/core`, `@strapi/permissions`), plugins, and providers extend these configs in their `tsconfig.build.json`.
 
 ## Related
