@@ -900,4 +900,163 @@ describe('ai-localizations service', () => {
       });
     });
   });
+
+  /**
+   * A component or dynamic zone that is not localized is shared by every locale. Whatever the
+   * translation writes to it, i18n copies to the other locales, the source one included.
+   */
+  describe('components and dynamic zones shared by all locales', () => {
+    const MODEL: UID.ContentType = 'api::article.article';
+    const BLOCK: UID.Component = 'shared.block';
+
+    const localized = { i18n: { localized: true } };
+    const notLocalized = { i18n: { localized: false } };
+
+    const title = { type: 'string', pluginOptions: localized };
+    const localizedBlock = { type: 'component', component: BLOCK, pluginOptions: localized };
+    const sharedBlock = { type: 'component', component: BLOCK, pluginOptions: notLocalized };
+    const sharedBlocks = { ...sharedBlock, repeatable: true };
+    const sharedZone = { type: 'dynamiczone', components: [BLOCK], pluginOptions: notLocalized };
+
+    const blockSchema = {
+      modelType: 'component',
+      uid: BLOCK,
+      attributes: {
+        text: { type: 'string' },
+        flag: { type: 'boolean' },
+        image: { type: 'media', multiple: false },
+        nested: { type: 'component', component: 'shared.nested' },
+      },
+    };
+
+    const nestedSchema = {
+      modelType: 'component',
+      uid: 'shared.nested',
+      attributes: { label: { type: 'string' }, enabled: { type: 'boolean' } },
+    };
+
+    const fileSchema = {
+      modelType: 'contentType',
+      uid: 'plugin::upload.file',
+      attributes: { url: { type: 'string' } },
+    };
+
+    const block = (text: string) => ({
+      id: 1,
+      text,
+      flag: true,
+      image: { id: 7, url: '/image.jpg' },
+      nested: { id: 2, label: `${text} nested`, enabled: true },
+    });
+
+    const values: Record<string, unknown> = {
+      title: 'Title',
+      localizedBlock: block('Localized'),
+      sharedBlock: block('Shared'),
+      sharedBlocks: [block('Shared 1'), block('Shared 2')],
+      sharedZone: [{ __component: BLOCK, ...block('Shared zone') }],
+    };
+
+    /** Translates a document with these attributes to French, and returns the data it saves. */
+    const translate = async (
+      attributes: Record<string, unknown>,
+      { targetExists }: { targetExists: boolean }
+    ) => {
+      const models: Record<string, unknown> = {
+        [MODEL]: {
+          modelType: 'contentType',
+          uid: MODEL,
+          pluginOptions: localized,
+          attributes,
+        },
+        [BLOCK]: blockSchema,
+        'shared.nested': nestedSchema,
+        'plugin::upload.file': fileSchema,
+      };
+
+      const document = (locale: string) => ({
+        id: 1,
+        documentId: 'doc1',
+        locale,
+        // The attributes order is the order the fields are read in
+        ...Object.fromEntries(Object.keys(attributes).map((key) => [key, values[key]])),
+      });
+
+      const documentsApi = {
+        findOne: jest.fn(async ({ locale }: { locale: string }) =>
+          locale === 'en' || targetExists ? document(locale) : null
+        ),
+        update: jest.fn().mockResolvedValue({}),
+      };
+
+      const mockStrapi = {
+        getModel: (uid: string) => models[uid],
+        documents: () => documentsApi,
+        plugins: {
+          i18n: {
+            services: {
+              'ai-localization-jobs': { upsertJobForDocument: jest.fn() },
+              'ai-translations': {
+                hasProvider: () => true,
+                // Sends back all it receives
+                generateTranslations: async ({ content }: { content: unknown }) => ({
+                  localizations: [{ locale: 'fr', content }],
+                }),
+              },
+              settings: { getSettings: async () => ({ aiLocalizations: true }) },
+              'content-types': { isLocalizedContentType: () => true },
+              locales: {
+                getDefaultLocale: async () => 'en',
+                find: async () => [{ code: 'en' }, { code: 'fr' }],
+              },
+            },
+          },
+          'content-manager': {
+            services: {
+              'populate-builder': () => ({ populateDeep: () => ({ build: async () => ({}) }) }),
+            },
+          },
+        },
+        log: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+      };
+      (global as unknown as { strapi: unknown }).strapi = mockStrapi;
+
+      await createAILocalizationsService({
+        strapi: mockStrapi as unknown as Core.Strapi,
+      }).generateDocumentLocalizations({ model: MODEL, document: document('en') });
+
+      expect(documentsApi.update).toHaveBeenCalledTimes(1);
+      const [params] = documentsApi.update.mock.calls[0];
+      expect(params).toMatchObject({ documentId: 'doc1', locale: 'fr' });
+      return params.data;
+    };
+
+    describe.each([
+      { target: 'a locale that exists', targetExists: true },
+      { target: 'a new locale', targetExists: false },
+    ])('in $target', ({ targetExists }) => {
+      it.each([
+        ['a component before the localized one', { title, sharedBlock, localizedBlock }],
+        ['a component after the localized one', { title, localizedBlock, sharedBlock }],
+        ['a repeatable component', { title, sharedBlocks, localizedBlock }],
+        ['a dynamic zone', { title, sharedZone, localizedBlock }],
+      ])('does not write %s', async (_, attributes) => {
+        const data = await translate(attributes, { targetExists });
+
+        expect(Object.keys(data).sort()).toEqual(['localizedBlock', 'title']);
+      });
+
+      it('keeps what the AI does not translate inside a localized component', async () => {
+        const data = await translate({ sharedBlock, localizedBlock }, { targetExists });
+
+        expect(data.localizedBlock).toEqual({
+          text: 'Localized',
+          flag: true,
+          image: { id: 7, url: '/image.jpg' },
+          // Attributes of a component have no localized flag of their own
+          nested: { label: 'Localized nested', enabled: true },
+        });
+      });
+    });
+  });
 });
