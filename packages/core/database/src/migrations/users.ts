@@ -7,6 +7,7 @@ import { createMigrationRunner } from './runner';
 import { resolveMigrationFiles } from './resolver';
 import { createStorage } from './storage';
 import { transformLogMessage } from './logger';
+import { isInsideSyncMigrationLock } from '../dialects/migration-lock';
 
 import type { UserMigrationProvider } from './common';
 import type { Database } from '..';
@@ -22,7 +23,9 @@ export const createUserMigrationProvider = (db: Database): UserMigrationProvider
     storage: createStorage({ db, tableName: 'strapi_migrations' }),
     withPhase: (phase, fn) => db.runInPhase(phase, fn),
     withLock: (fn) =>
-      db.dialect?.withMigrationLock ? db.dialect.withMigrationLock('strapi_migrations', fn) : fn(),
+      !isInsideSyncMigrationLock(db, 'strapi_migrations') && db.dialect?.withMigrationLock
+        ? db.dialect.withMigrationLock('strapi_migrations', fn)
+        : fn(),
     logger: {
       info(message) {
         db.logger.info(transformLogMessage('info', message));

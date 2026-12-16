@@ -2,10 +2,15 @@ import type { Knex } from 'knex';
 
 import Dialect from '../dialect';
 import {
-  DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS,
+  DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS,
+  DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS,
+  DEFAULT_MYSQL_LOCK_KEEPALIVE_INTERVAL_MS,
+  DEFAULT_MYSQL_LOCK_WAIT_TIMEOUT_SECONDS,
+  MigrationLockTimeoutError,
   getMysqlLockName,
   parseMysqlLockResult,
   runWithPinnedConnectionLock,
+  sleep,
   type MigrationLockOptions,
 } from '../migration-lock';
 import MysqlSchemaInspector from './schema-inspector';
@@ -13,18 +18,6 @@ import MysqlDatabaseInspector from './database-inspector';
 import type { Database } from '../..';
 
 import type { Information } from './database-inspector';
-
-const isPxcStrictModeError = (error: unknown): boolean => {
-  if (!error || typeof error !== 'object') {
-    return false;
-  }
-
-  const err = error as { message?: unknown; sqlMessage?: unknown };
-  const message = typeof err.message === 'string' ? err.message : '';
-  const sqlMessage = typeof err.sqlMessage === 'string' ? err.sqlMessage : '';
-
-  return /pxc_strict_mode/i.test(message) || /pxc_strict_mode/i.test(sqlMessage);
-};
 
 export default class MysqlDialect extends Dialect {
   schemaInspector: MysqlSchemaInspector;
@@ -117,11 +110,22 @@ export default class MysqlDialect extends Dialect {
     fn: () => Promise<T>,
     options?: MigrationLockOptions
   ): Promise<T> {
-    const rawTimeoutSeconds = options?.timeoutSeconds ?? DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS;
+    const rawTimeoutSeconds = options?.timeoutSeconds;
     const timeoutSeconds =
       typeof rawTimeoutSeconds === 'number' && Number.isFinite(rawTimeoutSeconds)
-        ? Math.max(0, Math.floor(rawTimeoutSeconds))
-        : DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS;
+        ? Math.max(0, rawTimeoutSeconds)
+        : undefined;
+    const rawPollIntervalMs = options?.pollIntervalMs ?? DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS;
+    const pollIntervalMs =
+      typeof rawPollIntervalMs === 'number' && Number.isFinite(rawPollIntervalMs)
+        ? Math.max(0, Math.floor(rawPollIntervalMs))
+        : DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS;
+    const rawWaitLogIntervalMs =
+      options?.waitLogIntervalMs ?? DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS;
+    const waitLogIntervalMs =
+      typeof rawWaitLogIntervalMs === 'number' && Number.isFinite(rawWaitLogIntervalMs)
+        ? Math.max(0, Math.floor(rawWaitLogIntervalMs))
+        : DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS;
     const fallbackDatabase = this.db.connection.client?.connectionSettings?.database ?? '';
     let mysqlLockName = getMysqlLockName(fallbackDatabase, lockName);
 
@@ -139,27 +143,28 @@ export default class MysqlDialect extends Dialect {
               : fallbackDatabase;
           mysqlLockName = getMysqlLockName(activeDatabase, lockName);
 
-          const deadline = timeoutSeconds <= 0 ? 0 : Date.now() + timeoutSeconds * 1000;
+          // Bound dead-host lock retention on MySQL/MariaDB; the keepAlive ping
+          // keeps the lock session alive while migrations run.
+          try {
+            await this.db.connection
+              .raw(`SET SESSION wait_timeout = ${DEFAULT_MYSQL_LOCK_WAIT_TIMEOUT_SECONDS}`)
+              .connection(conn);
+          } catch {
+            // Ignore when restricted by the server or proxy.
+          }
+
+          const startedAt = Date.now();
+          let deadline = Number.POSITIVE_INFINITY;
+          if (timeoutSeconds !== undefined) {
+            deadline = timeoutSeconds <= 0 ? 0 : startedAt + timeoutSeconds * 1000;
+          }
+          let nextLogAt = waitLogIntervalMs > 0 ? startedAt + waitLogIntervalMs : Infinity;
           let lockAcquired = false;
 
           while (!lockAcquired) {
-            const sliceSeconds = timeoutSeconds <= 0 ? 0 : 1;
-            let rows: Array<{ acquired?: unknown }> | undefined;
-
-            try {
-              [rows] = await this.db.connection
-                .raw('SELECT GET_LOCK(?, ?) AS acquired', [mysqlLockName, sliceSeconds])
-                .connection(conn);
-            } catch (error) {
-              if (isPxcStrictModeError(error)) {
-                this.db.logger?.warn(
-                  `MySQL server rejected GET_LOCK due to pxc_strict_mode; running migrations for "${lockName}" without a distributed lock. ` +
-                    'Avoid starting multiple Percona XtraDB Cluster instances simultaneously during upgrades.'
-                );
-                return false;
-              }
-              throw error;
-            }
+            const [rows] = (await this.db.connection
+              .raw('SELECT GET_LOCK(?, 0) AS acquired', [mysqlLockName])
+              .connection(conn)) as [Array<{ acquired?: unknown }> | undefined];
 
             const rawValue = rows?.[0]?.acquired;
             const result = parseMysqlLockResult(rawValue);
@@ -170,11 +175,26 @@ export default class MysqlDialect extends Dialect {
             }
 
             if (result === 0) {
-              if (timeoutSeconds <= 0 || Date.now() >= deadline) {
-                throw new Error(
+              const now = Date.now();
+              if (timeoutSeconds !== undefined && (timeoutSeconds <= 0 || now >= deadline)) {
+                throw new MigrationLockTimeoutError(
                   `Timed out after ${timeoutSeconds}s waiting to acquire MySQL migration lock "${lockName}".`
                 );
               }
+
+              if (now >= nextLogAt) {
+                const waitedSeconds = Math.floor((now - startedAt) / 1000);
+                this.db.logger?.info(
+                  `Waiting for MySQL migration lock "${lockName}" (${waitedSeconds}s elapsed)...`
+                );
+                nextLogAt = now + waitLogIntervalMs;
+              }
+
+              const sleepMs =
+                timeoutSeconds === undefined
+                  ? pollIntervalMs
+                  : Math.min(pollIntervalMs, Math.max(0, deadline - now));
+              await sleep(sleepMs);
               continue;
             }
 
@@ -184,6 +204,12 @@ export default class MysqlDialect extends Dialect {
           }
 
           return true;
+        },
+        keepAlive: {
+          intervalMs: DEFAULT_MYSQL_LOCK_KEEPALIVE_INTERVAL_MS,
+          ping: async (conn) => {
+            await this.db.connection.raw('SELECT 1').connection(conn);
+          },
         },
         release: async (conn) => {
           const [rows] = (await this.db.connection
