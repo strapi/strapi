@@ -90,7 +90,7 @@ const documentManager = ({ strapi }: { strapi: Core.Strapi }) => {
     },
 
     async findMany(opts: DocServiceParams<'findMany'>, uid: UID.CollectionType) {
-      const params = { ...opts, populate: getDeepPopulate(uid) } as typeof opts;
+      const params = { ...opts, populate: opts.populate ?? getDeepPopulate(uid) } as typeof opts;
       return strapi.documents(uid).findMany(params);
     },
 
