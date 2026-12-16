@@ -49,19 +49,44 @@ export { isKnexQuery } from './utils/knex';
 export { isDatabaseClientKind } from './connection';
 export { attributeNaming } from './metadata';
 export { createField } from './fields';
+export { defineMigration, isStrapiMigration, STRAPI_MIGRATION_VERSION } from './migrations';
 export type { AttributeNaming, Meta } from './metadata';
 export type {
   AttributeRenamesOperation,
   Migration,
+  MigrationColumnDefinition,
+  MigrationColumnType,
+  MigrationContext,
+  MigrationDataClient,
+  MigrationDialect,
+  MigrationDownOptions,
+  MigrationForeignKeyDefinition,
+  MigrationIndexOptions,
+  MigrationLogger,
+  MigrationMeta,
+  MigrationProviderStatus,
+  MigrationRawDefault,
+  MigrationSchemaClient,
+  MigrationsStatus,
+  MigrationTableBuilder,
   BuiltMigrationFile,
   MigrationFileBuilder,
   MigrationFileFormat,
   MigrationFileOperation,
+  StrapiMigration,
+  StrapiMigrationDefinition,
+  StrapiMigrationHandler,
 } from './migrations';
 export type { Event } from './lifecycles';
 export type { QueryScope, QueryScopeContext, ScopeRegistry } from './query/scopes';
 export type { Attribute, Model, JoinTable } from './types';
-export type { AttributeRenameHandler, AttributeRenames } from './schema';
+export type {
+  AttributeRenameHandler,
+  AttributeRenames,
+  SchemaCheckStatusOptions,
+  SchemaSyncOptions,
+  SchemaSyncStatus,
+} from './schema';
 export type { Identifiers } from './utils/identifiers';
 export { POOL_TIMEOUT_CODE } from './pool-diagnostics';
 export type {
@@ -71,9 +96,22 @@ export type {
   PoolTimeoutDetails,
 } from './pool-diagnostics';
 
+export type SchemaSyncMode = 'auto' | 'check' | 'off';
+
+const VALID_SCHEMA_SYNC_MODES: readonly SchemaSyncMode[] = ['auto', 'check', 'off'];
+
 interface Settings {
   forceMigration?: boolean;
   runMigrations?: boolean;
+  /**
+   * Controls boot-time database schema synchronization:
+   * - `'auto'` (default in v5): run migrations, schema diff/DDL, repairs, and sync hooks at boot.
+   * - `'check'`: read-only check at boot; fail fast with actionable CLI commands if migrations are
+   *   pending or the schema is out of sync. No DDL or mutations run at boot.
+   * - `'off'`: skip schema sync, migrations, hooks, repairs, and checks at boot (for serverless /
+   *   edge cold starts where migrations run in a separate deploy step).
+   */
+  schemaSync?: SchemaSyncMode;
   /**
    * Describe the pool on knex connection pool timeouts (details on the error, a docs link, one
    * warning block per 30 s). Defaults to true; false leaves knex's error untouched. Must be a
@@ -107,6 +145,21 @@ export interface DatabaseConfig {
   /** Lifecycle phase of the host application, e.g. "boot" or "runtime", for pool timeout reports. */
   getPhase?: () => string | undefined;
 }
+
+const assertValidSchemaSync = (schemaSync: unknown) => {
+  if (schemaSync === undefined) {
+    return;
+  }
+
+  if (
+    typeof schemaSync !== 'string' ||
+    !VALID_SCHEMA_SYNC_MODES.includes(schemaSync as SchemaSyncMode)
+  ) {
+    throw new Error(
+      `Invalid database setting "schemaSync": expected one of ${VALID_SCHEMA_SYNC_MODES.map((m) => `"${m}"`).join(', ')}, received ${JSON.stringify(schemaSync)}.`
+    );
+  }
+};
 
 const assertValidQueryTimeout = (queryTimeout: unknown) => {
   if (queryTimeout === undefined) {
@@ -208,12 +261,14 @@ class Database {
       settings: {
         forceMigration: true,
         runMigrations: true,
+        schemaSync: 'auto',
         ...config.settings,
       },
     };
 
     this.logger = config.logger ?? console;
 
+    assertValidSchemaSync(this.config.settings.schemaSync);
     assertValidQueryTimeout(this.config.settings.queryTimeout);
 
     this.dialect = getDialect(this);

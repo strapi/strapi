@@ -1,5 +1,4 @@
 import type { MigrationRunnerFn } from './common';
-import type { createStorage } from './storage';
 
 export interface MigrationMeta {
   name: string;
@@ -15,8 +14,15 @@ export interface MigrationRunnerLogger {
   info(message: unknown): void;
 }
 
+export interface MigrationStorage {
+  executed(): Promise<string[]>;
+  executedReadOnly?: () => Promise<{ tableExists: boolean; executed: string[] }>;
+  logMigration(params: { name: string }): Promise<void>;
+  unlogMigration(params: { name: string }): Promise<void>;
+}
+
 export interface MigrationRunnerOptions {
-  storage: ReturnType<typeof createStorage>;
+  storage: MigrationStorage;
   logger: MigrationRunnerLogger;
   getMigrations: () => Promise<RunnableMigration[]>;
   /** Labels pool timeout reports with the running migration's name. */
@@ -71,6 +77,29 @@ export const createMigrationRunner = (opts: MigrationRunnerOptions) => {
       return pending.map(({ name, path }) => ({ name, path }));
     },
 
+    async status(): Promise<{
+      tableExists: boolean;
+      executed: string[];
+      pending: MigrationMeta[];
+    }> {
+      const readOnlyResult =
+        typeof opts.storage.executedReadOnly === 'function'
+          ? await opts.storage.executedReadOnly()
+          : { tableExists: true, executed: await opts.storage.executed() };
+
+      const migrations = await opts.getMigrations();
+      const executedSet = new Set(readOnlyResult.executed);
+      const pending = migrations
+        .filter((migration) => !executedSet.has(migration.name))
+        .map(({ name, path }) => ({ name, path }));
+
+      return {
+        tableExists: readOnlyResult.tableExists,
+        executed: readOnlyResult.executed,
+        pending,
+      };
+    },
+
     async up(): Promise<MigrationMeta[]> {
       const toBeApplied = await getPendingMigrations();
 
@@ -96,9 +125,16 @@ export const createMigrationRunner = (opts: MigrationRunnerOptions) => {
       return toBeApplied.map(({ name, path }) => ({ name, path }));
     },
 
-    async down(): Promise<MigrationMeta[]> {
+    async down(options: { step?: number } = {}): Promise<MigrationMeta[]> {
+      const step = options.step ?? 1;
+      if (!Number.isInteger(step) || step < 1) {
+        throw new Error(
+          `Invalid migration rollback step: expected a positive integer, got ${step}`
+        );
+      }
+
       const executedReversed = (await getExecutedMigrations()).slice().reverse();
-      const toBeReverted = executedReversed.slice(0, 1);
+      const toBeReverted = executedReversed.slice(0, step);
 
       for (const migration of toBeReverted) {
         const start = Date.now();

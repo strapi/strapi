@@ -4,7 +4,7 @@ import { internalMigrations } from './internal-migrations';
 import { createStorage } from './storage';
 import { transformLogMessage } from './logger';
 
-import type { InternalMigrationProvider, Migration } from './common';
+import type { InternalMigrationProvider, Migration, MigrationDownOptions } from './common';
 import type { Database } from '..';
 
 export const createInternalMigrationProvider = (db: Database): InternalMigrationProvider => {
@@ -35,11 +35,14 @@ export const createInternalMigrationProvider = (db: Database): InternalMigration
       const pendingMigrations = await runner.pending();
       return pendingMigrations.length > 0;
     },
-    async up() {
-      await runner.up();
+    async status() {
+      return runner.status();
     },
-    async down() {
-      await runner.down();
+    async up() {
+      return runner.up();
+    },
+    async down(options?: MigrationDownOptions) {
+      return runner.down(options);
     },
   };
 };

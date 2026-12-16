@@ -181,6 +181,9 @@ export interface Strapi extends Container {
   stopWithError(err: unknown, customMessage?: string): never;
   stop(exitCode?: number): never;
   register(): Promise<Strapi>;
+  initDatabase(): Promise<Strapi>;
+  syncDatabase(options?: { skipMigrations?: boolean }): Promise<'CHANGED' | 'UNCHANGED'>;
+  checkDatabaseSchema(): Promise<unknown>;
   bootstrap(): Promise<Strapi>;
   runPluginsLifecycles(lifecycleName: 'register' | 'bootstrap' | 'destroy'): Promise<void>;
   runUserLifecycles(lifecycleName: 'register' | 'bootstrap' | 'destroy'): Promise<void>;

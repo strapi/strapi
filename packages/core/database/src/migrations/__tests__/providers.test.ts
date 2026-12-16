@@ -384,7 +384,7 @@ describe('migration providers', () => {
 
       expect(provider.createFileBuilder().hasChanges()).toBe(false);
 
-      const internalDown = jest.spyOn(provider.providers.internal, 'down').mockResolvedValue();
+      const internalDown = jest.spyOn(provider.providers.internal, 'down').mockResolvedValue([]);
       jest.spyOn(provider.providers.internal, 'shouldRun').mockResolvedValue(true);
 
       await provider.down();

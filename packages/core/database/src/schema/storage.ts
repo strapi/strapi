@@ -23,6 +23,44 @@ export default (db: Database) => {
     }
   };
 
+  const readLatestSnapshot = async (): Promise<{
+    id: number;
+    time: Date;
+    hash: string;
+    schema: Schema;
+  } | null> => {
+    // NOTE: We get the ID first before fetching the exact entry for performance on MySQL/MariaDB
+    // See: https://github.com/strapi/strapi/issues/20312
+    const getSchemaID = await db
+      .getConnection()
+      .select('id')
+      .from(TABLE_NAME)
+      .orderBy('time', 'DESC')
+      .first();
+
+    if (!getSchemaID) {
+      return null;
+    }
+
+    const res = await db
+      .getConnection()
+      .select('*')
+      .from(TABLE_NAME)
+      .where({ id: getSchemaID.id })
+      .first();
+
+    if (!res) {
+      return null;
+    }
+
+    const parsedSchema = typeof res.schema === 'object' ? res.schema : JSON.parse(res.schema);
+
+    return {
+      ...res,
+      schema: parsedSchema,
+    };
+  };
+
   return {
     async read(): Promise<{
       id: number;
@@ -31,37 +69,20 @@ export default (db: Database) => {
       schema: Schema;
     } | null> {
       await checkTableExists();
+      return readLatestSnapshot();
+    },
 
-      // NOTE: We get the ID first before fetching the exact entry for performance on MySQL/MariaDB
-      // See: https://github.com/strapi/strapi/issues/20312
-      const getSchemaID = await db
-        .getConnection()
-        .select('id')
-        .from(TABLE_NAME)
-        .orderBy('time', 'DESC')
-        .first();
-
-      if (!getSchemaID) {
+    async readReadOnly(): Promise<{
+      id: number;
+      time: Date;
+      hash: string;
+      schema: Schema;
+    } | null> {
+      if (!(await hasSchemaTable())) {
         return null;
       }
 
-      const res = await db
-        .getConnection()
-        .select('*')
-        .from(TABLE_NAME)
-        .where({ id: getSchemaID.id })
-        .first();
-
-      if (!res) {
-        return null;
-      }
-
-      const parsedSchema = typeof res.schema === 'object' ? res.schema : JSON.parse(res.schema);
-
-      return {
-        ...res,
-        schema: parsedSchema,
-      };
+      return readLatestSnapshot();
     },
 
     hashSchema(schema: Schema) {

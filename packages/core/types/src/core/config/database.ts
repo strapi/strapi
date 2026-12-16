@@ -1,6 +1,7 @@
 // eslint-disable-next-line @typescript-eslint/no-namespace
 export namespace Database {
   export type ClientKind = 'mysql' | 'postgres' | 'sqlite';
+  export type SchemaSyncMode = 'auto' | 'check' | 'off';
 }
 
 type SSLConfig = {
@@ -62,6 +63,13 @@ export interface Database<TClient extends Database.ClientKind = Database.ClientK
   settings?: {
     forceMigration?: boolean;
     runMigrations?: boolean;
+    /**
+     * Controls boot-time database schema synchronization:
+     * - `'auto'` (default): run migrations, schema diff/DDL, repairs, and sync hooks at boot.
+     * - `'check'`: read-only check at boot; fail fast if migrations are pending or schema drifted.
+     * - `'off'`: skip sync, migrations, hooks, repairs, and checks at boot (serverless / edge).
+     */
+    schemaSync?: Database.SchemaSyncMode;
     useTypescriptMigrations?: boolean;
     /**
      * Describe the pool on connection pool timeouts. Defaults to true. Must be a boolean (for

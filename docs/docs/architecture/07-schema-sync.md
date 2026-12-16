@@ -191,6 +191,14 @@ Strapi never does these things automatically:
 
 The `database.settings.forceMigration` setting is `true` by default. When it is `false`, the builder does not drop tables, columns or indexes. It still drops the foreign keys of updated tables.
 
+The `database.settings.schemaSync` setting controls whether Strapi synchronizes the schema at boot:
+
+- `'auto'` (default): runs `beforeSync`, pending migrations, `db.schema.sync()`, repairs, `afterSync`, and saves the content types snapshot during `bootstrap()`.
+- `'check'`: runs a read-only check (`db.schema.checkStatus()`) at boot without creating tables or applying DDL. Boot fails with `DatabaseSchemaOutOfSyncError` if the schema is uninitialized, drifted, or has pending migrations.
+- `'off'`: skips schema sync, sync hooks, repairs, and the read-only check at boot (for serverless or edge runtimes where migrations run in a separate deploy step).
+
+Use `strapi db:status`, `strapi db:migrate`, `strapi db:migrate:down`, and `strapi db:push` to inspect and apply schema changes outside boot.
+
 :::caution
 Core deletes content automatically in two cases. When a content type turns D&P off, the next boot deletes its drafts. When it turns localization off, the next boot deletes its entries that are not in the default locale. The `beforeSync` handlers do this before the schema sync.
 :::

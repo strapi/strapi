@@ -2,10 +2,34 @@ import { createUserMigrationProvider } from './users';
 import { createInternalMigrationProvider } from './internal';
 import { createMigrationFileBuilder } from './file-builder';
 
-import type { MigrationProvider } from './common';
+import type { MigrationDownOptions, MigrationProvider } from './common';
 import type { Database } from '..';
 
-export type { MigrationProvider, Migration } from './common';
+export { defineMigration, isStrapiMigration, STRAPI_MIGRATION_VERSION } from './define-migration';
+export type {
+  MigrationColumnDefinition,
+  MigrationColumnType,
+  MigrationContext,
+  MigrationDataClient,
+  MigrationDialect,
+  MigrationForeignKeyDefinition,
+  MigrationIndexOptions,
+  MigrationLogger,
+  MigrationRawDefault,
+  MigrationSchemaClient,
+  MigrationTableBuilder,
+  StrapiMigration,
+  StrapiMigrationDefinition,
+  StrapiMigrationHandler,
+} from './define-migration';
+export type {
+  MigrationDownOptions,
+  MigrationProvider,
+  MigrationProviderStatus,
+  MigrationsStatus,
+  Migration,
+} from './common';
+export type { MigrationMeta } from './runner';
 export type {
   AttributeRenamesOperation,
   BuiltMigrationFile,
@@ -21,6 +45,7 @@ export const createMigrationsProvider = (db: Database): MigrationProvider => {
 
   return {
     providers: {
+      user: userProvider,
       internal: internalProvider,
     },
     createFileBuilder() {
@@ -33,6 +58,18 @@ export const createMigrationsProvider = (db: Database): MigrationProvider => {
 
       return shouldRunResponses.some((shouldRun) => shouldRun);
     },
+    async status() {
+      const [user, internal] = await Promise.all([
+        userProvider.status(),
+        internalProvider.status(),
+      ]);
+
+      return {
+        user,
+        internal,
+        hasPending: user.pending.length > 0 || internal.pending.length > 0,
+      };
+    },
     async up() {
       for (const provider of providers) {
         if (await provider.shouldRun()) {
@@ -40,10 +77,10 @@ export const createMigrationsProvider = (db: Database): MigrationProvider => {
         }
       }
     },
-    async down() {
+    async down(options?: MigrationDownOptions) {
       for (const provider of providers) {
         if (await provider.shouldRun()) {
-          await provider.down();
+          await provider.down(options);
         }
       }
     },
