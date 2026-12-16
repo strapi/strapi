@@ -4,7 +4,7 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["src", "vitest.config.ts"],
+  "include": ["src"],
   // Fixtures compiled on their own by the tests, with their own registry augmentation
   "exclude": ["node_modules", "src/**/__tests__/resources/**"]
 }

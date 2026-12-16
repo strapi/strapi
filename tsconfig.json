@@ -23,7 +23,9 @@
     "**/jest.config.front.js",
     "docs/.eslintrc.docs.js",
     "packages/*/*/vitest.config.ts",
-    "tests-next/*/vitest.config.ts"
+    "tests-next/*/vitest.config.ts",
+    // tests-next/ is being renamed to tests/; match both so neither merge order drops these configs
+    "tests/*/vitest.config.ts"
   ],
   "exclude": ["**/node_modules", "**/dist"]
 }
