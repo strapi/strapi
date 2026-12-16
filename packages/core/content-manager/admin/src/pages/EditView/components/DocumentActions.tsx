@@ -1227,7 +1227,7 @@ const PublishAction: DocumentActionComponent = ({
                     {
                       id: getTranslation('popUpWarning.warning.has-draft-relations.message'),
                       defaultMessage:
-                        'This entry is related to {count, plural, one {# draft entry} other {# draft entries}}. {count, plural, one {That relation will not be included in the published version.} other {Those relations will not be included in the published version.}}',
+                        'This entry is related to {count, plural, one {# draft entry} other {# draft entries}}. {count, plural, one {That relation will not be included in the published version.} other {Those relations will not be included in the published version.}} After publishing the related entries, republish this entry to include those relations.',
                     },
                     {
                       count: draftRelationCounts.unpublishedRelations,
