@@ -103,7 +103,7 @@ describe('useBulkMove', () => {
     expect(post).toHaveBeenCalledWith('/upload/actions/bulk-move', expect.any(Object));
 
     // Wait for notification to prevent act warnings from Sonner
-    await screen.findByText('Elements have been moved successfully.');
+    await screen.findByText('Elements have been moved successfully');
   });
 
   test('does properly collect all asset ids', async () => {
@@ -123,7 +123,7 @@ describe('useBulkMove', () => {
     });
 
     // Wait for notification to prevent act warnings from Sonner
-    await screen.findByText('Elements have been moved successfully.');
+    await screen.findByText('Elements have been moved successfully');
   });
 
   test('does properly collect all folder ids', async () => {
@@ -143,7 +143,7 @@ describe('useBulkMove', () => {
     });
 
     // Wait for notification to prevent act warnings from Sonner
-    await screen.findByText('Elements have been moved successfully.');
+    await screen.findByText('Elements have been moved successfully');
   });
 
   test('does properly collect folder and asset ids', async () => {
@@ -164,7 +164,7 @@ describe('useBulkMove', () => {
     });
 
     // Wait for notification to prevent act warnings from Sonner
-    await screen.findByText('Elements have been moved successfully.');
+    await screen.findByText('Elements have been moved successfully');
   });
 
   test('does re-fetch assets, if files were deleted', async () => {
@@ -174,7 +174,7 @@ describe('useBulkMove', () => {
       await result.current.move(FIXTURE_DESTINATION_FOLDER_ID, FIXTURE_ASSETS);
     });
 
-    await screen.findByText('Elements have been moved successfully.');
+    await screen.findByText('Elements have been moved successfully');
   });
 
   test('does re-fetch folders, if folders were deleted', async () => {
@@ -184,6 +184,6 @@ describe('useBulkMove', () => {
       await result.current.move(FIXTURE_DESTINATION_FOLDER_ID, FIXTURE_FOLDERS);
     });
 
-    await screen.findByText('Elements have been moved successfully.');
+    await screen.findByText('Elements have been moved successfully');
   });
 });

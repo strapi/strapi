@@ -97,7 +97,7 @@ describe('MediaLibrary tracking', () => {
     const user = userEvent.setup();
     render(<MediaLibrary />);
 
-    await user.click(await screen.findByRole('checkbox', { name: 'Select all folders & assets' }));
+    await user.click(await screen.findByRole('checkbox', { name: 'Select all assets' }));
 
     expect(getTrackUsage()).toHaveBeenCalledWith('didSelectAllMediaLibraryElements');
 

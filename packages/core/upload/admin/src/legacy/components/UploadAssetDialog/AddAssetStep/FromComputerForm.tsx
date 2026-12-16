@@ -145,7 +145,7 @@ export const FromComputerForm = ({ onAddAssets, trackedLocation }: FromComputerF
           <Button variant="tertiary">
             {formatMessage({
               id: 'app.components.Button.cancel',
-              defaultMessage: 'cancel',
+              defaultMessage: 'Cancel',
             })}
           </Button>
         </Modal.Close>

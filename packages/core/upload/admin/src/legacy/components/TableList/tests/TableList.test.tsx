@@ -102,7 +102,7 @@ describe('TableList', () => {
       onSelectOne: jest.fn(),
     });
 
-    expect(getByRole('checkbox', { name: 'Select all folders & assets' })).toBePartiallyChecked();
+    expect(getByRole('checkbox', { name: 'Select all assets' })).toBePartiallyChecked();
   });
 
   it('should not display indeterminate state of bulk select checkbox if checkbox is disabled', () => {
@@ -113,9 +113,7 @@ describe('TableList', () => {
       onSelectOne: jest.fn(),
     });
 
-    expect(
-      getByRole('checkbox', { name: 'Select all folders & assets' })
-    ).not.toBePartiallyChecked();
+    expect(getByRole('checkbox', { name: 'Select all assets' })).not.toBePartiallyChecked();
   });
 
   it('should disable bulk select when users do not have update permissions', () => {
@@ -125,7 +123,7 @@ describe('TableList', () => {
       onSelectOne: jest.fn(),
     });
 
-    expect(getByRole('checkbox', { name: 'Select all folders & assets' })).toBeDisabled();
+    expect(getByRole('checkbox', { name: 'Select all assets' })).toBeDisabled();
   });
 
   it('should render assets', async () => {

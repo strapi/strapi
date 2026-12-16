@@ -1191,7 +1191,7 @@ exports[`<EditAssetDialog /> renders and matches the snapshot 1`] = `
             <span
               class="c44"
             >
-              Replace media
+              Replace Media
             </span>
           </button>
           <span

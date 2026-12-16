@@ -85,7 +85,7 @@ export const FromUrlForm = ({ onAddAsset, trackedLocation }: FromUrlFormProps) =
               error={error?.message || formatValidationError(errors.urls)}
             >
               <Field.Label>
-                {formatMessage({ id: getTrad('input.url.label'), defaultMessage: 'URL' })}
+                {formatMessage({ id: getTrad('input.url.label'), defaultMessage: 'URL(s)' })}
               </Field.Label>
               <Textarea name="urls" onChange={handleChange} value={values.urls} />
               <Field.Hint />
@@ -96,7 +96,7 @@ export const FromUrlForm = ({ onAddAsset, trackedLocation }: FromUrlFormProps) =
           <Modal.Footer>
             <Modal.Close>
               <Button variant="tertiary">
-                {formatMessage({ id: 'app.components.Button.cancel', defaultMessage: 'cancel' })}
+                {formatMessage({ id: 'app.components.Button.cancel', defaultMessage: 'Cancel' })}
               </Button>
             </Modal.Close>
             <Button type="submit" loading={loading}>

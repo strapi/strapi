@@ -265,7 +265,7 @@ describe('<EditAssetDialog />', () => {
     it('disables the replacement media button when the user is not allowed to update', () => {
       renderCompo({ canUpdate: false, canCopyLink: false, canDownload: false });
 
-      expect(screen.getByRole('button', { name: 'Replace media' })).toHaveAttribute(
+      expect(screen.getByRole('button', { name: 'Replace Media' })).toHaveAttribute(
         'aria-disabled',
         'true'
       );

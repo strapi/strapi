@@ -48,7 +48,7 @@ describe('useFolder', () => {
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
 
-    expect(screen.getByText('Not found')).toBeInTheDocument();
+    expect(screen.getByText('404 - Not found')).toBeInTheDocument();
 
     console.error = originalConsoleError;
     server.restoreHandlers();

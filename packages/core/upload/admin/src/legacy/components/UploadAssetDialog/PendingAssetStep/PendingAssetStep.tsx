@@ -190,7 +190,7 @@ export const PendingAssetStep = ({
       <Modal.Footer>
         <Modal.Close>
           <Button variant="tertiary">
-            {formatMessage({ id: 'app.components.Button.cancel', defaultMessage: 'cancel' })}
+            {formatMessage({ id: 'app.components.Button.cancel', defaultMessage: 'Cancel' })}
           </Button>
         </Modal.Close>
         <Button onClick={handleSubmit} loading={uploadStatus === Status.Uploading}>

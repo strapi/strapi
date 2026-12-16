@@ -187,7 +187,7 @@ const useSettingsMenu = (): {
       },
       {
         id: 'permissions',
-        intlLabel: { id: 'Settings.permissions', defaultMessage: 'Administration Panel' },
+        intlLabel: { id: 'Settings.permissions', defaultMessage: 'Administration panel' },
         links: adminLinks
           .filter((link) => isAuditLogsDisabledByConfig === false || link.id !== 'auditLogs')
           .map(addPermissions),

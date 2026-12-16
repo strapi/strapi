@@ -24,7 +24,7 @@ describe('UploadAssetDialog', () => {
       const onCloseSpy = jest.fn();
       const { user, getByRole } = render(<UploadAssetDialog open onClose={onCloseSpy} />);
 
-      await user.click(getByRole('button', { name: 'cancel' }));
+      await user.click(getByRole('button', { name: 'Cancel' }));
 
       expect(onCloseSpy).toBeCalled();
     });
@@ -40,7 +40,7 @@ describe('UploadAssetDialog', () => {
 
       await user.upload(fileInput, file);
 
-      await user.click(getByRole('button', { name: 'cancel' }));
+      await user.click(getByRole('button', { name: 'Cancel' }));
 
       expect(await screen.findByRole('alertdialog')).toHaveTextContent(
         'You have unsaved changes. Are you sure you want to close? All your modifications will be lost.'
@@ -62,7 +62,7 @@ describe('UploadAssetDialog', () => {
       await user.click(getByRole('button', { name: 'Add new assets' }));
       expect(getByLabelText('Drag & Drop here or')).toBeInTheDocument();
 
-      await user.click(getByRole('button', { name: 'cancel' }));
+      await user.click(getByRole('button', { name: 'Cancel' }));
 
       expect(await screen.findByRole('alertdialog')).toHaveTextContent(
         'You have unsaved changes. Are you sure you want to close? All your modifications will be lost.'
@@ -103,7 +103,7 @@ describe('UploadAssetDialog', () => {
       const onCloseMock = jest.fn();
       const { user, getByRole } = render(<UploadAssetDialog open onClose={onCloseMock} />);
 
-      await user.click(getByRole('tab', { name: 'From URL' }));
+      await user.click(getByRole('tab', { name: 'From url' }));
 
       const urls = [
         'http://localhost:5000/an-image.png',
@@ -114,9 +114,9 @@ describe('UploadAssetDialog', () => {
       ];
 
       for (const url of urls) {
-        await user.type(getByRole('textbox', { name: 'URL' }), url);
+        await user.type(getByRole('textbox', { name: 'URL(s)' }), url);
 
-        await user.type(getByRole('textbox', { name: 'URL' }), '[Enter]');
+        await user.type(getByRole('textbox', { name: 'URL(s)' }), '[Enter]');
       }
 
       /**
@@ -137,7 +137,7 @@ describe('UploadAssetDialog', () => {
     it('snapshots the component with 4 URLs: 3 valid and one in failure', async () => {
       const { user, getByRole, findByText } = render(<UploadAssetDialog open onClose={() => {}} />);
 
-      await user.click(getByRole('tab', { name: 'From URL' }));
+      await user.click(getByRole('tab', { name: 'From url' }));
 
       const urls = [
         'http://localhost:5000/an-image.png',
@@ -147,10 +147,10 @@ describe('UploadAssetDialog', () => {
       ];
 
       for (const url of urls) {
-        await user.type(getByRole('textbox', { name: 'URL' }), url);
+        await user.type(getByRole('textbox', { name: 'URL(s)' }), url);
 
         if (urls.indexOf(url) < urls.length - 1) {
-          await user.type(getByRole('textbox', { name: 'URL' }), '[Enter]');
+          await user.type(getByRole('textbox', { name: 'URL(s)' }), '[Enter]');
         }
       }
 
