@@ -177,7 +177,7 @@ const ListView = () => {
       <Layouts.Content>
         <Box
           background="neutral0"
-          shadow="filterShadow"
+          shadow="tableShadow"
           hasRadius
           overflow="auto"
           borderColor="neutral150"
