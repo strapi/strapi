@@ -3,9 +3,11 @@ import crypto from 'node:crypto';
 import type { Database } from '..';
 
 export const DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS = 600;
+export const DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS = 250;
 
 export interface MigrationLockOptions {
   timeoutSeconds?: number;
+  pollIntervalMs?: number;
 }
 
 interface KnexLockClient {
@@ -18,9 +20,14 @@ interface KnexLockClient {
 
 export interface AdvisoryLockHandlers {
   lockName: string;
-  acquire: (conn: unknown) => Promise<void>;
+  acquire: (conn: unknown) => Promise<boolean | void>;
   release: (conn: unknown) => Promise<void>;
 }
+
+export const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 
 const formatErrorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -65,9 +72,14 @@ export const parseMysqlLockResult = (rawValue: unknown): 0 | 1 | null => {
 };
 
 /**
- * Pins a dedicated database connection so session-scoped advisory locks are
- * acquired and released on the exact same session, always released in `finally`
- * without masking errors thrown by `fn`.
+ * Pins a dedicated database connection so session-scoped (MySQL `GET_LOCK`)
+ * and transaction-scoped (PostgreSQL `pg_advisory_xact_lock` inside an open
+ * transaction) advisory locks are acquired and released on the exact same
+ * connection, always released in `finally` without masking errors thrown by
+ * `fn`.
+ *
+ * If `acquire` returns `false`, `fn` runs without holding a lock and `release`
+ * is skipped while still returning the pinned connection cleanly.
  *
  * When the Knex pool is configured with `max <= 2`, opens an out-of-pool raw
  * connection for the lock so holding it does not starve queries run by `fn`
@@ -96,8 +108,8 @@ export const runWithPinnedConnectionLock = async <T>(
 
   try {
     try {
-      await acquire(conn);
-      lockAcquired = true;
+      const acquired = await acquire(conn);
+      lockAcquired = acquired !== false;
     } catch (error) {
       hasAcquireError = true;
       acquireError = error;
@@ -141,7 +153,8 @@ export const runWithPinnedConnectionLock = async <T>(
         // Tarn's pool.release() returns the resource to the free list and only
         // invokes validate() on the next acquire or idle reap. Mark the
         // connection disposed so Tarn discards it, and destroy the raw socket
-        // immediately so the database server releases any session-scoped lock.
+        // immediately so the database server releases any session-scoped lock
+        // or rolls back any open lock transaction.
         (conn as { __knex__disposed?: unknown }).__knex__disposed = disposeReason;
         if (typeof client.destroyRawConnection === 'function') {
           try {
