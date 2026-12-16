@@ -322,7 +322,14 @@ describe('buildDataSchema | advertised tool contract and hints', () => {
       const description = jsonSchema.properties?.[key]?.description ?? '';
       expect(description).toContain('permanently deleted');
       expect(description).toContain('Omit this field entirely');
+      expect(description).toContain('(with its "__component" in a dynamic zone)');
     }
+    // What the hint says keeps an entry: the zone schema rejects an `id` without `__component`.
+    expect(schema.safeParse({ links: [{ id: 1 }] }).success).toBe(true);
+    expect(schema.safeParse({ sections: [{ id: 1, __component: 'shared.seo' }] }).success).toBe(
+      true
+    );
+    expect(schema.safeParse({ sections: [{ id: 1 }] }).success).toBe(false);
   });
 
   it('create: repeatable component and dynamic zone arrays carry no wholesale-replace hint', () => {

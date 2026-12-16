@@ -143,12 +143,14 @@ const withRelationalRequiredHint = (s: z.ZodTypeAny, mode: InputSchemaMode): z.Z
  * "include every item you keep" — it depends on document state, and a shorter array is
  * also the legitimate way to delete items. The description must carry the semantics.
  *
- * Both repeatable components and dynamic-zone entries accept `{ "id": N }` to keep a row
- * as-is (see `buildComponentInputSchema` and `buildDynamicZoneItemSchema`), so the wording
- * points at that first and keeps "or its full contents" for entries being created.
+ * A repeatable component entry accepts `{ "id": N }` to keep a row as-is (see
+ * `buildComponentInputSchema`), and so does a dynamic-zone entry that also names its
+ * `__component` (see `buildDynamicZoneItemSchema`), so the wording points at that first and
+ * keeps "or its full contents" for entries being created.
  */
 const WHOLESALE_REPLACE_HINT =
-  'Replaces the entire list: include every item you want to keep — either its "id" to ' +
+  'Replaces the entire list: include every item you want to keep — either its "id" (with its ' +
+  '"__component" in a dynamic zone) to ' +
   'leave it untouched, or its full contents — because any existing item not included is ' +
   'permanently deleted. Omit this field entirely to leave the list unchanged.';
 
@@ -879,6 +881,32 @@ export const attributeToInputSchema = (
               .describe('An admin user given by "id", as get_* returns it; other keys are ignored.')
           : undefined;
 
+      // A read may return a relation with more than its identity: the fields of the related
+      // entry, or the `__type` of a polymorphic one. Inside a dynamic-zone entry, which used to be
+      // `z.any()`, that object must still be writable back, so the positions `get_*` fills (a
+      // to-one value, an item of a to-many array) drop the extra keys instead of rejecting them.
+      // `connect`, `disconnect` and `set` are only ever written by hand, so they stay strict.
+      // `status` is not limited to the two versions: a related type without draft & publish can have
+      // a field of that name, which the server ignores (`getRelationTargetStatus`).
+      // `__type` is kept where the server needs it to resolve the target (`target-uid.ts`). Admin
+      // users are linked by `id` instead (`adminUserById`).
+      const isMorphTo = relAttr.relation === 'morphToOne' || relAttr.relation === 'morphToMany';
+      const relReadBack =
+        mode.inDynamicZone === true && adminUserById === undefined
+          ? z
+              .object({
+                ...relLongHand.shape,
+                status: z
+                  .unknown()
+                  .optional()
+                  .describe(
+                    'Target version status, "draft" or "published". Ignored when the target has no draft & publish.'
+                  ),
+                ...(isMorphTo === true ? { __type: z.string().optional() } : {}),
+              })
+              .describe('A related entry given by "documentId"; its other fields are ignored.')
+          : relLongHand;
+
       let s: z.ZodTypeAny;
 
       if (isToMany === true) {
@@ -953,7 +981,11 @@ export const attributeToInputSchema = (
             ? z.union([
                 relationObject,
                 z
-                  .array(relEntry)
+                  .array(
+                    adminUserById === undefined
+                      ? z.union([relDocumentId, relReadBack])
+                      : z.union([relDocumentId, relReadBack, adminUserById])
+                  )
                   .describe(
                     'Replace all relations, like "set": each entry is a documentId string, or { documentId, locale?, status? }.'
                   ),
@@ -962,7 +994,7 @@ export const attributeToInputSchema = (
       } else {
         s = z.union([
           relDocumentId,
-          relLongHand,
+          relReadBack,
           ...(adminUserById === undefined ? [] : [adminUserById]),
           z.null().describe('Set to null to clear the relation.'),
         ]);

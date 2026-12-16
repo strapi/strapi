@@ -788,7 +788,15 @@ describe('MCP content-manager write contracts (api)', () => {
       expectToolOk(
         await call(`write_${SINGLE_SLUG}`, {
           locale: 'en',
-          data: { blocks: [{ ...entry, targets: [{ documentId: other.documentId }] }] },
+          // A populated entry: the server links it by `documentId`, the other fields are dropped.
+          data: {
+            blocks: [
+              {
+                ...entry,
+                targets: [{ id: 1, documentId: other.documentId, title: 'other', status: 'paid' }],
+              },
+            ],
+          },
         })
       );
 

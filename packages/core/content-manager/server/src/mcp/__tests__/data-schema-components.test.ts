@@ -614,6 +614,71 @@ describe('buildDataSchema | components and dynamic zones', () => {
     }
   });
 
+  it('a relation in a dynamic-zone entry accepts a populated entry and keeps its identity', () => {
+    // A read that populates a relation returns the related entry's fields next to its
+    // `documentId`. The server links by `documentId`, so the schema drops the rest.
+    const strapi = {
+      ...mockStrapi,
+      components: {
+        ...mockStrapi.components,
+        'shared.linked': {
+          attributes: {
+            author: { type: 'relation', relation: 'manyToOne', target: 'api::author.author' },
+            tags: { type: 'relation', relation: 'oneToMany', target: 'api::tag.tag' },
+            subject: { type: 'relation', relation: 'morphToOne' },
+            subjects: { type: 'relation', relation: 'morphToMany' },
+          },
+        },
+      },
+    } as unknown as typeof mockStrapi;
+    const attrs = {
+      sections: { type: 'dynamiczone', components: ['shared.linked'] },
+      single: { type: 'component', component: 'shared.linked' },
+    } as TestAttrs;
+    const populated = { id: 3, documentId: 'a', locale: 'en', name: 'Ada', avatar: { id: 1 } };
+    const identity = { documentId: 'a', locale: 'en' };
+    const morph = { ...populated, __type: 'api::author.author' };
+    const morphIdentity = { ...identity, __type: 'api::author.author' };
+
+    for (const operation of ['create', 'update'] as const) {
+      const schema = buildDataSchema(strapi, makeDpModel(attrs), attrs, null, { operation });
+      const parseEntry = (fields: Record<string, unknown>) =>
+        schema.safeParse({ sections: [{ __component: 'shared.linked', ...fields }] });
+
+      const parsed = parseEntry({
+        author: populated,
+        tags: [populated],
+        subject: morph,
+        subjects: [morph],
+      });
+      expect(parsed.success).toBe(true);
+      const [entry] = (parsed.data as { sections: Array<Record<string, unknown>> }).sections;
+      // The server needs `__type` to resolve a polymorphic target, so it is kept.
+      expect(entry).toEqual({
+        __component: 'shared.linked',
+        author: identity,
+        tags: [identity],
+        subject: morphIdentity,
+        subjects: [morphIdentity],
+      });
+
+      // A related type without draft & publish can have its own `status` field.
+      for (const status of ['paid', 'modified', true, null]) {
+        expect(parseEntry({ author: { ...populated, status } }).success).toBe(true);
+        expect(parseEntry({ tags: [{ ...populated, status }] }).success).toBe(true);
+      }
+
+      // An entry still needs a documentId.
+      expect(parseEntry({ author: { id: 3, name: 'Ada' } }).success).toBe(false);
+      // `get_*` never returns connect, disconnect or set, so those entries stay strict.
+      for (const key of ['connect', 'disconnect', 'set']) {
+        expect(parseEntry({ tags: { [key]: [populated] } }).success).toBe(false);
+      }
+      // Outside a dynamic zone nothing changes.
+      expect(schema.safeParse({ single: { author: populated } }).success).toBe(false);
+    }
+  });
+
   it('a failed dynamic-zone entry names the allowed components or the failing field', () => {
     const attrs = {
       sections: { type: 'dynamiczone', components: ['shared.hero', 'shared.seo'] },
