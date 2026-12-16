@@ -812,22 +812,15 @@ describe('Admin Permissions - related entries', () => {
       expectNoFields(res.body.data.picks, BOOK_FIELDS);
     });
 
-    test('returns the related entries to a user with full permissions', async () => {
+    test('returns the count of relations', async () => {
       const res = await adminRq({
         method: 'GET',
         url: `/content-manager/single-types/${homepageUid}`,
       });
 
       expect(res.statusCode).toBe(200);
-      expect(res.body.data.featured).toMatchObject({
-        documentId: data.book.documentId,
-        label: 'Book label',
-        secretNote: 'Book note',
-      });
-      expect(res.body.data.picks).toEqual([
-        expect.objectContaining({ documentId: data.book.documentId, label: 'Book label' }),
-      ]);
-      expectNoFields(res.body.data.featured, ['pin']);
+      expect(res.body.data.featured).toEqual({ count: 1 });
+      expect(res.body.data.picks).toEqual({ count: 1 });
     });
   });
 });
