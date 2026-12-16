@@ -10,14 +10,14 @@ review_notes:
 
 # Local Strapi Destination Provider
 
-This provider will insert data into an initialized `strapi` instance using its Query Engine (`strapi.db.query`).
+This provider will insert data into an initialized `strapi` instance using its database layer (`strapi.db`), rather than the Document Service.
 
 ## Provider Options
 
 The accepted options are defined in `ILocalStrapiDestinationProviderOptions`.
 
 ```typescript
-  getStrapi(): Strapi.Strapi | Promise<Strapi.Strapi>; // return an initialized instance of Strapi
+  getStrapi(): Core.Strapi | Promise<Core.Strapi>; // return an initialized instance of Strapi
   autoDestroy?: boolean; // shut down the instance returned by getStrapi() at the end of the transfer
   restore?: restore.IRestoreOptions; // the options to use when strategy is 'restore'
   strategy: 'restore'; // conflict management strategy; only the restore strategy is available at this time

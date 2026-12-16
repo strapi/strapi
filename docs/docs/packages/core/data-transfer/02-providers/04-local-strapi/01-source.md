@@ -7,7 +7,7 @@ tags:
 
 # Local Strapi Source Provider
 
-This provider will retrieve data from an initialized `strapi` instance using its Query Engine (`strapi.db.query`).
+This provider will retrieve data from an initialized `strapi` instance using its database layer (`strapi.db`), rather than the Document Service.
 
 ## Bootstrap
 
@@ -18,7 +18,7 @@ This provider will retrieve data from an initialized `strapi` instance using its
 The accepted options are defined in `ILocalStrapiSourceProviderOptions`.
 
 ```typescript
-  getStrapi(): Strapi.Strapi | Promise<Strapi.Strapi>; // return an initialized instance of Strapi
+  getStrapi(): Core.Strapi | Promise<Core.Strapi>; // return an initialized instance of Strapi
 
   autoDestroy?: boolean; // shut down the instance returned by getStrapi() at the end of the transfer
 ```
