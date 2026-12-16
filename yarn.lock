@@ -9593,7 +9593,7 @@ __metadata:
     open: "npm:11.0.4"
     ora: "npm:5.4.1"
     pkg-up: "npm:3.1.0"
-    tar: "npm:8.1.5"
+    tar: "npm:8.1.6"
     tsconfig: "npm:5.67.0"
     vitest: "catalog:"
     vitest-config: "npm:5.67.0"
@@ -9921,7 +9921,7 @@ __metadata:
     rimraf: "npm:6.1.3"
     semver: "npm:7.7.4"
     stream-chain: "npm:4.2.6"
-    tar: "npm:8.1.5"
+    tar: "npm:8.1.6"
     tar-stream: "npm:2.2.0"
     typescript: "npm:5.9.3"
     vitest: "catalog:"
@@ -15966,7 +15966,7 @@ __metadata:
     rollup: "npm:4.64.12"
     semver: "npm:7.7.4"
     sort-package-json: "npm:2.10.0"
-    tar: "npm:8.1.5"
+    tar: "npm:8.1.6"
     tsconfig: "npm:5.67.0"
     vitest: "catalog:"
     vitest-config: "npm:5.67.0"
@@ -28531,7 +28531,7 @@ __metadata:
     rollup-plugin-html: "npm:0.2.1"
     semver: "npm:7.7.4"
     syncpack: "npm:13.0.4"
-    tar: "npm:8.1.5"
+    tar: "npm:8.1.6"
     tsx: "npm:4.22.4"
     typescript: "npm:5.9.3"
     vitest: "catalog:"
@@ -29121,10 +29121,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"tar@npm:8.1.5":
-  version: 8.1.5
-  resolution: "tar@npm:8.1.5"
-  checksum: 10c0/82bb85f64fbf0669313030750f86dc94a59810e8a2c29509e57662d20157aaa3b8bcda23d051ec6584ac6f2f1ee63c5ab90f9f7637c50cfaab2109a906197116
+"tar@npm:8.1.6":
+  version: 8.1.6
+  resolution: "tar@npm:8.1.6"
+  checksum: 10c0/847b303cc8c59c2f74372e46bbd4379b2742881a153c45c6b0ee23bc697f1e32803f1f90b04ecc3bc1216e9c16c826ee9839df9dbaff84b7ba69f3323ef2547e
   languageName: node
   linkType: hard
 

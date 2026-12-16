@@ -185,7 +185,7 @@
     "rollup-plugin-html": "0.2.1",
     "semver": "7.7.4",
     "syncpack": "13.0.4",
-    "tar": "8.1.5",
+    "tar": "8.1.6",
     "tsx": "4.22.4",
     "typescript": "5.9.3",
     "vitest": "catalog:",
