@@ -27,8 +27,8 @@ test.describe('Edit View', () => {
 
   test.describe('Collection Type', () => {
     const CREATE_URL =
-      /\/admin\/content-manager\/collection-types\/api::article.article\/create(\?.*)?/;
-    const LIST_URL = /\/admin\/content-manager\/collection-types\/api::article.article(\?.*)?/;
+      /\/admin\/content-manager\/collection-types\/api::article\.article\/create(\?.*)?$/;
+    const LIST_URL = /\/admin\/content-manager\/collection-types\/api::article\.article(\?.*)?$/;
 
     test('as a user I want to be warned if I try to publish content that has draft relations', async ({
       page,
@@ -38,10 +38,8 @@ test.describe('Edit View', () => {
       await openArticles(page);
       await new ListViewPage(page).createEntry();
 
-      // Wait for the URL to match the CREATE_URL pattern
       await expect(page).toHaveURL(CREATE_URL);
 
-      // Add a new relation to the entry
       await entry.textField('title').fill('Draft relations warning test');
       // The field is named `authors (1)` once it has a relation: RelationField matches both.
       const authors = new RelationField(page, 'authors');
@@ -50,44 +48,36 @@ test.describe('Edit View', () => {
 
       const confirmation = new DraftRelationsDialog(page);
 
-      // Attempt to publish the entry
       await entry.publishButton.click();
 
-      // Verify that a warning about a single draft relation is displayed
       await expect(confirmation.root).toBeVisible();
       await expect(confirmation.text(/1 linked entry is still in draft/)).toBeVisible();
       await expect(
         confirmation.text(/will appear on the live site once that entry is published/)
       ).toBeVisible();
-      await new ConfirmDialog(page).cancel();
+      await confirmation.cancelButton.click();
+      await expect(confirmation.root).toBeHidden();
 
-      // Save the current state of the entry
       await entry.saveAndWait();
 
-      // Add another relation to the entry
       await authors.connect('Led Tasso');
       await expect(entry.saveButton).toBeEnabled();
-      // Attempt to publish the entry again
       await entry.publishButton.click();
 
-      // Verify that a warning about two draft relations is displayed
       await expect(confirmation.root).toBeVisible();
       await expect(confirmation.text(/2 linked entries are still in draft/)).toBeVisible();
       await expect(
         confirmation.text(/will appear on the live site once those entries are published/)
       ).toBeVisible();
-      await new ConfirmDialog(page).cancel();
+      await confirmation.cancelButton.click();
+      await expect(confirmation.root).toBeHidden();
 
-      // Save the current state of the entry
       await entry.saveAndWait();
 
-      // Add another relation to the entry
       await authors.connect('Ted Lasso');
       await expect(entry.saveButton).toBeEnabled();
-      // Attempt to publish the entry again
       await entry.publishButton.click();
 
-      // Verify that a warning about three draft relations is displayed
       await expect(confirmation.root).toBeVisible();
       await expect(confirmation.text(/3 linked entries are still in draft/)).toBeVisible();
       await expect(
@@ -105,19 +95,11 @@ test.describe('Edit View', () => {
         await openArticles(page);
         await list.createEntry();
 
-        /**
-         * Now we're in the edit view.
-         */
         await expect(page).toHaveURL(CREATE_URL);
 
         await expect(entry.heading('Create an entry')).toBeVisible();
         await expect(entry.headerActionsButton).not.toBeDisabled();
 
-        /**
-         * There should be two tabs, draft and published.
-         * The draft tab should be active by default.
-         * The published tab should be disabled.
-         */
         await expect(entry.tab('Draft')).toBeVisible();
         await expect(entry.tab('Published')).toBeVisible();
         await expect(entry.tab('Draft')).toHaveAttribute('aria-selected', 'true');
@@ -125,10 +107,6 @@ test.describe('Edit View', () => {
         await expect(entry.tab('Draft')).not.toBeDisabled();
         await expect(entry.tab('Published')).toBeDisabled();
 
-        /**
-         * Both the publish & save button should be enabled only after we start filling in the form
-         * and it should disable itself after we save the entry. The publish button should still be enabled.
-         */
         await expect(entry.saveButton).toBeDisabled();
         await expect(entry.publishButton).toBeDisabled();
         await expect(entry.documentActionsButton).toBeDisabled();
@@ -194,19 +172,11 @@ test.describe('Edit View', () => {
         await openArticles(page);
         await list.createEntry();
 
-        /**
-         * Now we're in the edit view.
-         */
         await expect(page).toHaveURL(CREATE_URL);
 
         await expect(entry.heading('Create an entry')).toBeVisible();
         await expect(entry.headerActionsButton).not.toBeDisabled();
 
-        /**
-         * There should be two tabs, draft and published.
-         * The draft tab should be active by default.
-         * The published tab should be disabled.
-         */
         await expect(entry.tab('Draft')).toBeVisible();
         await expect(entry.tab('Published')).toBeVisible();
         await expect(entry.tab('Draft')).toHaveAttribute('aria-selected', 'true');
@@ -214,10 +184,6 @@ test.describe('Edit View', () => {
         await expect(entry.tab('Draft')).not.toBeDisabled();
         await expect(entry.tab('Published')).toBeDisabled();
 
-        /**
-         * Both the publish & save button should be enabled only after we start filling in the form
-         * and it should disable itself after we save the entry. The publish button should still be enabled.
-         */
         await expect(entry.saveButton).toBeDisabled();
         await expect(entry.publishButton).toBeDisabled();
         await expect(entry.documentActionsButton).toBeDisabled();
@@ -377,11 +343,9 @@ test.describe('Edit View', () => {
       // never sees its Close button stable.
       await expect(entry.notification('Deleted document')).toBeVisible();
 
-      /**
-       * We're back on the list view and we can asser the document was correctly deleted.
-       */
       await expect(page).toHaveURL(LIST_URL);
-      await expect(list.row('West Ham post match analysis')).not.toBeVisible();
+      await expect(list.row('Why I prefer football over soccer')).toBeVisible();
+      await expect(list.row('West Ham post match analysis')).toBeHidden();
     });
   });
 });
