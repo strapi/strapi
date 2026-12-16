@@ -236,6 +236,8 @@ interface DidFilterMediaLibraryElementsEvent {
   name: 'didFilterMediaLibraryElements';
   properties: MediaEvents['properties'] & {
     filter: string;
+    /** Only sent by the asset usage filter. */
+    value?: 'used' | 'unused';
   };
 }
 

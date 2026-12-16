@@ -755,7 +755,7 @@ const processSSEStream = async ({
 
 const uploadApi = adminApi
   .enhanceEndpoints({
-    addTagTypes: ['Asset', 'Folder'],
+    addTagTypes: ['Asset', 'Folder', 'CountDocuments'],
   })
   .injectEndpoints({
     endpoints: (builder) => ({

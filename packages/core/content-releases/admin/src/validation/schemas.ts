@@ -61,6 +61,8 @@ export const RELEASE_SCHEMA = yup
       otherwise: yup.string().nullable(),
     }),
     releaseCondition: yup.string().oneOf([...RELEASE_CONDITIONS]),
+    // Checked by the plugins on the server
+    plugins: yup.mixed().optional(),
   })
   .required()
   .noUnknown();

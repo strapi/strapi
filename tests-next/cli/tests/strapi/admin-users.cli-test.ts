@@ -56,6 +56,19 @@ describe('admin user commands', () => {
       });
     });
 
+    // `--password` accepted a tab before `--password-stdin` existed, and the admin login accepts
+    // one too.
+    it('accepts a tab in --password', async () => {
+      const result = await runStrapi(
+        app,
+        ['admin:create-user', '--firstname=Tab', '--email=tab@strapi.io', '--password=Secret\t123'],
+        { database }
+      );
+
+      expect(result.code, result.output).toBe(0);
+      expect(await findAdminUser('tab@strapi.io')).toMatchObject({ Active: 'true' });
+    });
+
     // The arguments and stdin that create-strapi-app sends (see `getCreateAdminArgs` in
     // create-strapi-app): flags with `=`, no last name, and the password on stdin only.
     describe('--password-stdin', () => {
@@ -100,13 +113,11 @@ describe('admin user commands', () => {
       it.each([
         ['Secret1\n\n', 'stdin.twolf@strapi.io'],
         ['Secret12\r', 'stdin.cr@strapi.io'],
-      ])('rejects %j, which keeps a control character', async (input, email) => {
+      ])('rejects %j, which keeps a line break', async (input, email) => {
         const result = await createFromStdin(email, input);
 
         expect(result.code, result.output).toBe(1);
-        expect(result.output).toContain(
-          'Password must not contain line breaks or other control characters'
-        );
+        expect(result.output).toContain('Password must not contain line breaks');
         expect(await findAdminUser(email)).toBeUndefined();
       });
 

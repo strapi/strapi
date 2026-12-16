@@ -34,10 +34,17 @@ export const createReloader = (strapi: Core.Strapi) => {
     },
   });
 
+  const resumeListeners: Array<() => void> = [];
+
   // Turn watching back on without skipping the next reload.
   // Use it when the write that turned watching off was refused, so no restart is pending.
   reload.resumeWatching = () => {
     state.isWatching = true;
+    resumeListeners.forEach((listener) => listener());
+  };
+
+  reload.onResumeWatching = (listener: () => void) => {
+    resumeListeners.push(listener);
   };
 
   reload.isReloading = false;

@@ -183,6 +183,97 @@ describe('FilterMenu', () => {
     expect(screen.queryByText('Select date range')).not.toBeInTheDocument();
   });
 
+  describe('asset usage filter', () => {
+    const originalFuture = window.strapi.future;
+
+    beforeEach(() => {
+      window.strapi.future = { isEnabled: () => true };
+    });
+
+    afterEach(() => {
+      window.strapi.future = originalFuture;
+    });
+
+    it('is hidden while the future flag is off', async () => {
+      window.strapi.future = originalFuture;
+      const { user } = render(<FilterMenu listFilters={makeListFilters()} />);
+
+      await user.click(screen.getByRole('button', { name: 'Filter' }));
+
+      expect(screen.getByText('Type')).toBeInTheDocument();
+      expect(screen.queryByText('Usage status')).not.toBeInTheDocument();
+    });
+
+    it('is the first field of the menu', async () => {
+      const { user } = render(<FilterMenu listFilters={makeListFilters()} />);
+
+      await user.click(screen.getByRole('button', { name: 'Filter' }));
+
+      const fields = screen.getAllByRole('menuitem').map((item) => item.textContent);
+      expect(fields[0]).toBe('Usage status');
+    });
+
+    it.each([
+      ['Used', 'inUse', 'used'],
+      ['Unused', 'notInUse', 'unused'],
+    ] as const)('adds an "is %s" badge and tracks it', async (label, value, tracked) => {
+      const listFilters = makeListFilters();
+      const { user } = render(<FilterMenu listFilters={listFilters} />);
+
+      await user.click(screen.getByRole('button', { name: 'Filter' }));
+      await user.click(screen.getByText('Usage status'));
+      await user.click(await screen.findByRole('menuitemradio', { name: label }));
+
+      expect(listFilters.addFilter).toHaveBeenCalledWith({ kind: 'usage', condition: 'is', value });
+      expect(mockTrackUsage).toHaveBeenCalledWith('didFilterMediaLibraryElements', {
+        location: 'upload',
+        filter: 'usage',
+        value: tracked,
+      });
+      await waitFor(() =>
+        expect(screen.queryByRole('menuitemradio', { name: label })).not.toBeInTheDocument()
+      );
+    });
+
+    it('changes the value of the existing badge instead of adding one, keeping its condition', async () => {
+      const listFilters = makeListFilters([{ kind: 'usage', condition: 'isNot', value: 'inUse' }]);
+      const { user } = render(<FilterMenu listFilters={listFilters} />);
+
+      await user.click(screen.getByRole('button', { name: /Filter/ }));
+      await user.click(screen.getByText('Usage status'));
+
+      expect(await screen.findByRole('menuitemradio', { name: 'Used' })).toBeChecked();
+
+      await user.click(screen.getByRole('menuitemradio', { name: 'Unused' }));
+
+      expect(listFilters.addFilter).not.toHaveBeenCalled();
+      expect(listFilters.updateFilter).toHaveBeenCalledWith(0, {
+        kind: 'usage',
+        condition: 'isNot',
+        value: 'notInUse',
+      });
+      // "is not Unused" selects the assets in use.
+      expect(mockTrackUsage).toHaveBeenCalledWith('didFilterMediaLibraryElements', {
+        location: 'upload',
+        filter: 'usage',
+        value: 'used',
+      });
+    });
+
+    it('does nothing when the current value is picked again', async () => {
+      const listFilters = makeListFilters([{ kind: 'usage', condition: 'is', value: 'inUse' }]);
+      const { user } = render(<FilterMenu listFilters={listFilters} />);
+
+      await user.click(screen.getByRole('button', { name: /Filter/ }));
+      await user.click(screen.getByText('Usage status'));
+      await user.click(await screen.findByRole('menuitemradio', { name: 'Used' }));
+
+      expect(listFilters.addFilter).not.toHaveBeenCalled();
+      expect(listFilters.updateFilter).not.toHaveBeenCalled();
+      expect(mockTrackUsage).not.toHaveBeenCalled();
+    });
+  });
+
   describe('tracking', () => {
     it('fires didFilterMediaLibraryElements with the type facet when checking a Type value', async () => {
       const { user } = render(<FilterMenu listFilters={makeListFilters()} />);

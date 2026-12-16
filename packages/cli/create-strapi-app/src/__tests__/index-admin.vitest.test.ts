@@ -83,6 +83,25 @@ describe('create-strapi-app entry with the admin flags', () => {
     expect(env).not.toHaveProperty(ENV);
   });
 
+  // A package manager can write its command line to a log file (npm keeps one in ~/.npm/_logs),
+  // so the help points to the environment variable for the password.
+  it('says in --help that package managers can log --admin-password', async () => {
+    let help = '';
+    vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string) => {
+      help += chunk;
+      return true;
+    }) as typeof process.stdout.write);
+
+    await expect(runCli('--help')).rejects.toThrow('exit 0');
+
+    const text = help.replace(/\s+/g, ' ');
+
+    expect(text).toContain(
+      'Package managers can write the command line, with this password, to their logs'
+    );
+    expect(text).toContain('Prefer the STRAPI_INITIAL_ADMIN_PASSWORD environment variable');
+  });
+
   it('removes the password variable when no admin is asked for', async () => {
     process.env[ENV] = 'EnvSecret123';
 

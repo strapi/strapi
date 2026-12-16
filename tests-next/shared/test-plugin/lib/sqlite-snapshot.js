@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * SQLite snapshot and restore for the test plugin (CMS-1943 spike, CMS-1950):
+ * SQLite snapshot and restore for the test plugin:
  *
  * - snapshot: `VACUUM INTO` a file next to the DB, from the running server. Take it after the
  *   seed and the role logins, so the admin sessions it holds keep every token valid.

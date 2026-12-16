@@ -89,7 +89,7 @@ const command = new commander.Command('create-strapi-app')
   )
   .option(
     '--admin-password <password>',
-    'Password of the first admin user. Needs --admin-email. STRAPI_INITIAL_ADMIN_PASSWORD keeps it out of the process list, and out of your shell history if you set it without typing the value'
+    'Password of the first admin user. Needs --admin-email. Package managers can write the command line, with this password, to their logs (npm keeps a debug log in ~/.npm/_logs). Prefer the STRAPI_INITIAL_ADMIN_PASSWORD environment variable: it keeps the password out of these logs and the process list, and out of your shell history if you set it without typing the value'
   )
   .option(
     '--admin-firstname <first name>',

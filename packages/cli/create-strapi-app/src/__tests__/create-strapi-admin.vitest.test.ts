@@ -129,6 +129,25 @@ describe('createStrapi with an admin user', () => {
     expect(allOutput()).not.toContain(admin.password);
   });
 
+  // The command to run again keeps the email and first name that were given, and takes the
+  // password on stdin, so it works without a terminal.
+  it('prints a command to run again with the email and first name and --password-stdin', async () => {
+    vi.mocked(createAdminUser).mockResolvedValue({ ok: false, reason: 'error' });
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+
+    try {
+      await createStrapi(createScope());
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+
+    expect(allOutput()).toContain(
+      "| npx --no strapi admin:create-user --firstname='Kai' --email='dev@example.com' --password-stdin"
+    );
+    expect(allOutput()).not.toContain('--password=');
+  });
+
   it('does not pass STRAPI_INITIAL_ADMIN_PASSWORD to the install or to develop', async () => {
     process.env[ADMIN_PASSWORD_ENV] = 'EnvSecret123';
     vi.mocked(createAdminUser).mockResolvedValue({ ok: true });
@@ -156,9 +175,42 @@ describe('createStrapi with an admin user', () => {
 
       expect(createAdminUser).not.toHaveBeenCalled();
       expect(allOutput()).toContain('No admin user yet.');
-      expect(allOutput()).toContain('npx strapi admin:create-user');
+      expect(allOutput()).toContain('npx --no strapi admin:create-user');
+      expect(allOutput()).toContain('--password-stdin');
+      expect(allOutput()).not.toContain('--password=');
       expect(allOutput()).not.toContain('AI agents');
       expect(process.exitCode).toBeUndefined();
+    });
+
+    // Before the install, the project has no `strapi` binary: the command works only after it.
+    it.each([
+      ['npm', 'npm install'],
+      ['yarn', 'yarn install'],
+      ['pnpm', 'pnpm install'],
+    ] as const)(
+      'says to install the dependencies first when they are not installed (%s)',
+      async (packageManager, install) => {
+        await createStrapi(
+          createScope({
+            admin: null,
+            packageManager,
+            installDependencies: false,
+            runApp: false,
+            invocation: 'agent',
+          })
+        );
+
+        const hint = allOutput().slice(allOutput().indexOf('No admin user yet.'));
+
+        expect(hint).toContain(`install the dependencies first: ${install}`);
+        expect(hint.indexOf(install)).toBeLessThan(hint.indexOf('admin:create-user'));
+      }
+    );
+
+    it('does not ask to install the dependencies when they are installed', async () => {
+      await createStrapi(createScope({ admin: null, invocation: 'agent' }));
+
+      expect(allOutput()).not.toContain('install the dependencies first');
     });
 
     it.each(['agent', 'ci', 'unknown'] as const)(
