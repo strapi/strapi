@@ -11551,7 +11551,7 @@ The accepted options are defined in `ILocalFileDestinationProviderOptions`.
 
 The local Strapi provider allows using the local Strapi instance (the same project that the data transfer engine is being run from) as a data source.
 
-Creating a local Strapi data provider requires passing in an initialized `strapi` server object to interact with that server's Entity Service and Query Engine to manage the data. Therefore if the local Strapi project cannot be started (due to errors), the providers cannot be used.
+Creating a local Strapi data provider requires passing in an initialized `strapi` server object to interact with that server's database layer (`strapi.db`), rather than the Document Service, to manage the data. Therefore if the local Strapi project cannot be started (due to errors), the providers cannot be used.
 
 **Important**: When a transfer completes, the `strapi` object passed in is shut down automatically based on the `autoDestroy` option. If you are running a transfer via an external script, it is recommended to use `autoDestroy: true` to ensure it is shut down properly, but if you are running a transfer within a currently running Strapi instance you should set `autoDestroy: false` or your Strapi instance will be shut down at the end of the transfer.
 
@@ -11561,7 +11561,7 @@ Creating a local Strapi data provider requires passing in an initialized `strapi
 
 ## Local Strapi Source Provider
 
-This provider will retrieve data from an initialized `strapi` instance using its Entity Service and Query Engine.
+This provider will retrieve data from an initialized `strapi` instance using its database layer (`strapi.db`), rather than the Document Service.
 
 ### Bootstrap
 
@@ -11569,10 +11569,10 @@ This provider will retrieve data from an initialized `strapi` instance using its
 
 ### Provider Options
 
-The accepted options are defined in `ILocalFileSourceProviderOptions`.
+The accepted options are defined in `ILocalStrapiSourceProviderOptions`.
 
 ```typescript
-  getStrapi(): Strapi.Strapi | Promise<Strapi.Strapi>; // return an initialized instance of Strapi
+  getStrapi(): Core.Strapi | Promise<Core.Strapi>; // return an initialized instance of Strapi
 
   autoDestroy?: boolean; // shut down the instance returned by getStrapi() at the end of the transfer
 ```
@@ -11583,17 +11583,18 @@ The accepted options are defined in `ILocalFileSourceProviderOptions`.
 
 ## Local Strapi Destination Provider
 
-This provider will insert data into an initialized `strapi` instance using its Entity Service and Query Engine.
+This provider will insert data into an initialized `strapi` instance using its database layer (`strapi.db`), rather than the Document Service.
 
 ### Provider Options
 
-The accepted options are defined in `ILocalFileSourceProviderOptions`.
+The accepted options are defined in `ILocalStrapiDestinationProviderOptions`.
 
 ```typescript
-  getStrapi(): Strapi.Strapi | Promise<Strapi.Strapi>; // return an initialized instance of Strapi
+  getStrapi(): Core.Strapi | Promise<Core.Strapi>; // return an initialized instance of Strapi
   autoDestroy?: boolean; // shut down the instance returned by getStrapi() at the end of the transfer
   restore?: restore.IRestoreOptions; // the options to use when strategy is 'restore'
   strategy: 'restore'; // conflict management strategy; only the restore strategy is available at this time
+  onTransferPhase?: (message: string) => void; // human-readable progress messages during restore preparation
 ```
 
 `strategy` defines the conflict management strategy used. Currently, only `"restore"` is available as an option.
@@ -11604,7 +11605,7 @@ A conflict management strategy of "restore" deletes all existing Strapi data bef
 
 The following restore options are available:
 
-```typecript
+```typescript
 export interface IRestoreOptions {
   assets?: boolean; // delete media library files before transfer
   configuration?: {
