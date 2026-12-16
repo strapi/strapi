@@ -1,6 +1,6 @@
 {
   "name": "@strapi/plugin-users-permissions",
-  "version": "5.66.0",
+  "version": "5.67.0",
   "description": "Protect your API with a full-authentication process based on JWT",
   "homepage": "https://strapi.io",
   "bugs": {
@@ -53,7 +53,7 @@
   "dependencies": {
     "@strapi/design-system": "2.6.0",
     "@strapi/icons": "2.6.0",
-    "@strapi/utils": "5.66.0",
+    "@strapi/utils": "5.67.0",
     "bcryptjs": "2.4.3",
     "formik": "2.4.9",
     "immer": "9.0.21",
@@ -70,8 +70,8 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@strapi/admin": "5.66.0",
-    "@strapi/strapi": "5.66.0",
+    "@strapi/admin": "5.67.0",
+    "@strapi/strapi": "5.67.0",
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "6.9.1",
     "@testing-library/react": "16.3.3",
@@ -83,7 +83,7 @@
     "react-dom": "18.3.1",
     "react-router-dom": "6.30.6",
     "styled-components": "6.4.1",
-    "unit-test-utils": "5.66.0"
+    "unit-test-utils": "5.67.0"
   },
   "peerDependencies": {
     "@strapi/admin": "^5.0.0",
@@ -92,6 +92,11 @@
     "react-dom": "^18.0.0",
     "react-router-dom": "^6.30.3",
     "styled-components": "^6.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@strapi/admin": {
+      "optional": true
+    }
   },
   "engines": {
     "node": ">=22.0.0 <=26.x.x",

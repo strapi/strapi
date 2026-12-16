@@ -1,7 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 
-/** `text` as a regular expression source that matches it literally. */
-export const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+import { escapeRegExp } from '../regexp';
 
 /**
  * A relation field of the Content Manager, by its attribute name: its combobox, the options of
