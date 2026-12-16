@@ -5,6 +5,7 @@ import fs from 'fs';
 import getDestinationPrompts from './prompts/get-destination-prompts';
 import getFilePath from './utils/get-file-path';
 import getGeneratorLanguage from './utils/get-generator-language';
+import validateFileNameInput from './utils/validate-file-name-input';
 import { appendToFile } from './utils/extend-plugin-index-files';
 
 export default (plop: NodePlopAPI) => {
@@ -16,6 +17,7 @@ export default (plop: NodePlopAPI) => {
         type: 'input',
         name: 'id',
         message: 'Service name',
+        validate: (input) => validateFileNameInput(input),
       },
       ...getDestinationPrompts('service', plop.getDestBasePath()),
     ],

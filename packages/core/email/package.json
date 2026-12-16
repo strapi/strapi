@@ -107,6 +107,9 @@
     "styled-components": "^6.0.0"
   },
   "peerDependenciesMeta": {
+    "@strapi/admin": {
+      "optional": true
+    },
     "@types/koa": {
       "optional": true
     }
