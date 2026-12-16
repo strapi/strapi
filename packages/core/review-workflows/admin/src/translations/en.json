@@ -33,5 +33,16 @@
   "stages.limit.title": "You have reached the limit of stages for this workflow in your plan",
   "stages.limit.body": "Try deleting some stages or contact Sales to enable more stages.",
   "workflows.limit.title": "You’ve reached the limit of workflows in your plan",
-  "workflows.limit.body": "Delete a workflow or contact Sales to enable more workflows."
+  "workflows.limit.body": "Delete a workflow or contact Sales to enable more workflows.",
+  "plugin.name": "Review Workflows",
+  "page.subtitle": "{count, plural, one {# stage} other {# stages}}",
+  "page.delete.confirm.stages.body": "All entries assigned to deleted stages will be moved to the previous stage.",
+  "page.delete.confirm.contentType.body": "{count} {count, plural, one {content-type} other {content-types}} {count, plural, one {is} other {are}} already mapped to {count, plural, one {another workflow} other {other workflows}}. If you save changes, {count, plural, one {this} other {these}} {count, plural, one {content-type} other {{count} content-types}} will no more be mapped to the {count, plural, one {another workflow} other {other workflows}} and all corresponding information will be removed.",
+  "page.delete.confirm.confirm": "Are you sure you want to save?",
+  "dnd.grab-item": "{item}, grabbed. Current position in list: {position}. Press up and down arrow to change position, Spacebar to drop, Escape to cancel.",
+  "dnd.drop-item": "{item}, dropped. Final position in list: {position}.",
+  "dnd.cancel-item": "{item}, dropped. Re-order cancelled.",
+  "dnd.reorder": "{item}, moved. New position in list: {position}.",
+  "[tbdb].components.DynamicZone.more-actions": "More actions",
+  "stage.permissions.noPermissions.description": "You don’t have the permission to see roles. Contact your administrator."
 }

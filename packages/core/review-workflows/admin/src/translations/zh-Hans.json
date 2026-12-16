@@ -1,5 +1,4 @@
 {
-  "stage.label": "审阅阶段",
   "settings.page.title": "审阅工作流",
   "settings.page.subtitle": "{count, plural, one {# 个阶段} other {# 个阶段}}",
   "settings.page.isLoading": "正在加载工作流",
@@ -23,6 +22,7 @@
   "assignee.placeholder": "选择…",
   "assignee.notification.saved": "受理人已更新",
   "assignee.error": "获取用户时发生错误",
+  "stage.label": "审阅阶段",
   "stage.color": "颜色",
   "stage.notification.saved": "审阅阶段已更新",
   "stage.notification.error": "更新审阅阶段时发生错误",

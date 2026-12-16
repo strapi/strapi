@@ -364,8 +364,6 @@
   "list.bulk-actions.delete.success": "{count, plural, zero {لم يُحذف أي عنصر} =1 {تم حذف عنصر واحد} two {تم حذف عنصرين} few {تم حذف # عناصر} many {تم حذف # عنصرًا} other {تم حذف # عنصر}}",
   "list.bulk-actions.delete.error": "حدث خطأ أثناء حذف العناصر.",
   "tabs.title": "كيف تريد رفع ملفات الوسائط؟",
-  "window.confirm.close-modal.file": "هل أنت متأكد؟ ستفقد تغييراتك.",
-  "window.confirm.close-modal.files": "هل أنت متأكد؟ لديك ملفات لم تُرفع بعد.",
   "config.back": "رجوع",
   "config.subtitle": "تحديد إعدادات العرض لمكتبة الوسائط.",
   "config.entries.title": "الإدخالات لكل صفحة",
