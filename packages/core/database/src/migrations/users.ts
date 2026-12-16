@@ -1,20 +1,16 @@
 import path from 'path';
 
-import fse from 'fs-extra';
-
 import { discoverMigrationFiles } from './discover';
 import { createMigrationRunner } from './runner';
 import { resolveMigrationFiles } from './resolver';
 import { createStorage } from './storage';
 import { transformLogMessage } from './logger';
 
-import type { UserMigrationProvider } from './common';
+import type { MigrationDownOptions, UserMigrationProvider } from './common';
 import type { Database } from '..';
 
 export const createUserMigrationProvider = (db: Database): UserMigrationProvider => {
   const dir = db.config.settings.migrations.dir;
-
-  fse.ensureDirSync(dir);
 
   const context = { db };
 
@@ -37,11 +33,14 @@ export const createUserMigrationProvider = (db: Database): UserMigrationProvider
       const pendingMigrations = await runner.pending();
       return pendingMigrations.length > 0 && db.config?.settings?.runMigrations === true;
     },
-    async up() {
-      await runner.up();
+    async status() {
+      return runner.status();
     },
-    async down() {
-      await runner.down();
+    async up() {
+      return runner.up();
+    },
+    async down(options?: MigrationDownOptions) {
+      return runner.down(options);
     },
   };
 };

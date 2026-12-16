@@ -8,6 +8,7 @@ import { createRenameHelpers } from './rename-helpers';
 
 import type { Schema, SchemaDiff } from './types';
 import type { RenameHelpers } from './rename-helpers';
+import type { MigrationMeta } from '../migrations';
 import type { Database } from '..';
 
 export type * from './types';
@@ -15,12 +16,36 @@ export type { AttributeRenameHandler, AttributeRenames, RenameHelpers } from './
 
 const debug = createDebug('strapi::database');
 
+export interface SchemaSyncOptions {
+  /** Skip running pending migrations before diffing and applying schema changes. */
+  skipMigrations?: boolean;
+}
+
+export interface SchemaCheckStatusOptions {
+  /** Introspect the live database and attach a structured schema diff. */
+  includeDiff?: boolean;
+}
+
+export interface SchemaSyncStatus {
+  inSync: boolean;
+  schemaInitialized: boolean;
+  schemaChanged: boolean;
+  storedHash: string | null;
+  currentHash: string;
+  pendingMigrations: {
+    user: MigrationMeta[];
+    internal: MigrationMeta[];
+  };
+  diff?: SchemaDiff['diff'];
+}
+
 export interface SchemaProvider extends RenameHelpers {
   builder: ReturnType<typeof createSchemaBuilder>;
   schemaDiff: ReturnType<typeof createSchemaDiff>;
   schemaStorage: ReturnType<typeof createSchemaStorage>;
-  sync(): Promise<SchemaDiff['status']>;
+  sync(options?: SchemaSyncOptions): Promise<SchemaDiff['status']>;
   syncSchema(): Promise<SchemaDiff['status']>;
+  checkStatus(options?: SchemaCheckStatusOptions): Promise<SchemaSyncStatus>;
   reset(): Promise<void>;
   create(): Promise<void>;
   drop(): Promise<void>;
@@ -109,12 +134,53 @@ export const createSchemaProvider = (db: Database): SchemaProvider => {
       return status;
     },
 
+    async checkStatus(options: SchemaCheckStatusOptions = {}): Promise<SchemaSyncStatus> {
+      const [migrationsStatus, storedSchema] = await Promise.all([
+        db.migrations.status(),
+        this.schemaStorage.readReadOnly(),
+      ]);
+
+      const currentHash = this.schemaStorage.hashSchema(this.schema);
+      const schemaInitialized = storedSchema !== null;
+      const storedHash = storedSchema?.hash ?? null;
+      const schemaChanged = !schemaInitialized || storedHash !== currentHash;
+
+      let diff: SchemaDiff['diff'] | undefined;
+      if (options.includeDiff) {
+        const databaseSchema = await db.dialect.schemaInspector.getSchema();
+        const computed = await this.schemaDiff.diff({
+          previousSchema: storedSchema?.schema,
+          databaseSchema,
+          userSchema: this.schema,
+        });
+        diff = computed.diff;
+      }
+
+      const inSync =
+        schemaInitialized &&
+        !schemaChanged &&
+        migrationsStatus.user.pending.length === 0 &&
+        migrationsStatus.internal.pending.length === 0;
+
+      return {
+        inSync,
+        schemaInitialized,
+        schemaChanged,
+        storedHash,
+        currentHash,
+        pendingMigrations: {
+          user: migrationsStatus.user.pending,
+          internal: migrationsStatus.internal.pending,
+        },
+        ...(diff ? { diff } : {}),
+      };
+    },
+
     // TODO: support options to migrate softly or forcefully
-    // TODO: support option to disable auto migration & run a CLI command instead to avoid doing it at startup
     // TODO: Allow keeping extra indexes / extra tables / extra columns (globally or on a per table basis)
-    async sync(): Promise<SchemaDiff['status']> {
+    async sync(options: SchemaSyncOptions = {}): Promise<SchemaDiff['status']> {
       return db.runInPhase('schema sync', async () => {
-        if (await db.migrations.shouldRun()) {
+        if (!options.skipMigrations && (await db.migrations.shouldRun())) {
           debug('Found migrations to run');
           await db.migrations.up();
 

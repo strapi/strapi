@@ -2,12 +2,13 @@ import { bootstrap as bootstrapGlobalAgent } from 'global-agent';
 import path from 'path';
 import _ from 'lodash';
 import { Logger, createLogger } from '@strapi/logger';
-import { Database } from '@strapi/database';
+import { Database, type SchemaSyncOptions } from '@strapi/database';
 
 import type { Core, Modules, UID, Schema } from '@strapi/types';
 
 import { loadConfiguration } from './configuration';
 import { warnDeprecatedServerConfig } from './configuration/server-config';
+import { DatabaseSchemaOutOfSyncError } from './utils/schema-sync-error';
 
 import * as factories from './factories';
 
@@ -72,6 +73,8 @@ class Strapi extends Container implements Core.Strapi {
   internal_config: Record<string, unknown> = {};
 
   private readonly openOnStart: boolean | undefined;
+
+  private databaseInitialized = false;
 
   constructor(opts: StrapiOptions) {
     super();
@@ -474,7 +477,16 @@ class Strapi extends Container implements Core.Strapi {
     return this;
   }
 
-  async bootstrap() {
+  /**
+   * Transforms registered content types and components into database models and
+   * initializes `@strapi/database` metadata without running schema sync or server
+   * bootstrap. Safe to call multiple times; subsequent calls are no-ops.
+   */
+  async initDatabase() {
+    if (this.databaseInitialized) {
+      return this;
+    }
+
     this.configureGlobalProxy();
 
     const schemas = [...Object.values(this.contentTypes), ...Object.values(this.components)];
@@ -490,6 +502,18 @@ class Strapi extends Container implements Core.Strapi {
     markDatabaseModelsBuilt(this);
 
     await this.db.init({ models });
+    this.databaseInitialized = true;
+
+    return this;
+  }
+
+  /**
+   * Runs the full database synchronization pipeline: `beforeSync` hooks, pending
+   * migrations (unless `skipMigrations` is set), schema diff/DDL, post-sync repairs,
+   * `afterSync` hooks, and core-store schema snapshot persistence.
+   */
+  async syncDatabase(options?: SchemaSyncOptions) {
+    await this.initDatabase();
 
     let oldContentTypes;
     if (await this.db.getSchemaConnection().hasTable(coreStoreModel.tableName)) {
@@ -508,7 +532,7 @@ class Strapi extends Container implements Core.Strapi {
     // NOTE: commenting out repair logic for now as it is causing relationship loss in some cases
     // will revisit soon in the future PR
 
-    const status = await this.db.schema.sync();
+    const status = await this.db.schema.sync(options);
 
     // // if schemas have changed, run repairs
     if (status === 'CHANGED') {
@@ -530,10 +554,6 @@ class Strapi extends Container implements Core.Strapi {
       });
     }
 
-    if (this.EE) {
-      await utils.ee.checkLicense({ strapi: this });
-    }
-
     await this.hook('strapi::content-types.afterSync').call({
       oldContentTypes,
       contentTypes: this.contentTypes,
@@ -545,6 +565,39 @@ class Strapi extends Container implements Core.Strapi {
       key: 'schema',
       value: this.contentTypes,
     });
+
+    return status;
+  }
+
+  /**
+   * Read-only verification that the database schema snapshot matches the registered
+   * models and that no migrations are pending. Throws `DatabaseSchemaOutOfSyncError`
+   * with actionable CLI instructions when out of sync.
+   */
+  async checkDatabaseSchema() {
+    await this.initDatabase();
+
+    const status = await this.db.schema.checkStatus();
+    if (!status.inSync) {
+      throw new DatabaseSchemaOutOfSyncError(status);
+    }
+
+    return status;
+  }
+
+  async bootstrap() {
+    await this.initDatabase();
+
+    const schemaSyncMode = this.db.config.settings.schemaSync ?? 'auto';
+    if (schemaSyncMode === 'auto') {
+      await this.syncDatabase();
+    } else if (schemaSyncMode === 'check') {
+      await this.checkDatabaseSchema();
+    }
+
+    if (this.EE) {
+      await utils.ee.checkLicense({ strapi: this });
+    }
 
     await this.server.initMiddlewares();
     this.server.initRouting();
