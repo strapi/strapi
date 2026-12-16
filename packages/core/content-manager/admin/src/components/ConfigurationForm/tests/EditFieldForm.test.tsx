@@ -123,7 +123,7 @@ describe('EditFieldForm', () => {
       });
     });
 
-    it(`should hide all but the label and editable fields for the attribute type: component`, () => {
+    it(`should hide all but the label, description and editable fields for the attribute type: component`, () => {
       render({
         // @ts-expect-error - ignore the error as we are testing the form for each attribute type
         attribute: {
@@ -139,9 +139,9 @@ describe('EditFieldForm', () => {
       expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
 
       expect(screen.getByRole('textbox', { name: 'Label' })).toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: 'Description' })).toBeInTheDocument();
       expect(screen.getByRole('checkbox', { name: 'Editable' })).toBeInTheDocument();
 
-      expect(screen.queryByRole('textbox', { name: 'Description' })).not.toBeInTheDocument();
       expect(screen.queryByRole('combobox', { name: 'Size' })).not.toBeInTheDocument();
       expect(screen.queryByRole('textbox', { name: 'Placeholder' })).not.toBeInTheDocument();
     });

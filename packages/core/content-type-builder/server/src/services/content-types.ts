@@ -169,6 +169,10 @@ export const createContentType = async (
     return builder.editComponent(options);
   });
 
+  if (!options.defaultBuilder) {
+    builder.assertRelationPairs();
+  }
+
   const generatedApiNames = options.generatedApiNames ?? [];
   let schemaAlreadyRolledBack = false;
 
@@ -336,6 +340,8 @@ export const editContentType = async (
 
     return builder.editComponent(replaceTmpUIDs(component));
   });
+
+  builder.assertRelationPairs();
 
   if (newKind !== previousKind) {
     let schemaAlreadyRolledBack = false;

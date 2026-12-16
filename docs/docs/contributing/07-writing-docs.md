@@ -189,7 +189,7 @@ Old URLs must keep working. When you move, rename or delete a page:
 
 1. Add an entry to `docs/redirects.ts`: `{ from: '/old/path', to: '/new/path' }`. Use site URLs, without numeric prefixes or extensions. Never list a `from` that is still a route. For a deleted page, redirect to the closest page.
 2. Fix the relative links to the page. The build lists the ones you miss.
-3. Fix the references outside `docs/`. Run `rg 'docs/docs/' --glob '!docs/**'` at the repo root. Typical places are `AGENTS.md`, `CONTRIBUTING.md`, `tests/e2e/README.md` and code comments.
+3. Fix the references outside `docs/`. Run `rg 'docs/docs/' --glob '!docs/**'` at the repo root. Typical places are `AGENTS.md`, `CONTRIBUTING.md`, `tests-next/ui/README.md` and code comments.
 
 Redirects only work in a production build. `yarn start` does not serve them. Test them with `yarn build && yarn serve`.
 

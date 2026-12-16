@@ -10,6 +10,7 @@ import {
   async,
   traverse,
   createModelCache,
+  isOperator,
 } from '@strapi/utils';
 import { createPermissionFieldsCache } from './permission-fields';
 import { ADMIN_USER_ALLOWED_FIELDS } from '../../../domain/user';
@@ -67,6 +68,7 @@ export default ({ action, ability, model }: any) => {
 
     const createSanitizeFilters = (ctx: any) =>
       async.pipe(
+        traverse.traverseQueryFilters(removeNonOperatorKeys, ctx),
         traverse.traverseQueryFilters(removeDisallowedFields(permittedFields), ctx),
         traverse.traverseQueryFilters(omitDisallowedAdminUserFields, ctx),
         traverse.traverseQueryFilters(omitHiddenFields, ctx),
@@ -308,6 +310,15 @@ export default ({ action, ability, model }: any) => {
       } else {
         set(key, pickAllowedFields(value));
       }
+    }
+  };
+
+  /**
+   * Visitor used to remove keys other than operators from the operator map of a scalar attribute, `id` or `documentId`
+   */
+  const removeNonOperatorKeys = ({ key, schema }: any, { remove }: any) => {
+    if (traverse.isOperatorMapSchema(schema) && !isOperator(key)) {
+      remove(key);
     }
   };
 

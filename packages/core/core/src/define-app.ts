@@ -19,13 +19,5 @@ import type { Core } from '@strapi/types';
  *     strapi.log.info('Bootstrapped');
  *   },
  * });
- *
- * @example
- * // JavaScript
- * const { defineApp } = require('@strapi/strapi');
- *
- * module.exports = defineApp({
- *   bootstrap({ strapi }) {},
- * });
  */
 export const defineApp = (app: Core.AppModule): Core.AppModule => app;

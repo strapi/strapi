@@ -1,8 +1,16 @@
+// The Document Service is what this file tests: it calls it through `documents()`, in the server.
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { documents, queryDb, scaffoldContentType, stopAllServers } from '@strapi/tests-shared';
 import type { Data, UID } from '@strapi/types';
 
-import { setupApp, type TestApp } from '../../../helpers';
+import { createTestInTransaction } from '../utils/db-reset';
+import articleQueryResources from './resources/article-query';
+import {
+  ARTICLE_UID,
+  createDbHelpers,
+  setupDocumentServiceApp,
+  type DocumentServiceApp,
+} from './utils';
 
 const NOTE_UID: UID.ContentType = 'api::discard-note.discard-note';
 const PAGE_UID: UID.ContentType = 'api::discard-page.discard-page';
@@ -13,9 +21,38 @@ type DiscardResult = { documentId: Data.DocumentID; entries: Row[] };
 
 const NO_PUBLISHED_VERSION = 'the document has no published version to restore';
 
-describe('Document Service discardDraft', () => {
-  let ctx: TestApp;
+let ctx: DocumentServiceApp;
+const testInTransaction = createTestInTransaction(() => ctx.server);
+const { findArticleDb, findArticlesDb } = createDbHelpers(() => ctx.server);
 
+beforeAll(async () => {
+  ctx = await setupDocumentServiceApp({
+    name: 'document-service-discard-draft',
+    resources: {
+      ...articleQueryResources,
+      locales: [...articleQueryResources.locales, { code: 'fr', name: 'French (fr)' }],
+    },
+    scaffold(app) {
+      scaffoldContentType(app, {
+        singularName: 'discard-note',
+        draftAndPublish: true,
+        attributes: { title: { type: 'string' } },
+      });
+      scaffoldContentType(app, {
+        singularName: 'discard-page',
+        draftAndPublish: true,
+        pluginOptions: { i18n: { localized: true } },
+        attributes: {
+          title: { type: 'string', pluginOptions: { i18n: { localized: true } } },
+        },
+      });
+    },
+  });
+});
+
+afterAll(stopAllServers);
+
+describe('Document Service discardDraft', () => {
   const rowsOf = async (uid: UID.ContentType, documentId: Data.DocumentID) => {
     const rows = await queryDb<Row[]>(ctx.server, uid, 'findMany', {
       where: { documentId },
@@ -37,30 +74,6 @@ describe('Document Service discardDraft', () => {
 
   const discardDraft = (uid: UID.ContentType, params: Record<string, unknown>) =>
     documents<DiscardResult>(ctx.server, uid, 'discardDraft', params);
-
-  beforeAll(async () => {
-    ctx = await setupApp({
-      name: 'document-service-discard-draft',
-      scaffold(app) {
-        scaffoldContentType(app, {
-          singularName: 'discard-note',
-          draftAndPublish: true,
-          attributes: { title: { type: 'string' } },
-        });
-        scaffoldContentType(app, {
-          singularName: 'discard-page',
-          draftAndPublish: true,
-          pluginOptions: { i18n: { localized: true } },
-          attributes: {
-            title: { type: 'string', pluginOptions: { i18n: { localized: true } } },
-          },
-        });
-      },
-      seed: { locales: [{ code: 'fr', name: 'French (fr)' }] },
-    });
-  });
-
-  afterAll(stopAllServers);
 
   describe('a document without i18n', () => {
     test('rejects a draft-only document and keeps its draft', async () => {
@@ -190,6 +203,155 @@ describe('Document Service discardDraft', () => {
 
       expect(rowsBefore).toHaveLength(2);
       expect(await rowsOf(PAGE_UID, documentId)).toEqual(rowsBefore);
+    });
+  });
+});
+
+describe('Document Service', () => {
+  describe('Discard Draft', () => {
+    let documentId: Data.DocumentID;
+
+    beforeAll(async () => {
+      const articleDb = (await findArticleDb({ title: 'Article1-Draft-EN' }))!;
+      documentId = articleDb.documentId;
+
+      // Publish every draft in every locale
+      await documents(ctx.server, ARTICLE_UID, 'publish', { documentId, locale: '*' });
+
+      // Update drafts
+      await Promise.all(
+        ['es', 'nl', 'en'].map((locale) =>
+          documents(ctx.server, ARTICLE_UID, 'update', {
+            documentId,
+            locale,
+            data: {
+              title: 'Draft Article',
+            },
+          })
+        )
+      );
+    });
+
+    testInTransaction('Discard all locale drafts of a document', async () => {
+      // Discard drafts
+      const result = await documents<DiscardResult>(ctx.server, ARTICLE_UID, 'discardDraft', {
+        documentId,
+        locale: '*',
+      });
+
+      const draftArticlesDb = await findArticlesDb({
+        documentId,
+        publishedAt: { $null: true },
+      });
+
+      // All published locales should have been discarded
+      expect(result.entries.length).toBe(3);
+      result.entries.forEach((version) => {
+        expect(version.locale).not.toBe('es');
+        expect(version.publishedAt).toBeNull();
+        // The draft title should have been discarded
+        expect(version.title).not.toBe('Draft Article');
+      });
+
+      // The 'es' locale was never published: its draft has nothing to be restored from and stays
+      expect(draftArticlesDb.length).toBe(4);
+      draftArticlesDb.forEach((article) => {
+        expect(article.publishedAt).toBeNull();
+        if (article.locale === 'es') {
+          expect(article.title).toBe('Draft Article');
+        } else {
+          // The draft title should have been discarded
+          expect(article.title).not.toBe('Draft Article');
+        }
+      });
+    });
+
+    testInTransaction('Discard a single locale of a document', async () => {
+      // Discard english draft
+      const result = await documents<DiscardResult>(ctx.server, ARTICLE_UID, 'discardDraft', {
+        documentId,
+        locale: 'en',
+      });
+
+      const draftArticlesDb = await findArticlesDb({
+        documentId,
+        publishedAt: { $null: true },
+      });
+
+      // Only english locale should have been discarded
+      expect(result.entries.length).toBe(1);
+      result.entries.forEach((version) => {
+        expect(version.locale).toBe('en');
+        expect(version.publishedAt).toBeNull();
+        // The draft title should have been discarded
+        expect(version.title).not.toBe('Draft Article');
+      });
+
+      // Rest of locales should not have been discarded
+      expect(draftArticlesDb.length).toBeGreaterThanOrEqual(3);
+      draftArticlesDb.forEach((article) => {
+        // The draft title should not have been discarded
+        if (['es', 'nl'].includes(article.locale)) {
+          expect(article.title).toBe('Draft Article');
+        }
+      });
+    });
+
+    testInTransaction('Discard multiple locales of a document', async () => {
+      // Discard 'en' and 'nl' drafts
+      const localesToDiscard = ['en', 'nl'];
+      const result = await documents<DiscardResult>(ctx.server, ARTICLE_UID, 'discardDraft', {
+        documentId,
+        locale: localesToDiscard,
+      });
+
+      const draftArticlesDb = await findArticlesDb({
+        documentId,
+        publishedAt: { $null: true },
+      });
+
+      // 'en' and 'nl' drafts should have been discarded
+      expect(result.entries.length).toBe(2);
+      result.entries.forEach((version) => {
+        expect(localesToDiscard).toContain(version.locale);
+        expect(version.publishedAt).toBeNull();
+        // The draft title should have been discarded
+        expect(version.title).not.toBe('Draft Article');
+      });
+
+      // Rest of locales should not have been discarded
+      expect(draftArticlesDb.length).toBeGreaterThanOrEqual(3);
+      draftArticlesDb.forEach((article) => {
+        // The draft title should not have been discarded
+        if (['es'].includes(article.locale)) {
+          expect(article.title).toBe('Draft Article');
+        }
+      });
+    });
+
+    describe.each([
+      ['null', null],
+      ['an empty string', ''],
+    ])('documentId is %s', (_label, documentId) => {
+      testInTransaction(
+        'rejects instead of matching legacy rows without a documentId',
+        async () => {
+          // Simulate rows left behind by the bug that persisted an empty document_id
+          const articleDb = (await findArticleDb({ title: 'Article1-Draft-EN' }))!;
+          await queryDb(ctx.server, ARTICLE_UID, 'updateMany', {
+            where: { documentId: articleDb.documentId },
+            data: { documentId },
+          });
+          const legacyRows = await findArticlesDb({ documentId });
+
+          await expect(
+            documents(ctx.server, ARTICLE_UID, 'discardDraft', { documentId, locale: '*' })
+          ).rejects.toThrow('Cannot discard the draft of a document without a documentId');
+
+          // Legacy rows are left untouched
+          expect(await findArticlesDb({ documentId })).toEqual(legacyRows);
+        }
+      );
     });
   });
 });

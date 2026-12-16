@@ -336,28 +336,6 @@ export class EditViewPage {
     await this.enumOption(value).click();
   }
 
-  /** The `There are validation errors in your document` notification of a failed save or publish. */
-  get validationErrors(): Locator {
-    return this.page.getByRole('alert').filter({ hasText: 'There are validation errors' });
-  }
-
-  /**
-   * Adds an empty entry to a repeatable component, by the component's attribute name:
-   * `addRepeatableEntry('links')`. Its first entry comes from the `No entry yet. Click to add
-   * one.` button, a name every empty component field shares and nothing in the accessibility
-   * tree ties to its field: this is the one CSS selector of the page, the button next to the
-   * field's label (`links (0)`). On a collection type the button opens a menu:
-   * an empty entry, or a copy of an existing one.
-   */
-  async addRepeatableEntry(name: string) {
-    const label = this.page
-      .locator(':scope > div label')
-      .filter({ hasText: new RegExp(`^${name}\\s\\(\\d+\\)$`) });
-    await this.page.locator('div').filter({ has: label }).locator(':scope > button').click();
-    // Named `Empty entry Start with blank fields`.
-    await this.page.getByRole('menuitem', { name: 'Empty entry' }).click();
-  }
-
   /**
    * A tab of a draft-and-publish entry: its `Draft` version or its `Published` one. The tabs are
    * named in lower case (`published`), hence no `exact`.
@@ -369,19 +347,6 @@ export class EditViewPage {
   /** A date field of the entry, by its label: a combobox that opens a date picker. */
   dateField(label: string): Locator {
     return this.page.getByRole('combobox', { name: label, exact: true });
-  }
-
-  /** An error notification, such as `There are validation errors in your document…`. */
-  errorNotification(text: string | RegExp): Locator {
-    return this.page.getByRole('alert').filter({ hasText: text });
-  }
-
-  /** Waits for an error notification and closes it. */
-  async dismissError(text: string | RegExp) {
-    const item = this.page.getByRole('listitem').filter({ has: this.errorNotification(text) });
-    await expect(item).toBeVisible();
-    await item.getByRole('button', { name: 'Close' }).click();
-    await expect(item).toBeHidden();
   }
 
   /**

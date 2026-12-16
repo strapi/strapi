@@ -17,11 +17,13 @@ import { addDatabaseDependencies, getDatabaseInfos } from './utils/database';
 
 import type { Options, Scope } from './types';
 import { logger } from './utils/logger';
+import { DEFAULT_ADMIN_FIRSTNAME, readAdminOptions } from './utils/admin-command';
 
 const { version } = fse.readJSONSync(join(__dirname, '..', 'package.json'));
 
 const NON_INTERACTIVE_REASONS: Record<NonInteractiveReason, string> = {
   flag: `You used ${chalk.bold('--non-interactive')}`,
+  agent: 'A coding agent is running the CLI',
   ci: 'A CI environment was detected',
   'no-tty': 'The input or the output is not a terminal',
 };
@@ -63,11 +65,11 @@ const command = new commander.Command('create-strapi-app')
   .option('--non-interactive', 'Skip all interactive prompts and use defaults')
   .option(
     '--interactive',
-    'Keep the prompts in CI or without a terminal, instead of switching to --non-interactive mode'
+    'Keep the prompts for a coding agent, in CI or without a terminal, instead of switching to --non-interactive mode'
   )
   .option(
     '--agent <name>',
-    'Name of the coding agent that runs this command (used for anonymous usage statistics)'
+    'Name of the coding agent that runs this command. Skips the prompts unless --interactive is set, and is used for anonymous usage statistics'
   )
 
   // Database options
@@ -80,6 +82,20 @@ const command = new commander.Command('create-strapi-app')
   .option('--dbssl <dbssl>', 'Database SSL')
   .option('--dbfile <dbfile>', 'Database file path for sqlite')
   .option('--skip-db', 'Skip database configuration')
+
+  // Admin user options
+  .option(
+    '--admin-email <email>',
+    'Email of the first admin user. Needs --admin-password or STRAPI_INITIAL_ADMIN_PASSWORD'
+  )
+  .option(
+    '--admin-password <password>',
+    'Password of the first admin user. Needs --admin-email. Package managers can write the command line, with this password, to their logs (npm keeps a debug log in ~/.npm/_logs). Prefer the STRAPI_INITIAL_ADMIN_PASSWORD environment variable: it keeps the password out of these logs and the process list, and out of your shell history if you set it without typing the value'
+  )
+  .option(
+    '--admin-firstname <first name>',
+    `First name of the first admin user (default: "${DEFAULT_ADMIN_FIRSTNAME}")`
+  )
 
   .option('--template <template>', 'Specify a Strapi template')
   .option('--template-branch <templateBranch>', 'Specify a branch for the template')
@@ -148,7 +164,28 @@ async function run(args: string[]): Promise<void> {
     );
   }
 
-  const promptMode = resolvePromptMode(options);
+  // Also removes the password variable, so no child process inherits it.
+  const adminOptions = readAdminOptions(options);
+
+  if (!adminOptions.ok) {
+    return logger.fatal(adminOptions.error);
+  }
+
+  const { admin } = adminOptions;
+
+  if (admin && options.install === false) {
+    logger.fatal(
+      `You cannot use ${chalk.bold('--admin-email')} with ${chalk.bold(
+        '--no-install'
+      )}: the admin user is created with the installed dependencies`
+    );
+  }
+
+  // Detected before the prompt mode: a coding agent gets no prompts, as in CI.
+  const { invocation, agentName, agentSession } = await detectInvocation({
+    agentFlag: options.agent,
+  });
+  const promptMode = resolvePromptMode({ ...options, agentSession });
 
   if (!promptMode.interactive) {
     const reasonText = NON_INTERACTIVE_REASONS[promptMode.reason];
@@ -185,7 +222,6 @@ async function run(args: string[]): Promise<void> {
   const randomUUID = crypto.randomUUID();
   const uuid = (process.env.STRAPI_UUID_PREFIX || '') + randomUUID;
   const installId = installID(uuid);
-  const { invocation, agentName } = await detectInvocation({ agentFlag: options.agent });
 
   const scope: Scope = {
     rootPath,
@@ -256,6 +292,16 @@ async function run(args: string[]): Promise<void> {
       '@types/react-dom': '^18',
     };
   }
+
+  if (admin && !scope.installDependencies) {
+    logger.fatal(
+      `The admin user from ${chalk.bold(
+        '--admin-email'
+      )} is created with the installed dependencies. Install the dependencies, or remove the admin flags.`
+    );
+  }
+
+  scope.admin = admin;
 
   scope.gitInit = await resolveOption(options.gitInit, skipPrompts, true, prompts.gitInit);
 

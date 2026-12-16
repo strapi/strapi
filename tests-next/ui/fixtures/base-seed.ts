@@ -187,6 +187,36 @@ const PRODUCT_AWAY_JERSEY = [
   },
 ];
 
+/** The `en` UK Shop of the base seed and its dynamic zone, a draft. */
+export const BASE_SHOP = {
+  uid: 'api::shop.shop',
+  ref: 'shop',
+  locale: 'en',
+  data: {
+    title: 'UK Shop',
+    content: [
+      { __component: 'page-blocks.product-carousel', title: '23/24 kits' },
+      {
+        __component: 'page-blocks.content-and-image',
+        content: [
+          {
+            type: 'paragraph',
+            children: [
+              {
+                type: 'text',
+                text: "Introducing AFC Richmond's latest footballs: precision-crafted for performance. Designed with durability and aerodynamics in mind, these footballs ensure consistent flight and optimal grip. Whether you're a seasoned pro or just starting, our range offers options for every player. With eye-catching designs and vibrant colors, stand out on the pitch while dominating the game. Elevate your play with AFC Richmond's new footballs – the perfect blend of style and performance.",
+              },
+            ],
+          },
+        ],
+        content_is_left: true,
+      },
+      { __component: 'page-blocks.product-carousel', title: null },
+    ],
+    seo: { title: 'Shop - UK', description: null, indexable: true },
+  },
+};
+
 /**
  * The base seed: the entries of the legacy `with-admin` data (tests/e2e/data/with-admin) that
  * the CE specs rely on, rebuilt on the content types of setup/schema.ts. A file opts in with
@@ -317,34 +347,7 @@ export const BASE_SEED = {
       locale: 'en',
       data: { name: 'T-shirt', slug: 'product-2', isAvailable: false },
     },
-    {
-      uid: 'api::shop.shop',
-      ref: 'shop',
-      locale: 'en',
-      data: {
-        title: 'UK Shop',
-        content: [
-          { __component: 'page-blocks.product-carousel', title: '23/24 kits' },
-          {
-            __component: 'page-blocks.content-and-image',
-            content: [
-              {
-                type: 'paragraph',
-                children: [
-                  {
-                    type: 'text',
-                    text: "Introducing AFC Richmond's latest footballs: precision-crafted for performance. Designed with durability and aerodynamics in mind, these footballs ensure consistent flight and optimal grip. Whether you're a seasoned pro or just starting, our range offers options for every player. With eye-catching designs and vibrant colors, stand out on the pitch while dominating the game. Elevate your play with AFC Richmond's new footballs – the perfect blend of style and performance.",
-                  },
-                ],
-              },
-            ],
-            content_is_left: true,
-          },
-          { __component: 'page-blocks.product-carousel', title: null },
-        ],
-        seo: { title: 'Shop - UK', description: null, indexable: true },
-      },
-    },
+    BASE_SHOP,
     {
       uid: 'api::upcoming-match.upcoming-match',
       ref: 'upcoming-match',

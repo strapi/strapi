@@ -1,7 +1,6 @@
 import { expect, test } from '../../fixtures';
 import { BlocksField, EditViewPage } from '../../pages';
-import { adminResponse } from '../../pages/responses';
-import { Navigation, Notifications } from '../../components';
+import { Navigation } from '../../components';
 
 test.describe('Blocks editor', () => {
   // The test writes the homepage: back to an empty database before each run.
@@ -21,7 +20,7 @@ test.describe('Blocks editor', () => {
     await entry.waitFor('Homepage');
     await blocks.editor.click();
     await blocks.editor.fill(code);
-    await expect(blocks.editor.getByText(code)).toBeVisible();
+    await expect(blocks.editor).toContainText(code);
 
     // Use the toolbar to convert the block to a code block and specify the language
     await blocks.setBlockType('Code block');
@@ -38,16 +37,8 @@ test.describe('Blocks editor', () => {
     await page.keyboard.press('Enter');
     await expect(blocks.codeLanguage).not.toBeVisible();
 
-    // Save and reload to make sure the change is persisted. Await the PUT — the toast can resolve before
-    // the request finishes on fast machines.
-    const saved = adminResponse(
-      page,
-      'PUT',
-      /\/content-manager\/single-types\/api::homepage\.homepage/
-    );
-    await entry.save();
-    await saved;
-    await new Notifications(page).dismiss('Saved document');
+    // Save and reload to make sure the change is persisted.
+    await entry.saveAndWait();
 
     await page.reload();
     await entry.waitFor('Homepage');
