@@ -267,7 +267,7 @@
   "popUpWarning.bodyMessage.contentType.publish.all": "Naozaj chcete publikovať tieto záznamy?",
   "popUpWarning.bodyMessage.contentType.unpublish.all": "Naozaj chcete zrušiť publikovanie týchto záznamov?",
   "popUpWarning.warning.has-draft-relations.title": "Potvrdenie",
-  "popUpWarning.warning.has-draft-relations.message": "Tento záznam je prepojený s {count, plural, one {# návrhom záznamu} other {# návrhmi záznamov}}. Jeho publikovanie môže vo vašej aplikácii zanechať nefunkčné odkazy.",
+  "popUpWarning.warning.has-draft-relations.message": "Tento záznam je prepojený s {count, plural, one {# návrhom záznamu} other {# návrhmi záznamov}}. {count, plural, one {Tento vzťah nebude zahrnutý do publikovanej verzie. Po publikovaní súvisiaceho záznamu možno budete musieť tento záznam publikovať znova, aby bol vzťah zahrnutý.} other {Tieto vzťahy nebudú zahrnuté do publikovanej verzie. Po publikovaní súvisiacich záznamov možno budete musieť tento záznam publikovať znova, aby boli vzťahy zahrnuté.}} Ak ho chcete publikovať znova, najprv v ňom vykonajte zmenu.",
   "popUpwarning.warning.has-draft-relations.button-confirm": "Áno, publikovať",
   "popUpwarning.warning.has-draft-relations.message": "<b>{count, plural, one { prepojenie nie je publikované } few { prepojenia nie sú publikované } other { prepojení nie je publikovaných } }</b>, čo môže viesť k neočakávanému správaniu.",
   "popUpwarning.warning.bulk-has-draft-relations.message": "<b>{count} {count, plural, one { vzťah } other { vzťahy } } z {entities} { entities, plural, one { záznamu } other { záznamov } } {count, plural, one { nie je } other { nie sú } }</b> ešte publikované a môžu viesť k neočakávanému správaniu. ",
