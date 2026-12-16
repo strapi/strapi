@@ -610,12 +610,7 @@ const VersionInputRenderer = ({
     }
     default: {
       // These props are not needed for the generic form input renderer.
-      const {
-        unique: _unique,
-        mainField: _mainField,
-        attribute: _attribute,
-        ...restProps
-      } = props;
+      const { unique: _unique, mainField: _mainField, attribute: _attribute, ...restProps } = props;
       return (
         <FormInputRenderer
           {...restProps}
