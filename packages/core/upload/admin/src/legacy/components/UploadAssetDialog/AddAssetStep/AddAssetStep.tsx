@@ -49,7 +49,7 @@ export const AddAssetStep = ({ onAddAsset, trackedLocation }: AddAssetStepProps)
             <Tabs.Trigger value="url">
               {formatMessage({
                 id: getTrad('modal.nav.url'),
-                defaultMessage: 'From URL',
+                defaultMessage: 'From url',
               })}
             </Tabs.Trigger>
           </Tabs.List>

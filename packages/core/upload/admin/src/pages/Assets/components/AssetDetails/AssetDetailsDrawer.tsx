@@ -943,7 +943,7 @@ export const AssetDetails = ({
           res.error,
           formatMessage({
             id: getTranslationKey('asset-details.delete.error'),
-            defaultMessage: 'Failed to delete the asset.',
+            defaultMessage: 'Failed to delete the file.',
           })
         ),
       });

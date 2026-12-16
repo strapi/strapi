@@ -240,7 +240,7 @@ exports[`FromComputerForm snapshots the component 1`] = `
         <span
           class="c17"
         >
-          cancel
+          Cancel
         </span>
       </button>
     </footer>

@@ -235,7 +235,7 @@ describe('customField forms', () => {
               type: 'condition-form',
               intlLabel: {
                 id: 'form.attribute.condition.label',
-                defaultMessage: 'Visibility condition',
+                defaultMessage: 'Conditions',
               },
               description: {
                 id: 'form.attribute.condition.desc',
@@ -278,7 +278,7 @@ describe('customField forms', () => {
               type: 'condition-form',
               intlLabel: {
                 id: 'form.attribute.condition.label',
-                defaultMessage: 'Visibility condition',
+                defaultMessage: 'Conditions',
               },
               description: {
                 id: 'form.attribute.condition.desc',
@@ -358,7 +358,7 @@ describe('customField forms', () => {
               type: 'condition-form',
               intlLabel: {
                 id: 'form.attribute.condition.label',
-                defaultMessage: 'Visibility condition',
+                defaultMessage: 'Conditions',
               },
               description: {
                 id: 'form.attribute.condition.desc',

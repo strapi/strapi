@@ -58,16 +58,16 @@ describe('ApplicationsInfosPage || LogoInput', () => {
       await user.click(getByRole('button', { name: 'Change logo' }));
 
       expect(getByRole('heading', { name: 'Upload logo' })).toBeInTheDocument();
-      expect(getByRole('tab', { name: 'From url' })).toBeInTheDocument();
+      expect(getByRole('tab', { name: 'From URL' })).toBeInTheDocument();
       expect(getByRole('tab', { name: 'From computer' })).toBeInTheDocument();
       expect(getByRole('tabpanel', { name: 'From computer' })).toBeInTheDocument();
       expect(getByRole('button', { name: 'Browse files' })).toBeInTheDocument();
       expect(getByRole('button', { name: 'Close modal' })).toBeInTheDocument();
       expect(getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
 
-      await user.click(getByRole('tab', { name: 'From url' }));
+      await user.click(getByRole('tab', { name: 'From URL' }));
 
-      expect(getByRole('tabpanel', { name: 'From url' })).toBeInTheDocument();
+      expect(getByRole('tabpanel', { name: 'From URL' })).toBeInTheDocument();
       expect(getByRole('textbox', { name: 'URL' })).toBeInTheDocument();
       expect(getByRole('button', { name: 'Close modal' })).toBeInTheDocument();
       expect(getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
@@ -237,7 +237,7 @@ describe('ApplicationsInfosPage || LogoInput', () => {
       );
 
       await user.click(getByRole('button', { name: 'Change logo' }));
-      await user.click(getByRole('tab', { name: 'From url' }));
+      await user.click(getByRole('tab', { name: 'From URL' }));
 
       await user.type(getByLabelText('URL'), 'http://gifs.com/some-gif.gif');
 
@@ -277,7 +277,7 @@ describe('ApplicationsInfosPage || LogoInput', () => {
       );
 
       await user.click(getByRole('button', { name: 'Change logo' }));
-      await user.click(getByRole('tab', { name: 'From url' }));
+      await user.click(getByRole('tab', { name: 'From URL' }));
 
       await user.type(getByLabelText('URL'), 'http://gifs.com/some-png.png');
 
@@ -309,7 +309,7 @@ describe('ApplicationsInfosPage || LogoInput', () => {
       );
 
       await user.click(getByRole('button', { name: 'Change logo' }));
-      await user.click(getByRole('tab', { name: 'From url' }));
+      await user.click(getByRole('tab', { name: 'From URL' }));
 
       await user.type(getByLabelText('URL'), 'http://gifs.com/some-png.png');
 
@@ -339,7 +339,7 @@ describe('ApplicationsInfosPage || LogoInput', () => {
       );
 
       await user.click(getByRole('button', { name: 'Change logo' }));
-      await user.click(getByRole('tab', { name: 'From url' }));
+      await user.click(getByRole('tab', { name: 'From URL' }));
 
       await user.type(getByLabelText('URL'), 'http://gifs.com/some-png.png');
 

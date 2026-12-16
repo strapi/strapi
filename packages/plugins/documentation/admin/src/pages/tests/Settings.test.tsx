@@ -72,7 +72,7 @@ describe('SettingsPage', () => {
 
     await findByText('Loading content.');
 
-    await findByText('Successfully updated settings');
+    await findByText('Settings updated successfully');
 
     await waitFor(() => expect(queryByText('Loading content.')).not.toBeInTheDocument());
   });

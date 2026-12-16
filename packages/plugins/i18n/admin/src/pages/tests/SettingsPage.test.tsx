@@ -55,7 +55,7 @@ describe('Settings Page', () => {
       await screen.findByRole('heading', { name: 'Internationalization' })
     ).toBeInTheDocument();
 
-    expect(screen.getByText('There are no locales')).toBeInTheDocument();
+    expect(screen.getByText('There are no locales.')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Add new locale' })).toHaveLength(2);
   });
 

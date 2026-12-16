@@ -276,7 +276,7 @@ export const AssetContent = ({
             <Tabs.Trigger value="browse">
               {formatMessage({
                 id: getTrad('modal.nav.browse'),
-                defaultMessage: 'Browse',
+                defaultMessage: 'browse',
               })}
             </Tabs.Trigger>
             <Tabs.Trigger value="selected">

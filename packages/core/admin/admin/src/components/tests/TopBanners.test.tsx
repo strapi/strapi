@@ -49,7 +49,7 @@ describe('TopBanners', () => {
   it('should bring the upsell banner back once the Media Library banner is dismissed', async () => {
     const { user } = render(<TopBanners />, { initialEntries: ['/plugins/upload'] });
 
-    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await user.click(screen.getByRole('button', { name: 'Close the banner.' }));
 
     expect(screen.queryByText(MEDIA_LIBRARY_BANNER_TEXT)).not.toBeInTheDocument();
     expect(screen.getByText(UPSELL_BANNER_TEXT)).toBeInTheDocument();

@@ -114,7 +114,7 @@ describe('EditFieldForm', () => {
 
         expect(screen.getByRole('textbox', { name: 'Label' })).toBeInTheDocument();
         expect(screen.getByRole('textbox', { name: 'Description' })).toBeInTheDocument();
-        expect(screen.getByRole('checkbox', { name: 'Editable' })).toBeInTheDocument();
+        expect(screen.getByRole('checkbox', { name: 'Editable field' })).toBeInTheDocument();
         expect(screen.getByRole('combobox', { name: 'Size' })).toBeInTheDocument();
 
         if (type !== 'boolean' && type !== 'media') {
@@ -139,7 +139,7 @@ describe('EditFieldForm', () => {
       expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
 
       expect(screen.getByRole('textbox', { name: 'Label' })).toBeInTheDocument();
-      expect(screen.getByRole('checkbox', { name: 'Editable' })).toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: 'Editable field' })).toBeInTheDocument();
 
       expect(screen.queryByRole('textbox', { name: 'Description' })).not.toBeInTheDocument();
       expect(screen.queryByRole('combobox', { name: 'Size' })).not.toBeInTheDocument();
@@ -164,7 +164,7 @@ describe('EditFieldForm', () => {
 
         expect(screen.getByRole('textbox', { name: 'Label' })).toBeInTheDocument();
         expect(screen.getByRole('textbox', { name: 'Description' })).toBeInTheDocument();
-        expect(screen.getByRole('checkbox', { name: 'Editable' })).toBeInTheDocument();
+        expect(screen.getByRole('checkbox', { name: 'Editable field' })).toBeInTheDocument();
         expect(screen.getByRole('textbox', { name: 'Placeholder' })).toBeInTheDocument();
 
         expect(screen.queryByRole('combobox', { name: 'Size' })).not.toBeInTheDocument();
@@ -189,7 +189,7 @@ describe('EditFieldForm', () => {
 
         expect(screen.getByRole('textbox', { name: 'Label' })).toBeInTheDocument();
         expect(screen.getByRole('textbox', { name: 'Description' })).toBeInTheDocument();
-        expect(screen.getByRole('checkbox', { name: 'Editable' })).toBeInTheDocument();
+        expect(screen.getByRole('checkbox', { name: 'Editable field' })).toBeInTheDocument();
         expect(screen.getByRole('combobox', { name: 'Size' })).toBeInTheDocument();
 
         expect(screen.queryByRole('textbox', { name: 'Placeholder' })).not.toBeInTheDocument();
@@ -214,7 +214,7 @@ describe('EditFieldForm', () => {
 
         expect(screen.getByRole('textbox', { name: 'Label' })).toBeInTheDocument();
         expect(screen.getByRole('textbox', { name: 'Description' })).toBeInTheDocument();
-        expect(screen.getByRole('checkbox', { name: 'Editable' })).toBeInTheDocument();
+        expect(screen.getByRole('checkbox', { name: 'Editable field' })).toBeInTheDocument();
 
         expect(screen.queryByRole('combobox', { name: 'Size' })).not.toBeInTheDocument();
         expect(screen.queryByRole('textbox', { name: 'Placeholder' })).not.toBeInTheDocument();
@@ -241,7 +241,7 @@ describe('EditFieldForm', () => {
 
       expect(await screen.findByRole('textbox', { name: 'Label' })).toBeInTheDocument();
       expect(await screen.findByRole('textbox', { name: 'Description' })).toBeInTheDocument();
-      expect(await screen.findByRole('checkbox', { name: 'Editable' })).toBeInTheDocument();
+      expect(await screen.findByRole('checkbox', { name: 'Editable field' })).toBeInTheDocument();
       expect(await screen.findByRole('textbox', { name: 'Placeholder' })).toBeInTheDocument();
       expect(await screen.findByRole('combobox', { name: 'Size' })).toBeInTheDocument();
       expect(await screen.findByRole('combobox', { name: 'Entry title' })).toBeInTheDocument();

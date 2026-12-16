@@ -419,5 +419,6 @@
   "components.DynamicZone.add-item-below": "Add component below",
   "search.placeholder": "Search",
   "containers.SettingPage.edit-settings.modal-form.mainField.hint": "Set the displayed field",
-  "containers.ListSettingsView.modal-form.size": "Size"
+  "containers.ListSettingsView.modal-form.size": "Size",
+  "containers.edit-settings.modal-form.title": "Edit {fieldName}"
 }

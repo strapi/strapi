@@ -41,7 +41,7 @@ describe('SettingsPage', () => {
     await waitFor(() => expect(queryByText('Loading content.')).not.toBeInTheDocument());
 
     expect(getByRole('heading', { name: 'Media Library' })).toBeInTheDocument();
-    expect(getByRole('heading', { name: 'Asset management' })).toBeInTheDocument();
+    expect(getByRole('heading', { name: 'Asset Management' })).toBeInTheDocument();
 
     expect(getByRole('button', { name: 'Save' })).toBeInTheDocument();
 

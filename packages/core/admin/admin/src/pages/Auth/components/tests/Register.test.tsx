@@ -5,7 +5,7 @@ import { Register, formatValidationMessage } from '../Register';
 
 import type { IntlShape } from 'react-intl';
 
-const FIELD_LABELS = ['Firstname', 'Lastname', 'Email', 'Password', 'Confirm Password'];
+const FIELD_LABELS = ['First name', 'Last name', 'Email', 'Password', 'Confirm Password'];
 
 describe('Register', () => {
   it('renders correctly', () => {
@@ -94,7 +94,7 @@ describe('Register', () => {
       initialEntries: ['/auth/register?registrationToken=invite-token'],
     });
 
-    await waitFor(() => expect(screen.getByLabelText(/^Firstname/i)).toHaveValue('Invitee'));
+    await waitFor(() => expect(screen.getByLabelText(/^First name/i)).toHaveValue('Invitee'));
 
     fireEvent.change(screen.getByLabelText(/^Password/i), { target: { value: 'Testing123!' } });
     fireEvent.change(screen.getByLabelText(/^Confirm Password/i), {

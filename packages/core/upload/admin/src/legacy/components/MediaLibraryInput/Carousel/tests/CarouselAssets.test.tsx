@@ -102,7 +102,7 @@ describe('MediaLibraryInput | Carousel | CarouselAssets', () => {
     expect(getByRole('button', { name: 'Add' })).toBeInTheDocument();
     expect(getByRole('button', { name: 'Copy link' })).toBeInTheDocument();
     expect(getByRole('button', { name: 'Delete' })).toBeInTheDocument();
-    expect(getByRole('button', { name: 'edit' })).toBeInTheDocument();
+    expect(getByRole('button', { name: 'Edit' })).toBeInTheDocument();
   });
 
   it('should call onAddAsset', async () => {
@@ -126,7 +126,7 @@ describe('MediaLibraryInput | Carousel | CarouselAssets', () => {
   it('should open edit view', async () => {
     const { getByRole, getByText, user, queryByText } = setup();
 
-    await user.click(getByRole('button', { name: 'edit' }));
+    await user.click(getByRole('button', { name: 'Edit' }));
 
     expect(getByText('Details')).toBeInTheDocument();
 
@@ -142,7 +142,7 @@ describe('MediaLibraryInput | Carousel | CarouselAssets', () => {
   it('should not render the edit button if disabled', () => {
     const { queryByRole } = setup({ disabled: true });
 
-    expect(queryByRole('button', { name: 'edit' })).not.toBeInTheDocument();
+    expect(queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
   });
 
   it('should not open edit view on double click when disabled', async () => {

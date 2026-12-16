@@ -59,20 +59,20 @@ describe('IconPicker', () => {
   it('should not render delete button if there is no icon selected', () => {
     const { queryByText } = setup();
 
-    expect(queryByText('Remove the selected icon')).not.toBeInTheDocument();
+    expect(queryByText('Remove the selected icon button')).not.toBeInTheDocument();
   });
 
   it('should render delete button if there is an icon selected', async () => {
     const { getByText } = setup({ value: 'calendar' });
 
-    expect(getByText('Remove the selected icon')).toBeInTheDocument();
+    expect(getByText('Remove the selected icon button')).toBeInTheDocument();
   });
 
   it('should call onChange with an empty string when clicking on the delete button', async () => {
     const onChangeMock = jest.fn();
     const { user, getByRole } = setup({ value: 'calendar', onChange: onChangeMock });
 
-    await user.click(getByRole('button', { name: 'Remove the selected icon' }));
+    await user.click(getByRole('button', { name: 'Remove the selected icon button' }));
 
     expect(onChangeMock).toHaveBeenCalledWith({
       target: { name: 'componentToCreate.icon', value: '' },

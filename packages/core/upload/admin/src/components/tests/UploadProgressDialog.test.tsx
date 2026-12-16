@@ -293,7 +293,7 @@ describe('UploadProgressDialog', () => {
           ],
         })
       );
-      expect(screen.getByText('Upload canceled')).toBeInTheDocument();
+      expect(screen.getByText('Uploads canceled')).toBeInTheDocument();
       expect(screen.getByText('Some files were not uploaded')).toBeInTheDocument();
     });
 
