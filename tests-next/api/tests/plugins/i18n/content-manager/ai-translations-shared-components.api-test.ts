@@ -24,7 +24,9 @@ import {
 
 const SHARED_FIRST_UID: UID.ContentType = 'api::shared-first.shared-first';
 const SHARED_LAST_UID: UID.ContentType = 'api::shared-last.shared-last';
+const HIDDEN_UID: UID.ContentType = 'api::hidden-shared.hidden-shared';
 const BLOCK_UID: UID.Component = 'shared.block';
+const SECTION_UID: UID.Component = 'shared.section';
 
 const localized = { i18n: { localized: true } };
 const notLocalized = { i18n: { localized: false } };
@@ -81,6 +83,14 @@ beforeAll(async () => {
           flag: { type: 'boolean' },
         },
       });
+      scaffoldComponent(app, {
+        uid: SECTION_UID,
+        displayName: 'section',
+        attributes: {
+          name: { type: 'string' },
+          hiddenBlock: { type: 'component', component: BLOCK_UID, visible: false },
+        },
+      });
       // Which fields reach the AI provider can depend on the order of the attributes
       scaffoldContentType(app, {
         singularName: 'shared-first',
@@ -97,6 +107,25 @@ beforeAll(async () => {
         draftAndPublish: true,
         pluginOptions: localized,
         attributes: { ...localizedAttributes, ...sharedAttributes },
+      });
+      // Without Draft & Publish, a new locale that lacks the required component is refused
+      scaffoldContentType(app, {
+        singularName: 'hidden-shared',
+        pluralName: 'hidden-shareds',
+        displayName: 'Hidden shared',
+        draftAndPublish: false,
+        pluginOptions: localized,
+        attributes: {
+          title: { type: 'string', pluginOptions: localized },
+          meta: {
+            type: 'component',
+            component: BLOCK_UID,
+            required: true,
+            visible: false,
+            pluginOptions: notLocalized,
+          },
+          section: { type: 'component', component: SECTION_UID, pluginOptions: notLocalized },
+        },
       });
     },
     seed: {
@@ -182,5 +211,42 @@ describeIfFeature(
         });
       }
     );
+
+    test('copy the shared components that are not visible to a new locale', async () => {
+      const hidden = {
+        meta: { text: 'Meta', amount: 5, flag: true },
+        section: { name: 'Section', hiddenBlock: { text: 'Nested', amount: 6, flag: true } },
+      };
+
+      // The content manager doesn't write attributes that are not visible
+      await setAiTranslations(false);
+      const { documentId } = await documents<{ documentId: Data.DocumentID }>(
+        ctx.server,
+        HIDDEN_UID,
+        'create',
+        {
+          locale: 'en',
+          data: { ...hidden, title: 'Hello' },
+        }
+      );
+
+      await setAiTranslations(true);
+      const saved = await admin.put(
+        `/content-manager/collection-types/${HIDDEN_UID}/${documentId}`,
+        { query: { locale: 'en' }, body: { title: 'Hello again' } }
+      );
+      expect(saved.status).toBe(200);
+      await waitForTranslations(HIDDEN_UID, documentId);
+
+      const read = (locale: string) =>
+        documents(ctx.server, HIDDEN_UID, 'findOne', {
+          documentId,
+          locale,
+          populate: { meta: true, section: { populate: { hiddenBlock: true } } },
+        });
+      expect(await read('en')).toMatchObject({ ...hidden, title: 'Hello again' });
+      expect(await read('fr')).toMatchObject({ ...hidden, title: '[fr] Hello again' });
+      expect(await read('de')).toMatchObject({ ...hidden, title: '[de] Hello again' });
+    });
   }
 );

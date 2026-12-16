@@ -917,6 +917,8 @@ describe('ai-localizations service', () => {
     const sharedBlock = { type: 'component', component: BLOCK, pluginOptions: notLocalized };
     const sharedBlocks = { ...sharedBlock, repeatable: true };
     const sharedZone = { type: 'dynamiczone', components: [BLOCK], pluginOptions: notLocalized };
+    const hiddenBlock = { ...sharedBlock, visible: false };
+    const hiddenZone = { ...sharedZone, visible: false };
 
     const blockSchema = {
       modelType: 'component',
@@ -926,6 +928,8 @@ describe('ai-localizations service', () => {
         flag: { type: 'boolean' },
         image: { type: 'media', multiple: false },
         nested: { type: 'component', component: 'shared.nested' },
+        hiddenImage: { type: 'media', multiple: false, visible: false },
+        hiddenNested: { type: 'component', component: 'shared.nested', visible: false },
       },
     };
 
@@ -941,12 +945,24 @@ describe('ai-localizations service', () => {
       attributes: { url: { type: 'string' } },
     };
 
+    /** A stored block. Its components have an id, unlike in the data to save. */
     const block = (text: string) => ({
       id: 1,
       text,
       flag: true,
       image: { id: 7, url: '/image.jpg' },
       nested: { id: 2, label: `${text} nested`, enabled: true },
+      hiddenImage: { id: 8, url: '/hidden.jpg' },
+      hiddenNested: { id: 3, label: `${text} hidden`, enabled: false },
+    });
+
+    const blockWithoutIds = (text: string) => ({
+      text,
+      flag: true,
+      image: { id: 7, url: '/image.jpg' },
+      nested: { label: `${text} nested`, enabled: true },
+      hiddenImage: { id: 8, url: '/hidden.jpg' },
+      hiddenNested: { label: `${text} hidden`, enabled: false },
     });
 
     const values: Record<string, unknown> = {
@@ -955,6 +971,8 @@ describe('ai-localizations service', () => {
       sharedBlock: block('Shared'),
       sharedBlocks: [block('Shared 1'), block('Shared 2')],
       sharedZone: [{ __component: BLOCK, ...block('Shared zone') }],
+      hiddenBlock: block('Hidden'),
+      hiddenZone: [{ __component: BLOCK, ...block('Hidden zone') }],
     };
 
     /** Translates a document with these attributes to French, and returns the data it saves. */
@@ -991,6 +1009,7 @@ describe('ai-localizations service', () => {
 
       const mockStrapi = {
         getModel: (uid: string) => models[uid],
+        components: models,
         documents: () => documentsApi,
         plugins: {
           i18n: {
@@ -1031,31 +1050,45 @@ describe('ai-localizations service', () => {
       return params.data;
     };
 
+    it.each([
+      ['a component before the localized one', { title, sharedBlock, localizedBlock }],
+      ['a component after the localized one', { title, localizedBlock, sharedBlock }],
+      ['a repeatable component', { title, sharedBlocks, localizedBlock }],
+      ['a dynamic zone', { title, sharedZone, localizedBlock }],
+      ['a component that is not visible', { title, hiddenBlock, localizedBlock }],
+      ['a dynamic zone that is not visible', { title, hiddenZone, localizedBlock }],
+    ])('does not write %s to a locale that exists', async (_, attributes) => {
+      const data = await translate(attributes, { targetExists: true });
+
+      expect(Object.keys(data).sort()).toEqual(['localizedBlock', 'title']);
+    });
+
+    it('copies them whole to a new locale, with what is not visible', async () => {
+      const data = await translate(
+        { title, sharedBlock, sharedBlocks, sharedZone, hiddenBlock, hiddenZone, localizedBlock },
+        { targetExists: false }
+      );
+
+      expect(data).toEqual({
+        title: 'Title',
+        sharedBlock: blockWithoutIds('Shared'),
+        sharedBlocks: [blockWithoutIds('Shared 1'), blockWithoutIds('Shared 2')],
+        sharedZone: [{ __component: BLOCK, ...blockWithoutIds('Shared zone') }],
+        hiddenBlock: blockWithoutIds('Hidden'),
+        hiddenZone: [{ __component: BLOCK, ...blockWithoutIds('Hidden zone') }],
+        localizedBlock: blockWithoutIds('Localized'),
+      });
+    });
+
     describe.each([
       { target: 'a locale that exists', targetExists: true },
       { target: 'a new locale', targetExists: false },
     ])('in $target', ({ targetExists }) => {
-      it.each([
-        ['a component before the localized one', { title, sharedBlock, localizedBlock }],
-        ['a component after the localized one', { title, localizedBlock, sharedBlock }],
-        ['a repeatable component', { title, sharedBlocks, localizedBlock }],
-        ['a dynamic zone', { title, sharedZone, localizedBlock }],
-      ])('does not write %s', async (_, attributes) => {
-        const data = await translate(attributes, { targetExists });
-
-        expect(Object.keys(data).sort()).toEqual(['localizedBlock', 'title']);
-      });
-
       it('keeps what the AI does not translate inside a localized component', async () => {
         const data = await translate({ sharedBlock, localizedBlock }, { targetExists });
 
-        expect(data.localizedBlock).toEqual({
-          text: 'Localized',
-          flag: true,
-          image: { id: 7, url: '/image.jpg' },
-          // Attributes of a component have no localized flag of their own
-          nested: { label: 'Localized nested', enabled: true },
-        });
+        // Attributes of a component have no localized flag of their own
+        expect(data.localizedBlock).toEqual(blockWithoutIds('Localized'));
       });
     });
   });

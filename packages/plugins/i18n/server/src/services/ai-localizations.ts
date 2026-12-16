@@ -1,9 +1,10 @@
-import { omit } from 'lodash';
+import { omit, pick } from 'lodash';
 
 import type { Core, Modules, Schema, UID } from '@strapi/types';
 import { traverseEntity } from '@strapi/utils';
 import { getService } from '../utils';
 import type { GenerateTranslationsResult } from './ai-translations';
+import { removeIds } from './content-types';
 
 const isLocalizedAttribute = (attribute: Schema.Attribute.Attribute | undefined): boolean => {
   return (attribute?.pluginOptions as any)?.i18n?.localized === true;
@@ -351,6 +352,8 @@ const createAILocalizationsService = ({ strapi }: { strapi: Core.Strapi }) => {
         populate: deepPopulate,
       });
 
+      const sharedComponents = getSharedComponentAttributes(schema);
+
       const results = await Promise.allSettled(
         aiResult.localizations.map(async (localization) => {
           const { content, locale } = localization;
@@ -375,10 +378,16 @@ const createAILocalizationsService = ({ strapi }: { strapi: Core.Strapi }) => {
             documentId,
             locale,
             fields: [],
-            // Shared components are not the translation's to write: the merge leaves them without
-            // their text, and i18n would sync that to every locale, the source one included. An
-            // existing locale keeps its stored value, and the document service fills a new one.
-            data: omit(mergedData, getSharedComponentAttributes(schema)),
+            data: {
+              // Shared components are not the translation's to write: the merge leaves them without
+              // their text, and i18n would sync that to every locale, the source one included.
+              ...omit(mergedData, sharedComponents),
+              // An existing locale keeps its stored value. A new one gets the whole source value:
+              // the document service would fill it without the attributes that are not visible.
+              ...(derivedDoc
+                ? {}
+                : removeIds(schema)(pick(sourceDocWithAllFields, sharedComponents))),
+            },
           });
         })
       );
