@@ -217,6 +217,8 @@ describe('resolvePromptMode', () => {
   beforeEach(() => {
     process.env = { ...originalEnv };
     clearAgentEnv();
+    mockedDetermineAgent.mockReset();
+    mockedDetermineAgent.mockResolvedValue({ isAgent: false, agent: undefined });
     mockedCiInfo.isCI = false;
     setTty(process.stdin, true);
     setTty(process.stdout, true);

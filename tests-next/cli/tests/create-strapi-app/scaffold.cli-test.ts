@@ -49,7 +49,7 @@ const tempDir = () => {
  *   `COPILOT_*` settings) keep the prompts. They only change the invocation label, and removing them
  *   keeps that label the same on every machine.
  */
-const shellOnlyVariables = [
+const shellOnlyVariables = new Set([
   'STRAPI_INITIAL_ADMIN_PASSWORD',
   'STRAPI_AGENT',
   'AI_AGENT',
@@ -71,10 +71,10 @@ const shellOnlyVariables = [
   'COPILOT_MODEL',
   'COPILOT_ALLOW_ALL',
   'COPILOT_GITHUB_TOKEN',
-];
+]);
 
 const runnerEnv = Object.fromEntries(
-  Object.entries(process.env).filter(([name]) => !shellOnlyVariables.includes(name))
+  Object.entries(process.env).filter(([name]) => !shellOnlyVariables.has(name))
 );
 
 /** `env` is added to the runner's env. */
