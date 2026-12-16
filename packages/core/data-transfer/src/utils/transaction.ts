@@ -74,7 +74,7 @@ export const createTransaction = (
   const settled = strapi.db.transaction(async ({ trx, rollback }) => {
     started = true;
 
-    e.once('rollback', async () => {
+    const runRollback = async () => {
       e.removeAllListeners('close');
       e.removeAllListeners('spawn');
 
@@ -88,7 +88,14 @@ export const createTransaction = (
         done = true;
         resume?.();
       }
-    });
+    };
+
+    if (rollbackRequested) {
+      await runRollback();
+      return;
+    }
+
+    e.once('rollback', runRollback);
 
     while (!done) {
       while (fns.length) {
