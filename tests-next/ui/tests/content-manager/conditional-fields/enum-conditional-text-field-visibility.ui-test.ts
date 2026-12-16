@@ -1,6 +1,6 @@
 import { expect, test } from '../../../fixtures';
 import { Notifications } from '../../../components';
-import { EditViewPage, ListViewPage } from '../../../pages';
+import { ComponentField, EditViewPage, ListViewPage } from '../../../pages';
 
 // A saved dog's edit view: the create view navigates there after the first save.
 const DOG_EDIT_URL = /\/api::dog\.dog\/(?!create)[^/?]+/;
@@ -79,7 +79,7 @@ test.describe('Conditional Fields - Enum-controlled conditional text fields and 
     await list.createEntry();
     await entry.waitFor('Create an entry');
 
-    await entry.addRepeatableEntry('links');
+    await new ComponentField(page, 'links').addEmptyEntry();
     await entry.selectEnum('target', 'New window');
 
     await expect(entry.textField('linkExternal')).toBeVisible();
@@ -87,7 +87,7 @@ test.describe('Conditional Fields - Enum-controlled conditional text fields and 
     await entry.publishButton.click();
 
     // Shouldn't publish because linkExternal is visible and empty
-    await expect(entry.validationErrors).toBeVisible();
+    await expect(new Notifications(page).error('There are validation errors')).toBeVisible();
     await expect(entry.text('This value is required', { exact: false })).toBeVisible();
 
     await entry.selectEnum('target', 'Same window');

@@ -155,7 +155,6 @@ export const base = {
     // whether to lint those example apps here too.
     'examples/**',
     // Outside Nx `lint` graph — `yarn lint` runs per-package eslint only (38 projects).
-    'tests/**', // has tests/.eslintrc.cjs but no package lint script
     'scripts/**', // root repo scripts (package scripts/ dirs are per-package eslint)
     '.commitlintrc.ts', // root config, not in Nx lint graph
     'templates/**', // root templates/website demo app
@@ -164,7 +163,7 @@ export const base = {
     // .github/actions/check-pr-status has an Nx lint target; these paths do not.
     '.github/scripts/**',
     '.github/actions/community-pr-triage/**',
-    // Parser TS(1016) on can/cannot cannot be suppressed locally; restore via CMS-1692.
+    // Parser TS(1016) on can/cannot cannot be suppressed locally; temporary, restore once the parser handles it.
     'packages/core/content-manager/server/src/services/permission-checker.ts',
   ],
 } satisfies Partial<OxlintConfig>;

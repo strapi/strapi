@@ -199,11 +199,11 @@ describe('Upload | extensions | entity-manager', () => {
     let signFileUrls: any;
 
     /**
-     * Mimics the real `signFileUrls`: `isUrlSigned` is set for every file of
-     * the configured private provider, but the provider itself only rewrites
-     * URLs from its own bucket and hands every other URL back untouched. The
-     * signature always replaces whatever query string the stored URL had, and
-     * the flag is set on the file and on each format, as the real one does.
+     * Mimics the real `signFileUrls`: the provider only rewrites URLs from its
+     * own bucket and hands every other URL back untouched. The signature always
+     * replaces whatever query string the stored URL had, and `isUrlSigned` is
+     * true on the file and on each format when it was already true or its URL
+     * changed, as the real one does.
      */
     const fakeSignFileUrls = jest.fn(async (file: any) => {
       const isOwned = (url: string) => url.startsWith(`${BUCKET_URL}/`);
@@ -215,14 +215,18 @@ describe('Upload | extensions | entity-manager', () => {
         return signed;
       }
 
-      signed.isUrlSigned = true;
       signed.url = sign(file.url);
+      signed.isUrlSigned = file.isUrlSigned === true || signed.url !== file.url;
 
       if (file.formats) {
         signed.formats = Object.fromEntries(
           Object.entries(file.formats).map(([key, format]: [string, any]) => [
             key,
-            { ...format, url: sign(format.url), isUrlSigned: true },
+            {
+              ...format,
+              url: sign(format.url),
+              isUrlSigned: format.isUrlSigned === true || sign(format.url) !== format.url,
+            },
           ])
         );
       }
@@ -276,6 +280,26 @@ describe('Upload | extensions | entity-manager', () => {
         expect(result.blocks[0].image.url).toBe(
           `${BUCKET_URL}/photo_abc123.png?${FRESH_SIGNATURE}`
         );
+      });
+
+      test('ignores an isUrlSigned flag stored on an image the provider does not sign', async () => {
+        const stored = imageNode('https://cdn.example.com/photo_abc123.png', {
+          isUrlSigned: true,
+          formats: {
+            thumbnail: {
+              url: 'https://cdn.example.com/thumbnail_photo_abc123.png',
+              isUrlSigned: true,
+            },
+          },
+        });
+        const entity = { blocks: [stored] };
+
+        const result: any = await signEntityMedia(entity, modelUID);
+
+        expect(result.blocks[0].image.isUrlSigned).toBe(false);
+        expect(result.blocks[0].image.formats.thumbnail.isUrlSigned).toBe(false);
+        // the stored value is never mutated
+        expect(entity.blocks[0].image).toHaveProperty('isUrlSigned', true);
       });
 
       test('signs image nodes nested in children', async () => {

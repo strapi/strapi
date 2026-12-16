@@ -5,7 +5,8 @@ import { adminResponse } from '../responses';
 
 /**
  * The Review Workflows panel of the Content Manager edit view (EE): the entry's assignee and
- * review stage. It shows on the entries of a content type a workflow is assigned to.
+ * review stage. It shows on the entries of a content type a workflow is assigned to. The preview
+ * header shows the same assignee and stage controls, so this works on the preview page too.
  */
 export class ReviewWorkflowsPanel {
   /** The title of the panel. */
@@ -33,7 +34,7 @@ export class ReviewWorkflowsPanel {
 
   /**
    * Assigns the entry to an admin user, by full name (`Editor Tests`), and waits for the update
-   * and its `Assignee updated` notification, which it closes.
+   * and its `Assignee updated.` notification, which it closes.
    */
   async assignTo(fullName: string) {
     await expect(this.assignee).toBeVisible();
@@ -41,11 +42,11 @@ export class ReviewWorkflowsPanel {
     const updated = adminResponse(this.page, 'PUT', /\/assignee$/);
     await this.option(fullName).click();
     await updated;
-    await new Notifications(this.page).dismiss('Assignee updated');
+    await new Notifications(this.page).dismiss('Assignee updated.');
   }
 
   /**
-   * Moves the entry to a review stage, and waits for the update and its `Review stage updated`
+   * Moves the entry to a review stage, and waits for the update and its `Review stage updated.`
    * notification, which it closes.
    */
   async moveTo(stage: string) {
@@ -54,6 +55,6 @@ export class ReviewWorkflowsPanel {
     const updated = adminResponse(this.page, 'PUT', /\/stage$/);
     await this.option(stage).click();
     await updated;
-    await new Notifications(this.page).dismiss('Review stage updated');
+    await new Notifications(this.page).dismiss('Review stage updated.');
   }
 }

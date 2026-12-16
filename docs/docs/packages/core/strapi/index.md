@@ -36,6 +36,8 @@ Some commands delegate their work. `export`, `import` and `transfer` use `@strap
 
 `src/node` builds the admin panel of an application. `createBuildContext` reads the application and lists the plugins for the bundle. A module plugin is a dependency whose `package.json` has `strapi.kind: 'plugin'`. A local plugin is declared in `config/plugins` with `enabled` and `resolve`. `writeStaticClientFiles` then writes a generated entry module that imports `renderAdmin` from `@strapi/strapi/admin`. The bundle is built with Vite by default. Webpack is still available with `--bundler webpack` and logs a deprecation warning. See [build](./commands/01-build.md).
 
+Both bundlers alias `@strapi/admin/strapi-admin` to the copy of `@strapi/admin` that `@strapi/strapi` depends on. The admin keeps its React contexts and its store in module scope, so a plugin that loads another copy breaks. For the same reason, official packages mark their peer dependencies on `@strapi/admin`, `@strapi/content-manager`, `@strapi/data-transfer` and `@strapi/types` as optional in `peerDependenciesMeta`. Without it, npm can install the latest 5.x beside the pinned version.
+
 ### Development mode
 
 `strapi develop` uses the Node `cluster` module. The primary process compiles TypeScript and forks a worker. The worker creates the Strapi instance with `autoReload` on, starts the admin watcher and watches the project files. A file change sends `reload` to the primary process, which recompiles and restarts the worker. See [develop](./commands/02-develop.md).

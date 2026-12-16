@@ -1,15 +1,12 @@
 import type { Locator, Page } from '@playwright/test';
 
-import { editViewField } from './media-field';
+import { editViewField } from './edit-view-field';
 
 /**
  * A component field (single or repeatable) of the edit view. On a collection type its add
  * buttons open a menu: an empty entry, or a copy of another entry's (`Use existing content…`).
  */
 export class ComponentField {
-  /** The field, while it has no entry: the innermost one when components are nested. */
-  readonly empty: Locator;
-
   private readonly page: Page;
 
   private readonly label: string;
@@ -17,12 +14,6 @@ export class ComponentField {
   constructor(page: Page, label: string) {
     this.page = page;
     this.label = label;
-    this.empty = editViewField(page, label, this.emptyButtonIn(page));
-  }
-
-  /** The placeholder of a field with no entry: `No entry yet. Click to add one.` */
-  get emptyButton(): Locator {
-    return this.emptyButtonIn(this.empty);
   }
 
   /** Adds an empty entry to the field while it has none. */
@@ -37,13 +28,23 @@ export class ComponentField {
     await this.page.getByRole('menuitem', { name: 'Use existing content…' }).click();
   }
 
-  /**
-   * Adds an empty entry to a repeatable component that has some, from its `Add an entry` button
-   * (only one repeatable component of the form may have entries).
-   */
+  /** Adds an empty entry to a repeatable component that has some, from its `Add an entry` button. */
   async addAnotherEmptyEntry() {
-    await this.page.getByRole('button', { name: 'Add an entry', exact: true }).click();
+    await this.withEntries.getByRole('button', { name: 'Add an entry', exact: true }).click();
     await this.emptyEntryMenuItem.click();
+  }
+
+  /**
+   * The `No entry yet. Click to add one.` button of the field while it has no entry. Once the
+   * field has entries, an entry that holds an empty nested component has one too: this is then
+   * the nested component's button.
+   */
+  private get emptyButton(): Locator {
+    return this.emptyButtonIn(editViewField(this.page, this.label, this.emptyButtonIn(this.page)));
+  }
+
+  private emptyButtonIn(scope: Page | Locator): Locator {
+    return scope.getByRole('button', { name: 'No entry yet. Click to add one.' });
   }
 
   /** The field, once it has entries: it holds their `Add an entry` button. */
@@ -57,10 +58,6 @@ export class ComponentField {
 
   private get emptyEntryMenuItem(): Locator {
     return this.page.getByRole('menuitem', { name: 'Empty entry' });
-  }
-
-  private emptyButtonIn(scope: Page | Locator): Locator {
-    return scope.getByRole('button', { name: 'No entry yet. Click to add one.' });
   }
 
   /**
