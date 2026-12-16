@@ -54,6 +54,20 @@ const fakeAi = createFakeAiTranslationsProvider();
 /** True once Strapi has accepted the fake AI translations provider. */
 let fakeAiRegistered = false;
 
+const registerFakeAiProvider = (strapi) => {
+  const aiTranslations = strapi.plugin('i18n').service('ai-translations');
+  aiTranslations.registerProvider({ provider: fakeAi.provider });
+
+  // registerProvider() returns silently when the license doesn't allow a custom provider,
+  // and Strapi then disables every AI feature. Fail the boot rather than run tests on that.
+  if (!aiTranslations.hasProvider()) {
+    throw new Error(
+      `${constants.aiProviderEnvVar}=fake, but Strapi rejected the fake AI translations provider. It needs EE with the "cms-byok-ai" license feature and admin.ai.enabled.`
+    );
+  }
+  fakeAiRegistered = true;
+};
+
 /** Both middlewares read their config on every request: no restart needed. */
 const setLoginRateLimits = (strapi, enabled) => {
   strapi.config.set('admin.rateLimit.enabled', enabled);
@@ -95,17 +109,10 @@ module.exports = {
     }
 
     if (process.env[constants.aiProviderEnvVar] === 'fake') {
-      const aiTranslations = strapi.plugin('i18n').service('ai-translations');
-      aiTranslations.registerProvider({ provider: fakeAi.provider });
-
-      // registerProvider() returns silently when the license doesn't allow a custom provider,
-      // and Strapi then disables every AI feature. Fail the boot rather than run tests on that.
-      if (!aiTranslations.hasProvider()) {
-        throw new Error(
-          `${constants.aiProviderEnvVar}=fake, but Strapi rejected the fake AI translations provider. It needs EE with the "cms-byok-ai" license feature and admin.ai.enabled.`
-        );
-      }
-      fakeAiRegistered = true;
+      // `register` is too early: a license can get `cms-byok-ai` from the license registry only,
+      // and Strapi asks it during bootstrap. This hook runs right after that check, and before
+      // the bootstrap of i18n, which registers the Strapi-managed provider if there is no other.
+      strapi.hook('strapi::content-types.afterSync').register(() => registerFakeAiProvider(strapi));
     }
 
     scripts = serverScripts.loadScripts(strapi);
