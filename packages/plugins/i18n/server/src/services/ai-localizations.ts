@@ -141,6 +141,18 @@ const mergeUnsupportedFields = async (
 const createAILocalizationsService = ({ strapi }: { strapi: Core.Strapi }) => {
   const aiLocalizationJobsService = getService('ai-localization-jobs');
 
+  // Localization runs start in the background and are not awaited by the request
+  // that triggers them, so two saves close together can run at the same time.
+  // Both runs then create the same missing target-locale draft through the
+  // document service's check-then-create path, which is not atomic and has no
+  // database uniqueness constraint to stop it (#29184). Keep one run per
+  // document in flight and replay the latest queued save once it finishes.
+  const inFlightDocuments = new Set<string>();
+  const queuedLocalizations = new Map<
+    string,
+    { model: UID.ContentType; document: Modules.Documents.AnyDocument }
+  >();
+
   return {
     // Async to avoid changing the signature later (there will be a db check in the future)
     async isEnabled() {
@@ -200,190 +212,215 @@ const createAILocalizationsService = ({ strapi }: { strapi: Core.Strapi }) => {
         return;
       }
 
-      const localizedRoots = new Set();
+      const documentKey = `${model}:${documentId}`;
 
-      const translateableContent = await traverseEntity(
-        ({ key, attribute, parent, path }, { remove }) => {
-          if (IGNORED_FIELDS.has(key)) {
-            remove(key);
-            return;
-          }
-          const hasLocalizedOption = attribute && isLocalizedAttribute(attribute);
-          if (attribute && UNSUPPORTED_ATTRIBUTE_TYPES.has(attribute.type)) {
-            remove(key);
-            return;
-          }
-
-          // If this field is localized, keep it (and mark as localized root if component/dz)
-          if (hasLocalizedOption) {
-            // If it's a component/dynamiczone, add to the set
-            if (['component', 'dynamiczone'].includes(attribute.type)) {
-              localizedRoots.add(path.raw);
-            }
-            return; // keep
-          }
-
-          if (parent && localizedRoots.has(parent.path.raw)) {
-            // If parent exists in the localized roots set, keep it
-            // If this is also a component/dz, propagate the localized root flag
-            if (['component', 'dynamiczone'].includes(attribute?.type ?? '')) {
-              localizedRoots.add(path.raw);
-            }
-            return; // keep
-          }
-
-          // Otherwise, remove the field
-          remove(key);
-        },
-        { schema, getModel: strapi.getModel.bind(strapi) },
-        document
-      );
-
-      if (Object.keys(translateableContent).length === 0) {
-        strapi.log.info(
-          `AI Localizations: no translatable content for ${schema.uid} document ${documentId}`
-        );
+      if (inFlightDocuments.has(documentKey)) {
+        // Keep only the latest save; it is replayed when the active run ends.
+        queuedLocalizations.set(documentKey, { model, document });
         return;
       }
 
-      const localesList = await localeService.find();
-      const targetLocales = localesList
-        .filter((l) => l.code !== document.locale)
-        .map((l) => l.code);
+      inFlightDocuments.add(documentKey);
 
-      if (targetLocales.length === 0) {
-        strapi.log.info(
-          `AI Localizations: no target locales for ${schema.uid} document ${documentId}`
-        );
-        return;
-      }
-
-      await aiLocalizationJobsService.upsertJobForDocument({
-        contentType: model,
-        documentId,
-        sourceLocale: document.locale,
-        targetLocales,
-        status: 'processing',
-      });
-
-      /**
-       * Provide a schema to the LLM so that we can give it instructions about how to handle each
-       * type of attribute. Only keep essential schema data to avoid cluttering the context.
-       * Ignore fields that don't need to be localized.
-       * TODO: also provide a schema of all the referenced components
-       */
-      const minimalContentTypeSchema = Object.fromEntries(
-        Object.entries(schema.attributes)
-          // eslint-disable-next-line @typescript-eslint/no-unused-vars
-          .filter(([_, attr]) => {
-            const isLocalized = isLocalizedAttribute(attr);
-            const isSupportedType = !UNSUPPORTED_ATTRIBUTE_TYPES.has(attr.type);
-            return isLocalized && isSupportedType;
-          })
-          .map(([key, attr]) => {
-            const minimalAttribute: Record<string, unknown> = { type: attr.type };
-            if (attr.type === 'component') {
-              (
-                minimalAttribute as Schema.Attribute.Component<`${string}.${string}`, boolean>
-              ).repeatable = attr.repeatable ?? false;
-            }
-
-            const { maxLength, minLength } = attr as {
-              maxLength?: number;
-              minLength?: number;
-            };
-            if (typeof maxLength === 'number') {
-              minimalAttribute.maxLength = maxLength;
-            }
-            if (typeof minLength === 'number') {
-              minimalAttribute.minLength = minLength;
-            }
-            return [key, minimalAttribute];
-          })
-      );
-
-      let aiResult: GenerateTranslationsResult;
       try {
-        aiResult = await getService('ai-translations').generateTranslations({
+        const localizedRoots = new Set();
+
+        const translateableContent = await traverseEntity(
+          ({ key, attribute, parent, path }, { remove }) => {
+            if (IGNORED_FIELDS.has(key)) {
+              remove(key);
+              return;
+            }
+            const hasLocalizedOption = attribute && isLocalizedAttribute(attribute);
+            if (attribute && UNSUPPORTED_ATTRIBUTE_TYPES.has(attribute.type)) {
+              remove(key);
+              return;
+            }
+
+            // If this field is localized, keep it (and mark as localized root if component/dz)
+            if (hasLocalizedOption) {
+              // If it's a component/dynamiczone, add to the set
+              if (['component', 'dynamiczone'].includes(attribute.type)) {
+                localizedRoots.add(path.raw);
+              }
+              return; // keep
+            }
+
+            if (parent && localizedRoots.has(parent.path.raw)) {
+              // If parent exists in the localized roots set, keep it
+              // If this is also a component/dz, propagate the localized root flag
+              if (['component', 'dynamiczone'].includes(attribute?.type ?? '')) {
+                localizedRoots.add(path.raw);
+              }
+              return; // keep
+            }
+
+            // Otherwise, remove the field
+            remove(key);
+          },
+          { schema, getModel: strapi.getModel.bind(strapi) },
+          document
+        );
+
+        if (Object.keys(translateableContent).length === 0) {
+          strapi.log.info(
+            `AI Localizations: no translatable content for ${schema.uid} document ${documentId}`
+          );
+          return;
+        }
+
+        const localesList = await localeService.find();
+        const targetLocales = localesList
+          .filter((l) => l.code !== document.locale)
+          .map((l) => l.code);
+
+        if (targetLocales.length === 0) {
+          strapi.log.info(
+            `AI Localizations: no target locales for ${schema.uid} document ${documentId}`
+          );
+          return;
+        }
+
+        await aiLocalizationJobsService.upsertJobForDocument({
+          contentType: model,
+          documentId,
           sourceLocale: document.locale,
           targetLocales,
-          content: translateableContent,
-          contentTypeSchema: minimalContentTypeSchema,
+          status: 'processing',
         });
-      } catch (error) {
+
+        /**
+         * Provide a schema to the LLM so that we can give it instructions about how to handle each
+         * type of attribute. Only keep essential schema data to avoid cluttering the context.
+         * Ignore fields that don't need to be localized.
+         * TODO: also provide a schema of all the referenced components
+         */
+        const minimalContentTypeSchema = Object.fromEntries(
+          Object.entries(schema.attributes)
+            // eslint-disable-next-line @typescript-eslint/no-unused-vars
+            .filter(([_, attr]) => {
+              const isLocalized = isLocalizedAttribute(attr);
+              const isSupportedType = !UNSUPPORTED_ATTRIBUTE_TYPES.has(attr.type);
+              return isLocalized && isSupportedType;
+            })
+            .map(([key, attr]) => {
+              const minimalAttribute: Record<string, unknown> = { type: attr.type };
+              if (attr.type === 'component') {
+                (
+                  minimalAttribute as Schema.Attribute.Component<`${string}.${string}`, boolean>
+                ).repeatable = attr.repeatable ?? false;
+              }
+
+              const { maxLength, minLength } = attr as {
+                maxLength?: number;
+                minLength?: number;
+              };
+              if (typeof maxLength === 'number') {
+                minimalAttribute.maxLength = maxLength;
+              }
+              if (typeof minLength === 'number') {
+                minimalAttribute.minLength = minLength;
+              }
+              return [key, minimalAttribute];
+            })
+        );
+
+        let aiResult: GenerateTranslationsResult;
+        try {
+          aiResult = await getService('ai-translations').generateTranslations({
+            sourceLocale: document.locale,
+            targetLocales,
+            content: translateableContent,
+            contentTypeSchema: minimalContentTypeSchema,
+          });
+        } catch (error) {
+          await aiLocalizationJobsService.upsertJobForDocument({
+            documentId,
+            contentType: model,
+            sourceLocale: document.locale,
+            targetLocales,
+            status: 'failed',
+          });
+
+          throw error;
+        }
+
+        // Use populate-builder service for deep populate to fetch all nested fields
+        const populateBuilderService = strapi.plugin('content-manager').service('populate-builder');
+        // @ts-expect-error - populate-builder service returns a callable function
+        const deepPopulate = await populateBuilderService(model).populateDeep(Infinity).build();
+        const getModelBound = strapi.getModel.bind(strapi);
+
+        // Fetch the source document with all fields populated (for new locales that don't exist yet)
+        const sourceDocWithAllFields = await strapi.documents(model).findOne({
+          documentId,
+          locale: document.locale,
+          populate: deepPopulate,
+        });
+
+        const results = await Promise.allSettled(
+          aiResult.localizations.map(async (localization) => {
+            const { content, locale } = localization;
+
+            const derivedDoc = await strapi.documents(model).findOne({
+              documentId,
+              locale,
+              populate: deepPopulate,
+            });
+
+            let mergedData = structuredClone(content);
+
+            const sourceForUnsupportedFields = derivedDoc || sourceDocWithAllFields;
+            mergedData = await mergeUnsupportedFields(
+              mergedData,
+              sourceForUnsupportedFields,
+              schema,
+              getModelBound
+            );
+
+            await strapi.documents(model).update({
+              documentId,
+              locale,
+              fields: [],
+              data: mergedData,
+            });
+          })
+        );
+
+        const failedLocales: string[] = [];
+        results.forEach((result, index) => {
+          if (result.status === 'rejected') {
+            const locale = aiResult.localizations[index]?.locale;
+            failedLocales.push(locale);
+            const reason =
+              result.reason instanceof Error ? result.reason.message : String(result.reason);
+            strapi.log.error(
+              `AI Localizations: failed to save locale "${locale}" for ${model} document ${documentId}: ${reason}`
+            );
+          }
+        });
+
         await aiLocalizationJobsService.upsertJobForDocument({
           documentId,
           contentType: model,
           sourceLocale: document.locale,
           targetLocales,
-          status: 'failed',
+          status: failedLocales.length > 0 ? 'failed' : 'completed',
         });
+      } finally {
+        inFlightDocuments.delete(documentKey);
 
-        throw error;
-      }
+        const queued = queuedLocalizations.get(documentKey);
+        if (queued) {
+          queuedLocalizations.delete(documentKey);
 
-      // Use populate-builder service for deep populate to fetch all nested fields
-      const populateBuilderService = strapi.plugin('content-manager').service('populate-builder');
-      // @ts-expect-error - populate-builder service returns a callable function
-      const deepPopulate = await populateBuilderService(model).populateDeep(Infinity).build();
-      const getModelBound = strapi.getModel.bind(strapi);
-
-      // Fetch the source document with all fields populated (for new locales that don't exist yet)
-      const sourceDocWithAllFields = await strapi.documents(model).findOne({
-        documentId,
-        locale: document.locale,
-        populate: deepPopulate,
-      });
-
-      const results = await Promise.allSettled(
-        aiResult.localizations.map(async (localization) => {
-          const { content, locale } = localization;
-
-          const derivedDoc = await strapi.documents(model).findOne({
-            documentId,
-            locale,
-            populate: deepPopulate,
-          });
-
-          let mergedData = structuredClone(content);
-
-          const sourceForUnsupportedFields = derivedDoc || sourceDocWithAllFields;
-          mergedData = await mergeUnsupportedFields(
-            mergedData,
-            sourceForUnsupportedFields,
-            schema,
-            getModelBound
-          );
-
-          await strapi.documents(model).update({
-            documentId,
-            locale,
-            fields: [],
-            data: mergedData,
-          });
-        })
-      );
-
-      const failedLocales: string[] = [];
-      results.forEach((result, index) => {
-        if (result.status === 'rejected') {
-          const locale = aiResult.localizations[index]?.locale;
-          failedLocales.push(locale);
-          const reason =
-            result.reason instanceof Error ? result.reason.message : String(result.reason);
-          strapi.log.error(
-            `AI Localizations: failed to save locale "${locale}" for ${model} document ${documentId}: ${reason}`
-          );
+          try {
+            await this.generateDocumentLocalizations(queued);
+          } catch (error) {
+            strapi.log.error('AI Localizations generation failed', error);
+          }
         }
-      });
-
-      await aiLocalizationJobsService.upsertJobForDocument({
-        documentId,
-        contentType: model,
-        sourceLocale: document.locale,
-        targetLocales,
-        status: failedLocales.length > 0 ? 'failed' : 'completed',
-      });
+      }
     },
     setupMiddleware() {
       strapi.documents.use(async (context, next) => {
