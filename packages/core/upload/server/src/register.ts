@@ -7,7 +7,7 @@ import type { Core, Providers } from '@strapi/types';
 import registerUploadMiddleware from './middlewares/upload';
 import { unsignRichtextAndBlocksUrls } from './migrations/unsign-richtext-and-blocks-urls';
 import spec from '../../documentation/content-api.json';
-import type { Config, File, InputFile } from './types';
+import type { Config, InputFile, SignableFile, UploadProvider } from './types';
 import { aiMetadataJob } from './models/ai-metadata-job';
 import { registerUploadMcpTools } from './mcp';
 import { warnOnSizeLimitMismatch } from './size-limit-warning';
@@ -65,7 +65,7 @@ export async function register({ strapi }: { strapi: Core.Strapi }) {
   }
 }
 
-const createProvider = (config: Config) => {
+const createProvider = (config: Config): UploadProvider => {
   const { providerOptions, actionOptions = {} } = config;
 
   const providerName = String(config.provider ?? '').toLowerCase();
@@ -168,10 +168,17 @@ const wrapWithActionOptions = (
       REPLACE_METHODS.has(name)
         ? // A `null` entry, such as one from `env.json()`, counts as missing: the base branch never
           // passed replace options, so a `null` there must not reach the provider.
-          async (newFile: File, oldFile: File, options?: unknown, ...rest: unknown[]) =>
-            call(name, [newFile, oldFile, options ?? actionOptions[name] ?? undefined, ...rest])
-        : async (file: File, options = actionOptions[name], ...rest: unknown[]) =>
-            call(name, [file, options, ...rest]),
+          async (
+            newFile: Providers.Upload.ProviderFile,
+            oldFile: Providers.Upload.StoredProviderFile,
+            options?: unknown,
+            ...rest: unknown[]
+          ) => call(name, [newFile, oldFile, options ?? actionOptions[name] ?? undefined, ...rest])
+        : async (
+            file: Providers.Upload.ProviderFile,
+            options = actionOptions[name],
+            ...rest: unknown[]
+          ) => call(name, [file, options, ...rest]),
     ])
   );
 };
@@ -180,7 +187,7 @@ const baseProvider = {
   extend(obj: unknown) {
     Object.assign(this, obj);
   },
-  checkFileSize(file: InputFile, { sizeLimit }: { sizeLimit: number }) {
+  checkFileSize(file: InputFile, { sizeLimit }: Providers.Upload.CheckFileSizeOptions) {
     if (sizeLimit && kbytesToBytes(file.size) > sizeLimit) {
       throw new PayloadTooLargeError(
         `${file.originalFilename} exceeds size limit of ${bytesToHumanReadable(sizeLimit)}.`,
@@ -188,7 +195,7 @@ const baseProvider = {
       );
     }
   },
-  getSignedUrl(file: File) {
+  getSignedUrl<T extends SignableFile>(file: T) {
     return file;
   },
   isPrivate() {

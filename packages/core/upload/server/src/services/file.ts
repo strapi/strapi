@@ -12,7 +12,13 @@ import { async, errors, file as fileUtils } from '@strapi/utils';
 import { FOLDER_MODEL_UID, FILE_MODEL_UID } from '../constants';
 import { getService } from '../utils';
 
-import { Config, type File } from '../types';
+import {
+  Config,
+  type File,
+  type FileFormat,
+  type SignableFile,
+  type UploadProvider,
+} from '../types';
 import type { UploadTooLargeDetails } from '../../../shared/contracts/files';
 
 const { ApplicationError, ValidationError } = errors;
@@ -293,8 +299,8 @@ const deleteByIds = async (ids: number[] = []) => {
   return filesToDelete;
 };
 
-const signFileUrls = async (file: File) => {
-  const { provider } = strapi.plugins.upload;
+const signFileUrls = async <T extends SignableFile>(file: T): Promise<T> => {
+  const provider: UploadProvider = strapi.plugins.upload.provider;
   const { provider: providerConfig } = strapi.config.get<Config>('plugin::upload');
   const isPrivate = await provider.isPrivate();
 
@@ -304,7 +310,7 @@ const signFileUrls = async (file: File) => {
     return file;
   }
 
-  const signUrl = async (file: File) => {
+  const signUrl = async (file: SignableFile | FileFormat) => {
     const signedUrl = await provider.getSignedUrl(file);
     // A provider can return the URL unchanged (e.g. S3 with a CDN `baseUrl`). Flagging it as
     // signed would make the admin skip its cache-buster and show a stale image after a crop.
