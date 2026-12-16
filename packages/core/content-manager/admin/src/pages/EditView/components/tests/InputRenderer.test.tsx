@@ -1,6 +1,6 @@
 import { render } from '@tests/utils';
 
-import { InputRenderer, getComponentLayout } from '../InputRenderer';
+import { InputRenderer, getComponentLayout, type InputRendererProps } from '../InputRenderer';
 
 import type { EditLayout } from '../../../../hooks/useDocumentLayout';
 
@@ -54,7 +54,10 @@ jest.mock('../../../../preview/hooks/usePreviewInputManager', () => ({
   usePreviewInputManager: () => ({}),
 }));
 
-const document = { document: { documentId: 'doc' }, schema: { kind: 'collectionType' } } as any;
+const document = {
+  document: { documentId: 'doc' },
+  schema: { kind: 'collectionType' },
+} as unknown as InputRendererProps['document'];
 
 describe('<InputRenderer />', () => {
   beforeEach(() => {
