@@ -28,7 +28,7 @@ describe('Cron service', () => {
       },
     } as any;
 
-    cron = createCronService();
+    cron = createCronService(global.strapi);
   });
 
   afterEach(() => {
@@ -77,7 +77,7 @@ describe('Cron service', () => {
 
     vi.resetModules();
     const { default: createIsolatedCronService } = await import('../cron');
-    const isolatedCron = createIsolatedCronService();
+    const isolatedCron = createIsolatedCronService(global.strapi);
 
     expect(cronerRequires()).toBe(0);
 
@@ -299,6 +299,39 @@ describe('Cron service', () => {
       'Cron job "boom" failed',
       expect.any(Error)
     );
+  });
+
+  it('logs through the injected instance after global.strapi is deleted (#27469)', async () => {
+    // Strapi.destroy() ends with `delete global.strapi`. A job that is already running
+    // when that happens must still report its failure through the instance it was created with.
+    const instance = global.strapi;
+    const injectedCron = createCronService(instance);
+    let failTask: (error: Error) => void = () => {};
+
+    injectedCron.add({
+      inFlight: {
+        task: () =>
+          new Promise<void>((_, reject) => {
+            failTask = reject;
+          }),
+        options: '0 0 1 1 *',
+      },
+    });
+
+    const run = injectedCron.jobs[0].job.trigger();
+
+    // @ts-expect-error: simulate the last step of Strapi.destroy()
+    delete global.strapi;
+    failTask(new Error('cron-after-shutdown'));
+    await run;
+
+    expect(instance.log.error).toHaveBeenCalledWith(
+      'Cron job "inFlight" failed',
+      expect.objectContaining({ message: 'cron-after-shutdown' })
+    );
+
+    injectedCron.destroy();
+    global.strapi = instance;
   });
 
   it('accepts 5-field and 6-field cron strings', () => {

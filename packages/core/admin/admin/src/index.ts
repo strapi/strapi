@@ -30,6 +30,20 @@ export * from './components/ContentBox';
 export * from './components/SubNav';
 export * from './components/GradientBadge';
 export { SettingsListToolbarSelect as unstable_SettingsListToolbarSelect } from './components/SettingsListToolbarFilters';
+export {
+  ControlledPluginFormFields as unstable_PluginFormFields,
+  type ControlledPluginFormFieldsProps as unstable_PluginFormFieldsProps,
+} from './components/PluginFormFields';
+export {
+  MainNavMenu as unstable_MainNavMenu,
+  type MainNavMenuProps as unstable_MainNavMenuProps,
+} from './components/MainNav/NavMenus';
+export {
+  MainNavTint as unstable_MainNavTint,
+  type MainNavTintProps as unstable_MainNavTintProps,
+} from './components/MainNav/MainNav';
+/** @internal */
+export { SettingsListToolbarFilters } from './components/SettingsListToolbarFilters';
 
 /** @internal */
 export { tours } from './components/GuidedTour/Tours';
@@ -83,6 +97,16 @@ export {
   useScopedPersistentState,
   usePersistentStateScope,
 } from './hooks/usePersistentState';
+/** @internal */
+export { useSettingsListPluginParams } from './hooks/useSettingsListExtensions';
+/** @internal */
+export { FormikPluginFormFields } from './components/PluginFormFields';
+export { useClearAdminCache as unstable_useClearAdminCache } from './hooks/useClearAdminCache';
+export { hasUnsavedChanges as unstable_hasUnsavedChanges } from './utils/unsavedChangesRegistry';
+/** @internal */
+export { usePluginListHeaders, usePluginToolbarFilters } from './hooks/usePluginListExtensions';
+/** @internal */
+export type { PluginListHeader, ResolvedPluginListHeader } from './hooks/usePluginListExtensions';
 export { useAdminUsers } from './services/users';
 export { useGetCountDocumentsQuery } from './services/homepage';
 
@@ -117,6 +141,16 @@ export type {
 } from '../../shared/contracts/shared';
 export type { RBACContext, RBACMiddleware } from './core/apis/rbac';
 export type { WidgetWithUID as WidgetType, WidgetArgs } from './core/apis/Widgets';
+export type {
+  MainNavMenuArgs as unstable_MainNavMenuArgs,
+  MainNavMenuComponentProps as unstable_MainNavMenuComponentProps,
+  MainNavTintArgs as unstable_MainNavTintArgs,
+} from './core/apis/MainNav';
+export type {
+  FormFieldsArgs as unstable_FormFieldsArgs,
+  FormFieldsForm as unstable_FormFieldsForm,
+  FormFieldsProps as unstable_FormFieldsProps,
+} from './core/apis/FormFields';
 
 /**
  * Utils

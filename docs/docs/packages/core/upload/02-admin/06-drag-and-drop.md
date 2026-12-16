@@ -53,12 +53,16 @@ Hovering a collapsed tree folder that has subfolders for `SPRING_LOAD_DELAY_MS` 
 [`canDropItemOnFolder`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/utils/canDropItemOnFolder.ts) decides every drop. A folder target is valid when all of these hold:
 
 - The drag set is not empty.
-- No dragged folder is the target, and the target is not a descendant of a dragged folder. `isFolderDescendantOf` walks the tree from `getFolderStructure`.
+- No dragged folder is the target, and the target is not a descendant of a dragged folder. `isFolderDescendantOf` walks up from the target through the parents in the tree from `getFolderStructure`.
 - No item already lives in the target. One item that would not move blocks the whole drop.
+- The structure lists the target. Until it loads, or when its request fails, every drop on a folder is refused, silently, like the highlight.
+- The target is not [read-only](../index.md#read-only-items) in the folder structure. This check comes last.
 
 The root is valid when at least one item is not already at the root.
 
-`computeValidDropTargets` evaluates the predicate once per drag set, for the root and for every folder of the structure, and returns a `Set`. Each droppable reads `isValidDropTarget(id)` from the context, so hovering does not walk the tree. `handleDragEnd` runs `canDropItemOnFolder` again before it sends the request, so the highlight is not the guard.
+`getDropRefusal` in the same file says why a drop is refused: `invalid` for the first rules, or `read-only` with the folder's reason. `handleDragEnd` shows that reason in a toast and stays silent on an invalid drop, so a drop where the items already are says nothing, even in a read-only folder. `canDropItemOnFolder` is `getDropRefusal(...) === null`.
+
+`computeValidDropTargets` evaluates the predicate once per drag set, for the root and for every folder of the structure, and returns a `Set`. Each droppable reads `isValidDropTarget(id)` from the context, so hovering does not walk the tree. The predicate finds folders through an index of the structure (id to node and parent), built once per structure and kept in a `WeakMap`, so the drag start does not walk the tree once per folder either. `handleDragEnd` runs `getDropRefusal` again before it sends the request, so the highlight is not the guard.
 
 `BulkMoveDialog` filters its destinations with the same predicate, and `buildDragSetFromSelection` in `utils/buildDragSetFromSelection.ts` turns a selection into the same `DragItemData[]`. A change to `canDropItemOnFolder` applies to both paths. Do not add a rule to only one of them.
 
@@ -120,10 +124,10 @@ On failure, the toast shows the server message, or "An error occurred while movi
 
 ## Tests
 
-Unit tests are in `Dnd/tests/`, `FolderTree/tests/` and `utils/tests/`. The e2e specs are in [`tests/e2e/tests/media-library/`](https://github.com/strapi/strapi/tree/develop/tests/e2e/tests/media-library):
+Unit tests are in `Dnd/tests/`, `FolderTree/tests/` and `utils/tests/`. The e2e specs are in [`tests-next/ui/tests/media-library/`](https://github.com/strapi/strapi/tree/develop/tests-next/ui/tests/media-library):
 
-- `drag-drop-shallow.spec.ts`: files and folders onto folders in both views, a folder onto itself, the success toast, and the chip centered under the pointer within 1px.
-- `drag-drop-deep.spec.ts`: the sidebar targets, spring-loading, a folder hidden behind the summary row, Home, the descendant guard, and a mixed selection that clears after the move.
-- `bulk-move.spec.ts`: the move dialog.
+- `drag-drop-shallow.ui-test.ts`: files and folders onto folders in both views, a folder onto itself, the success toast, and the chip centered under the pointer within 1px.
+- `drag-drop-deep.ui-test.ts`: the sidebar targets, spring-loading, a folder hidden behind the summary row, Home, the descendant guard, and a mixed selection that clears after the move.
+- `bulk-move.ui-test.ts`: the move dialog.
 
-The helpers are in `page-objects/AssetsPage.ts`: `dragItemToFolder`, `dragItemToTreeFolder`, `dragItemToHome`, `dragFolderToSelf`, `grabItemAndHold`, and `springLoadFolder` or `springLoadOnto` followed by `dropDraggedItemOn`. They drive `page.mouse`. The drag helpers press at the center of the item and move 12px to pass the 8px activation distance before going anywhere else. If you raise the activation distance, update that first step. `dropDraggedItemOn` only finishes a drag that a hold or spring-load helper started. `waitForMoveSuccess` waits for a notification that contains "been moved". See [Testing](./08-testing.md) for how to run the suites.
+The helpers are in `tests-next/ui/pages/media-library/assets-page.ts`: `dragItemToFolder`, `dragItemToTreeFolder`, `dragItemToHome`, `dragFolderToSelf`, `grabItemAndHold`, and `dragItemOver` followed by `dropDraggedItemOn`. They drive `page.mouse`. A drag presses at the center of the item and moves 12px to pass the 8px activation distance, then waits for the drag preview (`drag-overlay-chip`) before going anywhere else: moves sent before dnd-kit starts the drag are lost, and the drop then lands on no target. If you raise the activation distance, update that first step. Before the release, the helpers wait for the chip to be centered on the pointer, move once more inside the target, and wait again: dnd-kit sets `over` in an effect one render after the move, and a release sent before that render drops on the previous target. `dragItemOver` leaves the button down over a target, so the test waits for what hovering causes (a spring-loaded folder opening) before `dropDraggedItemOn`. `moveSuccessNotification` is the notification that contains "been moved". See [Testing](./08-testing.md) for how to run the suites.

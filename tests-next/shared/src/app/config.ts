@@ -23,8 +23,18 @@ export const PROBE_TIMEOUT = 2_000;
 
 export type Suite = 'ui' | 'api' | 'cli';
 
+/**
+ * Ports in each suite's range: one app per worker, so a suite runs at most this many workers
+ * (the ui suite caps Playwright's `workers` with it).
+ */
+export const SUITE_PORT_RANGE = 20;
+
 /** Each suite gets its own port range, so suites can run at the same time. */
-const SUITE_PORT_OFFSET: Record<Suite, number> = { ui: 0, api: 20, cli: 40 };
+const SUITE_PORT_OFFSET: Record<Suite, number> = {
+  ui: 0,
+  api: SUITE_PORT_RANGE,
+  cli: 2 * SUITE_PORT_RANGE,
+};
 
 /**
  * Port of the `index`-th app of a suite: one per Playwright or Vitest worker. A worker runs one

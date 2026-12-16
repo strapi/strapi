@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
+import type { Core } from '@strapi/types';
+
 import { createModule } from '../index';
+import { createConfigProvider } from '../../../services/config';
 
 const strapi = {} as never;
 
@@ -24,5 +27,39 @@ describe('createModule', () => {
     const gamma = createModule('plugin::gamma', { routes }, strapi);
 
     expect(gamma.routes).toBe(routes);
+  });
+
+  it.each([
+    'config',
+    'controllers',
+    'services',
+    'contentTypes',
+    'policies',
+    'middlewares',
+  ] as const)('gives each module that omits %s its own object', (key) => {
+    const alpha: Record<string, unknown> = {};
+    const beta: Record<string, unknown> = {};
+    createModule('plugin::alpha', alpha, strapi);
+    createModule('plugin::beta', beta, strapi);
+
+    expect(alpha[key]).toEqual({});
+    expect(alpha[key]).not.toBe(beta[key]);
+  });
+
+  it('keeps a config value set on one module out of the modules that omit config', () => {
+    const config = createConfigProvider();
+    const registries: Record<string, unknown> = { config };
+    const add = () => undefined;
+    const strapiWithConfig = {
+      get: (name: string) => registries[name] ?? { add },
+    } as unknown as Core.Strapi;
+
+    createModule('plugin::alpha', {}, strapiWithConfig).load();
+    createModule('plugin::beta', {}, strapiWithConfig).load();
+
+    config.set('plugin::alpha.enabled', true);
+
+    expect(config.get('plugin::alpha.enabled')).toBe(true);
+    expect(config.get('plugin::beta.enabled')).toBeUndefined();
   });
 });

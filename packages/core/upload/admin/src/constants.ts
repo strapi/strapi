@@ -127,3 +127,14 @@ export const viewOptions = {
   GRID: 0,
   LIST: 1,
 };
+
+/**
+ * Hooks of the Media Library page, run with `runHookWaterfall`. Experimental: they can change in a
+ * minor release
+ */
+export const HOOKS = {
+  /** Mutates the headers of the table view: `{ displayedHeaders }` */
+  INJECT_COLUMN_IN_TABLE: 'Admin/MediaLibrary/pages/Assets/unstable_inject-column-in-table',
+  /** Mutates the filters plugins add to the toolbar: `{ displayedFilters }` */
+  INJECT_IN_FILTERS: 'Admin/MediaLibrary/pages/Assets/unstable_inject-in-filters',
+} as const;

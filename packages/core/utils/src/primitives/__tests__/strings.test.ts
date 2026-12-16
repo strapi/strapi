@@ -1,4 +1,10 @@
-import { isEqual, getCommonPath, toRegressedEnumValue, joinBy } from '../strings';
+import {
+  isEqual,
+  getCommonPath,
+  toRegressedEnumValue,
+  toGraphQLEnumName,
+  joinBy,
+} from '../strings';
 
 describe('string-formatting', () => {
   describe('isEqual', () => {
@@ -54,6 +60,20 @@ describe('string-formatting', () => {
       ['test_test', 'test_test'],
     ])('%s => %s', (string, expectedResult) => {
       expect(toRegressedEnumValue(string)).toBe(expectedResult);
+    });
+  });
+
+  describe('toGraphQLEnumName', () => {
+    test.each([
+      ['true', 'TRUE'],
+      ['false', 'FALSE'],
+      ['null', 'NULL'],
+      ['True', 'True'],
+      ['TRUE', 'TRUE'],
+      ['_true', 'TRUE'],
+      ['a a', 'a_a'],
+    ])('%s => %s', (string, expectedResult) => {
+      expect(toGraphQLEnumName(string)).toBe(expectedResult);
     });
   });
 

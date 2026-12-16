@@ -8,6 +8,7 @@ import {
 } from '../validation/role';
 import { validatedUpdatePermissionsInput } from '../validation/permission';
 import constants from '../services/constants';
+import { parseRouteId } from '../utils/route-id';
 import { getService } from '../utils';
 import type {
   Create,
@@ -31,12 +32,19 @@ export default {
    * @param {KoaContext} ctx - koa context
    */
   async create(ctx: Context) {
-    const { body } = ctx.request as Create.Request;
+    const { data: body, save } = await getService('form-extensions').internal_prepare('role', {
+      body: (ctx.request as Create.Request).body,
+      user: ctx.state.user,
+      ability: ctx.state.userAbility,
+    });
     await validateRoleCreateInput(body);
 
     const roleService = getService('role');
 
-    const role = await roleService.create(body);
+    const role = await save(
+      () => roleService.create(body),
+      (created) => roleService.deleteByIds([created.id])
+    );
     const sanitizedRole = roleService.sanitizeRole(role) as Omit<AdminRole, 'users' | 'permission'>;
 
     ctx.created({ data: sanitizedRole } satisfies Create.Response);
@@ -54,8 +62,13 @@ export default {
       return ctx.notFound('role.notFound');
     }
 
+    const [data] = await getService('form-extensions').internal_markReadOnly('role', [role], {
+      user: ctx.state.user,
+      ability: ctx.state.userAbility,
+    });
+
     ctx.body = {
-      data: role,
+      data,
     } satisfies FindRole.Response;
   },
 
@@ -78,7 +91,10 @@ export default {
     const roles = await getService('role').findAllWithUsersCount(sanitizedQuery);
 
     ctx.body = {
-      data: roles,
+      data: await getService('form-extensions').internal_markReadOnly('role', roles, {
+        user: ctx.state.user,
+        ability: ctx.state.userAbility,
+      }),
     } satisfies FindRoles.Response;
   },
 
@@ -87,16 +103,12 @@ export default {
    * @param {KoaContext} ctx - koa context
    */
   async update(ctx: Context) {
-    const { id } = ctx.params as Update.Request['params'];
-    const { body } = ctx.request as Omit<Update.Request, 'params'>;
-
+    const id = parseRouteId((ctx.params as Update.Request['params']).id);
     const roleService = getService('role');
 
-    await validateRoleUpdateInput(body);
+    const role = id === null ? null : await roleService.findOne({ id });
 
-    const role = await roleService.findOne({ id });
-
-    if (!role) {
+    if (id === null || !role) {
       return ctx.notFound('role.notFound');
     }
 
@@ -104,7 +116,21 @@ export default {
       throw new ApplicationError("Super admin can't be edited.");
     }
 
-    const updatedRole = await roleService.update({ id }, body);
+    await getService('form-extensions').internal_assertNotReadOnly('role', [role], {
+      user: ctx.state.user,
+      ability: ctx.state.userAbility,
+    });
+
+    const { data: body, save } = await getService('form-extensions').internal_prepare('role', {
+      body: (ctx.request as Omit<Update.Request, 'params'>).body,
+      user: ctx.state.user,
+      ability: ctx.state.userAbility,
+      entityId: id,
+    });
+
+    await validateRoleUpdateInput(body);
+
+    const updatedRole = await save(() => roleService.update({ id }, body));
     const sanitizedRole = roleService.sanitizeRole(updatedRole) as Omit<
       AdminRole,
       'users' | 'permission'
@@ -162,6 +188,11 @@ export default {
       throw new ApplicationError("Super admin permissions can't be edited.");
     }
 
+    await getService('form-extensions').internal_assertNotReadOnly('role', [role], {
+      user: ctx.state.user,
+      ability: ctx.state.userAbility,
+    });
+
     await validatedUpdatePermissionsInput(input);
 
     const normalizedPermissions = (await roleService.hooks.willValidateUpdatePermissions.call(
@@ -206,6 +237,12 @@ export default {
 
     const roleService = getService('role');
 
+    await getService('form-extensions').internal_assertNotReadOnly(
+      'role',
+      await roleService.find({ id }, []),
+      { user: ctx.state.user, ability: ctx.state.userAbility }
+    );
+
     const roles = await roleService.deleteByIds([id]);
 
     const sanitizedRole = roles.map((role) => roleService.sanitizeRole(role))[0] || null;
@@ -225,6 +262,12 @@ export default {
     await validateRolesDeleteInput(body);
 
     const roleService = getService('role');
+
+    await getService('form-extensions').internal_assertNotReadOnly(
+      'role',
+      await roleService.find({ id: { $in: body.ids } }, []),
+      { user: ctx.state.user, ability: ctx.state.userAbility }
+    );
 
     const roles = await roleService.deleteByIds(body.ids);
     const sanitizedRoles = roles.map(roleService.sanitizeRole);

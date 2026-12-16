@@ -116,6 +116,7 @@ describe('RepeatableComponent', () => {
   const render = (
     initialFormValues: Record<string, unknown>,
     props: Partial<RepeatableComponentProps> = {},
+    search = '',
     messages: Record<string, string> = {}
   ) =>
     renderRTL(
@@ -139,11 +140,18 @@ describe('RepeatableComponent', () => {
             </Routes>
           ),
         },
-        initialEntries: ['/content-manager/collection-types/api::address.address/create'],
+        initialEntries: [`/content-manager/collection-types/api::address.address/create${search}`],
       }
     );
 
   const getCopiedBadges = () => screen.queryAllByText('Copied');
+
+  const entries = {
+    [FIELD_NAME]: [
+      { __temp_key__: 'a0', name: 'Entry one' },
+      { __temp_key__: 'a1', name: 'Entry two' },
+    ],
+  };
 
   it('renders the empty initializer when the field value is null', () => {
     render({ [FIELD_NAME]: null });
@@ -304,10 +312,48 @@ describe('RepeatableComponent', () => {
     });
   });
 
+  describe('field query param', () => {
+    it('opens the entry that holds the focused field', () => {
+      render(entries, {}, `?field=${FIELD_NAME}.1.name`);
+
+      expect(screen.getByRole('button', { name: 'Entry two' })).toHaveAttribute(
+        'aria-expanded',
+        'true'
+      );
+      expect(screen.getByRole('button', { name: 'Entry one' })).toHaveAttribute(
+        'aria-expanded',
+        'false'
+      );
+    });
+
+    it('ignores a field that belongs to another attribute', () => {
+      render(entries, {}, '?field=title');
+
+      expect(screen.getByRole('button', { name: 'Entry one' })).toHaveAttribute(
+        'aria-expanded',
+        'false'
+      );
+      expect(screen.getByRole('button', { name: 'Entry two' })).toHaveAttribute(
+        'aria-expanded',
+        'false'
+      );
+    });
+
+    it('ignores a field inside another repeatable component', () => {
+      render(entries, {}, '?field=otherRepeatable.0.name');
+
+      expect(screen.getByRole('button', { name: 'Entry one' })).toHaveAttribute(
+        'aria-expanded',
+        'false'
+      );
+    });
+  });
+
   it('translates an enumeration entry title using the value as the message id', () => {
     render(
       { [FIELD_NAME]: [{ __temp_key__: '0', name: 'md' }] },
       { mainField: { name: 'name', type: 'enumeration' } },
+      '',
       { md: 'Medium' }
     );
 
