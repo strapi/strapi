@@ -128,6 +128,48 @@ describe('createTransaction', () => {
     expect(settled).toEqual({ done: true, result: false });
   });
 
+  test('rollback before the database transaction starts runs rollback on start and prevents commit', async () => {
+    let startTransaction: () => void = () => {};
+    const transactionStarted = new Promise<void>((resolve) => {
+      startTransaction = resolve;
+    });
+    const rollback = jest.fn().mockResolvedValue(undefined);
+    const commit = jest.fn();
+    const strapi = {
+      db: {
+        async transaction(
+          handler: (params: { trx: object; rollback: () => Promise<void> }) => Promise<void>
+        ) {
+          await transactionStarted;
+
+          let rolledBack = false;
+
+          await handler({
+            trx: {},
+            async rollback() {
+              rolledBack = true;
+              await rollback();
+            },
+          });
+
+          if (!rolledBack) {
+            commit();
+          }
+        },
+      },
+    };
+
+    const transaction = createTransaction(strapi as any);
+    const rollingBack = transaction.rollback();
+
+    startTransaction();
+
+    await expect(rollingBack).resolves.toBe(true);
+    await expect(transaction.commit()).resolves.toBeUndefined();
+    expect(rollback).toHaveBeenCalledTimes(1);
+    expect(commit).not.toHaveBeenCalled();
+  });
+
   test('commit resolves when the rollback was requested before a failed start', async () => {
     const strapi = {
       db: {
