@@ -2,25 +2,51 @@ import type { Knex } from 'knex';
 
 import type { Database } from '..';
 import type { MigrationFileBuilder } from './file-builder';
+import type { MigrationMeta } from './runner';
+import type { StrapiMigrationHandler } from './define-migration';
+import { createMigrationContext } from './context';
+
+export interface MigrationProviderStatus {
+  tableExists: boolean;
+  executed: string[];
+  pending: MigrationMeta[];
+}
+
+export interface MigrationDownOptions {
+  step?: number;
+}
+
+export interface MigrationsStatus {
+  user: MigrationProviderStatus;
+  internal: MigrationProviderStatus;
+  hasPending: boolean;
+}
 
 export interface UserMigrationProvider {
   shouldRun(): Promise<boolean>;
-  up(): Promise<void>;
-  down(): Promise<void>;
+  status(): Promise<MigrationProviderStatus>;
+  up(): Promise<MigrationMeta[]>;
+  down(options?: MigrationDownOptions): Promise<MigrationMeta[]>;
 }
 
 export interface InternalMigrationProvider {
   register(migration: Migration): void;
   shouldRun(): Promise<boolean>;
-  up(): Promise<void>;
-  down(): Promise<void>;
+  status(): Promise<MigrationProviderStatus>;
+  up(): Promise<MigrationMeta[]>;
+  down(options?: MigrationDownOptions): Promise<MigrationMeta[]>;
 }
+
 export interface MigrationProvider {
-  providers: { internal: InternalMigrationProvider };
+  providers: {
+    user: UserMigrationProvider;
+    internal: InternalMigrationProvider;
+  };
   createFileBuilder(): MigrationFileBuilder;
   shouldRun(): Promise<boolean>;
+  status(): Promise<MigrationsStatus>;
   up(): Promise<void>;
-  down(): Promise<void>;
+  down(options?: MigrationDownOptions): Promise<void>;
 }
 
 export type Context = { db: Database };
@@ -50,4 +76,8 @@ export type Migration = {
 
 export const wrapTransaction = (db: Database) => (fn: MigrationFn) => () => {
   return db.transaction(({ trx }) => Promise.resolve(fn(trx, db)));
+};
+
+export const wrapStrapiMigration = (db: Database) => (fn: StrapiMigrationHandler) => () => {
+  return db.transaction(({ trx }) => Promise.resolve(fn(createMigrationContext(db, trx))));
 };

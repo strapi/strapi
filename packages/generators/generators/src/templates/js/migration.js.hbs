@@ -1,15 +1,17 @@
 'use strict';
 
+const { defineMigration } = require('@strapi/strapi');
+
 /**
  * Migration `{{ name }}`
  */
-
-module.exports = {
-  /**
-   *
-   * @param {import('knex').Knex} knex
-   */
-  async up(knex) {
-
+module.exports = defineMigration({
+  async up({ schema, data }) {
+    // Use `schema` (createTable, addColumn, renameColumn, ...) and `data`
+    // (selectRows, insertRows, updateRows, deleteRows, ...) for dialect-portable migrations.
   },
-};
+
+  async down({ schema, data }) {
+    // Reverse the changes made in `up`.
+  },
+});

@@ -12,6 +12,27 @@ export { default as compileStrapi } from './compile';
 export * as factories from './factories';
 export * as ai from './ai';
 export { defineApp } from './define-app';
+export { DatabaseSchemaOutOfSyncError } from './utils/schema-sync-error';
+export {
+  defineMigration,
+  isStrapiMigration,
+  type MigrationColumnDefinition,
+  type MigrationColumnType,
+  type MigrationContext,
+  type MigrationDataClient,
+  type MigrationDialect,
+  type MigrationForeignKeyDefinition,
+  type MigrationIndexOptions,
+  type MigrationLogger,
+  type MigrationRawDefault,
+  type MigrationSchemaClient,
+  type MigrationTableBuilder,
+  type SchemaSyncMode,
+  type SchemaSyncStatus,
+  type StrapiMigration,
+  type StrapiMigrationDefinition,
+  type StrapiMigrationHandler,
+} from '@strapi/database';
 
 export const createStrapi = (options: Partial<StrapiOptions> = {}): Core.Strapi => {
   const strapi = new Strapi({

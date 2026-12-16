@@ -28,7 +28,16 @@ export default {
 
 ## User migrations
 
-User migrations live in the application's `database/migrations` directory (or `<outDir>/database/migrations` when `database.settings.useTypescriptMigrations` is enabled, in which case the compiled output is discovered). They run before schema sync, inside a transaction, and receive `(knex, db)` where `db` is the `Database` instance. In `strapi develop`, the cluster primary recompiles the app before it forks the new worker on every reload, so a `.ts` migration written to the source directory (for example by the Content-Type Builder) is emitted to `<outDir>/database/migrations` and discovered on that same reload. `strapi build` does the same for production.
+User migrations live in the application's `database/migrations` directory (or `<outDir>/database/migrations` when `database.settings.useTypescriptMigrations` is enabled, in which case the compiled output is discovered). In `strapi develop`, the cluster primary recompiles the app before it forks the new worker on every reload, so a `.ts` migration written to the source directory (for example by the Content-Type Builder) is emitted to `<outDir>/database/migrations` and discovered on that same reload. `strapi build` does the same for production.
+
+Use `defineMigration` from `@strapi/strapi` (or `@strapi/database`) to write dialect-portable, engine-agnostic migrations. The `up` and `down` handlers receive a `MigrationContext` with `schema`, `data`, `raw`, `dialect`, and `logger`, running inside a transaction. Legacy migrations exporting `async up(knex, db)` and `.sql` files remain supported.
+
+When `database.settings.schemaSync` is `'auto'` (default), pending migrations run before schema sync during boot. Set `database.settings.schemaSync` to `'check'` or `'off'` and run migrations explicitly through the CLI:
+
+- `strapi db:status [--diff] [--json]` checks schema sync state and pending migrations without mutating the database.
+- `strapi db:migrate [--dry-run]` applies pending user migrations and then internal migrations.
+- `strapi db:migrate:down [--step <count>]` reverts applied user migrations.
+- `strapi db:push [--force | --no-force] [--skip-migrations]` runs schema synchronization explicitly outside server boot.
 
 ### File ordering
 

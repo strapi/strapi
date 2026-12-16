@@ -11,6 +11,10 @@ import { command as configurationDump } from './configuration/dump';
 import { command as configurationRestore } from './configuration/restore';
 import { command as listContentTypes } from './content-types/list';
 import { command as renameField } from './content-types/rename-field';
+import { command as dbStatus } from './db/status';
+import { command as dbMigrate } from './db/migrate';
+import { command as dbMigrateDown } from './db/migrate-down';
+import { command as dbPush } from './db/push';
 import { command as listControllers } from './controllers/list';
 import { command as listHooks } from './hooks/list';
 import { command as listMiddlewares } from './middlewares/list';
@@ -49,6 +53,10 @@ export const commands: StrapiCommand[] = [
   consoleCommand,
   listContentTypes,
   renameField,
+  dbStatus,
+  dbMigrate,
+  dbMigrateDown,
+  dbPush,
   listControllers,
   generateCommand,
   listHooks,

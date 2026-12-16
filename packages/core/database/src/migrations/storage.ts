@@ -43,5 +43,18 @@ export const createStorage = (opts: Options) => {
 
       return logs.map((log: { name: string }) => log.name);
     },
+
+    async executedReadOnly(): Promise<{ tableExists: boolean; executed: string[] }> {
+      if (!(await hasMigrationTable())) {
+        return { tableExists: false, executed: [] };
+      }
+
+      const logs = await db.getConnection(tableName).select().from(tableName).orderBy('time');
+
+      return {
+        tableExists: true,
+        executed: logs.map((log: { name: string }) => log.name),
+      };
+    },
   };
 };
