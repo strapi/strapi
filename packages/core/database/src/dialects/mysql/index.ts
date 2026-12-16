@@ -14,6 +14,18 @@ import type { Database } from '../..';
 
 import type { Information } from './database-inspector';
 
+const isPxcStrictModeError = (error: unknown): boolean => {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+
+  const err = error as { message?: unknown; sqlMessage?: unknown };
+  const message = typeof err.message === 'string' ? err.message : '';
+  const sqlMessage = typeof err.sqlMessage === 'string' ? err.sqlMessage : '';
+
+  return /pxc_strict_mode/i.test(message) || /pxc_strict_mode/i.test(sqlMessage);
+};
+
 export default class MysqlDialect extends Dialect {
   schemaInspector: MysqlSchemaInspector;
 
@@ -127,26 +139,51 @@ export default class MysqlDialect extends Dialect {
               : fallbackDatabase;
           mysqlLockName = getMysqlLockName(activeDatabase, lockName);
 
-          const [rows] = await this.db.connection
-            .raw('SELECT GET_LOCK(?, ?) AS acquired', [mysqlLockName, timeoutSeconds])
-            .connection(conn);
+          const deadline = timeoutSeconds <= 0 ? 0 : Date.now() + timeoutSeconds * 1000;
+          let lockAcquired = false;
 
-          const rawValue = rows?.[0]?.acquired;
-          const result = parseMysqlLockResult(rawValue);
+          while (!lockAcquired) {
+            const sliceSeconds = timeoutSeconds <= 0 ? 0 : 1;
+            let rows: Array<{ acquired?: unknown }> | undefined;
 
-          if (result === 1) {
-            return;
-          }
+            try {
+              [rows] = await this.db.connection
+                .raw('SELECT GET_LOCK(?, ?) AS acquired', [mysqlLockName, sliceSeconds])
+                .connection(conn);
+            } catch (error) {
+              if (isPxcStrictModeError(error)) {
+                this.db.logger?.warn(
+                  `MySQL server rejected GET_LOCK due to pxc_strict_mode; running migrations for "${lockName}" without a distributed lock. ` +
+                    'Avoid starting multiple Percona XtraDB Cluster instances simultaneously during upgrades.'
+                );
+                return false;
+              }
+              throw error;
+            }
 
-          if (result === 0) {
+            const rawValue = rows?.[0]?.acquired;
+            const result = parseMysqlLockResult(rawValue);
+
+            if (result === 1) {
+              lockAcquired = true;
+              break;
+            }
+
+            if (result === 0) {
+              if (timeoutSeconds <= 0 || Date.now() >= deadline) {
+                throw new Error(
+                  `Timed out after ${timeoutSeconds}s waiting to acquire MySQL migration lock "${lockName}".`
+                );
+              }
+              continue;
+            }
+
             throw new Error(
-              `Timed out after ${timeoutSeconds}s waiting to acquire MySQL migration lock "${lockName}".`
+              `Failed to acquire MySQL migration lock "${lockName}" (GET_LOCK returned ${String(rawValue)}).`
             );
           }
 
-          throw new Error(
-            `Failed to acquire MySQL migration lock "${lockName}" (GET_LOCK returned ${String(rawValue)}).`
-          );
+          return true;
         },
         release: async (conn) => {
           const [rows] = (await this.db.connection

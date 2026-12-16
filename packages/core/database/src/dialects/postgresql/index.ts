@@ -4,9 +4,11 @@ import * as errors from '../../errors';
 import type { Database } from '../..';
 import Dialect from '../dialect';
 import {
+  DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS,
   DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS,
   getPostgresAdvisoryLockKeys,
   runWithPinnedConnectionLock,
+  sleep,
   type MigrationLockOptions,
 } from '../migration-lock';
 import PostgresqlSchemaInspector from './schema-inspector';
@@ -69,8 +71,29 @@ export default class PostgresDialect extends Dialect {
       typeof rawTimeoutSeconds === 'number' && Number.isFinite(rawTimeoutSeconds)
         ? Math.max(0, rawTimeoutSeconds)
         : DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS;
+    const rawPollIntervalMs = options?.pollIntervalMs ?? DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS;
+    const pollIntervalMs =
+      typeof rawPollIntervalMs === 'number' && Number.isFinite(rawPollIntervalMs)
+        ? Math.max(0, Math.floor(rawPollIntervalMs))
+        : DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS;
     const schema = this.db.getSchemaName?.() || 'public';
     const [key1, key2] = getPostgresAdvisoryLockKeys(`strapi:${schema}:${lockName}`);
+
+    if (
+      !Number.isSafeInteger(key1) ||
+      !Number.isSafeInteger(key2) ||
+      key1 < -2147483648 ||
+      key1 > 2147483647 ||
+      key2 < -2147483648 ||
+      key2 > 2147483647
+    ) {
+      throw new Error(`Invalid PostgreSQL advisory lock keys for "${lockName}"`);
+    }
+
+    // Inline the validated 32-bit integer keys (no `?` parameter bindings) so
+    // pg uses the simple query protocol and does not hold a snapshot/portal
+    // that would block CREATE INDEX CONCURRENTLY in user migrations.
+    const tryLockSql = `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`;
 
     return runWithPinnedConnectionLock(
       this.db,
@@ -81,31 +104,33 @@ export default class PostgresDialect extends Dialect {
 
           try {
             await this.db.connection
-              .raw("SELECT set_config('idle_in_transaction_session_timeout', '0', true)")
+              .raw("SET LOCAL idle_in_transaction_session_timeout = '0'")
               .connection(conn);
+            await this.db.connection.raw('SET LOCAL tcp_keepalives_idle = 60').connection(conn);
+            await this.db.connection.raw('SET LOCAL tcp_keepalives_interval = 10').connection(conn);
+            await this.db.connection.raw('SET LOCAL tcp_keepalives_count = 6').connection(conn);
 
-            if (timeoutSeconds <= 0) {
-              const tryResult = await this.db.connection
-                .raw('SELECT pg_try_advisory_xact_lock(?, ?) AS acquired', [key1, key2])
-                .connection(conn);
+            const deadline = timeoutSeconds <= 0 ? 0 : Date.now() + timeoutSeconds * 1000;
+            let lockAcquired = false;
+
+            while (!lockAcquired) {
+              const tryResult = await this.db.connection.raw(tryLockSql).connection(conn);
               const acquired = tryResult?.rows?.[0]?.acquired;
 
-              if (acquired !== true && acquired !== 't' && acquired !== 1) {
+              if (acquired === true || acquired === 't' || acquired === 1) {
+                lockAcquired = true;
+                break;
+              }
+
+              const remainingMs = deadline - Date.now();
+              if (timeoutSeconds <= 0 || remainingMs <= 0) {
                 throw new Error(
                   `Timed out after ${timeoutSeconds}s waiting for PostgreSQL migration lock "${lockName}"`
                 );
               }
-              return;
+
+              await sleep(Math.min(pollIntervalMs, remainingMs));
             }
-
-            const timeoutMs = Math.max(1, Math.floor(timeoutSeconds * 1000));
-            await this.db.connection
-              .raw("SELECT set_config('lock_timeout', ?, true)", [`${timeoutMs}ms`])
-              .connection(conn);
-
-            await this.db.connection
-              .raw('SELECT pg_advisory_xact_lock(?, ?)', [key1, key2])
-              .connection(conn);
           } catch (acquireErr) {
             try {
               await this.db.connection.raw('ROLLBACK').connection(conn);

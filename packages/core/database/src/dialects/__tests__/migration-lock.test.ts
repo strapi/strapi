@@ -2,7 +2,6 @@ import PostgresDialect from '../postgresql';
 import MysqlDialect from '../mysql';
 import SqliteDialect from '../sqlite';
 import {
-  DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS,
   getMysqlLockName,
   getPostgresAdvisoryLockKeys,
   parseMysqlLockResult,
@@ -66,7 +65,20 @@ const createMockDb = (options?: {
   return { db, client, calls, pooledConn, rawConn, logger };
 };
 
-const defaultPostgresOnRaw = async () => ({ rows: [] });
+const defaultPostgresOnRaw = async (sql: string) => {
+  if (sql.includes('pg_try_advisory_xact_lock')) {
+    return { rows: [{ acquired: true }] };
+  }
+  return { rows: [] };
+};
+
+const expectedPostgresSetupSql = [
+  'BEGIN',
+  "SET LOCAL idle_in_transaction_session_timeout = '0'",
+  'SET LOCAL tcp_keepalives_idle = 60',
+  'SET LOCAL tcp_keepalives_interval = 10',
+  'SET LOCAL tcp_keepalives_count = 6',
+];
 
 describe('migration lock helpers', () => {
   it('derives deterministic signed 32-bit integer pairs for PostgreSQL keys', () => {
@@ -112,13 +124,13 @@ describe('migration lock helpers', () => {
 });
 
 describe('PostgresDialect.withMigrationLock', () => {
-  it('acquires and releases a transaction-scoped pg_advisory_xact_lock on the same pinned connection', async () => {
+  it('sets idle timeout and TCP keepalives, acquires pg_try_advisory_xact_lock with inlined integer keys, and commits on the same pinned connection', async () => {
     const { db, client, calls, pooledConn } = createMockDb({
       schema: 'app_schema',
       onRaw: defaultPostgresOnRaw,
     });
     const dialect = new PostgresDialect(db);
-    const expectedKeys = getPostgresAdvisoryLockKeys('strapi:app_schema:strapi_migrations');
+    const [key1, key2] = getPostgresAdvisoryLockKeys('strapi:app_schema:strapi_migrations');
 
     const result = await dialect.withMigrationLock('strapi_migrations', async () => 'ok');
 
@@ -126,59 +138,89 @@ describe('PostgresDialect.withMigrationLock', () => {
     expect(client.acquireConnection).toHaveBeenCalledTimes(1);
     expect(client.releaseConnection).toHaveBeenCalledWith(pooledConn);
     expect(calls).toEqual([
-      { sql: 'BEGIN', bindings: [], conn: pooledConn },
+      ...expectedPostgresSetupSql.map((sql) => ({ sql, bindings: [], conn: pooledConn })),
       {
-        sql: "SELECT set_config('idle_in_transaction_session_timeout', '0', true)",
+        sql: `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`,
         bindings: [],
         conn: pooledConn,
       },
-      {
-        sql: "SELECT set_config('lock_timeout', ?, true)",
-        bindings: [`${DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS * 1000}ms`],
-        conn: pooledConn,
-      },
-      { sql: 'SELECT pg_advisory_xact_lock(?, ?)', bindings: expectedKeys, conn: pooledConn },
       { sql: 'COMMIT', bindings: [], conn: pooledConn },
     ]);
   });
 
-  it('sets transaction-local lock_timeout via set_config before pg_advisory_xact_lock', async () => {
+  it('polls pg_try_advisory_xact_lock until acquired', async () => {
+    let attempts = 0;
     const { db, calls, pooledConn } = createMockDb({
-      onRaw: defaultPostgresOnRaw,
+      async onRaw(sql) {
+        if (sql.includes('pg_try_advisory_xact_lock')) {
+          attempts += 1;
+          return { rows: [{ acquired: attempts >= 3 }] };
+        }
+        return { rows: [] };
+      },
     });
     const dialect = new PostgresDialect(db);
-    const expectedKeys = getPostgresAdvisoryLockKeys('strapi:public:strapi_migrations');
+    const [key1, key2] = getPostgresAdvisoryLockKeys('strapi:public:strapi_migrations');
+    const tryLockSql = `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`;
 
-    await dialect.withMigrationLock('strapi_migrations', async () => 'ok', { timeoutSeconds: 30 });
+    const result = await dialect.withMigrationLock('strapi_migrations', async () => 'acquired', {
+      timeoutSeconds: 5,
+      pollIntervalMs: 1,
+    });
 
+    expect(result).toBe('acquired');
+    expect(attempts).toBe(3);
     expect(calls).toEqual([
-      { sql: 'BEGIN', bindings: [], conn: pooledConn },
-      {
-        sql: "SELECT set_config('idle_in_transaction_session_timeout', '0', true)",
-        bindings: [],
-        conn: pooledConn,
-      },
-      {
-        sql: "SELECT set_config('lock_timeout', ?, true)",
-        bindings: ['30000ms'],
-        conn: pooledConn,
-      },
-      { sql: 'SELECT pg_advisory_xact_lock(?, ?)', bindings: expectedKeys, conn: pooledConn },
+      ...expectedPostgresSetupSql.map((sql) => ({ sql, bindings: [], conn: pooledConn })),
+      { sql: tryLockSql, bindings: [], conn: pooledConn },
+      { sql: tryLockSql, bindings: [], conn: pooledConn },
+      { sql: tryLockSql, bindings: [], conn: pooledConn },
       { sql: 'COMMIT', bindings: [], conn: pooledConn },
     ]);
   });
 
-  it('uses pg_try_advisory_xact_lock without setting lock_timeout when timeoutSeconds is 0 and lock is acquired', async () => {
+  it('rolls back, disposes, and throws a timeout error when polling exceeds timeoutSeconds', async () => {
+    let attempts = 0;
     const { db, client, calls, pooledConn } = createMockDb({
       async onRaw(sql) {
         if (sql.includes('pg_try_advisory_xact_lock')) {
-          return { rows: [{ acquired: true }] };
+          attempts += 1;
+          return { rows: [{ acquired: false }] };
         }
-        return defaultPostgresOnRaw();
+        return { rows: [] };
       },
     });
     const dialect = new PostgresDialect(db);
-    const expectedKeys = getPostgresAdvisoryLockKeys('strapi:public:strapi_migrations');
+    const fn = jest.fn();
+
+    await expect(
+      dialect.withMigrationLock('strapi_migrations', fn, {
+        timeoutSeconds: 0.03,
+        pollIntervalMs: 5,
+      })
+    ).rejects.toThrow(
+      'Timed out after 0.03s waiting for PostgreSQL migration lock "strapi_migrations"'
+    );
+
+    expect(fn).not.toHaveBeenCalled();
+    expect(attempts).toBeGreaterThanOrEqual(2);
+    expect(calls[calls.length - 1]).toEqual({
+      sql: 'ROLLBACK',
+      bindings: [],
+      conn: pooledConn,
+    });
+    expect(calls.some((c) => c.sql === 'COMMIT')).toBe(false);
+    expect((pooledConn as any).__knex__disposed).toBeInstanceOf(Error);
+    expect(client.destroyRawConnection).toHaveBeenCalledWith(pooledConn);
+    expect(client.releaseConnection).toHaveBeenCalledWith(pooledConn);
+  });
+
+  it('performs a single pg_try_advisory_xact_lock attempt when timeoutSeconds is 0 and lock is acquired', async () => {
+    const { db, client, calls, pooledConn } = createMockDb({
+      onRaw: defaultPostgresOnRaw,
+    });
+    const dialect = new PostgresDialect(db);
+    const [key1, key2] = getPostgresAdvisoryLockKeys('strapi:public:strapi_migrations');
 
     const result = await dialect.withMigrationLock('strapi_migrations', async () => 'ok', {
       timeoutSeconds: 0,
@@ -187,15 +229,10 @@ describe('PostgresDialect.withMigrationLock', () => {
     expect(result).toBe('ok');
     expect(client.releaseConnection).toHaveBeenCalledWith(pooledConn);
     expect(calls).toEqual([
-      { sql: 'BEGIN', bindings: [], conn: pooledConn },
+      ...expectedPostgresSetupSql.map((sql) => ({ sql, bindings: [], conn: pooledConn })),
       {
-        sql: "SELECT set_config('idle_in_transaction_session_timeout', '0', true)",
+        sql: `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`,
         bindings: [],
-        conn: pooledConn,
-      },
-      {
-        sql: 'SELECT pg_try_advisory_xact_lock(?, ?) AS acquired',
-        bindings: expectedKeys,
         conn: pooledConn,
       },
       { sql: 'COMMIT', bindings: [], conn: pooledConn },
@@ -208,10 +245,11 @@ describe('PostgresDialect.withMigrationLock', () => {
         if (sql.includes('pg_try_advisory_xact_lock')) {
           return { rows: [{ acquired: false }] };
         }
-        return defaultPostgresOnRaw();
+        return { rows: [] };
       },
     });
     const dialect = new PostgresDialect(db);
+    const [key1, key2] = getPostgresAdvisoryLockKeys('strapi:public:strapi_migrations');
     const fn = jest.fn();
 
     await expect(
@@ -222,9 +260,8 @@ describe('PostgresDialect.withMigrationLock', () => {
 
     expect(fn).not.toHaveBeenCalled();
     expect(calls.map((c) => c.sql)).toEqual([
-      'BEGIN',
-      "SELECT set_config('idle_in_transaction_session_timeout', '0', true)",
-      'SELECT pg_try_advisory_xact_lock(?, ?) AS acquired',
+      ...expectedPostgresSetupSql,
+      `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`,
       'ROLLBACK',
     ]);
     expect((pooledConn as any).__knex__disposed).toBeInstanceOf(Error);
@@ -232,39 +269,12 @@ describe('PostgresDialect.withMigrationLock', () => {
     expect(client.releaseConnection).toHaveBeenCalledWith(pooledConn);
   });
 
-  it('clamps positive sub-millisecond timeoutSeconds to 1ms instead of 0ms', async () => {
-    const { db, calls, pooledConn } = createMockDb({
-      onRaw: defaultPostgresOnRaw,
-    });
-    const dialect = new PostgresDialect(db);
-    const expectedKeys = getPostgresAdvisoryLockKeys('strapi:public:strapi_migrations');
-
-    await dialect.withMigrationLock('strapi_migrations', async () => 'ok', {
-      timeoutSeconds: 0.0005,
-    });
-
-    expect(calls).toEqual([
-      { sql: 'BEGIN', bindings: [], conn: pooledConn },
-      {
-        sql: "SELECT set_config('idle_in_transaction_session_timeout', '0', true)",
-        bindings: [],
-        conn: pooledConn,
-      },
-      {
-        sql: "SELECT set_config('lock_timeout', ?, true)",
-        bindings: ['1ms'],
-        conn: pooledConn,
-      },
-      { sql: 'SELECT pg_advisory_xact_lock(?, ?)', bindings: expectedKeys, conn: pooledConn },
-      { sql: 'COMMIT', bindings: [], conn: pooledConn },
-    ]);
-  });
-
   it('commits to release the lock and returns the connection when the callback throws', async () => {
     const { db, client, calls, pooledConn } = createMockDb({
       onRaw: defaultPostgresOnRaw,
     });
     const dialect = new PostgresDialect(db);
+    const [key1, key2] = getPostgresAdvisoryLockKeys('strapi:public:strapi_migrations');
     const migrationError = new Error('migration failed');
 
     await expect(
@@ -274,10 +284,8 @@ describe('PostgresDialect.withMigrationLock', () => {
     ).rejects.toBe(migrationError);
 
     expect(calls.map((c) => c.sql)).toEqual([
-      'BEGIN',
-      "SELECT set_config('idle_in_transaction_session_timeout', '0', true)",
-      "SELECT set_config('lock_timeout', ?, true)",
-      'SELECT pg_advisory_xact_lock(?, ?)',
+      ...expectedPostgresSetupSql,
+      `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`,
       'COMMIT',
     ]);
     expect(client.releaseConnection).toHaveBeenCalledWith(pooledConn);
@@ -290,7 +298,7 @@ describe('PostgresDialect.withMigrationLock', () => {
         if (sql === 'COMMIT') {
           throw unlockError;
         }
-        return defaultPostgresOnRaw();
+        return defaultPostgresOnRaw(sql);
       },
     });
     const dialect = new PostgresDialect(db);
@@ -317,7 +325,7 @@ describe('PostgresDialect.withMigrationLock', () => {
         if (sql === 'COMMIT') {
           throw unlockError;
         }
-        return defaultPostgresOnRaw();
+        return defaultPostgresOnRaw(sql);
       },
     });
     const dialect = new PostgresDialect(db);
@@ -334,27 +342,26 @@ describe('PostgresDialect.withMigrationLock', () => {
     expect(client.releaseConnection).toHaveBeenCalledWith(pooledConn);
   });
 
-  it('rolls back, disposes, and releases the connection without calling COMMIT when pg_advisory_xact_lock fails', async () => {
-    const lockError = new Error('lock timeout');
+  it('rolls back, disposes, and releases the connection without calling COMMIT when pg_try_advisory_xact_lock throws', async () => {
+    const lockError = new Error('connection lost');
     const { db, client, calls, pooledConn } = createMockDb({
       async onRaw(sql) {
-        if (sql.includes('pg_advisory_xact_lock')) {
+        if (sql.includes('pg_try_advisory_xact_lock')) {
           throw lockError;
         }
-        return defaultPostgresOnRaw();
+        return { rows: [] };
       },
     });
     const dialect = new PostgresDialect(db);
+    const [key1, key2] = getPostgresAdvisoryLockKeys('strapi:public:strapi_migrations');
     const fn = jest.fn();
 
     await expect(dialect.withMigrationLock('strapi_migrations', fn)).rejects.toBe(lockError);
 
     expect(fn).not.toHaveBeenCalled();
     expect(calls.map((c) => c.sql)).toEqual([
-      'BEGIN',
-      "SELECT set_config('idle_in_transaction_session_timeout', '0', true)",
-      "SELECT set_config('lock_timeout', ?, true)",
-      'SELECT pg_advisory_xact_lock(?, ?)',
+      ...expectedPostgresSetupSql,
+      `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`,
       'ROLLBACK',
     ]);
     expect((pooledConn as any).__knex__disposed).toBe(lockError);
@@ -386,10 +393,10 @@ describe('PostgresDialect.withMigrationLock', () => {
     const { db, client, calls, rawConn } = createMockDb({
       poolMax: 2,
       async onRaw(sql) {
-        if (sql.includes('pg_advisory_xact_lock')) {
+        if (sql.includes('pg_try_advisory_xact_lock')) {
           throw acquireError;
         }
-        return defaultPostgresOnRaw();
+        return { rows: [] };
       },
     });
     const dialect = new PostgresDialect(db);
@@ -406,7 +413,7 @@ describe('PostgresDialect.withMigrationLock', () => {
 });
 
 describe('MysqlDialect.withMigrationLock', () => {
-  it('acquires and releases GET_LOCK / RELEASE_LOCK on the same pinned connection', async () => {
+  it('acquires and releases GET_LOCK (1s slice) / RELEASE_LOCK on the same pinned connection', async () => {
     const { db, client, calls, pooledConn } = createMockDb({
       database: 'prod_db',
       async onRaw(sql) {
@@ -435,7 +442,7 @@ describe('MysqlDialect.withMigrationLock', () => {
       },
       {
         sql: 'SELECT GET_LOCK(?, ?) AS acquired',
-        bindings: [expectedLockName, DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS],
+        bindings: [expectedLockName, 1],
         conn: pooledConn,
       },
       {
@@ -444,6 +451,63 @@ describe('MysqlDialect.withMigrationLock', () => {
         conn: pooledConn,
       },
     ]);
+  });
+
+  it('polls GET_LOCK(?, 1) across retries until acquired', async () => {
+    let now = 1_000_000;
+    const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    let attempts = 0;
+
+    try {
+      const { db, calls, pooledConn } = createMockDb({
+        database: 'prod_db',
+        async onRaw(sql) {
+          if (sql.includes('SELECT DATABASE()')) {
+            return [[{ db: 'prod_db' }], []];
+          }
+          if (sql.includes('GET_LOCK')) {
+            attempts += 1;
+            now += 1000;
+            return [[{ acquired: attempts >= 3 ? 1 : 0 }], []];
+          }
+          return [[{ released: 1 }], []];
+        },
+      });
+      const dialect = new MysqlDialect(db);
+      const expectedLockName = getMysqlLockName('prod_db', 'strapi_migrations');
+
+      const result = await dialect.withMigrationLock('strapi_migrations', async () => 'ok', {
+        timeoutSeconds: 10,
+      });
+
+      expect(result).toBe('ok');
+      expect(attempts).toBe(3);
+      expect(calls).toEqual([
+        { sql: 'SELECT DATABASE() AS db', bindings: [], conn: pooledConn },
+        {
+          sql: 'SELECT GET_LOCK(?, ?) AS acquired',
+          bindings: [expectedLockName, 1],
+          conn: pooledConn,
+        },
+        {
+          sql: 'SELECT GET_LOCK(?, ?) AS acquired',
+          bindings: [expectedLockName, 1],
+          conn: pooledConn,
+        },
+        {
+          sql: 'SELECT GET_LOCK(?, ?) AS acquired',
+          bindings: [expectedLockName, 1],
+          conn: pooledConn,
+        },
+        {
+          sql: 'SELECT RELEASE_LOCK(?) AS released',
+          bindings: [expectedLockName],
+          conn: pooledConn,
+        },
+      ]);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   it.each([[undefined], ['']])(
@@ -474,7 +538,7 @@ describe('MysqlDialect.withMigrationLock', () => {
         },
         {
           sql: 'SELECT GET_LOCK(?, ?) AS acquired',
-          bindings: [expectedLockName, DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS],
+          bindings: [expectedLockName, 1],
           conn: pooledConn,
         },
         {
@@ -514,7 +578,7 @@ describe('MysqlDialect.withMigrationLock', () => {
         },
         {
           sql: 'SELECT GET_LOCK(?, ?) AS acquired',
-          bindings: [expectedLockName, DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS],
+          bindings: [expectedLockName, 1],
           conn: pooledConn,
         },
         {
@@ -550,7 +614,7 @@ describe('MysqlDialect.withMigrationLock', () => {
     }
   );
 
-  it('throws a timeout error and releases connection without RELEASE_LOCK when GET_LOCK returns 0', async () => {
+  it('uses a single 0s GET_LOCK attempt when timeoutSeconds is 0', async () => {
     const { db, client, calls, pooledConn } = createMockDb({
       async onRaw(sql) {
         if (sql.includes('SELECT DATABASE()')) {
@@ -560,22 +624,76 @@ describe('MysqlDialect.withMigrationLock', () => {
       },
     });
     const dialect = new MysqlDialect(db);
+    const expectedLockName = getMysqlLockName('strapi_db', 'strapi_migrations');
     const fn = jest.fn();
 
     await expect(
-      dialect.withMigrationLock('strapi_migrations', fn, { timeoutSeconds: 15 })
+      dialect.withMigrationLock('strapi_migrations', fn, { timeoutSeconds: 0 })
     ).rejects.toThrow(
-      'Timed out after 15s waiting to acquire MySQL migration lock "strapi_migrations".'
+      'Timed out after 0s waiting to acquire MySQL migration lock "strapi_migrations".'
     );
 
     expect(fn).not.toHaveBeenCalled();
-    expect(calls.map((c) => c.sql)).toEqual([
-      'SELECT DATABASE() AS db',
-      'SELECT GET_LOCK(?, ?) AS acquired',
+    expect(calls).toEqual([
+      { sql: 'SELECT DATABASE() AS db', bindings: [], conn: pooledConn },
+      {
+        sql: 'SELECT GET_LOCK(?, ?) AS acquired',
+        bindings: [expectedLockName, 0],
+        conn: pooledConn,
+      },
     ]);
-    expect((pooledConn as any).__knex__disposed).toBeInstanceOf(Error);
-    expect(client.destroyRawConnection).toHaveBeenCalledWith(pooledConn);
     expect(client.releaseConnection).toHaveBeenCalledWith(pooledConn);
+  });
+
+  it('polls GET_LOCK(?, 1) until timeoutSeconds elapses and releases connection without RELEASE_LOCK', async () => {
+    let now = 1_000_000;
+    const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => now);
+
+    try {
+      const { db, client, calls, pooledConn } = createMockDb({
+        async onRaw(sql) {
+          if (sql.includes('SELECT DATABASE()')) {
+            return [[{ db: 'strapi_db' }], []];
+          }
+          now += 1000;
+          return [[{ acquired: 0 }], []];
+        },
+      });
+      const dialect = new MysqlDialect(db);
+      const expectedLockName = getMysqlLockName('strapi_db', 'strapi_migrations');
+      const fn = jest.fn();
+
+      await expect(
+        dialect.withMigrationLock('strapi_migrations', fn, { timeoutSeconds: 3 })
+      ).rejects.toThrow(
+        'Timed out after 3s waiting to acquire MySQL migration lock "strapi_migrations".'
+      );
+
+      expect(fn).not.toHaveBeenCalled();
+      expect(calls).toEqual([
+        { sql: 'SELECT DATABASE() AS db', bindings: [], conn: pooledConn },
+        {
+          sql: 'SELECT GET_LOCK(?, ?) AS acquired',
+          bindings: [expectedLockName, 1],
+          conn: pooledConn,
+        },
+        {
+          sql: 'SELECT GET_LOCK(?, ?) AS acquired',
+          bindings: [expectedLockName, 1],
+          conn: pooledConn,
+        },
+        {
+          sql: 'SELECT GET_LOCK(?, ?) AS acquired',
+          bindings: [expectedLockName, 1],
+          conn: pooledConn,
+        },
+      ]);
+      expect((pooledConn as any).__knex__disposed).toBeInstanceOf(Error);
+      expect(client.destroyRawConnection).toHaveBeenCalledWith(pooledConn);
+      expect(client.releaseConnection).toHaveBeenCalledWith(pooledConn);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   it('throws a failure error and releases connection without RELEASE_LOCK when GET_LOCK returns NULL', async () => {
@@ -599,6 +717,78 @@ describe('MysqlDialect.withMigrationLock', () => {
       'SELECT DATABASE() AS db',
       'SELECT GET_LOCK(?, ?) AS acquired',
     ]);
+    expect(client.releaseConnection).toHaveBeenCalledWith(pooledConn);
+  });
+
+  it.each([
+    [
+      'message',
+      Object.assign(
+        new Error(
+          'Percona-XtraDB-Cluster prohibits use of GET_LOCK with pxc_strict_mode = ENFORCING'
+        ),
+        { errno: 1105 }
+      ),
+    ],
+    [
+      'sqlMessage',
+      Object.assign(new Error('ER_UNKNOWN_ERROR'), {
+        errno: 1105,
+        sqlMessage:
+          'Percona-XtraDB-Cluster prohibits use of GET_LOCK with PXC_STRICT_MODE = ENFORCING',
+      }),
+    ],
+  ])(
+    'warns and runs callback unlocked without RELEASE_LOCK when GET_LOCK fails with pxc_strict_mode in %s',
+    async (_field, pxcError) => {
+      const { db, client, calls, pooledConn, logger } = createMockDb({
+        async onRaw(sql) {
+          if (sql.includes('SELECT DATABASE()')) {
+            return [[{ db: 'strapi_db' }], []];
+          }
+          if (sql.includes('GET_LOCK')) {
+            throw pxcError;
+          }
+          return [[{ released: 1 }], []];
+        },
+      });
+      const dialect = new MysqlDialect(db);
+      const fn = jest.fn().mockResolvedValue('ran-unlocked');
+
+      const result = await dialect.withMigrationLock('strapi_migrations', fn);
+
+      expect(result).toBe('ran-unlocked');
+      expect(fn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('pxc_strict_mode'));
+      expect(calls.map((c) => c.sql)).toEqual([
+        'SELECT DATABASE() AS db',
+        'SELECT GET_LOCK(?, ?) AS acquired',
+      ]);
+      expect((pooledConn as any).__knex__disposed).toBeUndefined();
+      expect(client.destroyRawConnection).not.toHaveBeenCalled();
+      expect(client.releaseConnection).toHaveBeenCalledWith(pooledConn);
+    }
+  );
+
+  it('rethrows non-PXC errors from GET_LOCK and disposes the connection', async () => {
+    const dbError = new Error('Lost connection to MySQL server during query');
+    const { db, client, pooledConn, logger } = createMockDb({
+      async onRaw(sql) {
+        if (sql.includes('SELECT DATABASE()')) {
+          return [[{ db: 'strapi_db' }], []];
+        }
+        throw dbError;
+      },
+    });
+    const dialect = new MysqlDialect(db);
+    const fn = jest.fn();
+
+    await expect(dialect.withMigrationLock('strapi_migrations', fn)).rejects.toBe(dbError);
+
+    expect(fn).not.toHaveBeenCalled();
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect((pooledConn as any).__knex__disposed).toBe(dbError);
+    expect(client.destroyRawConnection).toHaveBeenCalledWith(pooledConn);
     expect(client.releaseConnection).toHaveBeenCalledWith(pooledConn);
   });
 

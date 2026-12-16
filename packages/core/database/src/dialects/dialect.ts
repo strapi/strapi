@@ -69,9 +69,10 @@ export default class Dialect {
   }
 
   /**
-   * Executes `fn` while holding a session-scoped database advisory lock so
-   * concurrent Strapi instances do not run migrations simultaneously. Dialects
-   * without cross-process advisory locks (such as SQLite) run `fn` directly.
+   * Executes `fn` while holding a database advisory lock (session-scoped on
+   * MySQL/MariaDB, transaction-scoped on PostgreSQL) so concurrent Strapi
+   * instances do not run migrations simultaneously. Dialects without
+   * cross-process advisory locks (such as SQLite) run `fn` directly.
    */
   async withMigrationLock<T>(
     _lockName: string,
