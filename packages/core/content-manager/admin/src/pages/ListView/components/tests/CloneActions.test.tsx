@@ -140,6 +140,17 @@ describe('Duplicate actions', () => {
     expect(getMenuItems()).toEqual(['Edit', '---', 'Duplicate', '---', 'Delete entry']);
   });
 
+  it('disables "Duplicate" while the entry does not exist in the current locale', async () => {
+    const { user } = renderRowMenu({} as Document);
+
+    await user.click(await screen.findByRole('button', { name: 'Row actions' }));
+
+    expect(screen.getByRole('menuitem', { name: 'Duplicate' })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    );
+  });
+
   it('offers to duplicate the current locale or all the locales of an entry', async () => {
     const { user } = renderRowMenu(createRow('en', ['fr']));
 

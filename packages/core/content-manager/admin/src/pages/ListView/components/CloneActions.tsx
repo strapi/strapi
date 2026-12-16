@@ -88,7 +88,7 @@ const CloneAction: DocumentActionComponent = ({
   }
 
   const description: InternalDocumentActionDescription = {
-    disabled: !canCreate || !document,
+    disabled: !canCreate || !document?.id,
     group: CLONE_ACTIONS_GROUP,
     icon: <StyledDuplicate />,
     label:

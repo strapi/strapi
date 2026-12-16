@@ -34,6 +34,14 @@ const PARTIAL_READER = {
   roles: ['clone-partial-reader'],
 };
 
+const AUTHOR = {
+  email: 'clone-author@test.io',
+  password: 'Testing123!',
+  firstname: 'Clone',
+  lastname: 'Author',
+  roles: ['clone-author'],
+};
+
 type Row = {
   documentId: Data.DocumentID;
   locale: string;
@@ -50,6 +58,7 @@ describe('Content Manager: duplicate an entry in all its locales', () => {
   let rq: Client;
   let rqRestricted: Client;
   let rqPartialReader: Client;
+  let rqAuthor: Client;
 
   const createDocument = async (uid: UID.ContentType, dataByLocale: Record<string, object>) => {
     const [[firstLocale, firstData], ...otherLocales] = Object.entries(dataByLocale);
@@ -167,14 +176,25 @@ describe('Content Manager: duplicate an entry in all its locales', () => {
               },
             ],
           },
+          {
+            name: 'Clone author',
+            code: 'clone-author',
+            permissions: ['create', 'read', 'update'].map((action) => ({
+              action: `plugin::content-manager.explorer.${action}`,
+              subject: ARTICLE,
+              properties: { fields: ['title', 'rating'], locales: ['en', 'fr'] },
+              conditions: ['admin::is-creator'],
+            })),
+          },
         ],
-        adminUsers: [SUPER_ADMIN, RESTRICTED_EDITOR, PARTIAL_READER],
+        adminUsers: [SUPER_ADMIN, RESTRICTED_EDITOR, PARTIAL_READER, AUTHOR],
       },
     });
 
     rq = await createAdminClient(ctx.server, SUPER_ADMIN);
     rqRestricted = await createAdminClient(ctx.server, RESTRICTED_EDITOR);
     rqPartialReader = await createAdminClient(ctx.server, PARTIAL_READER);
+    rqAuthor = await createAdminClient(ctx.server, AUTHOR);
   });
 
   afterAll(stopAllServers);
@@ -249,6 +269,37 @@ describe('Content Manager: duplicate an entry in all its locales', () => {
     expect(await findRows(ARTICLE, res.body.data.documentId)).toMatchObject([
       { locale: 'en', title: 'Hello' },
       { locale: 'fr', title: 'Bonjour' },
+    ]);
+  });
+
+  test('duplicates the entry of a role limited to what its users created', async () => {
+    const created = await rqAuthor.post(`/content-manager/collection-types/${ARTICLE}`, {
+      query: { locale: 'en' },
+      body: { title: 'Mine' },
+    });
+    expect(created.status).toBe(201);
+    const sourceId: Data.DocumentID = created.body.data.documentId;
+
+    const translated = await rqAuthor.put(
+      `/content-manager/collection-types/${ARTICLE}/${sourceId}`,
+      {
+        query: { locale: 'fr' },
+        body: { title: 'La mienne' },
+      }
+    );
+    expect(translated.status).toBe(200);
+
+    const res = await rqAuthor.post(allLocalesUrl(ARTICLE, sourceId), {
+      query: { locale: 'en' },
+      body: {},
+    });
+
+    expect(res.status).toBe(200);
+    expect([...res.body.meta.clonedLocales].sort()).toEqual(['en', 'fr']);
+    expect(res.body.meta.skippedLocales).toEqual([]);
+    expect(await findRows(ARTICLE, res.body.data.documentId)).toMatchObject([
+      { locale: 'en', title: 'Mine', publishedAt: null },
+      { locale: 'fr', title: 'La mienne', publishedAt: null },
     ]);
   });
 
