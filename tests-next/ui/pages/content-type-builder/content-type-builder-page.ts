@@ -3,7 +3,7 @@ import { URL } from 'node:url';
 import { expect, type Locator, type Page } from '@playwright/test';
 
 import { Navigation } from '../../components/navigation';
-import { escapeRegExp } from '../content-manager/relation-field';
+import { escapeRegExp } from '../regexp';
 import { adminResponse } from '../responses';
 
 /**

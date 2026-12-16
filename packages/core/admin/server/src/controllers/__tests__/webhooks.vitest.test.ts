@@ -1,8 +1,6 @@
 import { describe, test, expect, beforeEach, vi, type Mock } from 'vitest';
 import { emitAudit, errors } from '@strapi/utils';
-// @ts-expect-error - types are not generated for this file
-// eslint-disable-next-line import/no-relative-packages
-import createContext from '../../../../../../../tests/helpers/create-context';
+import createContext from 'unit-test-utils/create-context';
 import webhooksController from '../webhooks';
 
 vi.mock('@strapi/utils', async () => ({
@@ -230,6 +228,45 @@ describe('Webhooks controller content type events', () => {
     await expect(webhooksController.updateWebhook(ctx as any)).rejects.toThrow(
       new errors.ValidationError('Content type api::missing.missing does not exist')
     );
+    expect(updateWebhook).not.toHaveBeenCalled();
+  });
+});
+
+describe('Webhooks controller name length', () => {
+  // The webhook `name` is stored in a varchar(255) column
+  const tooLong = 'a'.repeat(256);
+
+  test('createWebhook rejects a name longer than 255 characters', async () => {
+    const createWebhook = vi.fn();
+    setStrapi({ createWebhook });
+    const ctx = createCtx({ body: { ...body, name: tooLong } });
+
+    await expect(webhooksController.createWebhook(ctx as any)).rejects.toMatchObject({
+      name: 'ValidationError',
+      details: { errors: [expect.objectContaining({ path: ['name'] })] },
+    });
+    expect(createWebhook).not.toHaveBeenCalled();
+  });
+
+  test('createWebhook accepts a name of 255 characters', async () => {
+    const created = { ...webhook, name: 'a'.repeat(255) };
+    setStrapi({ createWebhook: vi.fn(async () => created) });
+    const ctx = createCtx({ body: { ...body, name: created.name } });
+
+    await webhooksController.createWebhook(ctx as any);
+
+    expect(ctx.created).toHaveBeenCalledWith({ data: created });
+  });
+
+  test('updateWebhook rejects a name longer than 255 characters', async () => {
+    const updateWebhook = vi.fn();
+    setStrapi({ findWebhook: vi.fn(async () => webhook), updateWebhook });
+    const ctx = createCtx({ params: { id: '4' }, body: { ...body, name: tooLong } });
+
+    await expect(webhooksController.updateWebhook(ctx as any)).rejects.toMatchObject({
+      name: 'ValidationError',
+      details: { errors: [expect.objectContaining({ path: ['name'] })] },
+    });
     expect(updateWebhook).not.toHaveBeenCalled();
   });
 });

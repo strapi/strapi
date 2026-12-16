@@ -12,6 +12,7 @@ import {
 import { prefixFileUrlWithBackendUrl } from '../utils/urls';
 
 import { adminApi } from './api';
+import { authService } from './auth';
 
 import type { Dispatch } from '../core/store/configure';
 import type { AnyAction, ThunkDispatch } from '@reduxjs/toolkit';
@@ -140,6 +141,21 @@ const admin = adminApi
     overrideExisting: false,
   });
 
+type AdminApiState = Parameters<ReturnType<typeof admin.endpoints.init.select>>[0];
+type AdminThunkDispatch = ThunkDispatch<AdminApiState, unknown, AnyAction>;
+
+interface KeptQueries {
+  init?: Init.Response['data'];
+  information?: Information.Response['data'];
+  user?: ReturnType<ReturnType<typeof authService.endpoints.getMe.select>>['data'];
+  permissions?: ReturnType<
+    ReturnType<typeof authService.endpoints.getMyPermissions.select>
+  >['data'];
+}
+
+// A second call before the first restore lands finds the queries empty: it reuses these
+let pendingRestore: { kept: KeptQueries } | null = null;
+
 /**
  * Clear data cached for the previous admin while retaining `/admin/init`.
  *
@@ -148,16 +164,84 @@ const admin = adminApi
  * redirect away before the registration flow reaches `/usecase`.
  */
 const resetAdminApiState = (dispatch: Dispatch): void => {
-  type InitState = Parameters<ReturnType<typeof admin.endpoints.init.select>>[0];
-  type AdminThunkDispatch = ThunkDispatch<InitState, unknown, AnyAction>;
-
   (dispatch as AdminThunkDispatch)((thunkDispatch, getState) => {
     const init = admin.endpoints.init.select()(getState()).data;
 
+    // Pending restores belong to the previous user
+    pendingRestore = null;
     thunkDispatch(adminApi.util.resetApiState());
 
     if (init) {
       thunkDispatch(admin.util.upsertQueryData('init', undefined, init));
+    }
+  });
+};
+
+type AuthApiState = Parameters<ReturnType<typeof authService.endpoints.getMe.select>>[0];
+type AuthThunkDispatch = ThunkDispatch<AuthApiState, unknown, AnyAction>;
+
+const REFETCH = { subscribe: false, forceRefetch: true } as const;
+
+// For the same user only: on a user change, use `resetAdminApiState`
+const clearAdminApiCache = (dispatch: Dispatch): void => {
+  const adminDispatch = dispatch as AdminThunkDispatch;
+  const authDispatch = dispatch as AuthThunkDispatch;
+
+  const adminState = adminDispatch((_, getState) => getState());
+  const authState = authDispatch((_, getState) => getState());
+  const pending = pendingRestore?.kept;
+  const kept: KeptQueries = {
+    init: admin.endpoints.init.select()(adminState).data ?? pending?.init,
+    information: admin.endpoints.information.select()(adminState).data ?? pending?.information,
+    user: authService.endpoints.getMe.select()(authState).data ?? pending?.user,
+    permissions:
+      authService.endpoints.getMyPermissions.select()(authState).data ?? pending?.permissions,
+  };
+  const restore = { kept };
+  pendingRestore = restore;
+
+  dispatch(adminApi.util.resetApiState());
+
+  // Refetch only once the upsert has created the entry, or RTK drops the unsubscribed answer
+  const upserts: Array<PromiseLike<unknown>> = [];
+  const restoreThenRefetch = (upsert: PromiseLike<unknown>, refetch: () => unknown) => {
+    upserts.push(upsert);
+    void upsert.then(refetch);
+  };
+
+  if (kept.init) {
+    restoreThenRefetch(
+      adminDispatch(admin.util.upsertQueryData('init', undefined, kept.init)),
+      () => adminDispatch(admin.endpoints.init.initiate(undefined, REFETCH))
+    );
+  }
+
+  if (kept.information) {
+    restoreThenRefetch(
+      adminDispatch(admin.util.upsertQueryData('information', undefined, kept.information)),
+      () => adminDispatch(admin.endpoints.information.initiate(undefined, REFETCH))
+    );
+  }
+
+  if (kept.user) {
+    restoreThenRefetch(
+      authDispatch(authService.util.upsertQueryData('getMe', undefined, kept.user)),
+      () => authDispatch(authService.endpoints.getMe.initiate(undefined, REFETCH))
+    );
+  }
+
+  if (kept.permissions) {
+    restoreThenRefetch(
+      authDispatch(
+        authService.util.upsertQueryData('getMyPermissions', undefined, kept.permissions)
+      ),
+      () => authDispatch(authService.endpoints.getMyPermissions.initiate(undefined, REFETCH))
+    );
+  }
+
+  void Promise.all(upserts).then(() => {
+    if (pendingRestore === restore) {
+      pendingRestore = null;
     }
   });
 };
@@ -187,6 +271,7 @@ export {
   useGetGuidedTourMetaQuery,
   useLazyGetDebugDumpQuery,
   resetAdminApiState,
+  clearAdminApiCache,
 };
 
 export type { ConfigurationLogo };
