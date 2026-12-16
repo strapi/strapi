@@ -47,7 +47,7 @@ describe('Admin | UseCasePage', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
 
       await expectOnboardingDone();
-      expect(requests).toHaveLength(1);
+      await waitFor(() => expect(requests).toHaveLength(1));
       expect(requests[0]).toMatchObject({ persona: { role: 'front_end_developer' } });
     });
 
@@ -66,7 +66,7 @@ describe('Admin | UseCasePage', () => {
       await user.click(screen.getByRole('button', { name: 'Skip this question' }));
 
       await expectOnboardingDone();
-      expect(requests).toHaveLength(1);
+      await waitFor(() => expect(requests).toHaveLength(1));
       expect(requests[0]).toMatchObject({ persona: {} });
       expect(requests[0]).not.toHaveProperty('persona.role');
     });
