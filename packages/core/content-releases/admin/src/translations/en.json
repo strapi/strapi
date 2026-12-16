@@ -206,5 +206,6 @@
   "reason-drawer.held-back-by.more": "and {count, plural, one {# other entry} other {# other entries}}",
   "pages.ReleaseDetails.entry-validation.review-stage": "Review stage",
   "reason-drawer.title.not-checked": "Not checked yet",
-  "reason-drawer.fields.unreadable": "{missingReason, select, unchecked {This entry hasn’t been checked yet. Saving it checks it.} unrecorded {Why it isn’t ready wasn’t recorded. Saving the entry checks it again.} other {The entry couldn’t be validated}}"
+  "reason-drawer.fields.unreadable": "{missingReason, select, unchecked {This entry hasn’t been checked yet. Saving it checks it.} unrecorded {Why it isn’t ready wasn’t recorded. Saving the entry checks it again.} other {The entry couldn’t be validated}}",
+  "cancel": "Cancel"
 }

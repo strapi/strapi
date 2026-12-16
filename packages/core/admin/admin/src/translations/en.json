@@ -1122,5 +1122,10 @@
   "app.loading": "Loading...",
   "global.move": "Move",
   "content-manager.bulk-publish.already-published": "Already Published",
-  "content-manager.bulk-unpublish.already-unpublished": "Already Unpublished"
+  "content-manager.bulk-unpublish.already-unpublished": "Already Unpublished",
+  "actions.created": "Created workflow",
+  "actions.updated": "Updated workflow",
+  "actions.deleted": "Deleted workflow",
+  "Settings.review-workflows.stage.delete": "Duplicate stage",
+  "content-manager.containers.empty-label": "Untitled"
 }
