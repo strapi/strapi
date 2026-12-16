@@ -6,7 +6,7 @@ import chalk from 'chalk';
 import { env } from '@strapi/utils';
 import type { Core } from '@strapi/types';
 
-import pkg from '../../../package.json';
+import { name as packageName, version as packageVersion } from '../../../package.json';
 
 const CHECK_INTERVAL = 1000 * 60 * 60 * 24 * 1; // 1 day
 const NOTIF_INTERVAL = 1000 * 60 * 60 * 24 * 7; // 1 week
@@ -34,7 +34,7 @@ export const createUpdateNotifier = (strapi: Core.Strapi) => {
 
   try {
     config = new Configstore(
-      pkg.name,
+      packageName,
       {},
       { configPath: path.join(strapi.dirs.app.root, '.strapi-updater.json') }
     );
@@ -58,7 +58,7 @@ export const createUpdateNotifier = (strapi: Core.Strapi) => {
       // `import packageJson from 'package-json'` — rollup's `interop: 'auto'` resolves the
       // default export shape correctly.
       const { default: packageJson } = await import('package-json');
-      const res = await packageJson(pkg.name);
+      const res = await packageJson(packageName);
       if (res.version) {
         config.set('latest', res.version);
         config.set('lastUpdateCheck', now);
@@ -77,13 +77,13 @@ export const createUpdateNotifier = (strapi: Core.Strapi) => {
       !process.stdout.isTTY ||
       lastNotification + notifInterval > now ||
       !semver.valid(latestVersion) ||
-      !semver.valid(pkg.version) ||
-      semver.lte(latestVersion, pkg.version)
+      !semver.valid(packageVersion) ||
+      semver.lte(latestVersion, packageVersion)
     ) {
       return;
     }
 
-    const message = boxen(getUpdateMessage(latestVersion, pkg.version), boxenOptions);
+    const message = boxen(getUpdateMessage(latestVersion, packageVersion), boxenOptions);
     config.set('lastNotification', now);
     console.log(message);
   };
