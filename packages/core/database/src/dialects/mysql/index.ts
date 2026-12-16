@@ -152,6 +152,13 @@ export default class MysqlDialect extends Dialect {
                 .connection(conn);
             } catch (error) {
               if (isPxcStrictModeError(error)) {
+                if (this.db.config?.settings?.allowUnlockedMigrations === false) {
+                  throw new Error(
+                    `MySQL server rejected GET_LOCK for "${lockName}" due to pxc_strict_mode, and settings.allowUnlockedMigrations is false.`,
+                    { cause: error }
+                  );
+                }
+
                 this.db.logger?.warn(
                   `MySQL server rejected GET_LOCK due to pxc_strict_mode; running migrations for "${lockName}" without a distributed lock. ` +
                     'Avoid starting multiple Percona XtraDB Cluster instances simultaneously during upgrades.'

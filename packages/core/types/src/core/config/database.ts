@@ -64,6 +64,14 @@ export interface Database<TClient extends Database.ClientKind = Database.ClientK
     runMigrations?: boolean;
     useTypescriptMigrations?: boolean;
     /**
+     * Allow running migrations without a distributed lock when the database server refuses to
+     * acquire one (for example Percona XtraDB Cluster with `pxc_strict_mode=ENFORCING`). Defaults
+     * to true (logs a warning and runs unlocked). When false, startup fails instead of falling
+     * back. Must be a boolean (for example `env.bool('DATABASE_ALLOW_UNLOCKED_MIGRATIONS', true)`):
+     * a string is not read as false. SQLite is unaffected because it does not use advisory locks.
+     */
+    allowUnlockedMigrations?: boolean;
+    /**
      * Describe the pool on connection pool timeouts. Defaults to true. Must be a boolean (for
      * example `env.bool('DATABASE_POOL_TIMEOUT_DIAGNOSTICS', true)`): a string is not read as false.
      */
