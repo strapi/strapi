@@ -103,9 +103,21 @@ const NavButtonImpl = ({ children, to, ...props }: LinkProps) => {
 /* -------------------------------------------------------------------------------------------------
  * Tooltip
  * -----------------------------------------------------------------------------------------------*/
-const TooltipImpl = ({ children, label, position = 'right' }: NavLink.TooltipProps) => {
+const TooltipImpl = ({
+  children,
+  label,
+  position = 'right',
+  open,
+  onOpenChange,
+}: NavLink.TooltipProps) => {
   return (
-    <Tooltip side={position} label={label} delayDuration={0}>
+    <Tooltip
+      side={position}
+      label={label}
+      delayDuration={0}
+      open={open}
+      onOpenChange={onOpenChange}
+    >
       <span>{children}</span>
     </Tooltip>
   );
@@ -171,6 +183,8 @@ namespace NavLink {
     children: React.ReactNode;
     label?: string;
     position?: DSTooltipProps['side'];
+    open?: DSTooltipProps['open'];
+    onOpenChange?: DSTooltipProps['onOpenChange'];
   }
 }
 

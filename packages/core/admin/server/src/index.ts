@@ -27,7 +27,7 @@ let admin = {
 };
 
 const mergeRoutes = (a: any, b: any, key: string) => {
-  return _.isArray(a) && _.isArray(b) && key === 'routes' ? a.concat(b) : undefined;
+  return Array.isArray(a) && Array.isArray(b) && key === 'routes' ? a.concat(b) : undefined;
 };
 
 if (strapi.EE) {
@@ -35,3 +35,10 @@ if (strapi.EE) {
 }
 
 export default admin;
+export type {
+  ExtensibleForm as unstable_ExtensibleForm,
+  FormContext as unstable_FormContext,
+  FormExtensionsService as unstable_FormExtensionsService,
+  FormInputParam as unstable_FormInputParam,
+  ReadOnlyReason as unstable_ReadOnlyReason,
+} from './services/form-extensions';

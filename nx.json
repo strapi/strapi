@@ -37,7 +37,11 @@
       "cache": true
     },
     "test:unit": {
-      "inputs": ["default", "{workspaceRoot}/jest-preset.unit.js"],
+      "inputs": [
+        "default",
+        "{workspaceRoot}/jest-preset.unit.js",
+        "{workspaceRoot}/packages/utils/unit-test-utils/**"
+      ],
       "cache": true
     },
     "test:front": {
@@ -110,6 +114,13 @@
           }
         }
       }
+    },
+    "releaseTag": {
+      "strictPreid": false
     }
-  }
+  },
+  "affected": {
+    "legacy": true
+  },
+  "analytics": false
 }

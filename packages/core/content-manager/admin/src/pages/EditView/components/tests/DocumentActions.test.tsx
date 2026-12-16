@@ -1,18 +1,21 @@
 import * as React from 'react';
 
 import { fireEvent, render, screen, waitFor } from '@tests/utils';
+import { createIntl } from 'react-intl';
 
 const mockCreate = jest.fn();
 const mockUpdateDocument = jest.fn();
 const mockPublish = jest.fn();
 const mockSetParentFormValue = jest.fn();
 const mockDispatch = jest.fn();
+const mockResetForm = jest.fn();
 const mockCountDraftRelations = jest.fn();
 const mockUseDraftRelationCountQuery = jest.fn();
 const mockDiscard = jest.fn();
 const mockFetchDraftDocument = jest.fn();
 const mockNavigate = jest.fn();
 const mockParams: { id?: string } = {};
+const mockDocumentParams = {};
 let mockIsRelationModalContext = true;
 let mockIsAnyRelationModalOpen = false;
 let parentInitialFormValues: Record<string, unknown> | undefined;
@@ -59,7 +62,7 @@ jest.mock('@strapi/admin/strapi-admin', () => ({
       validate: async () => ({ errors: undefined }),
       setSubmitting: jest.fn(),
       setErrors: jest.fn(),
-      resetForm: jest.fn(),
+      resetForm: mockResetForm,
     }),
   useQueryParams: () => [{ rawQuery: '', query: {} }],
   useGuidedTour: () => jest.fn(),
@@ -92,7 +95,7 @@ jest.mock('../../../../hooks/useDocumentContext', () => ({
       documentId: undefined,
       model: 'api::child.child',
       collectionType: 'collection-types',
-      params: {},
+      params: mockDocumentParams,
     },
   }),
 }));
@@ -104,6 +107,7 @@ jest.mock('../../../../services/documents', () => ({
   useGetDraftRelationCountQuery: (...args: unknown[]) => mockUseDraftRelationCountQuery(...args),
   useLazyGetDraftRelationCountQuery: () => [mockCountDraftRelations, { isError: false }],
   useLazyGetDocumentQuery: () => [mockFetchDraftDocument],
+  useGetI18nLocalesQuery: () => ({ data: undefined }),
 }));
 jest.mock('../FormInputs/Relations/RelationModal', () => ({
   isAnyRelationModalOpen: () => mockIsAnyRelationModalOpen,
@@ -128,6 +132,7 @@ jest.mock('../FormInputs/Relations/RelationModal', () => ({
   },
 }));
 
+import enTranslations from '../../../../translations/en.json';
 import {
   DiscardAction,
   DocumentActions,
@@ -551,6 +556,31 @@ describe('nested relation parent updates', () => {
       })
     );
   });
+  it('preserves unsaved changes when updating a document fails with an ApplicationError', async () => {
+    mockResetForm.mockClear();
+    mockDispatch.mockClear();
+
+    mockUpdateDocument.mockResolvedValue({
+      error: {
+        name: 'ApplicationError',
+        message: 'Something went wrong',
+      },
+    });
+
+    const { user } = render(
+      <ExistingDocumentActionHarness Action={UpdateAction} label="Save existing" />
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Save existing' }));
+
+    await waitFor(() => {
+      expect(mockResetForm).not.toHaveBeenCalled();
+    });
+
+    expect(mockDispatch).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'CLEAR_PENDING_CONNECTS' })
+    );
+  });
 });
 
 describe('save keyboard shortcut while the relation modal is open', () => {
@@ -701,6 +731,89 @@ describe('draft relations count fetching', () => {
     render(<ActionHarness Action={PublishAction} label="Publish child" />);
 
     expect(mockCountDraftRelations).not.toHaveBeenCalled();
+  });
+});
+
+describe('PublishAction draft relations warning', () => {
+  const PublishHarness = () => {
+    const action = PublishAction({
+      activeTab: 'draft',
+      documentId: 'child',
+      model: 'api::child.child',
+      collectionType: 'collection-types',
+      meta: { availableStatus: [], availableLocales: [] },
+      document: { documentId: 'child', id: 1, status: 'draft' },
+    });
+
+    return action ? <DocumentActions actions={[{ id: 'publish', ...action }]} /> : null;
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockIsRelationModalContext = false;
+  });
+
+  afterEach(() => {
+    mockIsRelationModalContext = true;
+  });
+
+  const openPublishDialog = async (counts: {
+    unpublishedRelations: number;
+    draftM2mLinks: number;
+  }) => {
+    mockCountDraftRelations.mockResolvedValue({ data: counts });
+
+    const { user } = render(<PublishHarness />);
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'Publish' }));
+
+    return screen.getByRole('alertdialog');
+  };
+
+  const unpublishedRelationsText = {
+    1: 'This entry is related to 1 draft entry. That relation will not be included in the published version. Once that entry is published, you may need to republish this entry to include it. To republish, first make a change to this entry.',
+    2: 'This entry is related to 2 draft entries. Those relations will not be included in the published version. Once those entries are published, you may need to republish this entry to include them. To republish, first make a change to this entry.',
+  } as const;
+
+  it.each([1, 2] as const)(
+    'explains how to include %i unpublished relations later',
+    async (count) => {
+      const dialog = await openPublishDialog({ unpublishedRelations: count, draftM2mLinks: 0 });
+
+      expect(dialog).toHaveTextContent(
+        `${unpublishedRelationsText[count]} Do you still want to publish?`
+      );
+      expect(mockPublish).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([1, 2] as const)(
+    'keeps the default message in sync with en.json for %i unpublished relations',
+    (count) => {
+      const intl = createIntl({ locale: 'en', messages: enTranslations });
+
+      expect(
+        intl.formatMessage({ id: 'popUpWarning.warning.has-draft-relations.message' }, { count })
+      ).toBe(unpublishedRelationsText[count]);
+    }
+  );
+
+  it('adds the many-to-many explanation after the republish advice when both kinds are present', async () => {
+    const dialog = await openPublishDialog({ unpublishedRelations: 1, draftM2mLinks: 2 });
+
+    expect(dialog).toHaveTextContent(
+      `${unpublishedRelationsText[1]} 2 many-to-many links point to draft entries that will become visible once published. Do you still want to publish?`
+    );
+  });
+
+  it('keeps the automatic visibility explanation for many-to-many draft links', async () => {
+    const dialog = await openPublishDialog({ unpublishedRelations: 0, draftM2mLinks: 1 });
+
+    expect(dialog).toHaveTextContent(
+      'It will appear on the live site once that entry is published.'
+    );
+    expect(dialog).not.toHaveTextContent('republish');
   });
 });
 
@@ -1327,6 +1440,50 @@ describe('DocumentActionsMenu', () => {
     await user.click(screen.getByRole('button', { name: 'Close modal' }));
 
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('leaves the focus in a modal opened from the menu instead of giving it back to the trigger', async () => {
+    const { user } = render(
+      <DocumentActionsMenu
+        actions={[
+          {
+            id: '1',
+            label: 'Action 1',
+            // The dialog is only set once the click handler resolves, after the menu has closed
+            onClick: async () => {},
+            dialog: {
+              type: 'modal',
+              title: 'hello world',
+              content: <input aria-label="New position" autoFocus />,
+              footer: null,
+            },
+          },
+          { id: '2', label: 'Action 2', onClick: jest.fn() },
+        ]}
+      />
+    );
+
+    const trigger = screen.getByRole('button', { name: 'More document actions' });
+
+    await user.click(trigger);
+
+    // jsdom doesn't reproduce the browser timing (the closing menu took the focus back from the
+    // field that just got it), so check that the menu doesn't give it back to the trigger
+    const focusTrigger = jest.spyOn(trigger, 'focus');
+
+    await user.click(screen.getByRole('menuitem', { name: 'Action 1' }));
+
+    await waitFor(() => expect(screen.getByLabelText('New position')).toHaveFocus());
+    expect(focusTrigger).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Close modal' }));
+
+    // An action without a dialog still gives the focus back to the trigger
+    focusTrigger.mockClear();
+    await user.click(trigger);
+    await user.click(screen.getByRole('menuitem', { name: 'Action 2' }));
+
+    await waitFor(() => expect(focusTrigger).toHaveBeenCalled());
   });
 
   it('should show correct background colors on hover for different variants', async () => {

@@ -43,28 +43,46 @@ const createService = ({ strapi }: { strapi: Core.Strapi }) => {
       }
 
       const pluginsThatNeedDocumentation = getPluginsThatNeedDocumentation(
+        strapi,
         strapi.config.get('plugin::documentation')
       );
       // Don't apply the override if the plugin is not in the list of plugins that need documentation
       if (pluginOrigin && !pluginsThatNeedDocumentation.includes(pluginOrigin)) return;
 
-      if (excludeFromGeneration.length) {
-        this.excludeFromGeneration(excludeFromGeneration);
-      }
-
-      let overrideToRegister: Partial<PluginConfig>;
-
+      let overrideToRegister: unknown = override;
       // Parse yaml if we receive a string
       if (typeof override === 'string') {
         // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const yaml = require('yaml') as typeof import('yaml');
-        overrideToRegister = yaml.parse(override);
-      } else {
-        overrideToRegister = override;
+        overrideToRegister = require('yaml').parse(override);
       }
 
-      // receive an object we can register it directly
-      registeredOverrides.push(overrideToRegister);
+      // Only an object can hold OpenAPI parts, YAML can also parse to a scalar, an array or null.
+      // Warn and skip instead of throwing, as this runs during register and must not prevent boot
+      if (
+        typeof overrideToRegister !== 'object' ||
+        overrideToRegister === null ||
+        Array.isArray(overrideToRegister) === true
+      ) {
+        let receivedType: string = typeof overrideToRegister;
+        if (overrideToRegister === null) {
+          receivedType = 'null';
+        } else if (Array.isArray(overrideToRegister) === true) {
+          receivedType = 'array';
+        }
+
+        strapi.log.warn(
+          `[documentation] Ignoring override from "${pluginOrigin ?? 'app'}": expected an object, received ${receivedType}`
+        );
+
+        return;
+      }
+
+      // Exclude apis only once the override is valid, so a skipped override changes nothing
+      if (excludeFromGeneration.length > 0) {
+        this.excludeFromGeneration(excludeFromGeneration);
+      }
+
+      registeredOverrides.push(overrideToRegister as Partial<PluginConfig>);
     },
   };
 };

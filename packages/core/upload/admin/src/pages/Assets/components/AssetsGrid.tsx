@@ -1,12 +1,21 @@
-import { Box, Card, CardBody, CardHeader, Checkbox, Flex } from '@strapi/design-system';
+import {
+  Box,
+  Card,
+  CardBody,
+  CardHeader,
+  Checkbox,
+  Divider,
+  Flex,
+  Typography,
+} from '@strapi/design-system';
 import { Folder as FolderIcon } from '@strapi/icons';
 import { useIntl } from 'react-intl';
 import { styled, css } from 'styled-components';
 
 import { TruncatedText } from '../../../components/TruncatedText';
 import { ASSET_TYPES } from '../../../enums';
-import { useMediaLibraryPermissions } from '../../../hooks/useMediaLibraryPermissions';
-import { prefixFileUrlWithBackendUrl } from '../../../utils/files';
+import { useTracking } from '../../../hooks/useTracking';
+import { getAssetSubtitle, prefixFileUrlWithBackendUrl } from '../../../utils/files';
 import { getAssetIcon } from '../../../utils/getAssetIcon';
 import { isEventFromWithin } from '../../../utils/isEventFromWithin';
 import { getTranslationKey } from '../../../utils/translations';
@@ -14,15 +23,19 @@ import { ASSET_DETAILS_TRIGGER_PROPS, ASSET_ITEM_CONTROL_PROPS } from '../consta
 import { useAssetSelection } from '../hooks/useAssetSelection';
 import { useBusyAssetsOptional } from '../hooks/useBusyAssets';
 import { useFolderNavigation } from '../hooks/useFolderNavigation';
+import { useListSettings } from '../hooks/useListSettings';
 import { buildRenderedKeys } from '../utils/renderedKeys';
-import { assetKey, folderKey, type ItemKey } from '../utils/selection';
+import { assetKey, folderKey, getSelectAllState, type ItemKey } from '../utils/selection';
 
 import { AssetActionsMenu } from './AssetActionsMenu';
 import { BusyOverlay } from './BusyOverlay';
 import { useAssetsDndOptional } from './Dnd/AssetsDndProvider';
+import { isFromReorderHandle } from './Dnd/assetSortable';
+import { ReorderHandle } from './Dnd/ReorderHandle';
 import { useFileDraggable, useFolderDraggableDroppable } from './Dnd/useAssetDnd';
 import { FolderActionsMenu } from './FolderActionsMenu';
 import { useItemContextMenuTrigger } from './ItemContextMenu';
+import { ReadOnlyIndicator } from './ReadOnlyIndicator';
 
 import type { File } from '../../../../../shared/contracts/files';
 import type { Folder } from '../../../../../shared/contracts/folders';
@@ -58,14 +71,19 @@ const StyledCard = styled(Card)<{
   $isMovePending?: boolean;
   $isBusy?: boolean;
   $isSelected?: boolean;
+  /** Shown but not choosable here (the picker's `allowedTypes`). */
+  $isUnselectable?: boolean;
 }>`
   border: 1px solid
     ${({ theme, $isSelected }) => ($isSelected ? theme.colors.primary600 : theme.colors.neutral200)};
   border-radius: 8px;
   overflow: hidden;
   isolation: isolate;
-  cursor: ${({ $isMovePending, $isBusy }) => ($isMovePending || $isBusy ? 'wait' : 'pointer')};
-  opacity: ${({ $isDragging }) => ($isDragging ? 0.4 : 1)};
+  cursor: ${({ $isMovePending, $isBusy, $isUnselectable }) => {
+    if ($isMovePending || $isBusy) return 'wait';
+    return $isUnselectable ? 'not-allowed' : 'pointer';
+  }};
+  opacity: ${({ $isDragging, $isUnselectable }) => ($isDragging || $isUnselectable ? 0.4 : 1)};
   /* No opacity change while busy — the overlay does the dimming, and stacking
      one on the other would wash the card out. */
   pointer-events: ${({ $isMovePending, $isBusy }) => ($isMovePending || $isBusy ? 'none' : 'auto')};
@@ -91,13 +109,18 @@ const FoldersRow = styled(Box)`
   grid-column: 1 / -1;
 `;
 
-const MIN_TILE_WIDTH = '240px';
-
-const ItemsGrid = styled(Box)`
+const StyledItemsGrid = styled(Box)<{ $minTileWidth: string }>`
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(${MIN_TILE_WIDTH}, 100%), 1fr));
+  grid-template-columns: ${({ $minTileWidth }) =>
+    `repeat(auto-fill, minmax(min(${$minTileWidth}, 100%), 1fr))`};
   gap: ${({ theme }) => theme.spaces[4]};
 `;
+
+const ItemsGrid = (props: React.ComponentProps<typeof Box>) => {
+  const { gridMinTileWidth } = useListSettings();
+
+  return <StyledItemsGrid $minTileWidth={gridMinTileWidth} {...props} />;
+};
 
 const StyledFolderCard = styled(Flex)<{
   $isDragging?: boolean;
@@ -163,8 +186,8 @@ const FolderCard = ({ folder, orderedItemKeys }: FolderCardProps) => {
   const { formatMessage } = useIntl();
   const { navigateToFolder } = useFolderNavigation();
   const { isMovePending } = useAssetsDndOptional() ?? { isMovePending: false };
-  const { isSelected, toggle, selectRange } = useAssetSelection();
-  const { canUpdate } = useMediaLibraryPermissions();
+  const { isSelected, toggle, selectRange, getSelectability } = useAssetSelection();
+  const { showItemActions } = useListSettings();
   const openContextMenu = useItemContextMenuTrigger();
   const {
     dragData,
@@ -175,6 +198,7 @@ const FolderCard = ({ folder, orderedItemKeys }: FolderCardProps) => {
   } = useFolderDraggableDroppable(folder);
 
   const key = folderKey(folder.id);
+  const selectability = getSelectability(key);
 
   const setNodeRef = (node: HTMLElement | null) => {
     setDragRef(node);
@@ -255,10 +279,11 @@ const FolderCard = ({ folder, orderedItemKeys }: FolderCardProps) => {
         }
       }}
     >
-      {canUpdate && (
+      {selectability !== 'hidden' && (
         <Flex onKeyDown={(e: React.KeyboardEvent) => e.stopPropagation()}>
           <Checkbox
             checked={isSelected(key)}
+            disabled={selectability !== 'enabled'}
             onClick={handleCheckboxClick}
             aria-label={formatMessage(
               {
@@ -274,9 +299,12 @@ const FolderCard = ({ folder, orderedItemKeys }: FolderCardProps) => {
         <FolderIcon width={20} height={20} />
       </FolderIconContainer>
       <FolderName textColor="neutral800">{folder.name}</FolderName>
-      <Flex onClick={stopCardEvent} onKeyDown={stopCardEvent} onPointerDown={stopCardEvent}>
-        <FolderActionsMenu folder={folder} dragData={dragData} />
-      </Flex>
+      <ReadOnlyIndicator readOnly={folder.readOnly} reason={folder.readOnlyReason} />
+      {showItemActions && (
+        <Flex onClick={stopCardEvent} onKeyDown={stopCardEvent} onPointerDown={stopCardEvent}>
+          <FolderActionsMenu folder={folder} dragData={dragData} />
+        </Flex>
+      )}
     </StyledFolderCard>
   );
 };
@@ -285,10 +313,36 @@ const FolderCard = ({ folder, orderedItemKeys }: FolderCardProps) => {
  * AssetPreview
  * -----------------------------------------------------------------------------------------------*/
 
+// The preview box is 16:10 (`padding-bottom: 62.5%`) and the image fills it
+// with `object-fit: cover`.
+const PREVIEW_ASPECT_RATIO = 0.625;
+
+// How much a format may be stretched before a larger one is worth fetching.
+// Without it, 3:2, 4:3 and 16:9 thumbnails fall a few pixels short of a 240px
+// tile and every landscape image would load `small` on 1x screens too.
+const PREVIEW_UPSCALE_TOLERANCE = 1.2;
+
+/**
+ * The widest preview box a format fills well enough, used as its `w`
+ * descriptor. `cover` scales the image until both sides fill the box, so a
+ * portrait or square format is limited by its height: a 104×156 thumbnail
+ * only fills a box 104px wide (124px with the tolerance), far narrower than
+ * a grid tile.
+ */
+const getPreviewWidth = (format?: { width?: number | null; height?: number | null }) => {
+  if (!format?.width || !format?.height) {
+    return undefined;
+  }
+
+  const coverWidth = Math.min(format.width, format.height / PREVIEW_ASPECT_RATIO);
+
+  return Math.floor(coverWidth * PREVIEW_UPSCALE_TOLERANCE);
+};
+
 const PreviewContainer = styled(Box)`
   position: relative;
   width: 100%;
-  padding-bottom: 62.5%;
+  padding-bottom: ${PREVIEW_ASPECT_RATIO * 100}%;
   height: 0;
   overflow: hidden;
   background: repeating-conic-gradient(
@@ -323,6 +377,7 @@ interface AssetPreviewProps {
 
 const AssetPreview = ({ asset }: AssetPreviewProps) => {
   const { alternativeText, ext, formats, mime, url, updatedAt, isLocal, isUrlSigned } = asset;
+  const { gridMinTileWidth } = useListSettings();
 
   if (mime?.includes(ASSET_TYPES.Image)) {
     // Replace keeps the same hash/URL, so without a cache-buster the browser
@@ -341,11 +396,45 @@ const AssetPreview = ({ asset }: AssetPreviewProps) => {
       prefixFileUrlWithBackendUrl(formats?.thumbnail?.url) ?? prefixFileUrlWithBackendUrl(url);
     const mediaURL = rawMediaURL ? appendCacheBuster(rawMediaURL) : rawMediaURL;
 
+    // The thumbnail fits a 245×156 box, so it is upscaled on HiDPI screens,
+    // and a portrait or square one is upscaled on 1x screens too: `cover`
+    // stretches a 104×156 thumbnail across the whole tile width. Offer the
+    // `small` format as a larger candidate. `small` only exists for images
+    // larger than its breakpoint (and when responsive formats are enabled),
+    // so it is optional.
+    const rawLargerURL = formats?.thumbnail?.url
+      ? prefixFileUrlWithBackendUrl(formats?.small?.url)
+      : undefined;
+    const largerURL = rawLargerURL ? appendCacheBuster(rawLargerURL) : undefined;
+
+    // With the width each format fills, the browser picks the lightest one
+    // that fills the tile at the screen's density: the thumbnail for most
+    // landscape images on 1x screens, `small` for portrait, square and
+    // panoramic ones and on HiDPI screens. `sizes` is the narrowest a tile
+    // gets, so a landscape thumbnail can still be stretched in a wide tile,
+    // as before. Without dimensions, fall back to offering `small` to HiDPI
+    // screens only.
+    const thumbnailWidth = getPreviewWidth(formats?.thumbnail);
+    const largerWidth = getPreviewWidth(formats?.small);
+    const hasPreviewWidths = thumbnailWidth !== undefined && largerWidth !== undefined;
+
+    let srcSet: string | undefined;
+    if (largerURL && hasPreviewWidths) {
+      // A `small` that fills no wider a box than the thumbnail never helps.
+      if (largerWidth > thumbnailWidth) {
+        srcSet = `${mediaURL} ${thumbnailWidth}w, ${largerURL} ${largerWidth}w`;
+      }
+    } else if (largerURL) {
+      srcSet = `${largerURL} 2x`;
+    }
+
     if (mediaURL) {
       return (
         <PreviewContainer>
           <StyledImage
             src={mediaURL}
+            srcSet={srcSet}
+            sizes={srcSet && hasPreviewWidths ? gridMinTileWidth : undefined}
             alt={alternativeText || ''}
             // Only signed remote URLs need crossOrigin (cache collision with
             // the preview). Public/unsigned remote thumbnails must render
@@ -425,15 +514,18 @@ interface AssetCardProps {
 const AssetCard = ({ asset, orderedItemKeys, onAssetItemClick }: AssetCardProps) => {
   const { formatMessage } = useIntl();
   const TypeIcon = getAssetIcon(asset.mime, asset.ext);
+  const subtitle = getAssetSubtitle(asset);
   const { isMovePending } = useAssetsDndOptional() ?? { isMovePending: false };
-  const { attributes, listeners, setNodeRef, isDragging, dragData } = useFileDraggable(asset);
-  const { isSelected, toggle, selectRange } = useAssetSelection();
-  const { canUpdate } = useMediaLibraryPermissions();
+  const { attributes, listeners, setNodeRef, isDragging, dragData, dragStyle, dragHandle } =
+    useFileDraggable(asset);
+  const { isSelected, toggle, selectRange, getSelectability } = useAssetSelection();
+  const { showItemActions } = useListSettings();
   const busyMessage = useBusyAssetsOptional()?.getBusyMessage(asset.id) ?? null;
   const openContextMenu = useItemContextMenuTrigger();
 
   const key = assetKey(asset.id);
   const selected = isSelected(key);
+  const selectability = getSelectability(key);
 
   // Plain click opens the asset details; pointer selection lives on the
   // checkbox only. Modifier clicks keep the selection semantics: shift selects
@@ -458,7 +550,7 @@ const AssetCard = ({ asset, orderedItemKeys, onAssetItemClick }: AssetCardProps)
 
   // Space toggles selection (additive), Enter opens the details drawer.
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (!isEventFromWithin(e)) {
+    if (!isEventFromWithin(e) || isFromReorderHandle(e)) {
       return;
     }
 
@@ -497,6 +589,8 @@ const AssetCard = ({ asset, orderedItemKeys, onAssetItemClick }: AssetCardProps)
       $isMovePending={isMovePending}
       $isBusy={busyMessage !== null}
       $isSelected={selected}
+      $isUnselectable={selectability === 'disabled'}
+      style={dragStyle}
       tabIndex={0}
       role="listitem"
       // Right-click opens this asset's own actions, or the selection's when it
@@ -518,13 +612,14 @@ const AssetCard = ({ asset, orderedItemKeys, onAssetItemClick }: AssetCardProps)
       }}
     >
       <StyledCardHeader>
-        {canUpdate && (
+        {selectability !== 'hidden' && (
           <CheckboxOverlay
             {...ASSET_ITEM_CONTROL_PROPS}
             onKeyDown={(e: React.KeyboardEvent) => e.stopPropagation()}
           >
             <Checkbox
               checked={selected}
+              disabled={selectability !== 'enabled'}
               onClick={handleCheckboxClick}
               aria-label={formatMessage(
                 {
@@ -545,20 +640,40 @@ const AssetCard = ({ asset, orderedItemKeys, onAssetItemClick }: AssetCardProps)
       </StyledCardHeader>
       <CardBody>
         <CardFooter alignItems="center" gap={2}>
-          <FileTypeIcon>
-            <TypeIcon width={20} height={20} />
-          </FileTypeIcon>
-          <NameButton type="button" onClick={handleNameClick}>
-            <FileName textColor="primary800">{asset.name}</FileName>
-          </NameButton>
-          <Flex
-            {...ASSET_ITEM_CONTROL_PROPS}
-            onClick={stopCardEvent}
-            onKeyDown={stopCardEvent}
-            onPointerDown={stopCardEvent}
-          >
-            <AssetActionsMenu asset={asset} dragData={dragData} />
+          {/* The grip takes the type icon's place: the preview above already
+              shows what the asset is. */}
+          {dragHandle ? (
+            <ReorderHandle name={asset.name} handle={dragHandle} />
+          ) : (
+            <FileTypeIcon>
+              <TypeIcon width={20} height={20} />
+            </FileTypeIcon>
+          )}
+          {/* The subtitle sits outside the button so the button's name stays the
+              asset's name alone. */}
+          <Flex direction="column" alignItems="stretch" flex={1} minWidth={0}>
+            <Flex alignItems="center" minWidth={0}>
+              <NameButton type="button" onClick={handleNameClick}>
+                <FileName textColor="primary800">{asset.name}</FileName>
+              </NameButton>
+              <ReadOnlyIndicator readOnly={asset.readOnly} reason={asset.readOnlyReason} />
+            </Flex>
+            {subtitle && (
+              <Typography variant="pi" textColor="neutral600" ellipsis>
+                {subtitle}
+              </Typography>
+            )}
           </Flex>
+          {showItemActions && (
+            <Flex
+              {...ASSET_ITEM_CONTROL_PROPS}
+              onClick={stopCardEvent}
+              onKeyDown={stopCardEvent}
+              onPointerDown={stopCardEvent}
+            >
+              <AssetActionsMenu asset={asset} dragData={dragData} />
+            </Flex>
+          )}
         </CardFooter>
       </CardBody>
     </StyledCard>
@@ -569,8 +684,67 @@ const AssetCard = ({ asset, orderedItemKeys, onAssetItemClick }: AssetCardProps)
  * AssetsGrid
  * -----------------------------------------------------------------------------------------------*/
 
+interface GridSectionProps {
+  title: string;
+  /** Sits at the end of the heading row. */
+  action?: React.ReactNode;
+  children: React.ReactNode;
+}
+
+// Headings sit outside the `role="list"` grid: a list may only contain items.
+const GridSection = ({ title, action, children }: GridSectionProps) => (
+  <Flex tag="section" direction="column" alignItems="stretch" gap={4}>
+    <Flex justifyContent="space-between" alignItems="center" gap={4}>
+      <Typography variant="delta" tag="h3">
+        {title}
+      </Typography>
+      {action}
+    </Flex>
+    <ItemsGrid role="list">{children}</ItemsGrid>
+  </Flex>
+);
+
+/**
+ * The grid's counterpart of the table's header checkbox: selects the loaded
+ * assets that can be selected, or un-selects them when they all are.
+ */
+const GridSelectAll = ({ assets }: { assets: File[] }) => {
+  const { formatMessage } = useIntl();
+  const { selectedKeys, selectAll, deselectAll, getSelectability } = useAssetSelection();
+  const { trackUsage } = useTracking();
+
+  const selectableKeys = assets
+    .map((asset) => assetKey(asset.id))
+    .filter((key) => getSelectability(key) === 'enabled');
+  const { allSelected, isIndeterminate } = getSelectAllState(selectedKeys, selectableKeys);
+
+  const handleChange = () => {
+    if (allSelected) {
+      deselectAll(selectableKeys);
+    } else {
+      trackUsage('didSelectAllMediaLibraryElements');
+      selectAll(selectableKeys);
+    }
+  };
+
+  return (
+    <Checkbox
+      checked={isIndeterminate ? 'indeterminate' : allSelected}
+      disabled={selectableKeys.length === 0}
+      onCheckedChange={handleChange}
+    >
+      {formatMessage({
+        id: getTranslationKey('list.table.header.select-all'),
+        defaultMessage: 'Select all',
+      })}
+    </Checkbox>
+  );
+};
+
 interface AssetsGridProps {
   assets: File[];
+  /** Shown in the "Assets (n)" heading; falls back to the loaded count. */
+  assetsTotal?: number;
   folders?: Folder[];
   /** Keys of the rendered items, in render order. Owned by the view. */
   renderedKeys?: ItemKey[];
@@ -579,10 +753,14 @@ interface AssetsGridProps {
 
 export const AssetsGrid = ({
   assets,
+  assetsTotal,
   folders = EMPTY_FOLDERS,
   renderedKeys,
   onAssetItemClick,
 }: AssetsGridProps) => {
+  const { formatMessage } = useIntl();
+  const { showSectionHeadings, showGridSelectAll } = useListSettings();
+  const { isEnabled, canSelectAll } = useAssetSelection();
   const totalItems = folders.length + assets.length;
 
   // Render order: folders always on top in the grid (mixing is table-only) —
@@ -595,30 +773,60 @@ export const AssetsGrid = ({
     return null;
   }
 
+  const folderCards = folders.map((folder) => (
+    <FolderCard folder={folder} orderedItemKeys={orderedItemKeys} key={`folder-${folder.id}`} />
+  ));
+  const assetCards = assets.map((asset) => (
+    <Flex key={asset.id} direction="column" alignItems="stretch">
+      <AssetCard
+        asset={asset}
+        orderedItemKeys={orderedItemKeys}
+        onAssetItemClick={onAssetItemClick}
+      />
+    </Flex>
+  ));
+
+  if (showSectionHeadings) {
+    return (
+      <Flex direction="column" alignItems="stretch" gap={6} data-testid="assets-grid">
+        {folders.length > 0 && (
+          <GridSection
+            title={formatMessage(
+              { id: getTranslationKey('list.folders.title'), defaultMessage: 'Folders ({count})' },
+              { count: folders.length }
+            )}
+          >
+            {folderCards}
+          </GridSection>
+        )}
+        {folders.length > 0 && assets.length > 0 && <Divider />}
+        {assets.length > 0 && (
+          <GridSection
+            title={formatMessage(
+              { id: getTranslationKey('list.assets.title'), defaultMessage: 'Assets ({count})' },
+              { count: assetsTotal ?? assets.length }
+            )}
+            action={
+              showGridSelectAll && isEnabled && canSelectAll ? (
+                <GridSelectAll assets={assets} />
+              ) : undefined
+            }
+          >
+            {assetCards}
+          </GridSection>
+        )}
+      </Flex>
+    );
+  }
+
   return (
     <ItemsGrid role="list" data-testid="assets-grid">
       {folders.length > 0 && (
         <FoldersRow>
-          <ItemsGrid>
-            {folders.map((folder) => (
-              <FolderCard
-                folder={folder}
-                orderedItemKeys={orderedItemKeys}
-                key={`folder-${folder.id}`}
-              />
-            ))}
-          </ItemsGrid>
+          <ItemsGrid>{folderCards}</ItemsGrid>
         </FoldersRow>
       )}
-      {assets.map((asset) => (
-        <Flex key={asset.id} direction="column" alignItems="stretch">
-          <AssetCard
-            asset={asset}
-            orderedItemKeys={orderedItemKeys}
-            onAssetItemClick={onAssetItemClick}
-          />
-        </Flex>
-      ))}
+      {assetCards}
     </ItemsGrid>
   );
 };

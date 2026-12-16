@@ -2,13 +2,16 @@ import { userEvent } from '@testing-library/user-event';
 import { act, fireEvent, render, screen, waitFor, server } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 
+import { HOOKS } from '../../../constants';
 import { AssetsTable } from '../components/AssetsTable';
 import { BulkActionsBar } from '../components/BulkActionsBar';
 import { ASSET_DETAILS_TRIGGER_SELECTOR, ASSET_ITEM_CONTROL_SELECTOR } from '../constants';
 import { AssetSelectionProvider } from '../hooks/useAssetSelection';
+import { ListSettingsProvider } from '../hooks/useListSettings';
 
 import type { File } from '../../../../../shared/contracts/files';
 import type { Folder } from '../../../../../shared/contracts/folders';
+import type { InjectMediaLibraryColumnsArgs } from '../hooks/useListExtensions';
 
 const mockNavigateToFolder = jest.fn();
 const mockOnAssetItemClick = jest.fn();
@@ -154,6 +157,235 @@ describe('AssetsTable', () => {
 
       expect(assetRow).toHaveAttribute('data-asset-details-trigger');
       expect(folderRow).not.toHaveAttribute('data-asset-details-trigger');
+    });
+  });
+
+  describe('Plugin columns', () => {
+    /** What a plugin adding a "Space" column after the creation date would register */
+    const addSpaceColumn = (name: string, value: unknown) => {
+      if (name !== HOOKS.INJECT_COLUMN_IN_TABLE) {
+        return value;
+      }
+
+      const { displayedHeaders } = value as InjectMediaLibraryColumnsArgs;
+      const index = displayedHeaders.findIndex((header) => header.name === 'createdAt');
+
+      return {
+        displayedHeaders: [
+          ...displayedHeaders.slice(0, index + 1),
+          {
+            name: 'spaces.space',
+            label: 'Space',
+            cellFormatter: (item: { kind: string }) => `space of a ${item.kind}`,
+          },
+          ...displayedHeaders.slice(index + 1),
+        ],
+      };
+    };
+
+    const renderTable = (wrapper?: React.ComponentType<{ children: React.ReactNode }>) =>
+      render(
+        <AssetSelectionProvider>
+          <AssetsTable
+            assets={[mockAssets[0]]}
+            folders={[createMockFolder(1, 'Photos')]}
+            onAssetItemClick={mockOnAssetItemClick}
+          />
+        </AssetSelectionProvider>,
+        {
+          providerOptions: { runHookWaterfall: addSpaceColumn },
+          renderOptions: wrapper ? { wrapper } : undefined,
+        }
+      );
+
+    it('renders the column a plugin adds, where it places it, for files and folders', () => {
+      renderTable();
+
+      const headers = screen.getAllByRole('gridcell').slice(0, 6);
+      expect(headers.map((header) => header.textContent)).toEqual([
+        'name',
+        'creation date',
+        'Space',
+        'last modified',
+        'size',
+        'actions',
+      ]);
+      expect(screen.getByText('space of a folder')).toBeInTheDocument();
+      expect(screen.getByText('space of a asset')).toBeInTheDocument();
+    });
+
+    it('adds the column once when the handler changes the headers it gets', () => {
+      // A new name each run, so dropping repeated names can't hide a leak between runs
+      let runs = 0;
+      const spliceSpaceColumn = (name: string, value: unknown) => {
+        if (name === HOOKS.INJECT_COLUMN_IN_TABLE) {
+          runs += 1;
+          (value as InjectMediaLibraryColumnsArgs).displayedHeaders.splice(2, 0, {
+            name: `spaces.space${runs}`,
+            label: 'Space',
+            cellFormatter: () => 'a space',
+          });
+        }
+
+        return value;
+      };
+      const renderWith = (wrapper?: React.ComponentType<{ children: React.ReactNode }>) =>
+        render(
+          <AssetSelectionProvider>
+            <AssetsTable assets={[mockAssets[0]]} onAssetItemClick={mockOnAssetItemClick} />
+          </AssetSelectionProvider>,
+          {
+            providerOptions: { runHookWaterfall: spliceSpaceColumn },
+            renderOptions: wrapper ? { wrapper } : undefined,
+          }
+        );
+
+      renderWith().unmount();
+      renderWith().unmount();
+      renderWith();
+      expect(screen.getAllByText('Space')).toHaveLength(1);
+    });
+
+    it('keeps the core headers intact for the picker after a handler changed them', () => {
+      const spliceSpaceColumn = (name: string, value: unknown) => {
+        if (name === HOOKS.INJECT_COLUMN_IN_TABLE) {
+          (value as InjectMediaLibraryColumnsArgs).displayedHeaders.splice(2, 0, {
+            name: 'spaces.space',
+            label: 'Space',
+          });
+        }
+
+        return value;
+      };
+
+      const table = (
+        <AssetSelectionProvider>
+          <AssetsTable assets={[mockAssets[0]]} onAssetItemClick={mockOnAssetItemClick} />
+        </AssetSelectionProvider>
+      );
+
+      render(table, { providerOptions: { runHookWaterfall: spliceSpaceColumn } }).unmount();
+      render(table, {
+        providerOptions: { runHookWaterfall: spliceSpaceColumn },
+        renderOptions: {
+          wrapper: ({ children }) => (
+            <ListSettingsProvider showPluginColumns={false}>{children}</ListSettingsProvider>
+          ),
+        },
+      });
+
+      expect(screen.queryByText('Space')).not.toBeInTheDocument();
+    });
+
+    it('keeps the core labels for the picker after a handler edited a header', () => {
+      const renameSize = (name: string, value: unknown) => {
+        if (name === HOOKS.INJECT_COLUMN_IN_TABLE) {
+          const size = (value as InjectMediaLibraryColumnsArgs).displayedHeaders.find(
+            (header) => header.name === 'size'
+          );
+
+          if (size) {
+            size.label = 'Bytes';
+          }
+        }
+
+        return value;
+      };
+
+      const table = (
+        <AssetSelectionProvider>
+          <AssetsTable assets={[mockAssets[0]]} onAssetItemClick={mockOnAssetItemClick} />
+        </AssetSelectionProvider>
+      );
+
+      render(table, { providerOptions: { runHookWaterfall: renameSize } }).unmount();
+      render(table, {
+        providerOptions: { runHookWaterfall: renameSize },
+        renderOptions: {
+          wrapper: ({ children }) => (
+            <ListSettingsProvider showPluginColumns={false}>{children}</ListSettingsProvider>
+          ),
+        },
+      });
+
+      expect(screen.getByText('size')).toBeInTheDocument();
+      expect(screen.queryByText('Bytes')).not.toBeInTheDocument();
+    });
+
+    it('skips plugin headers that are not headers or repeat a shown name, with a warning', () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const addOddHeaders = (name: string, value: unknown) =>
+        name === HOOKS.INJECT_COLUMN_IN_TABLE
+          ? {
+              displayedHeaders: [
+                ...(value as InjectMediaLibraryColumnsArgs).displayedHeaders,
+                null,
+                'spaces.space',
+                { name: '', label: 'Empty' },
+                { name: 'teams.noId', label: { defaultMessage: 'No id' } },
+                { name: 'spaces.space', label: 'Space', cellFormatter: () => 'a space' },
+                { name: 'spaces.space', label: 'Space again', cellFormatter: () => 'again' },
+                { name: 'teams.team', label: 'Team', cellFormatter: 'not a function' },
+              ],
+            }
+          : value;
+
+      render(
+        <AssetSelectionProvider>
+          <AssetsTable assets={[mockAssets[0]]} onAssetItemClick={mockOnAssetItemClick} />
+        </AssetSelectionProvider>,
+        { providerOptions: { runHookWaterfall: addOddHeaders } }
+      );
+
+      const headers = screen.getAllByRole('gridcell').slice(0, 7);
+      expect(headers.map((header) => header.textContent)).toEqual([
+        'name',
+        'creation date',
+        'last modified',
+        'size',
+        'Space',
+        'Team',
+        'actions',
+      ]);
+      expect(screen.getAllByText('a space')).toHaveLength(1);
+      expect(screen.queryByText('again')).not.toBeInTheDocument();
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('skipped an entry that is not a header'),
+        { name: 'teams.noId', label: { defaultMessage: 'No id' } }
+      );
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('skipped a second header named `spaces.space`')
+      );
+      warn.mockRestore();
+    });
+
+    it('keeps the core columns when a handler returns nothing', () => {
+      const forgetToReturn = () => undefined;
+
+      render(
+        <AssetSelectionProvider>
+          <AssetsTable assets={[mockAssets[0]]} onAssetItemClick={mockOnAssetItemClick} />
+        </AssetSelectionProvider>,
+        { providerOptions: { runHookWaterfall: forgetToReturn } }
+      );
+
+      const headers = screen.getAllByRole('gridcell').slice(0, 5);
+      expect(headers.map((header) => header.textContent)).toEqual([
+        'name',
+        'creation date',
+        'last modified',
+        'size',
+        'actions',
+      ]);
+    });
+
+    it('leaves plugin columns out of the picker', () => {
+      renderTable(({ children }) => (
+        <ListSettingsProvider showPluginColumns={false}>{children}</ListSettingsProvider>
+      ));
+
+      expect(screen.queryByText('Space')).not.toBeInTheDocument();
+      expect(screen.queryByText('space of a asset')).not.toBeInTheDocument();
     });
   });
 
@@ -611,6 +843,25 @@ describe('AssetsTable', () => {
       await user.click(selectAll);
       expect(screen.queryByText(/items? selected/)).not.toBeInTheDocument();
       expect(await screen.findByRole('checkbox', { name: 'Select Photos' })).not.toBeChecked();
+    });
+
+    it('clears selected assets that left the list when the header checkbox is unticked', async () => {
+      const { user, rerender } = setup({ assets: [mockAssets[0], mockAssets[1]] });
+
+      await user.click(await screen.findByRole('checkbox', { name: 'Select image1.png' }));
+      await user.click(await screen.findByRole('checkbox', { name: 'Select image2.png' }));
+
+      // image1 is moved or deleted from its details drawer, which leaves it selected.
+      rerender(
+        <>
+          <AssetsTable assets={[mockAssets[1]]} onAssetItemClick={mockOnAssetItemClick} />
+          <BulkActionsBar assets={[mockAssets[1]]} />
+        </>
+      );
+
+      await user.click(await screen.findByRole('checkbox', { name: 'Select all' }));
+
+      expect(screen.queryByRole('region', { name: 'Bulk actions' })).not.toBeInTheDocument();
     });
 
     it('selects a contiguous range across folders and assets with Shift+click', async () => {
