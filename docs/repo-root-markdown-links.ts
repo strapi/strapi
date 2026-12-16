@@ -16,7 +16,7 @@ const NUMBER_PREFIX = /^\d+\s*[-_.]+\s*(?=[^-_.\s])/;
  * folder. A `slug` or `id` in the frontmatter is not read: the build's broken-links check fails
  * when the computed route does not exist.
  *
- * `docs/docs/contributing/03-testing/e2e/00-setup.md` -> `/contributing/testing/e2e/setup`
+ * `docs/docs/contributing/03-testing/e2e/03-enterprise-plugins.md` -> `/contributing/testing/e2e/enterprise-plugins`
  */
 const getDocRoute = (docPath: string): string => {
   const segments = docPath

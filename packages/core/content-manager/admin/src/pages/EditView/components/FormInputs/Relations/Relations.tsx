@@ -6,6 +6,7 @@ import {
   useForm,
   useNotification,
   useFocusInputField,
+  useQueryParams,
   useRBAC,
   useIsDesktop,
 } from '@strapi/admin/strapi-admin';
@@ -47,11 +48,13 @@ import {
   UseDragAndDropOptions,
   useDragAndDrop,
 } from '../../../../../hooks/useDragAndDrop';
+import { useHasBeenNearViewport } from '../../../../../hooks/useHasBeenNearViewport';
 import {
   useGetRelationsQuery,
   useLazySearchRelationsQuery,
   RelationResult,
 } from '../../../../../services/relations';
+import { buildValidParams } from '../../../../../utils/api';
 import { type MainField } from '../../../../../utils/attributes';
 import { setIn } from '../../../../../utils/objects';
 import { getRelationLabel } from '../../../../../utils/relations';
@@ -234,7 +237,23 @@ const RelationsField = React.forwardRef<HTMLDivElement, RelationsFieldProps>(
           attribute.target === props.attribute.target
       ).length > 0;
 
-    const { data, isLoading, isFetching, isError, refetch } = useGetRelationsQuery(
+    const fieldRef = React.useRef<HTMLDivElement>(null);
+    const composedRefs = useComposedRefs(ref, fieldRef);
+    /**
+     * A large content type can have hundreds of relation fields. Only fetch the relations of the
+     * fields the user can see (or is about to), instead of all of them on load and again after
+     * every save.
+     */
+    const hasBeenNearViewport = useHasBeenNearViewport(fieldRef);
+
+    const shouldLoadSavedRelations = Boolean(id) && isRelatedToCurrentDocument;
+    const {
+      data: loadedData,
+      isLoading,
+      isFetching,
+      isError,
+      refetch,
+    } = useGetRelationsQuery(
       {
         model,
         targetField,
@@ -248,9 +267,23 @@ const RelationsField = React.forwardRef<HTMLDivElement, RelationsFieldProps>(
       },
       {
         refetchOnMountOrArgChange: true,
-        skip: !id || !isRelatedToCurrentDocument,
+        skip: !shouldLoadSavedRelations || !hasBeenNearViewport,
       }
     );
+
+    /**
+     * A skipped query keeps returning the data of the last query that ran. When a saved component
+     * is replaced in place by one without an id (e.g. a copy of another component), that data is
+     * the relations of the replaced component: nothing is loaded for a component without an id.
+     */
+    const data = shouldLoadSavedRelations ? loadedData : undefined;
+
+    /**
+     * Choosing a new entry for a single relation replaces the saved one, which `handleConnect`
+     * can only disconnect once it is loaded. Until then, the combobox stays disabled.
+     */
+    const isWaitingForSavedRelation =
+      ONE_WAY_RELATIONS.has(props.attribute.relation) && shouldLoadSavedRelations && !data;
 
     const handleLoadMore = () => {
       /**
@@ -390,9 +423,17 @@ const RelationsField = React.forwardRef<HTMLDivElement, RelationsFieldProps>(
       ]
     );
 
+    const targetReadPermissions = React.useMemo(
+      () => [{ action: 'plugin::content-manager.explorer.read', subject: targetModel }],
+      [targetModel]
+    );
+    const { allowedActions: targetAllowedActions, isLoading: isLoadingTargetPermissions } =
+      useRBAC(targetReadPermissions);
+    const canReadTargetModel = !isLoadingTargetPermissions && Boolean(targetAllowedActions.canRead);
+
     return (
       <Flex
-        ref={ref}
+        ref={composedRefs}
         direction="column"
         gap={3}
         justifyContent="space-between"
@@ -401,7 +442,7 @@ const RelationsField = React.forwardRef<HTMLDivElement, RelationsFieldProps>(
       >
         <StyledFlex direction="column" alignItems="start" gap={2} width="100%">
           <MemoizedRelationsComboboxInput
-            disabled={isDisabled}
+            disabled={isDisabled || isWaitingForSavedRelation}
             // NOTE: we should not default to using the documentId if the component is being created (componentUID is undefined)
             id={id}
             label={`${label} ${relationsCount > 0 ? `(${relationsCount})` : ''}`}
@@ -436,6 +477,7 @@ const RelationsField = React.forwardRef<HTMLDivElement, RelationsFieldProps>(
           targetModel={targetModel}
           documentParams={currentDocumentMeta.params}
           mainField={props.mainField}
+          canReadTargetModel={canReadTargetModel}
         />
         {isError ? (
           <Typography variant="pi" textColor="danger600">
@@ -560,11 +602,33 @@ const RelationsInput = ({
   const targetModel = props.attribute.targetModel;
 
   const searchParamsDebounced = useDebounce(searchParams, 300);
-  const [searchForTrigger, { data, isLoading, isError }] = useLazySearchRelationsQuery();
+  const [searchForTrigger, { data, isLoading, isFetching, isError, error: searchError }] =
+    useLazySearchRelationsQuery();
+  // Refetching a failed search reports `isError: false` and `isLoading: true` until it settles.
+  // Keep showing the previous error meanwhile instead of flashing the loading state.
+  const isRetryingFailedSearch = isFetching && searchError !== undefined;
+
+  /**
+   * The options are only needed once the combobox has been opened. Searching when the field
+   * mounts would send one request per relation field of the document on load.
+   */
+  const [hasBeenOpened, setHasBeenOpened] = React.useState(false);
+  const handleOpen = React.useCallback(
+    (search: string) => {
+      if (!hasBeenOpened) {
+        // Enabling the search sends it: searching again here would send the same request twice.
+        setHasBeenOpened(true);
+        return;
+      }
+
+      setSearchParams((params) => ({ ...params, _q: search, page: 1 }));
+    },
+    [hasBeenOpened]
+  );
 
   /**
    * Because we're using a lazy query, we need to trigger the search
-   * when the component mounts and when the search params change.
+   * when the combobox is first opened and when the search params change.
    * We also need to trigger the search when the field value changes
    * so that we can filter out the relations that are already connected.
    */
@@ -578,7 +642,7 @@ const RelationsInput = ({
     const [targetField] = name.split('.').slice(-1);
 
     // Return early if there is no relation to the document
-    if (!isRelatedToCurrentDocument) return;
+    if (!isRelatedToCurrentDocument || !hasBeenOpened) return;
 
     searchForTrigger({
       model,
@@ -601,6 +665,7 @@ const RelationsInput = ({
     searchForTrigger,
     searchParamsDebounced,
     isRelatedToCurrentDocument,
+    hasBeenOpened,
     currentDocumentMeta.params,
   ]);
 
@@ -691,10 +756,11 @@ const RelationsInput = ({
           placeholder={placeholder}
           hasNextPage={hasNextPage}
           isLoadingPermissions={isLoadingPermissions}
-          isLoadingSearchRelations={isLoading}
-          isSearchRelationsError={isError}
+          isLoadingSearchRelations={isLoading && !isRetryingFailedSearch}
+          isSearchRelationsError={isError || isRetryingFailedSearch}
           handleChange={handleChange}
           setSearchParams={setSearchParams}
+          onOpen={handleOpen}
           data={data}
           mainField={mainField}
           fieldValue={field.value}
@@ -719,6 +785,7 @@ interface RelationModalWithContextProps extends Omit<
   isSearchRelationsError: boolean;
   isLoadingPermissions: boolean;
   handleChange: (relationId?: string) => void;
+  onOpen: (search: string) => void;
   data?: FindAvailable.Response;
   fieldValue?: RelationsFormValue;
   setSearchParams: React.Dispatch<
@@ -740,11 +807,13 @@ const RelationModalWithContext = ({
   handleChange,
   mainField,
   setSearchParams,
+  onOpen,
   fieldValue,
   data,
   ...props
 }: RelationModalWithContextProps) => {
   const [textValue, setTextValue] = React.useState<string | undefined>('');
+  const relationOptionValuePrefix = `${React.useId()}-relation-option-`;
   const { formatMessage } = useIntl();
   const emptyLabel = formatMessage({
     id: 'content-manager.containers.empty-label',
@@ -822,7 +891,7 @@ const RelationModalWithContext = ({
             // Selecting an option closes the list while `textValue` still holds its label.
             // Searching on close would omit that option and cache an empty result.
             if (isOpen) {
-              handleSearch(textValue ?? '');
+              onOpen(textValue ?? '');
             }
           }}
           noOptionsMessage={() =>
@@ -842,7 +911,13 @@ const RelationModalWithContext = ({
           })}
           onLoadMore={handleLoadMore}
           textValue={textValue}
-          onChange={handleChange}
+          onChange={(value) => {
+            if (!value?.startsWith(relationOptionValuePrefix)) {
+              return;
+            }
+
+            handleChange(value.slice(relationOptionValuePrefix.length));
+          }}
           onTextValueChange={(text) => {
             setTextValue(text);
           }}
@@ -855,13 +930,17 @@ const RelationModalWithContext = ({
             const textValue = getRelationLabel(opt, mainField, emptyLabel);
 
             return (
-              <ComboboxOption key={opt.id} value={opt.id.toString()} textValue={textValue}>
+              <ComboboxOption
+                key={opt.id}
+                value={`${relationOptionValuePrefix}${opt.id}`}
+                textValue={textValue}
+              >
                 <Flex gap={2} justifyContent="space-between">
-                  <Flex gap={2}>
-                    <LinkIcon fill="neutral500" />
+                  <Flex gap={2} width={0} flex={1} minWidth={0}>
+                    <LinkIcon fill="neutral500" style={{ flexShrink: 0 }} />
                     <Typography ellipsis>{textValue}</Typography>
                   </Flex>
-                  {opt.status ? <DocumentStatus status={opt.status} /> : null}
+                  {opt.status ? <DocumentStatus status={opt.status} shrink={0} /> : null}
                 </Flex>
               </ComboboxOption>
             );
@@ -891,6 +970,7 @@ interface RelationsListProps extends Pick<RelationsFieldProps, 'disabled' | 'nam
   targetModel: string;
   documentParams?: DocumentMeta['params'];
   mainField?: MainField;
+  canReadTargetModel?: boolean;
 }
 
 const RelationsList = ({
@@ -903,6 +983,7 @@ const RelationsList = ({
   targetModel,
   documentParams,
   mainField,
+  canReadTargetModel = false,
 }: RelationsListProps) => {
   const ariaDescriptionId = React.useId();
   const { formatMessage } = useIntl();
@@ -1126,6 +1207,7 @@ const RelationsList = ({
       relations: data,
       targetModel,
       mainField,
+      canReadTargetModel,
     }),
     [
       ariaDescriptionId,
@@ -1141,6 +1223,7 @@ const RelationsList = ({
       data,
       targetModel,
       mainField,
+      canReadTargetModel,
     ]
   );
 
@@ -1227,6 +1310,7 @@ interface ListItemProps extends Pick<ListChildComponentProps, 'style' | 'index'>
     targetModel: string;
     documentParams?: DocumentMeta['params'];
     mainField?: MainField;
+    canReadTargetModel: boolean;
   };
 }
 
@@ -1255,6 +1339,7 @@ const ListItem = React.memo(({ data, index, style }: ListItemProps) => {
     targetModel,
     documentParams,
     mainField,
+    canReadTargetModel,
   } = data;
   const isDesktop = useIsDesktop();
 
@@ -1288,7 +1373,7 @@ const ListItem = React.memo(({ data, index, style }: ListItemProps) => {
       documentId: documentId ?? apiData?.documentId,
       params: documentParams,
     },
-    { skip: !isTemporary }
+    { skip: !isTemporary || !canReadTargetModel }
   );
   const label =
     isTemporary && document ? getRelationLabel(document, mainField, emptyLabel) : originalLabel;
@@ -1322,6 +1407,7 @@ const ListItem = React.memo(({ data, index, style }: ListItemProps) => {
 
   const safeDocumentId = documentId ?? apiData?.documentId;
   const relationLocale = locale ?? apiData?.locale;
+  const [{ query }] = useQueryParams<{ plugins?: Record<string, unknown> }>();
   const documentMeta = React.useMemo(
     () =>
       ({
@@ -1329,10 +1415,12 @@ const ListItem = React.memo(({ data, index, style }: ListItemProps) => {
         model: targetModel,
         collectionType: getCollectionType(href)!,
         params: {
+          // The plugin params of the page follow the related document, as in its full page URL
+          ...buildValidParams({ plugins: query.plugins }),
           locale: relationLocale ?? documentParams?.locale ?? null,
         },
       }) as DocumentMeta,
-    [safeDocumentId, href, relationLocale, documentParams, targetModel]
+    [safeDocumentId, href, relationLocale, documentParams, targetModel, query.plugins]
   );
 
   return (

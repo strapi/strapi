@@ -17,7 +17,7 @@ is integrated with redux, so that all input components are controlled components
 Most licenses have feature-based usage limits configured through Chargebee. These limits are exposed to the frontend through [`useLicenseLimits`](../admin/ee/hooks/use-license-limits.md).
 Offline licenses do not have these limits and therefore the endpoint does not return any. For offline licenses hard-coded limits apply: max. 200 workflows, max. 200 stages per workflow.
 
-The frontend as well as the admin API restrict actions on the settings pages in various ways (more below), if the license limits are about to exceed or already exceeded.
+The frontend as well as the admin API restrict actions on the settings pages in various ways (more below), if the license limits are about to exceed or already exceeded. The workflow limit only blocks the creation of a workflow: an instance above it can still edit its workflows.
 
 ### List view
 
@@ -54,7 +54,7 @@ by the super-admin unless the roles are set.
 
 ### Edit view
 
-Displays a license-limits modal in case the user is above the license limit on page load and upon form submission.
+Displays the stage-limit modal on page load in case the workflow has more stages than the license limit. The workflow-limit modal is not shown on the edit view: the workflow limit does not block saving an existing workflow, so the workflows refetched after a save do not reopen it. Upon form submission, the modal is shown only when the stages exceed the stage limit.
 
 #### Deletion of a stage
 
@@ -127,3 +127,28 @@ type Workflow {
 ### Endpoints
 
 For a list of all available endpoints please refer to the [detailed backend design documentation](./01-backend.md).
+
+### Plugin information
+
+Other plugins can show their own components on the list and edit pages, with the injection zones of the `review-workflows` admin plugin, as in the Content Manager. The zones were added for Spaces and are not in the public documentation yet: treat them as unstable, their names and props may change.
+
+```ts
+bootstrap(app) {
+  // Not registered when the Review Workflows feature is off
+  app.getPlugin('review-workflows')?.injectComponent('editView', 'informations', {
+    name: 'my-plugin',
+    Component: StageWarnings,
+  });
+}
+```
+
+| Area                    | Where                                                            | Props                                                                                                       |
+| ----------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `listView.informations` | Above the workflow list                                          | `workflows`: the workflows of the list                                                                      |
+| `editView.informations` | Between the workflow settings and the stages, on edit and create | `values`: the workflow as edited, saved or not (`name`, `stages`, `contentTypes`, `stageRequiredToPublish`) |
+
+- A component returns `null` to show nothing. Components show in the order plugins added them.
+- `injectComponent` takes components without required props, as in the Content Manager: in TypeScript, type the props as optional.
+- The zones are for information: treat `values` as read-only and never change it (it is the form state), core passes no callback to change the workflow, and nothing a plugin shows blocks the save.
+- `values.stageRequiredToPublish` is a string: the id of a saved stage, the `__temp_key__` of a new one, or `''` for "Any stage".
+- Each stage in `values.stages` has `fromPermissions` ("Roles that can change from this stage") and `toPermissions` ("Roles that can move content to this stage"), lists of permissions as edited, each with `role` (the role id) and `action`. A new stage has no `id` yet; the form keys stages by `__temp_key__`.

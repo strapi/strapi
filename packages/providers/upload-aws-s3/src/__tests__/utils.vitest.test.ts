@@ -102,6 +102,31 @@ describe('Utils', () => {
         accessKeyId,
         secretAccessKey,
       });
+      expect(credentials).not.toHaveProperty('sessionToken');
+      expect(warningSpy).toHaveBeenCalledWith(expect.stringContaining('deprecated'));
+
+      warningSpy.mockRestore();
+    });
+
+    test('Extracts root-level sessionToken from s3Options', () => {
+      const warningSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const sessionToken = 'AWS_SESSION_TOKEN';
+
+      const options: InitOptions = {
+        s3Options: {
+          accessKeyId,
+          secretAccessKey,
+          sessionToken,
+          ...defaultOptions,
+        },
+      };
+      const credentials = extractCredentials(options);
+
+      expect(credentials).toEqual({
+        accessKeyId,
+        secretAccessKey,
+        sessionToken,
+      });
       expect(warningSpy).toHaveBeenCalledWith(expect.stringContaining('deprecated'));
 
       warningSpy.mockRestore();

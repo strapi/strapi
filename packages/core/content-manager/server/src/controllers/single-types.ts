@@ -109,16 +109,19 @@ export default {
 
     const version = await findDocument(permissionQuery, model, { locale, status });
 
-    // allow user with create permission to know a single type is not created
     if (!version) {
-      if (permissionChecker.cannot.create()) {
-        return ctx.forbidden();
-      }
       // Check if document exists
       const document = await strapi.db.query(model).findOne({});
 
+      // Nobody created it yet: a user who can read it may know, so the admin can say so
       if (!document) {
         return ctx.notFound();
+      }
+
+      // An entry exists, but none the user can read in this locale and status: only a user who
+      // can create it learns that, to create it
+      if (permissionChecker.cannot.create()) {
+        return ctx.forbidden();
       }
 
       // If the requested locale doesn't exist, return an empty response
@@ -148,6 +151,11 @@ export default {
     const permissionChecker = getService('permission-checker').create({ userAbility, model });
 
     const document = await createOrUpdateDocument(ctx);
+
+    // The document can be deleted between the existence check and the update
+    if (document === null) {
+      return ctx.notFound();
+    }
 
     const sanitizedDocument = await permissionChecker.sanitizeOutput(document);
     ctx.body = await formatDocumentWithMetadata(permissionChecker, model, sanitizedDocument);
@@ -232,8 +240,14 @@ export default {
       }
 
       const publishResult = await documentManager.publish(document.documentId, model, { locale });
+      const publishedVersion = publishResult.at(0);
 
-      return publishResult.at(0);
+      // The draft can be deleted between the existence check and the publish
+      if (publishedVersion === undefined) {
+        throw new errors.NotFoundError();
+      }
+
+      return publishedVersion;
     });
 
     const sanitizedDocument = await permissionChecker.sanitizeOutput(publishedDocument);
@@ -262,7 +276,8 @@ export default {
     const sanitizedQuery = await permissionChecker.sanitizedQuery.unpublish(query);
     const { locale } = await getDocumentLocaleAndStatus(body, model);
 
-    const document = await findDocument(sanitizedQuery, model, { locale });
+    // Can not unpublish a document that is not published
+    const document = await findDocument(sanitizedQuery, model, { locale, status: 'published' });
 
     if (!document) {
       return ctx.notFound();

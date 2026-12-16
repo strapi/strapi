@@ -289,8 +289,12 @@ const getLabelAction = (labelAction: VersionInputRendererProps['labelAction']) =
     return labelAction;
   }
 
-  // TODO: find a better way to do this rather than access internals
-  const labelActionTitleId = labelAction.props.title.id;
+  // TODO: find a better way to do this rather than access internals.
+  // Shared-field lock actions can be stamped without a title; don't throw.
+  const labelActionTitleId = labelAction.props?.title?.id;
+  if (typeof labelActionTitleId !== 'string') {
+    return labelAction;
+  }
 
   if (labelActionTitleId === 'i18n.Field.localized') {
     return React.cloneElement(labelAction, {
@@ -589,10 +593,12 @@ const VersionInputRenderer = ({
     /**
      * Enumerations are a special case because they require options.
      */
-    case 'enumeration':
+    case 'enumeration': {
+      // `attribute` is only needed to build the options, not by the generic renderer.
+      const { attribute: _attribute, ...restEnumProps } = props;
       return (
         <FormInputRenderer
-          {...props}
+          {...restEnumProps}
           hint={hint}
           labelAction={customLabelAction}
           options={props.attribute.enum.map((value) => ({ value }))}
@@ -601,9 +607,15 @@ const VersionInputRenderer = ({
           disabled={fieldIsDisabled}
         />
       );
-    default:
+    }
+    default: {
       // These props are not needed for the generic form input renderer.
-      const { unique: _unique, mainField: _mainField, ...restProps } = props;
+      const {
+        unique: _unique,
+        mainField: _mainField,
+        attribute: _attribute,
+        ...restProps
+      } = props;
       return (
         <FormInputRenderer
           {...restProps}
@@ -614,6 +626,7 @@ const VersionInputRenderer = ({
           disabled={fieldIsDisabled}
         />
       );
+    }
   }
 };
 
@@ -623,4 +636,9 @@ const attributeHasCustomFieldProperty = (
   'customField' in attribute && typeof attribute.customField === 'string';
 
 export type { VersionInputRendererProps };
-export { VersionInputRenderer, CustomRelationInput, resolveComponentRenderResources };
+export {
+  VersionInputRenderer,
+  CustomRelationInput,
+  getLabelAction,
+  resolveComponentRenderResources,
+};

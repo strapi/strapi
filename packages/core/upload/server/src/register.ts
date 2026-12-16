@@ -2,7 +2,7 @@ import _ from 'lodash';
 import sharp from 'sharp';
 
 import { errors, file } from '@strapi/utils';
-import type { Core } from '@strapi/types';
+import type { Core, Providers } from '@strapi/types';
 
 import registerUploadMiddleware from './middlewares/upload';
 import { unsignRichtextAndBlocksUrls } from './migrations/unsign-richtext-and-blocks-urls';
@@ -10,6 +10,8 @@ import spec from '../../documentation/content-api.json';
 import type { Config, File, InputFile } from './types';
 import { aiMetadataJob } from './models/ai-metadata-job';
 import { registerUploadMcpTools } from './mcp';
+import { warnOnSizeLimitMismatch } from './size-limit-warning';
+import type { UploadTooLargeDetails } from '../../shared/contracts/files';
 
 const { PayloadTooLargeError } = errors;
 const { bytesToHumanReadable, kbytesToBytes } = file;
@@ -36,6 +38,8 @@ export async function register({ strapi }: { strapi: Core.Strapi }) {
   sharp.concurrency(concurrency);
 
   strapi.plugin('upload').provider = createProvider(uploadConfig);
+
+  warnOnSizeLimitMismatch({ strapi });
 
   // Rewrites richtext / blocks URLs persisted with a (now expired) signature
   strapi.db.migrations.providers.internal.register(unsignRichtextAndBlocksUrls);
@@ -64,8 +68,12 @@ export async function register({ strapi }: { strapi: Core.Strapi }) {
 const createProvider = (config: Config) => {
   const { providerOptions, actionOptions = {} } = config;
 
-  const providerName = _.toLower(config.provider);
-  let provider;
+  const providerName = String(config.provider ?? '').toLowerCase();
+  // Documents what the module should be: `require` returns `any`, so nothing is checked here.
+  let provider: Providers.Upload.Factory<
+    Config['providerOptions'],
+    Providers.Upload.Provider & Record<string, unknown>
+  >;
 
   let modulePath;
   try {
@@ -113,12 +121,59 @@ const createProvider = (config: Config) => {
     );
   }
 
-  const wrappedProvider = _.mapValues(providerInstance, (method, methodName) => {
-    return async (file: File, options = actionOptions[methodName]) =>
-      providerInstance[methodName](file, options);
-  });
+  return Object.assign(
+    Object.create(baseProvider),
+    wrapWithActionOptions(providerInstance, actionOptions)
+  );
+};
 
-  return Object.assign(Object.create(baseProvider), wrappedProvider);
+// Read through the prototype too, so a class-based provider exposes its contract methods.
+const CONTRACT_METHODS = [
+  'upload',
+  'uploadStream',
+  'delete',
+  'replace',
+  'replaceStream',
+  'checkFileSize',
+  'getSignedUrl',
+  'isPrivate',
+];
+// Called as (newFile, oldFile, options): their options come third.
+const REPLACE_METHODS = new Set(['replace', 'replaceStream']);
+
+/**
+ * Wraps each method of the provider in an async function whose options argument defaults to
+ * `actionOptions[methodName]`: the second argument, or the third for `replace` and `replaceStream`,
+ * where a `null` argument or entry also counts as missing.
+ * Arguments after the options are forwarded as is. A member that is not a function is dropped, so
+ * an `undefined` member counts as missing and the base provider defaults apply.
+ */
+const wrapWithActionOptions = (
+  providerInstance: Record<string, unknown>,
+  actionOptions: Config['actionOptions']
+) => {
+  const isMethod = (name: string) => typeof providerInstance[name] === 'function';
+  // Read on each call, with `this` bound to the provider, as a method call on it would be.
+  const call = (name: string, args: unknown[]) =>
+    (providerInstance[name] as (...args: unknown[]) => unknown).apply(providerInstance, args);
+
+  const methodNames = _.uniq([
+    ...Object.keys(_.pickBy(providerInstance, (member) => typeof member === 'function')),
+    ...CONTRACT_METHODS.filter(isMethod),
+  ]);
+
+  return Object.fromEntries(
+    methodNames.map((name) => [
+      name,
+      REPLACE_METHODS.has(name)
+        ? // A `null` entry, such as one from `env.json()`, counts as missing: the base branch never
+          // passed replace options, so a `null` there must not reach the provider.
+          async (newFile: File, oldFile: File, options?: unknown, ...rest: unknown[]) =>
+            call(name, [newFile, oldFile, options ?? actionOptions[name] ?? undefined, ...rest])
+        : async (file: File, options = actionOptions[name], ...rest: unknown[]) =>
+            call(name, [file, options, ...rest]),
+    ])
+  );
 };
 
 const baseProvider = {
@@ -128,7 +183,8 @@ const baseProvider = {
   checkFileSize(file: InputFile, { sizeLimit }: { sizeLimit: number }) {
     if (sizeLimit && kbytesToBytes(file.size) > sizeLimit) {
       throw new PayloadTooLargeError(
-        `${file.originalFilename} exceeds size limit of ${bytesToHumanReadable(sizeLimit)}.`
+        `${file.originalFilename} exceeds size limit of ${bytesToHumanReadable(sizeLimit)}.`,
+        { code: 'SizeLimitExceeded', limit: sizeLimit } satisfies UploadTooLargeDetails
       );
     }
   },

@@ -1,6 +1,8 @@
 import { render } from '@tests/utils';
 
-import { InputRenderer } from '../InputRenderer';
+import { InputRenderer, getComponentLayout } from '../InputRenderer';
+
+import type { EditLayout } from '../../../../hooks/useDocumentLayout';
 
 const genericRenderer = jest.fn((_props: Record<string, unknown>) => null);
 
@@ -24,6 +26,10 @@ jest.mock('../../../../features/DocumentRBAC', () => ({
 
 jest.mock('../../../../hooks/useDocumentContext', () => ({
   useDocumentContext: () => ({ currentDocument: undefined, currentDocumentMeta: { model: 'm' } }),
+}));
+
+jest.mock('../../../../hooks/useI18nFieldLock', () => ({
+  useShouldLockNonLocalizedField: () => false,
 }));
 
 jest.mock('../../../../hooks/useDocumentLayout', () => ({
@@ -87,5 +93,22 @@ describe('<InputRenderer />', () => {
     const props = genericRenderer.mock.calls[0][0];
     expect(props.options).toEqual([{ value: 'a' }, { value: 'b' }]);
     expect(props).not.toHaveProperty('attribute');
+  });
+});
+
+describe('getComponentLayout', () => {
+  test('returns an empty layout while the component configuration is unavailable', () => {
+    expect(getComponentLayout({} as EditLayout['components'], 'shared.missing')).toEqual([]);
+  });
+
+  test('returns the resolved component layout when it is available', () => {
+    const layout = [] as EditLayout['components'][string]['layout'];
+    const components = {
+      'shared.resolved': {
+        layout,
+      },
+    } as unknown as EditLayout['components'];
+
+    expect(getComponentLayout(components, 'shared.resolved')).toBe(layout);
   });
 });
