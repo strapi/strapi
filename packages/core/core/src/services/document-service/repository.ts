@@ -60,6 +60,23 @@ const assertDocumentIdProvided = (documentId: unknown, action: string) => {
 };
 
 /**
+ * A clone stops at the first copy that fails: its error names that copy's locale.
+ */
+const withFailingLocale =
+  <T>(cloneEntry: (entry: Record<string, unknown>) => Promise<T>) =>
+  async (entry: Record<string, unknown>): Promise<T> => {
+    try {
+      return await cloneEntry(entry);
+    } catch (error) {
+      if (error instanceof errors.ApplicationError && typeof entry.locale === 'string') {
+        error.details = { ...(error.details as object), locale: entry.locale };
+      }
+
+      throw error;
+    }
+  };
+
+/**
  * Reads the content type from `global.strapi`. A repository is created on the first
  * `strapi.documents(uid)` call for a uid, before any document middleware runs, so this call
  * explains a missing Strapi itself.
@@ -488,7 +505,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
     // One at a time: each copy's queries run on this transaction's connection
     const clonedEntries = await mapSequentially(
       entriesToClone,
-      async (entryToClone: Record<string, unknown>) => {
+      withFailingLocale(async (entryToClone: Record<string, unknown>) => {
         const sourceEntryId = entryToClone.id as number;
         const originalData = omit(entryToClone, ['id', 'createdAt', 'updatedAt']) as Record<
           string,
@@ -555,7 +572,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
         }
 
         return await strapi.db.query(uid).findOne({ ...selectionQuery, where: { id: doc.id } });
-      }
+      })
     );
 
     clonedEntries.forEach(emitEvent('entry.create'));

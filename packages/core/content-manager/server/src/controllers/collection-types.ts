@@ -8,7 +8,7 @@ import {
   parseHasPublishedVersionQueryParam,
   hasPublishedVersionBooleanToPublicationFilterMode,
 } from '@strapi/utils';
-import type { Modules, UID } from '@strapi/types';
+import type { Data, Modules, UID } from '@strapi/types';
 
 import { getService } from '../utils';
 import { validateBulkActionInput } from './validation';
@@ -613,6 +613,79 @@ export default {
     }
 
     await this.clone(ctx);
+  },
+
+  async autoCloneAllLocales(ctx: any) {
+    const { userAbility, user } = ctx.state;
+    const { model, sourceId }: { model: UID.CollectionType; sourceId: Data.DocumentID } =
+      ctx.params;
+
+    const documentManager = getService('document-manager');
+    const permissionChecker = getService('permission-checker').create({ userAbility, model });
+
+    // A role with no read permission at all gets no read filter below, so it is refused here
+    if (permissionChecker.cannot.create() || permissionChecker.cannot.read()) {
+      return ctx.forbidden();
+    }
+
+    if (!strapi.localization.isLocalizedContentType(strapi.getModel(model))) {
+      return ctx.badRequest('Only a localized content type can be cloned in all locales');
+    }
+
+    const prohibitedFields = getProhibitedCloningFields(model);
+
+    if (prohibitedFields.length > 0) {
+      return ctx.badRequest(
+        'Entity could not be cloned in all locales as it has unique and/or relational fields. ' +
+          'Clone each locale on its own and edit those fields manually.',
+        { prohibitedFields }
+      );
+    }
+
+    const { locale } = await getDocumentLocaleAndStatus(ctx.request.body, model);
+
+    const { filters: readFilters } = await permissionChecker.sanitizedQuery.read({});
+    const sourceEntries = await strapi.documents(model).findMany({
+      filters: { $and: [{ documentId: sourceId }, readFilters ?? {}] },
+      locale: '*',
+      status: 'draft',
+      fields: ['locale'],
+    });
+
+    if (sourceEntries.length === 0) {
+      return ctx.notFound();
+    }
+
+    const sourceLocales = sourceEntries.map((entry) => entry.locale as string);
+    const allowedLocales = sourceLocales.filter((code) =>
+      permissionChecker.can.create({ locale: code })
+    );
+
+    if (allowedLocales.length === 0) {
+      return ctx.forbidden();
+    }
+
+    const data = excludeNotCreatableFields(
+      model,
+      permissionChecker
+    )(setCreatorFields({ user })({}));
+
+    const clonedEntries = await documentManager.cloneLocales(sourceId, allowedLocales, data, model);
+    const clonedDocument =
+      clonedEntries.find((entry) => entry.locale === locale) ?? clonedEntries.at(0);
+
+    // The source document can be deleted between the lookup and the clone
+    if (clonedDocument === undefined) {
+      return ctx.notFound();
+    }
+
+    ctx.body = {
+      data: await permissionChecker.sanitizeOutput(clonedDocument),
+      meta: {
+        clonedLocales: clonedEntries.map((entry) => entry.locale),
+        skippedLocales: sourceLocales.filter((code) => !allowedLocales.includes(code)),
+      },
+    };
   },
 
   async delete(ctx: any) {

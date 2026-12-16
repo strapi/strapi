@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { errors } from '@strapi/utils';
 import type { Core, Data, UID } from '@strapi/types';
 
 import { createContentTypeRepository } from '../repository';
@@ -115,6 +116,53 @@ describe('document service clone', () => {
 
     expect(entryCreate.mock.calls.map(([params]) => params.locale)).toEqual(locales);
     expect(result.entries).toHaveLength(locales.length);
+  });
+
+  it('clones only the requested locales when given a list of locales', async () => {
+    const findMany = vi.fn(async ({ where }: { where: { locale: string[] } }) =>
+      locales
+        .filter((locale) => where.locale.includes(locale))
+        .map((locale, index) => {
+          const id: Data.ID = index + 1;
+          return { id, documentId: 'doc-1', locale, title: `title-${locale}` };
+        })
+    );
+    const strapi = globalWithStrapi.strapi as unknown as {
+      db: { query: () => { findMany: typeof findMany } };
+    };
+    strapi.db.query = () => ({ findMany });
+
+    entryCreate.mockImplementation(
+      async (params: { locale: string; data: { locale: string } }) => ({
+        id: 100,
+        documentId: 'new-doc',
+        locale: params.data.locale,
+      })
+    );
+
+    const repository = createContentTypeRepository(uid);
+    const result = await repository.clone({ documentId: 'doc-1', locale: ['en', 'de'] });
+
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ documentId: 'doc-1', locale: ['en', 'de'] }),
+      })
+    );
+    expect(entryCreate.mock.calls.map(([params]) => params.locale)).toEqual(['en', 'de']);
+    expect(result.entries).toHaveLength(2);
+  });
+
+  it('names the locale of the copy that failed in the error details', async () => {
+    entryCreate
+      .mockResolvedValueOnce({ id: 100, documentId: 'new-doc', locale: 'en' })
+      .mockRejectedValueOnce(new errors.ValidationError('Invalid value', { errors: [] }));
+
+    const repository = createContentTypeRepository(uid);
+
+    await expect(repository.clone({ documentId: 'doc-1', locale: '*' })).rejects.toMatchObject({
+      name: 'ValidationError',
+      details: { errors: [], locale: 'fr' },
+    });
   });
 
   it('falls back to queryParams.locale for non-localized content types', async () => {
