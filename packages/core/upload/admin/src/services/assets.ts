@@ -42,6 +42,9 @@ interface ReplaceAssetArgs {
   fileInfo?: Partial<UploadFileInfo>;
 }
 
+const filtersByUsage = (params: GetAssetsParams | void) =>
+  (params?.filters ?? []).some((clause) => 'isUsed' in clause);
+
 const assetsApi = uploadApi.injectEndpoints({
   endpoints: (builder) => ({
     getAssets: builder.query<GetAssetsResponse, GetAssetsParams | void>({
@@ -95,13 +98,15 @@ const assetsApi = uploadApi.injectEndpoints({
         };
       },
       transformResponse: (response: GetFiles.Response['data']) => response,
-      providesTags: (result) =>
-        result
-          ? [
-              ...result.results.map(({ id }) => ({ type: 'Asset' as const, id })),
-              { type: 'Asset', id: 'LIST' },
-            ]
-          : [{ type: 'Asset', id: 'LIST' }],
+      providesTags: (result, _error, params) => [
+        ...(result?.results ?? []).map(({ id }) => ({ type: 'Asset' as const, id })),
+        { type: 'Asset', id: 'LIST' },
+        // Usage changes when a Content Manager entry is saved, which no `Asset`
+        // tag hears about. Every document mutation of the Content Manager
+        // invalidates `CountDocuments`, so an open usage-filtered list refetches
+        // and a cached one is dropped.
+        ...(filtersByUsage(params) ? ['CountDocuments' as const] : []),
+      ],
     }),
     getAsset: builder.query<AssetWithPopulatedCreatedBy, number>({
       query: (id) => ({

@@ -27,6 +27,8 @@ const state = {
   cascades: new Map(),
   dirty: new Set(),
   everyTableDirty: true,
+  /** On MySQL, the JSON columns of each table. */
+  jsonColumns: new Map(),
 };
 
 /** The tables, with those a delete in them changes through foreign keys, in insert order. */
@@ -96,6 +98,13 @@ const init = async (strapi) => {
     }
   }
 
+  if (strapi.db.dialect.client === 'mysql') {
+    for (const [table, columns] of await inspector.getBulkColumns(tables)) {
+      const json = columns.filter(({ type }) => type === 'jsonb').map(({ name }) => name);
+      state.jsonColumns.set(table, new Set(json));
+    }
+  }
+
   state.tables = parentsFirst(tables, references);
   strapi.db.connection.on('query', trackWrites);
 };
@@ -109,23 +118,20 @@ const clearChanges = () => {
 };
 
 /**
- * mysql2 parses JSON columns into arrays and objects, and pg parses json and jsonb ones. Knex
- * would write an array back as a list (MySQL) or a Postgres array: they go back as JSON text.
+ * mysql2 reads JSON columns parsed (`"a"` as `a`): they go back as JSON text. Strapi reads
+ * Postgres jsonb as text, and SQLite has no JSON type.
  */
-const toInsertable = (rows) =>
-  rows.map((row) =>
+const toInsertable = (table, rows) => {
+  const json = state.jsonColumns.get(table) ?? new Set();
+  return rows.map((row) =>
     Object.fromEntries(
       Object.entries(row).map(([column, value]) => [
         column,
-        typeof value === 'object' &&
-        value !== null &&
-        !(value instanceof Date) &&
-        !Buffer.isBuffer(value)
-          ? JSON.stringify(value)
-          : value,
+        json.has(column) && value !== null ? JSON.stringify(value) : value,
       ])
     )
   );
+};
 
 module.exports = {
   actions: {
@@ -135,7 +141,7 @@ module.exports = {
       }
 
       for (const table of changedTables()) {
-        state.rows.set(table, toInsertable(await strapi.db.connection(table).select('*')));
+        state.rows.set(table, toInsertable(table, await strapi.db.connection(table).select('*')));
       }
       clearChanges();
     },

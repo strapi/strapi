@@ -1,7 +1,9 @@
 /* eslint-disable check-file/filename-naming-convention */
+import * as React from 'react';
+
 import { useIsMobile, useQueryParams } from '@strapi/admin/strapi-admin';
 import { render, screen } from '@tests/utils';
-import { Route, Routes, useLocation } from 'react-router-dom';
+import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 
 import { useContentManagerInitData } from '../hooks/useContentManagerInitData';
 import { usePersistentPartialQueryParams } from '../hooks/usePersistentQueryParams';
@@ -136,6 +138,38 @@ describe('Content Manager | Layout', () => {
     expect(await screen.findByText('List page')).toBeInTheDocument();
     expect(screen.getByTestId('sort')).toHaveTextContent('title:ASC');
     expect(screen.getByTestId('page-size')).toHaveTextContent('10');
+  });
+
+  it('redirects again when the base route is re-entered before the redirect commits', async () => {
+    mockInitData({ models: [ARTICLE_MODEL], collectionTypeLinks: [ARTICLE_LINK] });
+
+    const ReEnterProbe = () => {
+      const navigate = useNavigate();
+      const hasNavigated = React.useRef(false);
+
+      React.useEffect(() => {
+        if (!hasNavigated.current) {
+          hasNavigated.current = true;
+          navigate('/content-manager');
+        }
+      }, [navigate]);
+
+      return null;
+    };
+
+    render(
+      <>
+        <Routes>
+          <Route path="/content-manager" element={<Layout />}>
+            <Route path=":collectionType/:slug" element={<ListPageProbe />} />
+          </Route>
+        </Routes>
+        <ReEnterProbe />
+      </>,
+      { initialEntries: ['/content-manager'] }
+    );
+
+    expect(await screen.findByText('List page')).toBeInTheDocument();
   });
 
   it('keeps explicit collection URL parameters ahead of saved list preferences', async () => {

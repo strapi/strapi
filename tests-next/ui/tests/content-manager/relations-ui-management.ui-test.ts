@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 import { BASE_SEED, BASE_SHOP, expect, test } from '../../fixtures';
 import { Navigation } from '../../components';
@@ -97,6 +97,37 @@ test.describe('Relations UI - manage relations to existing entries', { tag: ['@e
     await list.openEntry(ARTICLE);
     await new EditViewPage(page).waitFor(ARTICLE);
   };
+
+  test('keeps status badges visible when a relation option has a long name', async ({
+    page,
+    seed,
+  }) => {
+    const suffix = 'Harbor desk';
+    const longName = `${'Northern Regional Communications Office '.repeat(5)}${suffix}`;
+    await seed({ entries: [{ uid: 'api::author.author', data: { name: longName } }] });
+
+    await openArticle(page);
+    const authors = new RelationField(page, 'authors');
+    await authors.open();
+    const longOption = authors.optionContent(longName);
+    const shortOption = authors.optionContent(ADDED_AUTHOR);
+    for (const { label, icon, status } of [longOption, shortOption]) {
+      await expect(status).toHaveAccessibleName('draft');
+      for (const item of [label, icon, status]) {
+        await expect(item).toBeVisible();
+        await expect(item).toBeInViewport({ ratio: 1 });
+      }
+    }
+
+    const iconWidth = (icon: Locator) =>
+      icon.evaluate((element) => element.getBoundingClientRect().width);
+    expect(await iconWidth(longOption.icon)).toBe(await iconWidth(shortOption.icon));
+
+    await authors.combobox.fill(suffix);
+    await expect(authors.option(ADDED_AUTHOR)).toHaveCount(0);
+    await authors.option(longName).click();
+    await expect(authors.relation(longName)).toBeVisible();
+  });
 
   test('connect, persist, reflect on the inverse side, and remove a many-to-many relation', async ({
     page,
