@@ -146,7 +146,9 @@ const createAILocalizationsService = ({ strapi }: { strapi: Core.Strapi }) => {
   // Both runs then create the same missing target-locale draft through the
   // document service's check-then-create path, which is not atomic and has no
   // database uniqueness constraint to stop it (#29184). Keep one run per
-  // document in flight and replay the latest queued save once it finishes.
+  // document in flight within this process and replay the latest queued save
+  // once it finishes. A multi-instance deployment still needs a database-level
+  // guard.
   const inFlightDocuments = new Set<string>();
   const queuedLocalizations = new Map<
     string,
