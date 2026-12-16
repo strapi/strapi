@@ -93,6 +93,22 @@ export const routes = {
       },
     },
     {
+      method: 'GET',
+      path: '/files/:id/references',
+      handler: 'admin-file.findReferences',
+      config: {
+        policies: [
+          'admin::isAuthenticatedAdmin',
+          {
+            name: 'admin::hasPermissions',
+            config: {
+              actions: ['plugin::upload.read'],
+            },
+          },
+        ],
+      },
+    },
+    {
       method: 'PUT',
       path: '/files/:id',
       handler: 'admin-upload.updateFileInfo',

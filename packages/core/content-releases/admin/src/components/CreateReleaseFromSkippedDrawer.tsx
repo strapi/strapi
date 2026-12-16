@@ -125,6 +125,8 @@ export const CreateReleaseFromSkippedDrawer = ({
       navigate(`../${response.data.data.id}`, { relative: 'path' });
     } else if (isBaseQueryError(response.error)) {
       toggleNotification({ type: 'danger', message: formatAPIError(response.error) });
+
+      return response.error;
     } else {
       toggleNotification({
         type: 'danger',
@@ -138,6 +140,7 @@ export const CreateReleaseFromSkippedDrawer = ({
       open={open}
       onClose={close}
       onSubmit={handleSubmit}
+      copyOf={release.id}
       title={formatMessage({
         id: 'content-releases.skipped-drawer.title',
         defaultMessage: 'Create new release from skipped entries',

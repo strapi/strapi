@@ -1,3 +1,5 @@
+import type { Page } from '@playwright/test';
+
 import { expect, test } from '../../../fixtures';
 import { EditViewPage, ListViewPage } from '../../../pages';
 
@@ -10,11 +12,7 @@ test.describe('Boolean Component - Clear Button Functionality', () => {
   });
 
   /** Opens the create view of a content type and fills its name, without saving. */
-  const createEntry = async (
-    page: import('@playwright/test').Page,
-    contentType: string,
-    name: string
-  ) => {
+  const createEntry = async (page: Page, contentType: string, name: string) => {
     const list = new ListViewPage(page);
     const entry = new EditViewPage(page);
     await list.open(contentType);
