@@ -56,6 +56,7 @@ Consequences, so they don't need a report:
 
 - Code in an installed plugin, lifecycle hook, middleware or controller runs with the application's full authority.
 - Changing environment variables or configuration files (including `NODE_ENV`) requires server access the operator already controls.
+- A data transfer token can overwrite any content, including admin users and API tokens. Treat data transfer tokens, and full-access API tokens, as administrator credentials: store them as secrets and rotate them.
 - An admin acting within their role's permissions, including on content other admins created, is using the access they were given.
 - Requests a webhook makes to the destination an administrator configured, and anything a valid data transfer token writes, are covered under [What Is Not a Vulnerability](#what-is-not-a-vulnerability).
 
@@ -84,6 +85,8 @@ These are documented production settings, not vulnerabilities in Strapi (CNA Ope
 **All vulnerability reports are REQUIRED to be submitted through GitHub's Security Advisory (GHSA) system.** This is the only accepted intake channel for security reports.
 
 Submit your vulnerability via [this link](https://github.com/strapi/strapi/security/advisories/new).
+
+`security@strapi.io` is used in three cases only: reporting when GitHub is blocked in your jurisdiction (see [If you can't use GitHub](#if-you-cant-use-github)), escalating a report that has had no response after 10 business days (see [If you have not heard from us](#if-you-have-not-heard-from-us)), and contact from CNAs and coordinators (see [CVE Assignment](#cve-assignment)).
 
 **Do not submit a CVE request yourself**, to GitHub or to any other CVE Numbering Authority (CNA). We request the CVE ourselves, at the end of the disclosure process. See [CVE Assignment](#cve-assignment) for when and why.
 
@@ -198,11 +201,15 @@ Please follow this escalation path rather than re-submitting or contacting us el
 
 If a further 5 business days pass with no response on the GHSA thread, you may then email `security@strapi.io` referencing the GHSA ID. At that point we will investigate why the report was not picked up.
 
+### If you disagree with a close
+
+Reply on the GHSA thread with what changes the picture: a reproduction on a production configuration, or the impact the close said was missing. We review the new evidence and either reopen the report or explain why the close stands. Repeating the same argument without new evidence doesn't reopen a report.
+
 ### Disclosure
 
 Once a report has been confirmed as a valid vulnerability, we will release a patch as soon as possible depending on complexity.
 
-We follow a strict internal and public disclosure policy. The patch is released first, with a warning in the release notes that a security vulnerability has been fixed. Detailed disclosure follows **2 to 8 weeks** later, to give users time to upgrade. If you have any resources such as blog posts that you intend to publish and would like us to include in our disclosure, please tell us as early as possible.
+We follow a strict internal and public disclosure policy. The patch is released first, with a warning in the release notes that a security vulnerability has been fixed. Detailed disclosure follows **2 to 8 weeks** after the fixed release is published, to give users time to upgrade. If you have any resources such as blog posts that you intend to publish and would like us to include in our disclosure, please tell us as early as possible.
 
 Please don't disclose anything publicly before the coordinated disclosure date (see [Safe Harbor](#safe-harbor)).
 
@@ -269,7 +276,7 @@ The CNA with the most appropriate scope for the packages this policy covers is G
 If you are a CNA, a coordinator, or a bug bounty or research platform and you receive a report about these packages:
 
 - **Contact `security@strapi.io` before you assign or publish anything.** This is the first-refusal contact the CNA Operational Rules require (4.2.1.1), and the check for requests already made elsewhere (4.2.16.7 to 4.2.16.9). Many reports you receive will already be open with us through GHSA.
-- **Send the reporter to our GHSA intake:** <https://github.com/strapi/strapi/security/advisories/new>. A report that is filed with us stays with us until it is disclosed.
+- **Send the reporter to our GHSA intake:** <https://github.com/strapi/strapi/security/advisories/new>. A report is **open with us** from the day it is submitted until its advisory is published or the report is closed.
 - **Do not reserve, assign or publish a CVE for a report that is open with us.** We'll request one through GitHub when the advisory is ready to publish.
 
 **We acknowledge mail from a CNA or coordinator at `security@strapi.io` within 72 hours**, the first-refusal window in CNA Operational Rule 4.2.1.2. This commitment is for CNAs and coordinators only; reports from researchers follow [After You Report](#after-you-report). We're glad to work with CNAs and coordinators that contact us first.
@@ -279,7 +286,7 @@ If you are a CNA, a coordinator, or a bug bounty or research platform and you re
 - **If the issue is valid**, we'll use the existing CVE ID in our advisory rather than create a duplicate. We'll ask the assigning CNA to add nothing to the record before our advisory is published, and then to update it with the correct affected range, fixed version and a link to our advisory.
 - **If the issue is not a vulnerability under this policy**, we'll ask the assigning CNA to reject the record. If it doesn't, we'll dispute it under the [CVE Record Dispute Policy](https://www.cve.org/Resources/General/Policies/CVE-Record-Dispute-Policy.pdf) and escalate to that CNA's Root where needed.
 
-**Reporters:** requesting a CVE from another CNA for a report you've filed with us, or while you're asking us about one, is public disclosure before the coordinated date. It falls outside the [Safe Harbor](#safe-harbor), and we'll note it on the advisory.
+**Reporters:** don't request a CVE from another CNA for a report you've filed with us. A CVE ID on its own isn't public, but CNAs usually publish the record soon after assigning it, often before a fix exists, and that is disclosure before the coordinated date. A request like that falls outside the [Safe Harbor](#safe-harbor), and we'll note it on the advisory.
 
 ## What Is Not a Vulnerability
 
@@ -300,7 +307,8 @@ Pursuant to the [CNA Operational Rules](https://www.cve.org/resourcessupport/all
 - **Webhook requests to an administrator-configured destination** (CNA Operational Rules 4.1.3.5 and 4.1.2, quoted above)
   - **Covers:** requests a webhook sends to the destination an administrator with webhook permissions configured, including localhost, internal network addresses, and any address that destination redirects to or later resolves to, along with the responses shown when the webhook is triggered.
   - **Why:** internal destinations, such as a frontend on the same server or network, are a supported setup. The webhook permissions are the security boundary.
-  - **The URL check is not a security control.** The check Strapi runs when a webhook is saved in production catches common mistakes, so getting around it is not a vulnerability, with or without `NODE_ENV=production` (CNA Operational Rule 4.1.6: bypassing an imperfect detection or mitigation technique is not a Vulnerability).
+  - **The URL check is not a security control.** The check Strapi runs when a webhook is saved in production catches common mistakes, so getting around it is not a vulnerability, with or without `NODE_ENV=production` (CNA Operational Rule 4.1.6).
+    > 4.1.6 The ability to bypass inherently imperfect detection or exploit mitigation techniques SHOULD NOT be determined to be a Vulnerability unless, for example, the technique itself is fundamentally ineffective or there is a specific Vulnerability in an implementation of the technique.
   - **Not covered:** a user without webhook permissions creating, editing or triggering a webhook, or requests to a destination that did not come from a webhook an administrator configured.
   - This replaces the position Strapi took in [GHSA-v8wj-f5c7-pvxf](https://github.com/strapi/strapi/security/advisories/GHSA-v8wj-f5c7-pvxf) (CVE-2024-52588).
 - **Payload content sent with a valid Data Transfer (DTS) transfer token** (CNA Operational Rule 4.1.2, and the [Trust Model](#trust-model))
