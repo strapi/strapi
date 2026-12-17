@@ -293,6 +293,11 @@ const permissionService = ({ strapi }: { strapi: Core.Strapi }) => {
       return `"${name}" is not a registered condition`;
     }
 
+    // Registered in the former shape: it has no `query`, so it never grants a row
+    if ((definition as Partial<ContentApiConditionDefinition>).query === undefined) {
+      return `"${name}" is not a Content API condition`;
+    }
+
     if (!strapi.contentAPI.permissions.conditions.appliesTo(definition, uid)) {
       return `the condition "${name}" does not apply to ${uid}`;
     }

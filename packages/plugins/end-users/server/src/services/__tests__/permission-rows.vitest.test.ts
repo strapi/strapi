@@ -217,6 +217,7 @@ const CONDITIONS: ContentApiConditionDefinition[] = [
   flagged,
   throwingSubjects,
   asyncSubjects,
+  { name: 'plugin::legacy.handler', handler: () => true } as never,
   ...BUILDER.map(({ definition }) => definition),
 ];
 
@@ -509,6 +510,14 @@ describe('permission rows the engine can trust', () => {
           'conditions'
         )
       ).toMatch(/"api::nope" is not a registered condition/);
+      // Registered by another plugin in the former shape: nothing to evaluate, so never a grant
+      expect(
+        refusalOf(
+          [row(`${NOTE_UID}.find`, { conditions: [{ name: 'plugin::legacy.handler' }] })],
+          0,
+          'conditions'
+        )
+      ).toMatch(/"plugin::legacy.handler" is not a Content API condition/);
       expect(
         refusalOf([row(`${TAG_UID}.find`, { conditions: [{ name: OWNER }] })], 0, 'conditions')
       ).toMatch(new RegExp(`does not apply to ${TAG_UID}`));

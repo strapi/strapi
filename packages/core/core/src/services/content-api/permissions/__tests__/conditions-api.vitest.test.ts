@@ -178,14 +178,35 @@ describe('Content API conditions: the utilities an editor calls', () => {
       ).resolves.toBeDefined();
 
       expect(p.providers.condition.get('plugin::legacy.always')).toBe(legacy);
-      expect(
-        p.providers.condition
-          .getBound('plugin::legacy.always')
-          ?.handler({ user: sampleUser, permission: { subject: NOTE } })
-      ).toBe(true);
-      expect(handler).toHaveBeenCalledTimes(1);
-      // Nothing to run for it
-      expect(p.providers.condition.getBound('plugin::legacy.bare')).toBeUndefined();
+      expect(p.providers.condition.has('plugin::legacy.bare')).toBe(true);
+    });
+
+    it('gives no bound condition for one without a query, so it grants nothing', async () => {
+      const handler = vi.fn(() => true);
+
+      await p.providers.condition.register({ name: 'plugin::legacy.always', handler });
+
+      expect(p.providers.condition.getBound('plugin::legacy.always')).toBeUndefined();
+      expect(handler).not.toHaveBeenCalled();
+    });
+
+    it('refuses Content API fields declared without a query', async () => {
+      const declared = {
+        stamp: () => null,
+        lockedFields: () => [],
+        subjects: [NOTE],
+        params: {},
+      };
+
+      for (const [field, value] of Object.entries(declared)) {
+        await expect(
+          p.providers.condition.register({ name: 'plugin::partial', [field]: value })
+        ).rejects.toThrow(
+          `Condition "plugin::partial": ${field} can only be declared with a query`
+        );
+      }
+
+      expect(p.providers.condition.has('plugin::partial')).toBe(false);
     });
 
     it('checks the new fields of a definition that has them, and still needs a name', async () => {

@@ -11,6 +11,8 @@ import type { BoundCondition, ConditionRef, ContentApiConditionDefinition } from
 
 type LegacyCondition = Modules.ContentAPI.Condition;
 
+const CONTENT_API_FIELDS = ['stamp', 'lockedFields', 'subjects', 'params'];
+
 const isContentApiDefinition = (
   definition: ContentApiConditionDefinition | LegacyCondition
 ): definition is ContentApiConditionDefinition =>
@@ -21,8 +23,8 @@ const isContentApiDefinition = (
  *
  * `get(name)`, `values()` and the rest of the provider behave as they always have: `get` gives the
  * registered definition. A definition of the shape `{ name, ...anything }` registers as it did
- * before (it is stored as given, since nothing about it is known), and `handler`, if it has one,
- * still runs for the rows that name it.
+ * before (it is stored as given, since nothing about it is known). It has no `query`, so it grants
+ * nothing on the Content API: `getBound` gives undefined for it, as the checker drops it.
  *
  * A definition with a `query` is the Content API's own shape. It is validated, and a validated,
  * frozen copy is stored, so nobody can change a registered condition afterwards.
@@ -50,18 +52,10 @@ export default (options = {}) => {
 
     const bound = isPlainObject(params) ? { ...params } : {};
 
+    // A condition of the former shape has no `query` to evaluate. The checker drops it, so the
+    // ability does too: binding its own handler would grant rows the checker never evaluated.
     if (!isContentApiDefinition(registered)) {
-      const { handler } = registered;
-
-      // A condition registered with the former shape: its own handler, which the engine calls
-      return typeof handler === 'function'
-        ? {
-            name: registered.name,
-            definition: registered as unknown as ContentApiConditionDefinition,
-            params: bound,
-            handler: handler.bind(registered),
-          }
-        : undefined;
+      return undefined;
     }
 
     const definition = registered;
@@ -109,6 +103,18 @@ export default (options = {}) => {
       // fields it does have are checked
       if (!isContentApiDefinition(definition)) {
         assertConditionDefinition(definition, { partial: true });
+
+        // These only mean something next to a `query`: without one the definition would look like
+        // a Content API condition and be ignored
+        const stray = CONTENT_API_FIELDS.filter(
+          (field) => (definition as Record<string, unknown>)[field] !== undefined
+        );
+
+        if (stray.length > 0) {
+          throw new Error(
+            `Condition "${definition.name}": ${stray.join(', ')} can only be declared with a query`
+          );
+        }
 
         return provider.register(definition.name, definition);
       }
