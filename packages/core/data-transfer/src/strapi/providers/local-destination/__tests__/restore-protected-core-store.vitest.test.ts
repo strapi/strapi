@@ -1,9 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Core } from '@strapi/types';
 
-import { deleteRecords, restoreConfigs } from '../strategies/restore';
+import { Writable } from 'stream';
+
+import {
+  createConfigurationWriteStream,
+  deleteRecords,
+  restoreConfigs,
+} from '../strategies/restore';
 import { getProtectedCoreStoreKeys, isProtectedCoreStoreKey } from '../../../transfer-policy';
-import type { IConfiguration } from '../../../../types';
+import type { IConfiguration, Transaction } from '../../../../types';
 
 vi.mock('../../../utils/project-settings-logos', () => ({
   restoreProjectSettingsRow: vi.fn(async (_strapi: unknown, row: unknown) => row),
@@ -11,10 +17,24 @@ vi.mock('../../../utils/project-settings-logos', () => ({
 
 const MFA_KEYS = ['core_admin_security-settings', 'core_admin_mfa-feature-state'];
 
-const createStrapi = ({ mfaFlag }: { mfaFlag: boolean }) => {
+/**
+ * `matches` stands in for the database's collation: the stored keys a lookup of the incoming key
+ * returns (MySQL's default matches across case, accents, width and trailing spaces).
+ */
+const createStrapi = ({
+  mfaFlag,
+  matches = () => [],
+}: {
+  mfaFlag: boolean;
+  matches?: (key: string) => string[];
+}) => {
   const create = vi.fn(async ({ data }: { data: unknown }) => data);
   const deleteMany = vi.fn(async () => ({ count: 0 }));
-  const query = vi.fn(() => ({ create, deleteMany }));
+  const findMany = vi.fn(async ({ where }: { where: { key: string } }) =>
+    matches(where.key).map((key) => ({ key }))
+  );
+  const warn = vi.fn();
+  const query = vi.fn(() => ({ create, deleteMany, findMany }));
 
   const strapi = {
     contentTypes: {},
@@ -23,9 +43,10 @@ const createStrapi = ({ mfaFlag }: { mfaFlag: boolean }) => {
     },
     get: vi.fn(() => ({ get: () => [] })),
     db: { query },
+    log: { warn },
   } as unknown as Core.Strapi;
 
-  return { strapi, query, create, deleteMany };
+  return { strapi, query, create, deleteMany, findMany, warn };
 };
 
 const coreStoreRow = (key: string): IConfiguration =>
@@ -104,6 +125,69 @@ describe('admin security settings in core_store during a transfer', () => {
       await restoreConfigs(strapi, coreStoreRow('core_admin_security-settings-copy'));
 
       expect(create).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ['accented', 'core_admin_s\u00e9curity-settings'],
+      ['decomposed accent', 'core_admin_se\u0301curity-settings'],
+      ['fullwidth', '\uff43\uff4f\uff52\uff45_admin_security-settings'],
+      ['fullwidth and upper case', 'CORE_ADMIN_\uff21\uff35\uff34\uff28'],
+    ])('skips an %s variant before asking the database', async (_label, key) => {
+      const { strapi, create, findMany } = createStrapi({ mfaFlag: true });
+
+      await expect(restoreConfigs(strapi, coreStoreRow(key))).resolves.toEqual({ skipped: key });
+
+      expect(findMany).not.toHaveBeenCalled();
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('skips a key the database matches to a protected row', async () => {
+      // A dotless i survives the JS fold; an accent-insensitive collation can still match it
+      const key = 'core_admin_secur\u0131ty-settings';
+      const { strapi, create, findMany } = createStrapi({
+        mfaFlag: false,
+        matches: (incoming) => (incoming === key ? ['core_admin_security-settings'] : []),
+      });
+
+      await expect(restoreConfigs(strapi, coreStoreRow(key))).resolves.toEqual({ skipped: key });
+
+      expect(findMany).toHaveBeenCalledWith({ select: ['key'], where: { key } });
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('writes a key the database matches only to rows that are not protected', async () => {
+      const { strapi, create } = createStrapi({
+        mfaFlag: true,
+        matches: () => ['plugin_upload_settings', 'core_admin_security-settings-copy'],
+      });
+
+      await restoreConfigs(strapi, coreStoreRow('plugin_upload_settings'));
+
+      expect(create).toHaveBeenCalledTimes(1);
+    });
+
+    it('logs one warning listing the skipped keys at the end of the stream', async () => {
+      const { strapi, create, warn } = createStrapi({ mfaFlag: true });
+      const stream = (await createConfigurationWriteStream(strapi, {
+        attach: async (fn: () => Promise<void>) => fn(),
+      } as unknown as Transaction)) as Writable;
+      const done = new Promise((resolve) => {
+        stream.on('finish', resolve);
+      });
+
+      for (const key of [
+        'core_admin_auth',
+        'plugin_upload_settings',
+        'CORE_ADMIN_SECURITY-SETTINGS',
+      ]) {
+        stream.write(coreStoreRow(key));
+      }
+      stream.end();
+      await done;
+
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain('"core_admin_auth", "CORE_ADMIN_SECURITY-SETTINGS"');
     });
 
     it('skips core_admin_auth with the flag on', async () => {

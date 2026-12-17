@@ -323,7 +323,8 @@ describe('Restore ', () => {
     };
     const result = await restoreConfigs(strapi, config);
 
-    expect(strapi.db.query).toBeCalledTimes(1);
+    // The lookup that keeps a key matching a protected row out, then the insert
+    expect(strapi.db.query).toBeCalledTimes(2);
     expect(strapi.db.query).toBeCalledWith('strapi::core-store');
     expect(result.data).toMatchObject(config.value);
     expect(guards.get).not.toHaveBeenCalled();

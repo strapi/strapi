@@ -92,15 +92,36 @@ export const getProtectedCoreStoreKeys = (strapi: Core.Strapi): string[] => [
  */
 const normalizeCoreStoreKey = (key: string): string => key.trim().toLowerCase();
 
-/** Whether a streamed `core_store` key is, or would match on lookup, a protected one. */
+/**
+ * A rough fold of the accent- and width-insensitive collations (`utf8mb4_0900_ai_ci`): compatibility
+ * decomposition, combining marks dropped, then case and spaces as above. Only a cheap first gate:
+ * the database's own lookup (`restoreCoreStore`) decides the rest.
+ */
+const foldCoreStoreKey = (key: string): string =>
+  normalizeCoreStoreKey(key.normalize('NFKD').replace(/\p{M}/gu, ''));
+
+// eslint-disable-next-line no-control-regex
+const NON_ASCII = /[^\x00-\x7F]/;
+
+/**
+ * Whether a streamed `core_store` key is, or could match on lookup, a protected one: equal once
+ * trimmed and lowercased, or, for a key that is not plain ASCII, once folded as an accent- and
+ * width-insensitive collation would.
+ */
 export const isProtectedCoreStoreKey = (strapi: Core.Strapi, key: unknown): boolean => {
   if (typeof key !== 'string') {
     return false;
   }
+  const protectedKeys = getProtectedCoreStoreKeys(strapi);
   const normalized = normalizeCoreStoreKey(key);
-  return getProtectedCoreStoreKeys(strapi).some(
-    (protectedKey) => normalizeCoreStoreKey(protectedKey) === normalized
-  );
+  if (protectedKeys.some((protectedKey) => normalizeCoreStoreKey(protectedKey) === normalized)) {
+    return true;
+  }
+  if (!NON_ASCII.test(key)) {
+    return false;
+  }
+  const folded = foldCoreStoreKey(key);
+  return protectedKeys.some((protectedKey) => foldCoreStoreKey(protectedKey) === folded);
 };
 
 export const normalizeRemoteRestoreOptions = (
