@@ -1,8 +1,18 @@
 # Security Policy
 
+## Summary
+
+- **Report through GitHub Security Advisories only:** <https://github.com/strapi/strapi/security/advisories/new>. See [Reporting a Vulnerability](#reporting-a-vulnerability).
+- **Reproduce on a production configuration** of a supported version first. See [Testing Requirements](#testing-requirements).
+- **We review every report within 5 business days.** We don't commit to a fix date. See [After You Report](#after-you-report).
+- **Fixes ship first; details follow 2 to 8 weeks later.** See [Disclosure](#disclosure).
+- **CVEs are requested by us, through GitHub, at the end of that period.** Don't request one yourself. See [CVE Assignment](#cve-assignment).
+- **We credit the GitHub account that filed the report**, unless you ask us not to. See [Credit](#credit).
+- **No bug bounty.** Strapi does not pay for reports.
+
 ## Supported Versions
 
-As of May 2026 (and until this document is updated), v5.x.x _GA_ or _STABLE_ releases of Strapi are supported for updates and bug fixes. Any previous versions are not supported and users are advised to use them "at their own risk".
+v5.x.x _GA_ or _STABLE_ releases of Strapi are supported for updates and bug fixes. Any previous versions are not supported and users are advised to use them "at their own risk".
 
 | Version | Support Starts | Support Ends  | Security Updates Until | Notes       |
 | ------- | -------------- | ------------- | ---------------------- | ----------- |
@@ -11,6 +21,8 @@ As of May 2026 (and until this document is updated), v5.x.x _GA_ or _STABLE_ rel
 | 3.x.x   | May 2020       | November 2022 | November 2022          | End Of Life |
 
 Non-stable releases (RC, Beta, Alpha) are considered End Of Life once the corresponding GA/Stable version is released.
+
+**End-of-life versions:** we don't accept reports for, fix, or request CVEs for vulnerabilities that only affect end-of-life versions. Other CNAs may assign CVEs for those (CNA Operational Rule 4.2.17.4). When a vulnerability affects a supported version as well, our advisory and its CVE cover every affected version, end-of-life versions included, so there is one CVE for it (CNA Operational Rule 4.2.17.8).
 
 ## Scope
 
@@ -29,11 +41,33 @@ This security policy applies to the packages published from the [`strapi/strapi`
 - Strapi Cloud production tenants you do not own or operate
 - Forks and derivative projects
 
-**End-of-life versions:** we don't accept reports for, fix, or request CVEs for vulnerabilities that only affect end-of-life versions. Other CNAs may assign CVEs for those (CNA Operational Rule 4.2.17.4). When a vulnerability affects a supported version as well, our advisory and its CVE cover every affected version, end-of-life versions included, so there is one CVE for it (CNA Operational Rule 4.2.17.8).
+### Trust Model
+
+A vulnerability lets someone do something their place in this table does not allow. Behaviour that stays within it is not a vulnerability.
+
+| Who or what                                                                                                                                        | How Strapi treats it                                                                                                                                                                      |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unauthenticated visitors and end users of the Content API (Users & Permissions roles, API tokens used by your frontend)                            | **Untrusted.** They must not get past the permissions the project grants them.                                                                                                            |
+| Admin panel users                                                                                                                                  | **Trusted within their role.** An admin can do anything their role's permissions allow. Getting past those permissions is a vulnerability; using them is not.                             |
+| Credentials an administrator issues (admin API tokens, data transfer tokens, webhooks)                                                             | **Trusted to do what they were issued for.** Whoever holds a valid one can do what it grants. Forging, guessing or obtaining one without an administrator granting it is a vulnerability. |
+| The operator: server configuration, environment variables, `config/` files, the database, and the plugins and custom code installed in the project | **Fully trusted.** Code and configuration you install run with your authority.                                                                                                            |
+
+Consequences, so they don't need a report:
+
+- Code in an installed plugin, lifecycle hook, middleware or controller runs with the application's full authority.
+- Changing environment variables or configuration files (including `NODE_ENV`) requires server access the operator already controls.
+- An admin acting within their role's permissions, including on content other admins created, is using the access they were given.
+- Requests a webhook makes to the destination an administrator configured, and anything a valid data transfer token writes, are covered under [What Is Not a Vulnerability](#what-is-not-a-vulnerability).
 
 ### Testing Requirements
 
-Reporters are expected to validate findings against a **properly configured production application** before submitting a report. Strapi ships a number of defaults that intentionally favor developer ergonomics during local development, and certain "vulnerabilities" only manifest when the application is run with development-mode defaults. Hardening an application for production deployment is the responsibility of the developer / operator and is documented in the Strapi deployment guides. That means running with `NODE_ENV=production`, as the [deployment guide](https://docs.strapi.io/cms/deployment) does. `strapi start` does not set it, and without it Strapi runs in development mode.
+Reproduce every finding against a **production configuration** of a **supported version** before you report it. Strapi ships defaults that favour developer ergonomics during local development, and hardening an application for production is the developer's or operator's job, as documented in the Strapi [deployment guide](https://docs.strapi.io/cms/deployment).
+
+A production configuration means:
+
+- The application is built and started with `NODE_ENV=production`, as the deployment guide does. `strapi start` does not set it, and without it Strapi runs in development mode.
+- The settings the deployment guide documents for production are applied: allowed CORS origins, upload restrictions, admin URL, secrets and token configuration.
+- The Proof of Concept uses documented public APIs and the permissions of a real role, not code you added to the project.
 
 Examples of expected development-mode behavior that should **NOT** be reported as vulnerabilities:
 
@@ -51,7 +85,7 @@ If a report only reproduces in development mode or with default development conf
 
 Submit your vulnerability via [this link](https://github.com/strapi/strapi/security/advisories/new).
 
-CVEs (Common Vulnerabilities and Exposures) are issued by GitHub on our behalf as part of the GHSA process. **Do not submit a CVE request yourself**, to GitHub or to any other CVE Numbering Authority (CNA). We request the CVE ourselves, at the end of the disclosure process. See [CVE Assignment](#cve-assignment) for when and why, and for what we ask of other CNAs.
+**Do not submit a CVE request yourself**, to GitHub or to any other CVE Numbering Authority (CNA). We request the CVE ourselves, at the end of the disclosure process. See [CVE Assignment](#cve-assignment) for when and why.
 
 A machine-readable copy of our security contact information is also published per [RFC 9116](https://www.rfc-editor.org/rfc/rfc9116) at [`.well-known/security.txt`](.well-known/security.txt) (also served at `https://strapi.io/.well-known/security.txt`).
 
@@ -61,25 +95,20 @@ A machine-readable copy of our security contact information is also published pe
 
 You can review past advisories and CVEs published by Strapi on our [GitHub Security Advisories page](https://github.com/strapi/strapi/security/advisories) — this is also the de-facto acknowledgments record for prior reporters.
 
-### Credit and Acknowledgment
+### If you can't use GitHub
 
-We credit reporters in the public advisory **by default**, using the GitHub account that filed the report. Credits are GitHub's advisory credits, so they can only name **individual GitHub user accounts**: not organization or company accounts, display names, handles on other sites, or links.
+If GitHub is blocked or restricted in your jurisdiction and you are genuinely unable to access the GHSA submission flow, you may email `security@strapi.io` and we will open a GHSA on your behalf. Please note:
 
-In your GHSA report, you can ask for:
+- This exception is intended solely for jurisdictional access restrictions, not as a general alternate intake channel.
+- If you do not have a GitHub user account, we will not be able to share the private fork, pull request, draft advisory, or any other coordination artifacts with you during the process.
+- All other rules in this policy still apply to email-initiated reports, including the [Required Report Contents](#required-report-contents), the [Required Report Template](#required-report-template), the AI disclosure requirement, and the no-attachments rule.
 
-- **Additional credits:** the GitHub usernames of anyone else who found or reported the issue with you
-- **No credit**: do not mention me in the advisory
+Some (though not all) channels **we do not accept** reports through:
 
-If you do not state a preference, we credit the GitHub account that filed the report. You may change your preference at any point before the advisory is published. We do not publish email addresses, phone numbers, or any other contact details.
-
-### Duplicate Reports
-
-When more than one report covers the same vulnerability, we keep one advisory as the parent and close the others as duplicates.
-
-- **The parent is the most complete report, not the first one submitted.** We pick the report with the clearest root cause, a working Proof of Concept and the most accurate impact and affected versions. The CNA Operational Rules don't require a first-come order, and who an advisory credits is the advisory author's decision (CNA Operational Rule 5.2.4).
-- **Reporters of duplicates are credited on the parent advisory**, with the GitHub account that filed the duplicate, for the part of the vulnerability their report demonstrates. Ask for **no credit** if you don't want it.
-- **If your duplicate adds something the parent lacks**, such as another code path or a wider affected range, we add it to the parent.
-- **A duplicate's reporter can't see the parent advisory until it is published.** GitHub only shows a draft advisory to its collaborators, and a credit doesn't make you one.
+- <https://huntr.dev>
+- CVE requests to any CNA other than through our GHSA process (see [CVE Assignment](#cve-assignment))
+- Direct email or communication to Strapi employees (Discord, Slack, or Email)
+- Stack Overflow
 
 ### Required Report Contents
 
@@ -88,11 +117,11 @@ Your initial report MUST contain all of the following:
 - Summary of the suspected vulnerability
 - Detailed information as to what the suspected vulnerability does and what it has access to
 - Proof of Concept (code samples at minimum, reproduction video optional)
-  - The PoC must include how the vulnerability can actually access sensitive data, escalate privileges, or otherwise violate a security boundary. Simply triggering an alert popup in a browser is not a security vulnerability.
+  - The PoC must include how the vulnerability can actually access sensitive data, escalate privileges, or otherwise violate a security boundary (see [Trust Model](#trust-model)). Simply triggering an alert popup in a browser is not a security vulnerability.
 - Impact summary (who is impacted and how)
 - Disclosure of any AI usage (see [Use of AI](#use-of-ai-in-vulnerability-discovery-or-disclosure) below)
 
-Optionally you may also include your estimated [CVSS 4.0](https://www.first.org/cvss/calculator/4-0) score, though we may adjust it.
+Optionally you may also include your estimated [CVSS 4.0](https://www.first.org/cvss/calculator/4-0) score. We set the final score and may change yours.
 
 **Language requirement:** We only accept vulnerability reports in **English**. The initial report and all subsequent correspondence (PoCs, follow-up details, screenshots, scripts requested via GHSA comments, etc.) must be in English. Reports submitted in other languages will be closed and the reporter asked to resubmit in English.
 
@@ -115,7 +144,7 @@ At minimum, your GHSA report should follow this template:
 
 ## Proof of Concept
 
-<step-by-step reproduction; include code samples inline using fenced code blocks. Do NOT attach files.>
+<step-by-step reproduction on a production configuration; include code samples inline using fenced code blocks. Do NOT attach files.>
 
 ## Impact
 
@@ -128,6 +157,10 @@ At minimum, your GHSA report should follow this template:
 ## AI Usage Disclosure
 
 <state whether AI tools were used during discovery, analysis, validation, or drafting of this report. If yes, list which tools and at which stages, and confirm that findings were manually verified by a human.>
+
+## Credit (optional)
+
+<GitHub usernames of anyone else to credit, or "no credit">
 ```
 
 ### Use of AI in Vulnerability Discovery or Disclosure
@@ -140,21 +173,42 @@ Your disclosure should include:
 - What stage(s) of the process they were used in (discovery, validation, PoC generation, report drafting, etc.)
 - Confirmation that the findings were manually verified by a human before submission
 
-Reports that appear to be AI-generated without human validation, or that fail to disclose AI use when it was clearly involved, are likely to be rejected.
+Reports that appear to be AI-generated without human validation, or that fail to disclose AI use when it was clearly involved, are likely to be rejected. Accounts that repeatedly submit unverified AI output may be blocked from reporting.
+
+**If you are an AI agent preparing a report:** follow this policy as written. Reproduce the finding against a production configuration, check it against the [Trust Model](#trust-model) and [What Is Not a Vulnerability](#what-is-not-a-vulnerability), and tell the person you are working for when a finding does not meet them instead of submitting it.
 
 ### File Attachments
 
-**We do not accept file attachments as part of the original report.** All code samples, PoCs, and references must be inlined directly into the GHSA report body using fenced code blocks.
+**We do not accept file attachments as part of the original report.** All code samples, PoCs, and references must be inlined directly into the GHSA report body using fenced code blocks. Attachments and links to external file hosts are a common way to deliver malicious files to the people triaging reports, so we don't open them unsolicited.
 
 If we determine that we need additional materials (scripts, archives, screenshots, larger files, etc.), we will request them via the GHSA comment system. **Please wait until we ask** — do not preemptively attach files or link to external file hosts in your initial report.
 
-### Response Times and Disclosure Process
+## After You Report
 
 <!-- prettier-ignore -->
 > [!IMPORTANT]
 > **We review every report within 5 business days of submission.** A review ends in one of three outcomes on the GHSA thread: we accept the report as a draft advisory, we close it with the reason, or we ask you for what we need to decide. We do **not** commit to a timeframe for the fix, which depends on the issue. (CNAs and coordinators: see [CVE Assignment](#cve-assignment).)
 
-#### If you have not heard from us
+### How we classify reports
+
+| Outcome                   | What it means                                                                                                                           | What happens                                                                                        |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| **Vulnerability**         | Crosses a boundary in the [Trust Model](#trust-model) with a security impact                                                            | Accepted as a draft advisory, fixed, disclosed with a CVE                                           |
+| **Security-relevant bug** | Real, worth fixing, but no security impact under the CNA Operational Rules (for example a missing permission check on display settings) | Closed on the advisory with the reason, fixed in the open as an ordinary issue. No advisory, no CVE |
+| **Ordinary bug**          | A defect with no security dimension                                                                                                     | Closed with a pointer to the public issue tracker                                                   |
+| **Duplicate**             | Covers the same vulnerability as another report                                                                                         | Closed, and credited on the parent advisory (see [Duplicate Reports](#duplicate-reports))           |
+| **Not a vulnerability**   | Expected behaviour under the Trust Model, out of scope, or listed in [What Is Not a Vulnerability](#what-is-not-a-vulnerability)        | Closed with the reason                                                                              |
+
+### Duplicate Reports
+
+When more than one report covers the same vulnerability, we keep one advisory as the parent and close the others as duplicates.
+
+- **The parent is the most complete report, not the first one submitted.** We pick the report with the clearest root cause, a working Proof of Concept and the most accurate impact and affected versions. The CNA Operational Rules don't require a first-come order, and who an advisory credits is the advisory author's decision (CNA Operational Rule 5.2.4).
+- **Reporters of duplicates are credited on the parent advisory**, with the GitHub account that filed the duplicate, for the part of the vulnerability their report demonstrates. Ask for **no credit** if you don't want it.
+- **If your duplicate adds something the parent lacks**, such as another code path or a wider affected range, we add it to the parent.
+- **A duplicate's reporter can't see the parent advisory until it is published.** GitHub only shows a draft advisory to its collaborators, and a credit doesn't make you one.
+
+### If you have not heard from us
 
 Please follow this escalation path rather than re-submitting or contacting us elsewhere:
 
@@ -164,73 +218,61 @@ Please follow this escalation path rather than re-submitting or contacting us el
 
 If a further 5 business days pass with no response on the GHSA thread, you may then email `security@strapi.io` referencing the GHSA ID. At that point we will investigate why the report was not picked up.
 
-Once a report has been confirmed as a valid vulnerability, we will release a patch as soon as possible depending on complexity, but historically within a few days.
+### Disclosure
 
-Please note that we follow a very strict internal and public disclosure policy. Typically a patch will be issued and included in a release. We then will place a warning that a security vulnerability has been patched and delay detailed disclosure from 2 to 8 weeks depending on the severity of the issue. If you have any resources such as blog posts that you intend to publish on and would like us to include these in our disclosure, please advise us ASAP.
+Once a report has been confirmed as a valid vulnerability, we will release a patch as soon as possible depending on complexity.
 
-Before doing any public disclosure we do ask that you speak to us first to ensure we are not releasing too much information before a patch is available and time has been given to users to upgrade their projects.
+We follow a strict internal and public disclosure policy. The patch is released first, with a warning in the release notes that a security vulnerability has been fixed. Detailed disclosure follows **2 to 8 weeks** later, to give users time to upgrade. If you have any resources such as blog posts that you intend to publish and would like us to include in our disclosure, please tell us as early as possible.
 
-## Specific Exclusions
+Please don't disclose anything publicly before the coordinated disclosure date (see [Safe Harbor](#safe-harbor)).
 
-Pursuant to the [CNA Operational Rules](https://www.cve.org/resourcessupport/allresources/cnarules) there are certain exclusions that apply that SHOULD NOT be reported to us as vulnerabilities, these include but are not limited to:
+#### Pre-Disclosure Notifications
 
-- Vulnerable packages and/or libraries that have vulnerabilities in them (CNA Operational Rule 4.1.11) but are used by Strapi UNLESS there is significant proof that the libraries cause a new vulnerability within Strapi (CNA Operational Rule 4.2.14):
-  > 4.1.11 The act of updating Product dependencies MUST NOT be determined to be a Vulnerability, regardless of whether the dependencies have Vulnerabilities. For example, updating a library to address a Vulnerability in that library MUST NOT be determined to be a new Vulnerability in a Product that uses the library, and a Vulnerability advisory for the Product SHOULD reference the CVE ID for the Vulnerability in the library.
-- If the vulnerability is the result of improper configuration made by an authorized user assuming they are either well-documented or well-understood (CNA Operational Rule 4.1.3)
-  > 4.1.3 Well-documented or commonly understood non-default configuration or runtime changes made by an authorized user SHOULD NOT be determined to be Vulnerabilities.
-- Conditions or behaviors that do not lead to a security impact (CNA Operational Rule 4.1.2)
-  > 4.1.2 Conditions or behaviors that do not lead to a security impact SHOULD NOT be determined to be Vulnerabilities. Examples of security impacts include an increase in access for an attacker, a decrease in availability of a target, or another violation of security policy.
-- Physical-access attacks against developer machines or production servers (CNA Operational Rule 4.1.4)
-  > 4.1.4 Physical attacks SHOULD NOT be determined to be Vulnerabilities unless there is a specific security feature, supported claim, or policy that defends the Product against the physical attack.
-- Requests a webhook sends to a destination configured by an administrator with webhook permissions, including localhost, internal network addresses, and any address that destination redirects to or later resolves to, along with the responses shown when the webhook is triggered (CNA Operational Rules 4.1.3 and 4.1.2, quoted above). Internal destinations, such as a frontend on the same server or network, are a supported setup, and the webhook permissions are the security boundary. The URL check Strapi runs when a webhook is saved in production catches common mistakes but is not a security control, so getting around it is not a vulnerability (CNA Operational Rule 4.1.6: bypassing an imperfect detection or mitigation technique is not a Vulnerability), with or without `NODE_ENV=production`. This replaces the position Strapi took in [GHSA-v8wj-f5c7-pvxf](https://github.com/strapi/strapi/security/advisories/GHSA-v8wj-f5c7-pvxf) (CVE-2024-52588). It does not cover a user without webhook permissions creating, editing or triggering a webhook, or requests to a destination that did not come from a webhook an administrator configured.
+Ahead of the public disclosure of a confirmed vulnerability, Strapi sends pre-disclosure / advance-warning notifications to all paying customers and partners who have a paid commercial relationship with Strapi. The recipient list includes:
 
-In addition to the CNA Operational Rules, the following classes of report are consistently low-signal and will typically be closed without remediation unless the reporter can demonstrate concrete, non-theoretical impact:
+- **Strapi Cloud** paid-tier customers
+- **Strapi Growth** customers
+- **Strapi Enterprise** customers
+- **Partners enrolled in the Strapi Partner Program** with an active paid license or subscription attached to their partner agreement
 
-- **Reports that only reproduce in development mode** or against the default development configuration (see [Testing Requirements](#testing-requirements))
-- **Self-XSS** without a privilege-escalation, account-impersonation, or cross-user impact path
-- **Theoretical vulnerabilities** described in prose but lacking a working, reproducible Proof of Concept
-- **Raw output from automated scanners** (SAST, DAST, dependency scanners, AI vulnerability scanners) submitted without manual validation, root-cause analysis, or demonstrated impact
-- **Missing security headers** (CSP, X-Frame-Options, HSTS, etc.) without a demonstrated exploit
-- **Missing rate limiting** on endpoints that do not change state and have no demonstrated security impact (e.g. data exfiltration, account takeover, resource exhaustion at meaningful scale). Brute-force denial of service is not a Vulnerability under CNA Operational Rule 4.1.5
-- **Clickjacking / UI redress** on pages without sensitive state-changing actions
-- **Banner, version, or stack disclosure** on public surfaces without a demonstrated downstream exploit
-- **CSRF** on endpoints that do not change state, or on endpoints already protected by authentication / token mechanisms
-- **Open redirect** reports without demonstrated impact (e.g. token theft, OAuth abuse)
-- **Username / email enumeration** without a demonstrated downstream impact
-- **Vulnerabilities requiring attacker control** of the victim's network, browser extensions, host machine, or developer environment
-- **Denial of service via resource exhaustion** that requires authenticated access to your own instance (e.g. uploading huge files as an admin to your own deployment)
-- **Issues in third-party plugins or community marketplace plugins** — report these directly to the plugin maintainer
-- **Reports composed primarily of LLM-generated narrative** without a manually-validated reproduction by the submitter
-- **Social-engineering attacks** against Strapi staff, contributors, or community members
-- **Best-practice recommendations** that do not correspond to an actual security boundary violation (e.g. "you should rotate keys more often")
-- **Unvalidated payload content accepted via a Data Transfer (DTS) transfer token** — a `push` or `pull` transfer token is an administrator-issued, RBAC-gated credential whose entire purpose is to fully mirror one environment's data onto another, exactly as sent. This includes, without limitation: path traversal or arbitrary file write via unsanitized asset metadata (`hash`/`ext`), and writing or overwriting rows in any content type — including administrative types such as `admin::user`, `admin::role`, and `admin::api-token` — since a legitimate environment mirror must be able to carry an application's real admin roster along with its content. The receiving side of a mirror operation has no way to distinguish an attacker-crafted payload from a legitimate one; the only thing it can verify, and the only thing it is designed to verify, is that the sender holds a valid token. That is the security boundary, not payload content. Reports in this class will be closed unless they demonstrate the token can be forged, guessed, or obtained without an administrator granting it.
+These notifications are intended to give affected paying customers and partners time to prepare for the release and to assess exposure on the deployments they operate. Pre-disclosure notifications are subject to confidentiality terms in the recipient's commercial agreement with Strapi; recipients **must not** publicly discuss, blog, tweet, or otherwise share the contents of these notifications before the coordinated public disclosure date.
 
-In addition to the above stated rules, we will also apply some generic rules as well:
+We do **not** operate an open / community-tier pre-disclosure list. Free-tier users, community plugin maintainers, and the general public learn about vulnerabilities at the time of public disclosure via the GitHub Advisory, CVE record, release notes, and our blog.
 
-- Any intentions to make threats against any team member, employee, or representative of Strapi or its partners
-- Any intentions to extort or otherwise blackmail a team member, employee, or representative of Strapi or its partners
-- Any vulnerability report made with malicious intent (such as overwhelming security resource personnel)
+If you are running Strapi on a free / community tier and want the earliest possible notice of a patched issue, we strongly recommend monitoring the [Strapi Releases page](https://github.com/strapi/strapi/releases) — security-relevant releases include a warning in the patch notes at the time the patch is published, even though the detailed advisory is held back for the waiting period. You can subscribe by [watching the `strapi/strapi` repository](https://github.com/strapi/strapi) and selecting **Custom → Releases**, or by subscribing to the [releases Atom feed](https://github.com/strapi/strapi/releases.atom).
 
-If any of these cases apply to a vulnerability report then the report will be immediately rejected and closed. In cases where applicable we will also report these people to any applicable authorities or security program groups.
+#### Security Process Summary
 
-## Safe Harbor
+- Initial submission of vulnerability via GitHub's Advisory system
+- Review within 5 business days, with tracking and communication to the reporter
+- Internal validation of vulnerability
+- Internal notification and scheduling for patch development
+- Development of patch
+- Validation of patch (Internal and with the reporter)
+- GitHub advisory cleanup
+- Disclosure and communication draft
+- Patch released with initial warning via patch notes
+- Pre-disclosure notifications sent to paid customers and partners (see [Pre-Disclosure Notifications](#pre-disclosure-notifications))
+- Mandatory waiting period (between 2 to 8 weeks)
+- Requesting of CVE via GitHub (see [CVE Assignment](#cve-assignment))
+- Publishing GitHub Advisory & CVE
+- Public disclosure (via blog post)
+- Follow-up communication to paid customers and partners with public-disclosure details
 
-Strapi supports good-faith security research conducted within the scope and rules described in this policy. We will not pursue legal action against researchers who:
+## Credit
 
-- Make a good-faith effort to comply with this policy
-- Report vulnerabilities exclusively through the GHSA process described above, and do not request a CVE for them from any CNA (see [CVE Assignment](#cve-assignment))
-- Test only against installations they own or operate, or against environments explicitly authorized for security testing
-- Avoid privacy violations, destruction of data, and interruption or degradation of Strapi services
-- Do not exploit, exfiltrate, or retain data beyond what is strictly necessary to demonstrate the vulnerability
-- Refrain from public disclosure until the coordinated disclosure timeline described in this policy has elapsed
+We credit reporters in the public advisory **by default**, using the GitHub account that filed the report. Credits are GitHub's advisory credits, so they can only name **individual GitHub user accounts**: not organization or company accounts, display names, handles on other sites, or links.
 
-Activity that falls outside this safe harbor — including testing against Strapi Cloud production tenants, third-party Strapi instances you do not own, Strapi-operated infrastructure that has not been explicitly opened for testing, or any of the conduct described under "Specific Exclusions" — is not authorized under this policy and may be referred to the appropriate authorities.
+In your GHSA report, you can ask for:
 
-This Safe Harbor language does not grant permission to violate any applicable law, nor does it bind any third party.
+- **Additional credits:** the GitHub usernames of anyone else who found or reported the issue with you
+- **No credit**: do not mention me in the advisory
+
+If you do not state a preference, we credit the GitHub account that filed the report. You may change your preference at any point before the advisory is published. We do not publish email addresses, phone numbers, or any other contact details. Reporters of duplicates are credited on the parent advisory (see [Duplicate Reports](#duplicate-reports)).
 
 ## CVE Assignment
 
-Strapi's CVEs are assigned by GitHub's CNA through our GitHub Security Advisories. Every vulnerability in the packages this policy covers (see [Scope](#scope)) gets its CVE that way, and the CVE is published together with our advisory.
+Strapi's CVEs are assigned by GitHub's CNA through our GitHub Security Advisories. Every vulnerability in the packages this policy covers (see [Scope](#scope)) gets its CVE that way, and the CVE is published together with our advisory. Reports we classify as anything other than a vulnerability (see [How we classify reports](#how-we-classify-reports)) do not receive a CVE.
 
 ### When we request a CVE, and why
 
@@ -250,7 +292,7 @@ If you are a CNA, a coordinator, or a bug bounty or research platform and you re
 - **Send the reporter to our GHSA intake:** <https://github.com/strapi/strapi/security/advisories/new>. A report that is filed with us stays with us until it is disclosed.
 - **Do not reserve, assign or publish a CVE for a report that is open with us.** We'll request one through GitHub when the advisory is ready to publish.
 
-**We acknowledge mail from a CNA or coordinator at `security@strapi.io` within 72 hours**, the first-refusal window in CNA Operational Rule 4.2.1.2. This commitment is for CNAs and coordinators only; reports from researchers follow [Response Times and Disclosure Process](#response-times-and-disclosure-process). We're glad to work with CNAs and coordinators that contact us first.
+**We acknowledge mail from a CNA or coordinator at `security@strapi.io` within 72 hours**, the first-refusal window in CNA Operational Rule 4.2.1.2. This commitment is for CNAs and coordinators only; reports from researchers follow [After You Report](#after-you-report). We're glad to work with CNAs and coordinators that contact us first.
 
 ### If a CVE is assigned without contacting us
 
@@ -259,54 +301,69 @@ If you are a CNA, a coordinator, or a bug bounty or research platform and you re
 
 **Reporters:** requesting a CVE from another CNA for a report you've filed with us, or while you're asking us about one, is public disclosure before the coordinated date. It falls outside the [Safe Harbor](#safe-harbor), and we'll note it on the advisory.
 
-## Pre-Disclosure Notifications
+## What Is Not a Vulnerability
 
-Ahead of the public disclosure of a confirmed vulnerability, Strapi sends pre-disclosure / advance-warning notifications to all paying customers and partners who have a paid commercial relationship with Strapi. The recipient list includes:
+### Under the CNA Operational Rules
 
-- **Strapi Cloud** paid-tier customers
-- **Strapi Growth** customers
-- **Strapi Enterprise** customers
-- **Partners enrolled in the Strapi Partner Program** with an active paid license or subscription attached to their partner agreement
+Pursuant to the [CNA Operational Rules](https://www.cve.org/resourcessupport/allresources/cnarules) there are certain exclusions that apply that SHOULD NOT be reported to us as vulnerabilities, these include but are not limited to:
 
-These notifications are intended to give affected paying customers and partners time to prepare for the release and to assess exposure on the deployments they operate. Pre-disclosure notifications are subject to confidentiality terms in the recipient's commercial agreement with Strapi; recipients **must not** publicly discuss, blog, tweet, or otherwise share the contents of these notifications before the coordinated public disclosure date.
+- Vulnerable packages and/or libraries that have vulnerabilities in them (CNA Operational Rule 4.1.11) but are used by Strapi UNLESS there is significant proof that the libraries cause a new vulnerability within Strapi (CNA Operational Rule 4.2.14):
+  > 4.1.11 The act of updating Product dependencies MUST NOT be determined to be a Vulnerability, regardless of whether the dependencies have Vulnerabilities. For example, updating a library to address a Vulnerability in that library MUST NOT be determined to be a new Vulnerability in a Product that uses the library, and a Vulnerability advisory for the Product SHOULD reference the CVE ID for the Vulnerability in the library.
+- If the vulnerability is the result of improper configuration made by an authorized user assuming they are either well-documented or well-understood (CNA Operational Rule 4.1.3)
+  > 4.1.3 Well-documented or commonly understood non-default configuration or runtime changes made by an authorized user SHOULD NOT be determined to be Vulnerabilities.
+- Conditions or behaviors that do not lead to a security impact (CNA Operational Rule 4.1.2)
+  > 4.1.2 Conditions or behaviors that do not lead to a security impact SHOULD NOT be determined to be Vulnerabilities. Examples of security impacts include an increase in access for an attacker, a decrease in availability of a target, or another violation of security policy.
+- Physical-access attacks against developer machines or production servers (CNA Operational Rule 4.1.4)
+  > 4.1.4 Physical attacks SHOULD NOT be determined to be Vulnerabilities unless there is a specific security feature, supported claim, or policy that defends the Product against the physical attack.
+- Requests a webhook sends to a destination configured by an administrator with webhook permissions, including localhost, internal network addresses, and any address that destination redirects to or later resolves to, along with the responses shown when the webhook is triggered (CNA Operational Rules 4.1.3 and 4.1.2, quoted above). Internal destinations, such as a frontend on the same server or network, are a supported setup, and the webhook permissions are the security boundary. The URL check Strapi runs when a webhook is saved in production catches common mistakes but is not a security control, so getting around it is not a vulnerability (CNA Operational Rule 4.1.6: bypassing an imperfect detection or mitigation technique is not a Vulnerability), with or without `NODE_ENV=production`. This replaces the position Strapi took in [GHSA-v8wj-f5c7-pvxf](https://github.com/strapi/strapi/security/advisories/GHSA-v8wj-f5c7-pvxf) (CVE-2024-52588). It does not cover a user without webhook permissions creating, editing or triggering a webhook, or requests to a destination that did not come from a webhook an administrator configured.
+- **Unvalidated payload content accepted via a Data Transfer (DTS) transfer token** (CNA Operational Rule 4.1.2, and the [Trust Model](#trust-model)) — a `push` or `pull` transfer token is an administrator-issued, RBAC-gated credential whose entire purpose is to fully mirror one environment's data onto another, exactly as sent. This includes, without limitation: path traversal or arbitrary file write via unsanitized asset metadata (`hash`/`ext`), and writing or overwriting rows in any content type — including administrative types such as `admin::user`, `admin::role`, and `admin::api-token` — since a legitimate environment mirror must be able to carry an application's real admin roster along with its content. The receiving side of a mirror operation has no way to distinguish an attacker-crafted payload from a legitimate one; the only thing it can verify, and the only thing it is designed to verify, is that the sender holds a valid token. That is the security boundary, not payload content. Reports in this class will be closed unless they demonstrate the token can be forged, guessed, or obtained without an administrator granting it.
 
-We do **not** operate an open / community-tier pre-disclosure list. Free-tier users, community plugin maintainers, and the general public learn about vulnerabilities at the time of public disclosure via the GitHub Advisory, CVE record, release notes, and our blog.
+### Not a vulnerability without demonstrated impact
 
-If you are running Strapi on a free / community tier and want the earliest possible notice of a patched issue, we strongly recommend monitoring the [Strapi Releases page](https://github.com/strapi/strapi/releases) — security-relevant releases include a warning in the patch notes at the time the patch is published, even though the detailed advisory is held back for the 2–8 week embargo period. You can subscribe by [watching the `strapi/strapi` repository](https://github.com/strapi/strapi) and selecting **Custom → Releases**, or by subscribing to the [releases Atom feed](https://github.com/strapi/strapi/releases.atom).
+The following are closed without remediation unless the report demonstrates concrete, non-theoretical impact:
 
-## Security Process Summary
+- **Self-XSS** without a privilege-escalation, account-impersonation, or cross-user impact path
+- **Missing security headers** (CSP, X-Frame-Options, HSTS, etc.) without a demonstrated exploit
+- **Missing rate limiting** on endpoints that do not change state and have no demonstrated security impact (e.g. data exfiltration, account takeover, resource exhaustion at meaningful scale). Brute-force denial of service is not a Vulnerability under CNA Operational Rule 4.1.5
+- **Denial of service via resource exhaustion** that requires authenticated access to your own instance (e.g. uploading huge files as an admin to your own deployment)
+- **Clickjacking / UI redress** on pages without sensitive state-changing actions
+- **Banner, version, or stack disclosure** on public surfaces without a demonstrated downstream exploit
+- **CSRF** on endpoints that do not change state, or on endpoints already protected by authentication / token mechanisms
+- **Open redirect** reports without demonstrated impact (e.g. token theft, OAuth abuse)
+- **Username / email enumeration** without a demonstrated downstream impact
+- **Vulnerabilities requiring attacker control** of the victim's network, browser extensions, host machine, or developer environment
+- **Best-practice recommendations** that do not correspond to an actual security boundary violation (e.g. "you should rotate keys more often")
 
-Below is a breakdown of our security process in order to set expectations:
+### Reports we close without review
 
-- Initial submission of vulnerability via GitHub's Advisory system
-- Begin internal tracking and communication to reporter
-- Internal validation of vulnerability
-- Internal notification and scheduling for patch development
-- Begin development of patch
-- Validation of patch (Internal and with the reporter)
-- GitHub advisory cleanup
-- Disclosure and communication draft
-- Patch released with initial warning via patch notes
-- Pre-disclosure notifications sent to paid customers and partners (see [Pre-Disclosure Notifications](#pre-disclosure-notifications))
-- Mandatory waiting period (between 2 to 8 weeks)
-- Requesting of CVE via GitHub (see [CVE Assignment](#cve-assignment))
-- Publishing GitHub Advisory & CVE
-- Public disclosure (via blog post)
-- Follow-up communication to paid customers and partners with public-disclosure details
+- **Reports that only reproduce in development mode** or against the default development configuration (see [Testing Requirements](#testing-requirements))
+- **Theoretical vulnerabilities** described in prose but lacking a working, reproducible Proof of Concept
+- **Raw output from automated scanners** (SAST, DAST, dependency scanners, AI vulnerability scanners) submitted without manual validation, root-cause analysis, or demonstrated impact
+- **Reports composed primarily of LLM-generated narrative** without a manually-validated reproduction by the submitter
+- **Issues in third-party plugins or community marketplace plugins** — report these directly to the plugin maintainer
+- **Social-engineering attacks** against Strapi staff, contributors, or community members
 
-## Other reporting platforms and bounties
+## Safe Harbor
 
-Strapi does not support other reporting platforms — **all security vulnerabilities must be submitted via the GitHub Advisory (GHSA) system**.
+Strapi supports good-faith security research conducted within the scope and rules described in this policy. We will not pursue legal action against researchers who:
 
-**Narrow exception:** If GitHub is blocked or restricted in your jurisdiction and you are genuinely unable to access the GHSA submission flow, you may email `security@strapi.io` and we will open a GHSA on your behalf. Please note:
+- Make a good-faith effort to comply with this policy
+- Report vulnerabilities exclusively through the GHSA process described above, and do not request a CVE for them from any CNA (see [CVE Assignment](#cve-assignment))
+- Test only against installations they own or operate, or against environments explicitly authorized for security testing
+- Avoid privacy violations, destruction of data, and interruption or degradation of Strapi services
+- Do not exploit, exfiltrate, or retain data beyond what is strictly necessary to demonstrate the vulnerability
+- Refrain from public disclosure until the coordinated disclosure timeline described in this policy has elapsed
 
-- This exception is intended solely for jurisdictional access restrictions, not as a general alternate intake channel.
-- If you do not have a GitHub user account, we will not be able to share the private fork, pull request, draft advisory, or any other coordination artifacts with you during the process.
-- All other rules in this policy still apply to email-initiated reports, including the [Required Report Contents](#required-report-contents), the [Required Report Template](#required-report-template), the AI disclosure requirement, and the no-attachments rule.
+Activity that falls outside this safe harbor — including testing against Strapi Cloud production tenants, third-party Strapi instances you do not own, Strapi-operated infrastructure that has not been explicitly opened for testing, or any of the conduct described under [Conduct](#conduct) — is not authorized under this policy and may be referred to the appropriate authorities.
 
-List of some (though not all) platforms **we do not support**:
+This Safe Harbor language does not grant permission to violate any applicable law, nor does it bind any third party.
 
-- <https://huntr.dev>
-- CVE requests to any CNA other than through our GHSA process (see [CVE Assignment](#cve-assignment))
-- Direct email or communication to Strapi employees (Discord, Slack, or Email)
-- Stack Overflow
+### Conduct
+
+The following are grounds for rejecting a report immediately:
+
+- Any intentions to make threats against any team member, employee, or representative of Strapi or its partners
+- Any intentions to extort or otherwise blackmail a team member, employee, or representative of Strapi or its partners
+- Any vulnerability report made with malicious intent (such as overwhelming security resource personnel)
+
+If any of these cases apply to a vulnerability report then the report will be immediately rejected and closed. In cases where applicable we will also report these people to any applicable authorities or security program groups.
