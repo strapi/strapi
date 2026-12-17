@@ -25,7 +25,7 @@ export default {
   },
 
   async checkUIDAvailability(ctx: any) {
-    const { contentTypeUID, field, value } = await validateCheckUIDAvailabilityInput(
+    const { contentTypeUID, field, value, documentId } = await validateCheckUIDAvailabilityInput(
       ctx.request.body
     );
 
@@ -41,6 +41,7 @@ export default {
       field,
       value,
       locale,
+      documentId,
     });
 
     ctx.body = {

@@ -417,6 +417,39 @@ describe('Test uid service', () => {
         locale: 'en',
         status: 'draft',
       });
+      expect(findMany).toHaveBeenCalledWith({
+        filters: {
+          slug: { $startsWith: 'my-test-model' },
+        },
+        locale: 'en',
+        status: 'published',
+      });
+    });
+
+    test('Does not suggest a uid still used by a published version', async () => {
+      // The published version still uses "first-post" while its draft moved to "first-post-v2"
+      const findMany = jest.fn(async ({ status }: { status: string }) =>
+        status === 'published' ? [{ slug: 'first-post' }] : [{ slug: 'first-post-v2' }]
+      );
+
+      const strapi = {
+        ...baseStrapi,
+        documents() {
+          return {
+            findMany,
+          };
+        },
+      } as any;
+
+      const uidService = uidServiceLoader({ strapi });
+
+      const uid = await uidService.findUniqueUID({
+        contentTypeUID: 'my-model',
+        field: 'slug',
+        value: 'first-post',
+      } as any);
+
+      expect(uid).toBe('first-post-1');
     });
   });
 
@@ -459,7 +492,71 @@ describe('Test uid service', () => {
         locale: 'en',
         status: 'draft',
       });
+      expect(count).toHaveBeenCalledWith({
+        filters: {
+          slug: 'my-test-model',
+        },
+        locale: 'en',
+        status: 'published',
+      });
       expect(isAvailable).toBe(true);
+    });
+
+    describe('When a published version still uses the uid but its draft does not', () => {
+      // One document: published with "first-post", draft renamed to "first-post-v2"
+      const documents = [
+        { documentId: 'doc-1', status: 'published', slug: 'first-post' },
+        { documentId: 'doc-1', status: 'draft', slug: 'first-post-v2' },
+      ];
+
+      const count = jest.fn(
+        async ({
+          filters,
+          status,
+        }: {
+          filters: { slug: string; documentId?: { $ne: string } };
+          status: string;
+        }) =>
+          documents.filter(
+            (doc) =>
+              doc.status === status &&
+              doc.slug === filters.slug &&
+              doc.documentId !== filters.documentId?.$ne
+          ).length
+      );
+
+      const strapi = {
+        documents() {
+          return {
+            count,
+          };
+        },
+      } as any;
+
+      test('Is not available for another document', async () => {
+        const uidService = uidServiceLoader({ strapi });
+
+        const isAvailable = await uidService.checkUIDAvailability({
+          contentTypeUID: 'my-model',
+          field: 'slug',
+          value: 'first-post',
+        } as any);
+
+        expect(isAvailable).toBe(false);
+      });
+
+      test('Is available for the document that published it', async () => {
+        const uidService = uidServiceLoader({ strapi });
+
+        const isAvailable = await uidService.checkUIDAvailability({
+          contentTypeUID: 'my-model',
+          field: 'slug',
+          value: 'first-post',
+          documentId: 'doc-1',
+        } as any);
+
+        expect(isAvailable).toBe(true);
+      });
     });
   });
 });

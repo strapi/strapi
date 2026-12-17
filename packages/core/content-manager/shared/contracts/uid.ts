@@ -1,4 +1,4 @@
-import type { UID, Modules } from '@strapi/types';
+import type { Data, UID, Modules } from '@strapi/types';
 
 import { errors } from '@strapi/utils';
 
@@ -33,6 +33,10 @@ export declare namespace CheckUIDAvailability {
       contentTypeUID: string;
       field: string;
       value: string;
+      /**
+       * The document being edited, so its own published version does not make the value unavailable
+       */
+      documentId?: Data.DocumentID;
     };
     query: {
       locale?: string | null;

@@ -1,4 +1,4 @@
-import type { UID } from '@strapi/types';
+import type { Data, UID } from '@strapi/types';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
   scaffoldContentType,
@@ -33,12 +33,32 @@ const model: ContentTypeDefinition = {
   },
 };
 
+const draftAndPublishUid: UID.ContentType = 'api::uid-dp-model.uid-dp-model';
+
+const draftAndPublishModel: ContentTypeDefinition = {
+  kind: 'collectionType',
+  displayName: 'uid-dp-model',
+  singularName: 'uid-dp-model',
+  pluralName: 'uid-dp-models',
+  draftAndPublish: true,
+  attributes: {
+    title: {
+      type: 'string',
+    },
+    slug: {
+      type: 'uid',
+      targetField: 'title',
+    },
+  },
+};
+
 describe('Content Manager single types', () => {
   beforeAll(async () => {
     ctx = await setupApp({
       name: 'cm-content-manager-uid',
       scaffold(app) {
         scaffoldContentType(app, model);
+        scaffoldContentType(app, draftAndPublishModel);
       },
     });
 
@@ -433,6 +453,72 @@ describe('Content Manager single types', () => {
       expect(res.body).toEqual({
         isAvailable: false,
         suggestion: 'custom-slug-1',
+      });
+    });
+
+    describe('When a published version still uses the uid but its draft does not', () => {
+      let documentId: Data.DocumentID;
+
+      beforeAll(async () => {
+        const created = await rq({
+          url: `/content-manager/collection-types/${draftAndPublishUid}`,
+          method: 'POST',
+          body: { title: 'First post', slug: 'first-post' },
+        });
+        expect(created.statusCode).toBe(201);
+        documentId = created.body.data.documentId;
+
+        const published = await rq({
+          url: `/content-manager/collection-types/${draftAndPublishUid}/${documentId}/actions/publish`,
+          method: 'POST',
+          body: {},
+        });
+        expect(published.statusCode).toBe(200);
+
+        // Rename the slug in the draft only: the published version keeps "first-post"
+        const updated = await rq({
+          url: `/content-manager/collection-types/${draftAndPublishUid}/${documentId}`,
+          method: 'PUT',
+          body: { slug: 'first-post-v2' },
+        });
+        expect(updated.statusCode).toBe(200);
+      });
+
+      test('Is not available for another document', async () => {
+        const res = await rq({
+          url: `/content-manager/uid/check-availability`,
+          method: 'POST',
+          body: {
+            contentTypeUID: draftAndPublishUid,
+            field: 'slug',
+            value: 'first-post',
+          },
+        });
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body).toEqual({
+          isAvailable: false,
+          suggestion: 'first-post-1',
+        });
+      });
+
+      test('Is available for the document that published it', async () => {
+        const res = await rq({
+          url: `/content-manager/uid/check-availability`,
+          method: 'POST',
+          body: {
+            contentTypeUID: draftAndPublishUid,
+            field: 'slug',
+            value: 'first-post',
+            documentId,
+          },
+        });
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body).toEqual({
+          isAvailable: true,
+          suggestion: null,
+        });
       });
     });
   });
