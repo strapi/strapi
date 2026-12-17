@@ -3,12 +3,13 @@
 The new test suites of the Test Infrastructure Overhaul. They replace `/tests` domain by domain,
 and the folder is renamed `/tests` at the cutover.
 
-| Workspace | Package                | Runner                                                                  |
-| --------- | ---------------------- | ----------------------------------------------------------------------- |
-| `shared/` | `@strapi/tests-shared` | Foundation: app lifecycle, scaffolders, seeders, DB resets, test plugin |
-| `ui/`     | `@strapi/tests-e2e`    | Playwright, `*.ui-test.ts`                                              |
-| `api/`    | `@strapi/tests-api`    | Vitest, `*.api-test.ts` ([helpers](api/README.md))                      |
-| `cli/`    | `@strapi/tests-cli`    | Vitest, `*.cli-test.ts`                                                 |
+| Workspace    | Package                   | Runner                                                                                        |
+| ------------ | ------------------------- | --------------------------------------------------------------------------------------------- |
+| `shared/`    | `@strapi/tests-shared`    | Foundation: app lifecycle, scaffolders, seeders, DB resets, test plugin                       |
+| `ui/`        | `@strapi/tests-e2e`       | Playwright, `*.ui-test.ts`                                                                    |
+| `api/`       | `@strapi/tests-api`       | Vitest, `*.api-test.ts` ([helpers](api/README.md))                                            |
+| `cli/`       | `@strapi/tests-cli`       | Vitest, `*.cli-test.ts`                                                                       |
+| `migration/` | `@strapi/tests-migration` | v4 → v5 upgrade of `examples/complex`, `yarn test:migrations` ([README](migration/README.md)) |
 
 ## Run
 
@@ -116,9 +117,11 @@ const server = await startServer(app, { port, database });
 await seed(server, { entries: [{ uid: 'api::article.article', data: { title: 'Live' } }] });
 ```
 
-A seed plan (`SeedPlan`) is JSON: locales, admin roles and users, end users, media, entries and
-API tokens (content API and admin). The test plugin runs it in that order, so `seedApp` and
-`seed` behave the same. Media and entries can have a `ref`, a name unique in the plan, and
+A seed plan (`SeedPlan`) is JSON: locales, admin roles and users, end users, media, review
+workflows (EE), entries and API tokens (content API and admin). The test plugin runs it in that
+order, so `seedApp` and `seed` behave the same. A review workflow the instance has, by name (the
+`Default` one an EE app creates), gets the plan's content types; another name creates one with
+its stages. Media and entries can have a `ref`, a name unique in the plan, and
 entry data points to them with `{ $ref: '<name>' }` (the file id, or the entry's documentId):
 
 ```ts
@@ -153,7 +156,7 @@ never from env vars. A test that needs one the instance doesn't have **fails**, 
 
 Set future flags with `scaffoldConfig(app, 'features', { future: { someFlag: true } })`.
 
-`STRAPI_TEST_EDITION` is for these suites only: until the cutover, `/tests` still reads
-`STRAPI_E2E_EDITION` and `STRAPI_DISABLE_EE`, and its CI actions `RUN_EE`. CI runs the suites in
-CE only for now; EE runs in CI, with a license, come later. Run EE locally with
-`STRAPI_TEST_EDITION=ee STRAPI_LICENSE=…`.
+`STRAPI_TEST_EDITION` selects the edition for these suites. CI runs them in CE, and in EE where
+the license secret is available. Run EE locally with
+`STRAPI_TEST_EDITION=ee STRAPI_LICENSE=…`. The ui suite's EE jobs check the license offline (see
+[License](./ui/README.md#license) in the ui README).

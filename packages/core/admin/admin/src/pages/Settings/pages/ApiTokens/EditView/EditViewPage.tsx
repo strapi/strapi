@@ -341,7 +341,12 @@ export const EditView = () => {
   const initialType =
     apiToken !== null && apiToken.kind === 'content-api' ? apiToken.type : undefined;
 
-  if (isLoading) {
+  if (!isCreating && apiToken === null && error) {
+    return <Page.Error />;
+  }
+
+  // Wait until the token is in state, so the form and its plugin fields get it on their first render
+  if (isLoading || (!isCreating && apiToken === null)) {
     return <Page.Loading />;
   }
 

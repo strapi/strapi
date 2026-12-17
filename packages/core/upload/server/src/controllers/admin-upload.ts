@@ -8,7 +8,11 @@ import type { Context } from 'koa';
 
 import { getService } from '../utils';
 import { ACTIONS, FILE_MODEL_UID } from '../constants';
-import { validateBulkUpdateBody, validateUploadBody } from './validation/admin/upload';
+import {
+  validateBulkUpdateBody,
+  validateUploadBody,
+  validateUploadFileBody,
+} from './validation/admin/upload';
 import { findEntityAndCheckPermissions } from './utils/find-entity-and-check-permissions';
 import { Config, FileInfo } from '../types';
 import { prepareUploadRequest, type FileUploadError } from '../utils/mime-validation';
@@ -298,7 +302,14 @@ export default {
       throw new errors.ValidationError(validationErrors[0]?.message || 'Validation failed');
     }
 
-    const data = await validateUploadBody({ fileInfo }, false);
+    const data = await validateUploadFileBody({ fileInfo });
+
+    // Plugins may give the copy the original's settings, so the user must be able to read it
+    const copyOf = data.fileInfo?.copyOf;
+    if (copyOf != null) {
+      await findEntityAndCheckPermissions(userAbility, ACTIONS.read, FILE_MODEL_UID, copyOf);
+    }
+
     const [uploadedFile] = await uploadService.upload({ data, files: [validFiles[0]] }, { user });
 
     if (uploadedFile.mime?.startsWith('image/')) {

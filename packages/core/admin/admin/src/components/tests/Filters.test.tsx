@@ -251,14 +251,14 @@ describe('Filters', () => {
   });
 
   /**
-   * EE-75 — duplicate filter chips.
+   * Duplicate filter chips.
    *
    * Filter entries used to be identified by their `(name, operator, value)` tuple rather than
    * by their position in the `$and` array. Because two identical filters are a legal query,
    * the tuple did not uniquely identify an entry: one ✕ click removed every copy, and the
    * duplicate React keys left a phantom chip behind.
    */
-  describe('duplicate filters (EE-75)', () => {
+  describe('duplicate filters', () => {
     it('should remove only the clicked chip when two identical filters are applied', async () => {
       const { user } = render();
 

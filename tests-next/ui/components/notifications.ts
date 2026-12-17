@@ -25,11 +25,23 @@ export class Notifications {
     return this.region.getByRole('status').filter({ hasText: text });
   }
 
+  /** An error notification (`role="alert"`), by its text: a failed publish. */
+  error(text: string | RegExp): Locator {
+    return this.region.getByRole('alert').filter({ hasText: text });
+  }
+
   /** Waits for a notification and closes it. */
   async dismiss(text: string) {
-    const item = this.region
-      .getByRole('listitem')
-      .filter({ has: this.page.getByRole('status').filter({ hasText: text }) });
+    await this.close(this.page.getByRole('status').filter({ hasText: text }));
+  }
+
+  /** Waits for an error notification and closes it. */
+  async dismissError(text: string | RegExp) {
+    await this.close(this.page.getByRole('alert').filter({ hasText: text }));
+  }
+
+  private async close(notification: Locator) {
+    const item = this.region.getByRole('listitem').filter({ has: notification });
     await expect(item).toBeVisible();
     await item.getByRole('button', { name: 'Close' }).click();
     await expect(item).toBeHidden();

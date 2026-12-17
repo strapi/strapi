@@ -8,7 +8,7 @@ import {
   createModelCache,
 } from '@strapi/utils';
 
-import type { UID, Modules } from '@strapi/types';
+import type { Data, UID, Modules } from '@strapi/types';
 import { wrapInTransaction, wrapWriteInTransaction, type RepositoryFactoryMethod } from './common';
 import * as DP from './draft-and-publish';
 import * as i18n from './internationalization';
@@ -29,6 +29,7 @@ import * as inverseMorphRelations from './utils/inverse-morph-relations';
 import entityValidator from '../entity-validator';
 import { addFirstPublishedAtToDraft, filterDataFirstPublishedAt } from './first-published-at';
 import { runParallelWithOrderedErrors } from './utils/ordered-parallel';
+import { mapSequentially } from './utils/sequential-map';
 import { createStrapiUnavailableError, isStrapiUnavailableError } from './middlewares/errors';
 import {
   applyDeferredCloneRelationCopies,
@@ -484,7 +485,8 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
 
     const newDocumentId = createDocumentId();
 
-    const clonedEntries = await async.map(
+    // One at a time: each copy's queries run on this transaction's connection
+    const clonedEntries = await mapSequentially(
       entriesToClone,
       async (entryToClone: Record<string, unknown>) => {
         const sourceEntryId = entryToClone.id as number;
@@ -501,6 +503,8 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
         const dataWithDocumentId = { ...data, documentId: newDocumentId };
         const doc = await entries.create({
           ...queryParams,
+          // Each copy checks uniqueness within its own locale, not the whole requested list
+          locale: entryToClone.locale ?? queryParams.locale,
           data: dataWithDocumentId,
           status: 'draft',
         });
@@ -735,6 +739,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
     // Transform draft entry data and create published versions. One at a time:
     // each publish loads components on this transaction's connection.
     const publishedEntries: any[] = [];
+    const entriesToPublish: any[] = [];
     for (const draft of updatedDraft) {
       const isFirstPublishForLocale = !publishedLocales.has(draft.locale);
       const hasPublishedSibling = [...publishedLocales].some((locale) => locale !== draft.locale);
@@ -752,6 +757,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
         });
       }
 
+      entriesToPublish.push(entryToPublish);
       publishedEntries.push(await entries.publish(entryToPublish, queryParams));
     }
 
@@ -774,27 +780,17 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
     await selfReferentialRelations.sync(
       [...oldPublishedVersions, ...updatedDraft],
       publishedEntries,
-      selfRelationsToSync
+      selfRelationsToSync,
+      { uid, copiedEntries: entriesToPublish }
     );
 
     // The published entries were read back on create (with the caller's fields and populate),
-    // before the re-point above: read them again so the response lists the links they own
-    let entriesToReturn: any[] = publishedEntries;
-
-    if (inverseMorphLinks.length > 0) {
-      const selectionQuery = transformParamsToQuery(
-        uid,
-        pickSelectionParams({ ...queryParams, status: 'published' }) as any
-      );
-
-      // One at a time: a populate issues its own queries on this transaction's connection
-      entriesToReturn = [];
-      for (const entry of publishedEntries) {
-        entriesToReturn.push(
-          await strapi.db.query(uid).findOne({ ...selectionQuery, where: { id: entry.id } })
-        );
-      }
-    }
+    // before the re-point and self-relation restore above: read them again so the response
+    // lists the links they own
+    const entriesToReturn =
+      inverseMorphLinks.length > 0 || selfRelationsToSync.length > 0
+        ? await readBack(publishedEntries, queryParams, 'published')
+        : publishedEntries;
 
     entriesToReturn.forEach(emitEvent('entry.publish'));
 
@@ -918,11 +914,38 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
     await selfReferentialRelations.sync(
       [...oldDrafts, ...versionsToDraft],
       draftEntries,
-      selfRelationsToSync
+      selfRelationsToSync,
+      { uid, copiedEntries: versionsToDraft }
     );
 
-    draftEntries.forEach(emitEvent('entry.draft-discard'));
-    return { documentId, entries: draftEntries };
+    const entriesToReturn =
+      selfRelationsToSync.length > 0
+        ? await readBack(draftEntries, queryParams, 'draft')
+        : draftEntries;
+
+    entriesToReturn.forEach(emitEvent('entry.draft-discard'));
+    return { documentId, entries: entriesToReturn };
+  }
+
+  async function readBack(
+    entriesToRead: Array<{ id: Data.ID }>,
+    queryParams: object,
+    status: 'draft' | 'published'
+  ): Promise<Modules.Documents.AnyDocument[]> {
+    const selectionQuery = transformParamsToQuery(
+      uid,
+      pickSelectionParams({ ...queryParams, status }) as any
+    );
+
+    // One at a time: a populate issues its own queries on this transaction's connection
+    const result: Modules.Documents.AnyDocument[] = [];
+    for (const entry of entriesToRead) {
+      result.push(
+        await strapi.db.query(uid).findOne({ ...selectionQuery, where: { id: entry.id } })
+      );
+    }
+
+    return result;
   }
 
   async function updateComponents(entry: any, data: any) {

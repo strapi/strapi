@@ -29,6 +29,14 @@ interface UseInfiniteAssetsOptions {
   /** Structural switch: an `is [folder]`-only type badge means no file can match. */
   enabled?: boolean;
   plugins?: Record<string, Record<string, string>>;
+  /**
+   * Re-requests the cached page when the list mounts. For lists whose results
+   * depend on changes no tag in this tab hears about, such as entries saved in
+   * another tab or through the API changing which assets are used. Earlier pages
+   * don't take it: their subscribers mount while scrolling, right after the page
+   * loaded.
+   */
+  refetchOnMount?: boolean;
 }
 
 interface QueryArgs {
@@ -142,6 +150,7 @@ const useInfiniteAssets = ({
   filters,
   enabled = true,
   plugins,
+  refetchOnMount = false,
 }: UseInfiniteAssetsOptions = {}) => {
   // Derived from the request args themselves, so a new filter can't reach the
   // API without also invalidating what was accumulated under the old one.
@@ -196,7 +205,7 @@ const useInfiniteAssets = ({
         page,
         pageSize: PAGE_SIZE,
       },
-      { skip: !enabled }
+      { skip: !enabled, refetchOnMountOrArgChange: refetchOnMount }
     );
 
   const isSameQuery = accumulated.queryKey === queryKey;

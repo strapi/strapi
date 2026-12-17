@@ -39,12 +39,50 @@ const tempDir = () => {
   return dir;
 };
 
+/**
+ * Variables the runner's shell can set that change what the CLI does:
+ * - `STRAPI_INITIAL_ADMIN_PASSWORD` would give a password to the rows that test a missing one.
+ * - `STRAPI_AGENT` and the markers in `AGENT_SESSION_MARKERS` (create-strapi-app) switch off the
+ *   prompts with the agent reason. A run inside Claude Code, Cursor or Codex would otherwise fail
+ *   the rows that expect the CI or terminal reason.
+ * - The other markers that `@vercel/detect-agent` reads (`CURSOR_TRACE_ID`, `REPL_ID`, the
+ *   `COPILOT_*` settings) keep the prompts. They only change the invocation label, and removing them
+ *   keeps that label the same on every machine.
+ */
+const shellOnlyVariables = new Set([
+  'STRAPI_INITIAL_ADMIN_PASSWORD',
+  'STRAPI_AGENT',
+  'AI_AGENT',
+  'CURSOR_TRACE_ID',
+  'CURSOR_AGENT',
+  'CURSOR_EXTENSION_HOST_ROLE',
+  'GEMINI_CLI',
+  'CODEX_SANDBOX',
+  'CODEX_CI',
+  'CODEX_THREAD_ID',
+  'ANTIGRAVITY_AGENT',
+  'AUGMENT_AGENT',
+  'OPENCODE',
+  'OPENCODE_CLIENT',
+  'CLAUDECODE',
+  'CLAUDE_CODE',
+  'CLAUDE_CODE_IS_COWORK',
+  'REPL_ID',
+  'COPILOT_MODEL',
+  'COPILOT_ALLOW_ALL',
+  'COPILOT_GITHUB_TOKEN',
+]);
+
+const runnerEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) => !shellOnlyVariables.has(name))
+);
+
 /** `env` is added to the runner's env. */
 const csa = (args: string[], { env, ...options }: RunOptions = {}) =>
   run(bin, args, {
     cwd: os.tmpdir(),
     ...options,
-    env: { ...process.env, STRAPI_TELEMETRY_DISABLED: 'true', ...env },
+    env: { ...runnerEnv, STRAPI_TELEMETRY_DISABLED: 'true', ...env },
   });
 
 const expectExitCode = (result: RunResult, code: number) => {
@@ -331,6 +369,26 @@ describe.concurrent('create-strapi-app', () => {
     expect(exists(projectDir, 'package.json')).toBe(true);
   });
 
+  it('switches to non-interactive mode when STRAPI_AGENT is set', async () => {
+    const projectDir = tempDir();
+    const result = await csa([projectDir, '--no-install', '--no-git-init'], {
+      env: { CI: 'false', STRAPI_AGENT: 'claude-code' },
+    });
+
+    expectExitCode(result, 0);
+    expect(result.stdout).toContain('A coding agent is running the CLI');
+    expect(result.stdout).toContain('Your application was created');
+    expect(exists(projectDir, 'package.json')).toBe(true);
+  });
+
+  it('keeps the agent reason ahead of CI', async () => {
+    const result = await csa([], { env: { CI: 'true', CLAUDECODE: '1' } });
+
+    expectExitCode(result, 1);
+    expect(result.output).toMatch(/directory/i);
+    expect(result.output).toContain('A coding agent is running the CLI');
+  });
+
   it('fails without a directory when there is no terminal', async () => {
     const result = await csa([], { env: { CI: 'false' } });
 
@@ -362,6 +420,62 @@ describe.concurrent('create-strapi-app', () => {
 
     expectExitCode(result, 1);
     expect(result.output).toMatch(/package manager|use-npm|use-yarn/i);
+  });
+
+  describe('admin user', () => {
+    // The admin flags fail before the project folder is created, so no folder must exist.
+    it.each([
+      [['--admin-email=dev@example.com'], /--admin-email needs --admin-password/],
+      [['--admin-password=Secret123'], /--admin-password needs --admin-email/],
+      [['--admin-firstname=Kai'], /--admin-firstname needs --admin-email/],
+      [['--admin-email=', '--admin-password=Secret123'], /--admin-email is empty/],
+      // admin:create-user rejects this email, so the CLI must reject it before the install
+      [['--admin-email=a@x..com', '--admin-password=Secret123'], /is not a valid email address/],
+      [['--admin-email=dev@example.com', '--admin-password=secret'], /admin password must/],
+      [
+        ['--admin-email=dev@example.com', '--admin-password=Secret123', '--no-install'],
+        /cannot use --admin-email with --no-install/,
+      ],
+    ])('fails before scaffolding with %j', async (adminArgs, message) => {
+      const projectDir = path.join(tempDir(), 'app');
+      const result = await csa([projectDir, '--non-interactive', '--no-git-init', ...adminArgs]);
+
+      expectExitCode(result, 1);
+      expect(result.output).toMatch(message);
+      expect(fs.existsSync(projectDir)).toBe(false);
+    });
+
+    it('creates the project with no admin and says how to create one', async () => {
+      const projectDir = tempDir();
+      const result = await csa([projectDir, ...baseScaffoldArgs], {
+        env: { AI_AGENT: 'claude-code' },
+      });
+
+      expectExitCode(result, 0);
+      expect(result.stdout).toContain('No admin user yet.');
+      // the package manager comes from the environment that runs the test
+      // The password goes on stdin, never as an argument of the command.
+      expect(result.stdout).toContain("printf '%s' '<password>' | ");
+      expect(result.stdout).toContain(
+        "strapi admin:create-user --firstname='<first name>' --email='<email>' --password-stdin"
+      );
+      expect(result.stdout).not.toContain('--password=');
+      expect(result.stdout).toMatch(/(npx --no|yarn|pnpm) strapi admin:create-user/);
+      // `baseScaffoldArgs` has --no-install: the command needs the dependencies first
+      expect(result.stdout).toMatch(/install the dependencies first: (npm|yarn|pnpm) install/);
+      expect(result.stdout).toContain('with no options: it asks for each value');
+      expect(result.stdout).toContain('AI agents: ask the developer');
+    });
+
+    it('ignores STRAPI_INITIAL_ADMIN_PASSWORD without --admin-email', async () => {
+      const projectDir = tempDir();
+      const result = await csa([projectDir, ...baseScaffoldArgs], {
+        env: { STRAPI_INITIAL_ADMIN_PASSWORD: 'Secret123' },
+      });
+
+      expectExitCode(result, 0);
+      expect(result.stdout).toContain('No admin user yet.');
+    });
   });
 
   it('prints its version with --version', async () => {

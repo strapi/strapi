@@ -765,6 +765,11 @@ type GetByOptions = {
 };
 
 /**
+ * `where` fragment that limits a token query to one kind. Empty means any kind.
+ */
+type KindWhere = Record<string, unknown>;
+
+/**
  *  Get a token.
  *  By default the plaintext accessKey is NOT included.
  *  Pass { includeDecryptedKey: true } to decrypt and return it (owner-only paths).
@@ -1049,7 +1054,10 @@ const create = async <K extends AnyApiToken['kind']>(
   } as any;
 };
 
-const regenerate = async (id: string | number): Promise<ContentApiApiToken | AdminApiToken> => {
+const regenerate = async (
+  id: string | number,
+  kindWhere: KindWhere = {}
+): Promise<ContentApiApiToken | AdminApiToken> => {
   const accessKey = crypto.randomBytes(128).toString('hex');
   const encryptionService = getService('encryption');
   const encryptedKey = encryptionService.encrypt(accessKey);
@@ -1058,7 +1066,7 @@ const regenerate = async (id: string | number): Promise<ContentApiApiToken | Adm
     select: ['id', 'name', 'accessKey', 'kind'],
     // The owner id only, for the audit row; it is stripped from the response below
     populate: { adminUserOwner: { select: ['id'] } },
-    where: { id },
+    where: { id, ...kindWhere },
     data: {
       accessKey: hash(accessKey),
       encryptedKey,
@@ -1165,9 +1173,14 @@ const list = async <K extends AnyApiToken['kind']>(
 /**
  * Revoke (delete) a token
  */
-const revoke = async (id: string | number): Promise<AnyApiToken> => {
+const revoke = async (
+  id: string | number,
+  kindWhere: KindWhere = {}
+): Promise<AnyApiToken | null> => {
+  const where = { id, ...kindWhere };
+
   const token = await strapi.db.query('admin::api-token').findOne({
-    where: { id },
+    where,
     select: ['id'],
     populate: ['adminPermissions'],
   });
@@ -1184,10 +1197,10 @@ const revoke = async (id: string | number): Promise<AnyApiToken> => {
 
   const deletedToken = await strapi.db
     .query('admin::api-token')
-    .delete({ select: SELECT_FIELDS, populate: POPULATE_FIELDS, where: { id } });
+    .delete({ select: SELECT_FIELDS, populate: POPULATE_FIELDS, where });
 
   if (deletedToken === null || deletedToken === undefined) {
-    return deletedToken;
+    return null;
   }
 
   const ownerId =
@@ -1239,12 +1252,15 @@ const getByName = async (name: string, options?: GetByOptions) => {
 const update = async (
   id: string | number,
   attributes: Update.Request['body'],
-  callingTokenPermissions?: CeilingPermission[]
+  callingTokenPermissions?: CeilingPermission[],
+  kindWhere: KindWhere = {}
 ): Promise<AnyApiToken> => {
+  const where = { id, ...kindWhere };
+
   const originalToken = await strapi.db.query('admin::api-token').findOne({
     select: SELECT_FIELDS,
     populate: ['adminUserOwner', 'permissions', 'adminPermissions'],
-    where: { id },
+    where,
   });
 
   if (!originalToken) {
@@ -1365,7 +1381,7 @@ const update = async (
 
   const updatedToken = await strapi.db.query('admin::api-token').update({
     select: SELECT_FIELDS,
-    where: { id },
+    where,
     data: baseData,
   });
 
@@ -1527,7 +1543,7 @@ export interface ContentApiTokenService extends SharedTokenMethods {
     id: string | number,
     attributes: Partial<ContentApiApiTokenBody>
   ): Promise<ContentApiApiToken>;
-  revoke(id: string | number): Promise<ContentApiApiToken>;
+  revoke(id: string | number): Promise<ContentApiApiToken | null>;
   regenerate(id: string | number): Promise<ContentApiApiToken>;
   exists(where: WhereParams): Promise<boolean>;
   count(where?: object): Promise<number>;
@@ -1548,7 +1564,7 @@ export interface AdminTokenService extends SharedTokenMethods {
     attributes: Partial<AdminTokenBody>,
     callingTokenPermissions?: CeilingPermission[]
   ): Promise<AdminApiToken>;
-  revoke(id: string | number): Promise<AdminApiToken>;
+  revoke(id: string | number): Promise<AdminApiToken | null>;
   regenerate(id: string | number): Promise<AdminApiToken>;
   exists(where: WhereParams): Promise<boolean>;
   count(where?: object): Promise<number>;
@@ -1582,6 +1598,13 @@ function createTokenService(
     reconcileParameterizedTokenPermissions,
   };
 
+  // Limits revoke, update and regenerate to tokens of this kind.
+  // Legacy rows without a persisted kind are content-api tokens.
+  const kindWhere: KindWhere =
+    kind === 'content-api'
+      ? { $or: [{ kind: 'content-api' }, { kind: { $null: true } }] }
+      : { kind: 'admin' };
+
   if (kind === 'content-api') {
     const svc: ContentApiTokenService = {
       ...shared,
@@ -1604,9 +1627,9 @@ function createTokenService(
           options
         ) as Promise<ContentApiApiToken | null>,
       update: (id: string | number, attributes: Partial<ContentApiApiTokenBody>) =>
-        update(id, attributes) as Promise<ContentApiApiToken>,
-      revoke: (id: string | number) => revoke(id) as Promise<ContentApiApiToken>,
-      regenerate: (id: string | number) => regenerate(id) as Promise<ContentApiApiToken>,
+        update(id, attributes, undefined, kindWhere) as Promise<ContentApiApiToken>,
+      revoke: (id: string | number) => revoke(id, kindWhere) as Promise<ContentApiApiToken | null>,
+      regenerate: (id: string | number) => regenerate(id, kindWhere) as Promise<ContentApiApiToken>,
       exists,
       count,
     };
@@ -1636,9 +1659,9 @@ function createTokenService(
       id: string | number,
       attributes: Partial<AdminTokenBody>,
       callingTokenPermissions?: CeilingPermission[]
-    ) => update(id, attributes, callingTokenPermissions) as Promise<AdminApiToken>,
-    revoke: (id: string | number) => revoke(id) as Promise<AdminApiToken>,
-    regenerate: (id: string | number) => regenerate(id) as Promise<AdminApiToken>,
+    ) => update(id, attributes, callingTokenPermissions, kindWhere) as Promise<AdminApiToken>,
+    revoke: (id: string | number) => revoke(id, kindWhere) as Promise<AdminApiToken | null>,
+    regenerate: (id: string | number) => regenerate(id, kindWhere) as Promise<AdminApiToken>,
     exists,
     count,
     assignAdminPermissionsToToken,

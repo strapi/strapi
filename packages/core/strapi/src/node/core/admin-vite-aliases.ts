@@ -4,7 +4,7 @@ import path from 'node:path';
 import { exports as resolveExports, type Package } from 'resolve.exports';
 
 import { ADMIN_VITE_ALIAS_MODULES, ADMIN_VITE_SINGLETON_MODULES } from './admin-vite-alias-modules';
-import { getModulePath, getModulePathFrom } from './resolve-module';
+import { getModulePath, getModulePathFrom, getPackageDir } from './resolve-module';
 
 /**
  * Vite resolve.alias entries for the admin bundle.
@@ -18,7 +18,10 @@ import { getModulePath, getModulePathFrom } from './resolve-module';
 export const buildAdminViteResolveAliases = (): Record<string, string> =>
   Object.fromEntries([
     // Longest key first, so no key sits behind a prefix of itself
-    ...ADMIN_VITE_ALIAS_MODULES.flatMap(getSubpathEntries).sort(([a], [b]) => b.length - a.length),
+    ...[
+      ...ADMIN_VITE_ALIAS_MODULES.flatMap((mod) => getSubpathEntries(mod)),
+      ...getStrapiAdminEntries(),
+    ].sort(([a], [b]) => b.length - a.length),
     ...ADMIN_VITE_ALIAS_MODULES.map((mod) => [mod, getModulePath(mod)] as const),
     ...buildSingletonAliasEntries(),
   ]);
@@ -31,8 +34,10 @@ export const buildAdminViteResolveAliases = (): Record<string, string> =>
  *
  * @internal
  */
-export const getSubpathEntries = (mod: string): Array<readonly [string, string]> => {
-  const root = getModulePath(mod);
+export const getSubpathEntries = (
+  mod: string,
+  root: string = getModulePath(mod)
+): Array<readonly [string, string]> => {
   const entries: Array<readonly [string, string]> = [];
   let pkg: Package | null;
 
@@ -65,6 +70,20 @@ export const getSubpathEntries = (mod: string): Array<readonly [string, string]>
 
   return entries;
 };
+
+/**
+ * Aliases for the browser entries of `@strapi/admin`, from the copy `@strapi/strapi` depends on.
+ *
+ * The admin keeps its React contexts and store in module scope, so a plugin that resolves another
+ * copy crashes (#27933). A package manager can install two copies when a plugin has a peer range
+ * such as `^5.0.0`. The package has no `.` export, so only the subpaths get a key.
+ *
+ * @internal
+ */
+export const getStrapiAdminEntries = (): Array<readonly [string, string]> =>
+  getSubpathEntries('@strapi/admin', getPackageDir('@strapi/admin')).filter(([key]) =>
+    key.startsWith('@strapi/admin/strapi-admin')
+  );
 
 /**
  * Resolve the CodeMirror singleton aliases from @strapi/design-system's closure, skipping any

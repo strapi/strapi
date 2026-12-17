@@ -3,7 +3,7 @@ import { BlocksField, DraftRelationsDialog, DynamicZone, EditViewPage } from '..
 import { ConfirmDialog, Navigation, Notifications } from '../../../components';
 
 test.describe('Edit View', () => {
-  // The shop, products and homepage of the base seed, back before each test: each one writes.
+  // The shop and products of the base seed, back before each test: each one writes.
   test.use({ seedPlan: BASE_SEED, resetScope: 'test' });
 
   test.beforeEach(async ({ page, seeded }) => {
@@ -34,7 +34,7 @@ test.describe('Edit View', () => {
       await expect(confirmation.text(/This entry is related to 1 draft entry/)).toBeVisible();
       await expect(confirmation.text(/not be included in the published version/)).toBeVisible();
       await expect(confirmation.publishWithoutRelationsButton).toBeVisible();
-      await new ConfirmDialog(page).cancel();
+      await confirmation.cancelButton.click();
       await expect(confirmation.root).not.toBeVisible();
 
       await entry.publishButton.click();
@@ -43,96 +43,78 @@ test.describe('Edit View', () => {
       await expect(confirmation.text(/not be included in the published version/)).toBeVisible();
     });
 
-    test('as a user I want to create and publish a document at the same time, then modify and save that document.', async ({
-      page,
-    }) => {
-      const entry = new EditViewPage(page);
+    test(
+      'as a user I want to create and publish a document at the same time, then modify and save that document.',
+      { tag: ['@critical', '@smoke'] },
+      async ({ page }) => {
+        const entry = new EditViewPage(page);
 
-      await new Navigation(page).openContentManager('Homepage');
+        await new Navigation(page).openContentManager('Homepage');
 
-      /**
-       * Now we're in the edit view.
-       */
-      await expect(page).toHaveURL(EDIT_URL);
+        await expect(page).toHaveURL(EDIT_URL);
 
-      await expect(entry.heading('Homepage')).toBeVisible();
-      await expect(entry.headerActionsButton).not.toBeDisabled();
+        await expect(entry.heading('Homepage')).toBeVisible();
+        await expect(entry.headerActionsButton).not.toBeDisabled();
 
-      /**
-       * There should be two tabs, draft and published.
-       * The draft tab should be active by default.
-       * The published tab should be disabled.
-       */
-      await expect(entry.tab('Draft')).toBeVisible();
-      await expect(entry.tab('Published')).toBeVisible();
-      await expect(entry.tab('Draft')).toHaveAttribute('aria-selected', 'true');
-      await expect(entry.tab('Published')).toHaveAttribute('aria-selected', 'false');
-      await expect(entry.tab('Draft')).not.toBeDisabled();
-      await expect(entry.tab('Published')).toBeDisabled();
+        await expect(entry.tab('Draft')).toBeVisible();
+        await expect(entry.tab('Published')).toBeVisible();
+        await expect(entry.tab('Draft')).toHaveAttribute('aria-selected', 'true');
+        await expect(entry.tab('Published')).toHaveAttribute('aria-selected', 'false');
+        await expect(entry.tab('Draft')).not.toBeDisabled();
+        await expect(entry.tab('Published')).toBeDisabled();
 
-      /**
-       * Both the publish & save button should be enabled only after we start filling in the form
-       * and it should disable itself after we save the entry. The publish button should still be enabled.
-       */
-      await expect(entry.saveButton).toBeDisabled();
-      await expect(entry.publishButton).toBeDisabled();
-      await entry.textField('title').fill('Welcome to AFC Richmond');
+        await expect(entry.saveButton).toBeDisabled();
+        await expect(entry.publishButton).toBeDisabled();
+        await entry.textField('title').fill('Welcome to AFC Richmond');
 
-      await entry.publishAndWait();
+        await entry.publishAndWait();
 
-      /**
-       * When we click publish, we should stay on the draft tab but check the published tab to ensure
-       * all the actions are disabled, going back to the draft tab will tell us what actions are then
-       * available.
-       */
-      await expect(entry.tab('Draft')).toHaveAttribute('aria-selected', 'true');
-      await expect(entry.tab('Published')).toHaveAttribute('aria-selected', 'false');
-      await expect(entry.tab('Published')).toBeEnabled();
-      await entry.tab('Published').click();
-      await expect(entry.tab('Draft')).toHaveAttribute('aria-selected', 'false');
-      await expect(entry.tab('Published')).toHaveAttribute('aria-selected', 'true');
-      await expect(entry.saveButton).toBeDisabled();
-      await expect(entry.publishButton).toBeDisabled();
+        /**
+         * When we click publish, we should stay on the draft tab but check the published tab to ensure
+         * all the actions are disabled, going back to the draft tab will tell us what actions are then
+         * available.
+         */
+        await expect(entry.tab('Draft')).toHaveAttribute('aria-selected', 'true');
+        await expect(entry.tab('Published')).toHaveAttribute('aria-selected', 'false');
+        await expect(entry.tab('Published')).toBeEnabled();
+        await entry.tab('Published').click();
+        await expect(entry.tab('Draft')).toHaveAttribute('aria-selected', 'false');
+        await expect(entry.tab('Published')).toHaveAttribute('aria-selected', 'true');
+        await expect(entry.saveButton).toBeDisabled();
+        await expect(entry.publishButton).toBeDisabled();
 
-      await entry.tab('Draft').click();
-      await expect(entry.saveButton).toBeDisabled();
-      await expect(entry.publishButton).toBeDisabled();
-      await expect(entry.documentActionsButton).not.toBeDisabled();
+        await entry.tab('Draft').click();
+        await expect(entry.saveButton).toBeDisabled();
+        await expect(entry.publishButton).toBeDisabled();
+        await expect(entry.documentActionsButton).not.toBeDisabled();
 
-      await entry.openMenu(entry.documentActionsButton);
-      await expect(entry.documentAction('Unpublish')).not.toBeDisabled();
-      await expect(entry.documentAction('Discard changes')).toBeDisabled();
-      await entry.closeMenu(); // close the menu since we're not actioning on it atm.
+        await entry.openMenu(entry.documentActionsButton);
+        await expect(entry.documentAction('Unpublish')).not.toBeDisabled();
+        await expect(entry.documentAction('Discard changes')).toBeDisabled();
+        await entry.closeMenu(); // close the menu since we're not actioning on it atm.
 
-      const contentBlock = new BlocksField(page, 'content').editor;
-      await contentBlock.click();
-      await contentBlock.fill(
-        "We're a premier league football club based in South West London with a vicious rivalry with Fulham. Because who doens't hate them?"
-      );
+        const contentBlock = new BlocksField(page, 'content').editor;
+        await contentBlock.click();
+        await contentBlock.fill(
+          "We're a premier league football club based in South West London with a vicious rivalry with Fulham. Because who doens't hate them?"
+        );
 
-      await entry.saveAndWait();
+        await entry.saveAndWait();
 
-      await expect(entry.documentStatus('modified')).toBeVisible();
-    });
+        await expect(entry.documentStatus('modified')).toBeVisible();
+      }
+    );
 
     test('as a user I want to create a document, then modify that document', async ({ page }) => {
       const entry = new EditViewPage(page);
 
       await new Navigation(page).openContentManager('Homepage');
 
-      /**
-       * Now we're in the edit view.
-       */
       await expect(page).toHaveURL(EDIT_URL);
 
       await expect(entry.heading('Homepage')).toBeVisible();
       await expect(entry.headerActionsButton).not.toBeDisabled();
 
-      /**
-       * There should be two tabs, draft and published.
-       * The draft tab should be active by default.
-       * The published tab should be disabled.
-       */
       await expect(entry.tab('Draft')).toBeVisible();
       await expect(entry.tab('Published')).toBeVisible();
       await expect(entry.tab('Draft')).toHaveAttribute('aria-selected', 'true');
@@ -140,10 +122,6 @@ test.describe('Edit View', () => {
       await expect(entry.tab('Draft')).not.toBeDisabled();
       await expect(entry.tab('Published')).toBeDisabled();
 
-      /**
-       * Both the publish & save button should be enabled only after we start filling in the form
-       * and it should disable itself after we save the entry. The publish button should still be enabled.
-       */
       await expect(entry.saveButton).toBeDisabled();
       await expect(entry.publishButton).toBeDisabled();
       await entry.textField('title').fill('Welcome to AFC Richmond');

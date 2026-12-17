@@ -313,10 +313,36 @@ const FolderCard = ({ folder, orderedItemKeys }: FolderCardProps) => {
  * AssetPreview
  * -----------------------------------------------------------------------------------------------*/
 
+// The preview box is 16:10 (`padding-bottom: 62.5%`) and the image fills it
+// with `object-fit: cover`.
+const PREVIEW_ASPECT_RATIO = 0.625;
+
+// How much a format may be stretched before a larger one is worth fetching.
+// Without it, 3:2, 4:3 and 16:9 thumbnails fall a few pixels short of a 240px
+// tile and every landscape image would load `small` on 1x screens too.
+const PREVIEW_UPSCALE_TOLERANCE = 1.2;
+
+/**
+ * The widest preview box a format fills well enough, used as its `w`
+ * descriptor. `cover` scales the image until both sides fill the box, so a
+ * portrait or square format is limited by its height: a 104×156 thumbnail
+ * only fills a box 104px wide (124px with the tolerance), far narrower than
+ * a grid tile.
+ */
+const getPreviewWidth = (format?: { width?: number | null; height?: number | null }) => {
+  if (!format?.width || !format?.height) {
+    return undefined;
+  }
+
+  const coverWidth = Math.min(format.width, format.height / PREVIEW_ASPECT_RATIO);
+
+  return Math.floor(coverWidth * PREVIEW_UPSCALE_TOLERANCE);
+};
+
 const PreviewContainer = styled(Box)`
   position: relative;
   width: 100%;
-  padding-bottom: 62.5%;
+  padding-bottom: ${PREVIEW_ASPECT_RATIO * 100}%;
   height: 0;
   overflow: hidden;
   background: repeating-conic-gradient(
@@ -351,6 +377,7 @@ interface AssetPreviewProps {
 
 const AssetPreview = ({ asset }: AssetPreviewProps) => {
   const { alternativeText, ext, formats, mime, url, updatedAt, isLocal, isUrlSigned } = asset;
+  const { gridMinTileWidth } = useListSettings();
 
   if (mime?.includes(ASSET_TYPES.Image)) {
     // Replace keeps the same hash/URL, so without a cache-buster the browser
@@ -369,21 +396,45 @@ const AssetPreview = ({ asset }: AssetPreviewProps) => {
       prefixFileUrlWithBackendUrl(formats?.thumbnail?.url) ?? prefixFileUrlWithBackendUrl(url);
     const mediaURL = rawMediaURL ? appendCacheBuster(rawMediaURL) : rawMediaURL;
 
-    // The thumbnail is a fixed 245×156 box, which is upscaled on HiDPI screens.
-    // Offer the `small` format as the 2x candidate; 1x screens keep the light
-    // thumbnail. `small` only exists for images larger than its breakpoint (and
-    // when responsive formats are enabled), so it is optional.
-    const rawHiDpiURL = formats?.thumbnail?.url
+    // The thumbnail fits a 245×156 box, so it is upscaled on HiDPI screens,
+    // and a portrait or square one is upscaled on 1x screens too: `cover`
+    // stretches a 104×156 thumbnail across the whole tile width. Offer the
+    // `small` format as a larger candidate. `small` only exists for images
+    // larger than its breakpoint (and when responsive formats are enabled),
+    // so it is optional.
+    const rawLargerURL = formats?.thumbnail?.url
       ? prefixFileUrlWithBackendUrl(formats?.small?.url)
       : undefined;
-    const hiDpiURL = rawHiDpiURL ? appendCacheBuster(rawHiDpiURL) : undefined;
+    const largerURL = rawLargerURL ? appendCacheBuster(rawLargerURL) : undefined;
+
+    // With the width each format fills, the browser picks the lightest one
+    // that fills the tile at the screen's density: the thumbnail for most
+    // landscape images on 1x screens, `small` for portrait, square and
+    // panoramic ones and on HiDPI screens. `sizes` is the narrowest a tile
+    // gets, so a landscape thumbnail can still be stretched in a wide tile,
+    // as before. Without dimensions, fall back to offering `small` to HiDPI
+    // screens only.
+    const thumbnailWidth = getPreviewWidth(formats?.thumbnail);
+    const largerWidth = getPreviewWidth(formats?.small);
+    const hasPreviewWidths = thumbnailWidth !== undefined && largerWidth !== undefined;
+
+    let srcSet: string | undefined;
+    if (largerURL && hasPreviewWidths) {
+      // A `small` that fills no wider a box than the thumbnail never helps.
+      if (largerWidth > thumbnailWidth) {
+        srcSet = `${mediaURL} ${thumbnailWidth}w, ${largerURL} ${largerWidth}w`;
+      }
+    } else if (largerURL) {
+      srcSet = `${largerURL} 2x`;
+    }
 
     if (mediaURL) {
       return (
         <PreviewContainer>
           <StyledImage
             src={mediaURL}
-            srcSet={hiDpiURL ? `${hiDpiURL} 2x` : undefined}
+            srcSet={srcSet}
+            sizes={srcSet && hasPreviewWidths ? gridMinTileWidth : undefined}
             alt={alternativeText || ''}
             // Only signed remote URLs need crossOrigin (cache collision with
             // the preview). Public/unsigned remote thumbnails must render

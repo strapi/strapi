@@ -74,7 +74,7 @@ describe('StageSelect', () => {
     await waitFor(() =>
       expect(screen.queryByRole('combobox')).toHaveAttribute('aria-disabled', 'true')
     );
-    await screen.findByText('You don’t have the permission to update this stage.');
+    await screen.findByText('You do not have permission to change the review stage.');
   });
 
   it('shows the single-stage hint when the workflow has one stage (empty options but meta says so)', async () => {
@@ -103,7 +103,7 @@ describe('StageSelect', () => {
     );
     // Matches `defaultMessage` in `StageSelect.tsx`; full `en.json` copy may differ in the app.
     await screen.findByText(
-      'This workflow only has one stage. Add more stages to be able to update it here.'
+      'This workflow has only one stage. Add stages to move entries between them.'
     );
   });
 
@@ -131,7 +131,7 @@ describe('StageSelect', () => {
     await waitFor(() =>
       expect(screen.queryByRole('combobox')).toHaveAttribute('aria-disabled', 'true')
     );
-    await screen.findByText('You don’t have the permission to update this stage.');
+    await screen.findByText('You do not have permission to change the review stage.');
   });
 
   it('renders the select as disabled with a "save first" hint when the locale entry does not exist yet', async () => {
@@ -154,9 +154,9 @@ describe('StageSelect', () => {
     await waitFor(() =>
       expect(screen.queryByRole('combobox')).toHaveAttribute('aria-disabled', 'true')
     );
-    await screen.findByText('Save this entry to assign a workflow stage.');
+    await screen.findByText('Save this entry to set a review stage.');
     expect(
-      screen.queryByText('You don’t have the permission to update this stage.')
+      screen.queryByText('You do not have permission to change the review stage.')
     ).not.toBeInTheDocument();
   });
 

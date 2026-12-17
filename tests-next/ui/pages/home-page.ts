@@ -2,7 +2,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 
 import { Navigation } from '../components';
 
-import { escapeRegExp } from './content-manager/relation-field';
+import { escapeRegExp } from './regexp';
 
 /** Home: the greeting, the guided tour overview and the widgets. */
 export class HomePage {
@@ -70,6 +70,16 @@ export class HomePage {
   /** The link in a widget's header: `widgetLink('Profile', 'Profile settings')`. */
   widgetLink(title: string, name: string) {
     return this.widget(title).getByRole('link', { name, exact: true });
+  }
+
+  /** A row of a widget's table, by position: `widgetRow('Assigned to me', 0)` is the first. */
+  widgetRow(title: string, index: number) {
+    return this.widget(title).getByRole('row').nth(index);
+  }
+
+  /** A cell of a widget's row, by position: `widgetRowCell('Assigned to me', 0, /draft/i)`. */
+  widgetRowCell(title: string, index: number, name: string | RegExp) {
+    return this.widgetRow(title, index).getByRole('gridcell', { name });
   }
 
   /** Removes a widget from the page, with its Delete button (shown on hover). */
