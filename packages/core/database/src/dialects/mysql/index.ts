@@ -148,6 +148,14 @@ export default class MysqlDialect extends Dialect {
       {
         lockName,
         reconnectDelayMs: pollIntervalMs,
+        deadlineMs: timeoutSeconds !== undefined ? waitDeadline : undefined,
+        createTimeoutError:
+          timeoutSeconds !== undefined
+            ? () =>
+                new MigrationLockTimeoutError(
+                  `Timed out after ${timeoutSeconds}s waiting to acquire MySQL migration lock "${lockName}".`
+                )
+            : undefined,
         acquire: async (conn) => {
           try {
             const [dbRows] = (await this.db.connection

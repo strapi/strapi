@@ -88,9 +88,17 @@ const expectedPostgresSetupSql = [
   'BEGIN ISOLATION LEVEL READ COMMITTED',
   'SAVEPOINT strapi_migration_lock_settings',
   "SET LOCAL idle_in_transaction_session_timeout = '0'",
+  'RELEASE SAVEPOINT strapi_migration_lock_settings',
+  'SAVEPOINT strapi_migration_lock_settings',
   "SELECT set_config('transaction_timeout', '0', true) WHERE current_setting('transaction_timeout', true) IS NOT NULL",
+  'RELEASE SAVEPOINT strapi_migration_lock_settings',
+  'SAVEPOINT strapi_migration_lock_settings',
   'SET LOCAL tcp_keepalives_idle = 60',
+  'RELEASE SAVEPOINT strapi_migration_lock_settings',
+  'SAVEPOINT strapi_migration_lock_settings',
   'SET LOCAL tcp_keepalives_interval = 10',
+  'RELEASE SAVEPOINT strapi_migration_lock_settings',
+  'SAVEPOINT strapi_migration_lock_settings',
   'SET LOCAL tcp_keepalives_count = 6',
   'RELEASE SAVEPOINT strapi_migration_lock_settings',
 ];
@@ -179,6 +187,61 @@ describe('migration lock helpers', () => {
     expect(fn).not.toHaveBeenCalled();
     expect(logger.warn).not.toHaveBeenCalled();
     expect(client.destroyRawConnection).toHaveBeenCalledWith(rawConn);
+  });
+
+  it('keeps retrying reconnects when acquireRawConnection fails transiently after a mid-wait drop', async () => {
+    let connectAttempts = 0;
+    let polls = 0;
+    const { db, client, logger } = createMockDb({
+      async acquireRawConnectionImpl() {
+        connectAttempts += 1;
+        if (connectAttempts === 2) {
+          throw new Error('ECONNREFUSED');
+        }
+        return { __knexUid: `raw-${connectAttempts}` };
+      },
+      async onRaw(sql) {
+        if (sql.includes('pg_try_advisory_xact_lock')) {
+          polls += 1;
+          if (polls === 1) {
+            return { rows: [{ acquired: false }] };
+          }
+          if (polls === 2) {
+            throw new Error('Client has encountered a connection error and is not queryable');
+          }
+          return { rows: [{ acquired: true }] };
+        }
+        return { rows: [] };
+      },
+    });
+    const dialect = new PostgresDialect(db);
+    const fn = jest.fn().mockResolvedValue('ran-locked');
+
+    const result = await dialect.withMigrationLock('strapi_migrations', fn, {
+      pollIntervalMs: 1,
+      waitLogIntervalMs: 0,
+    });
+
+    expect(result).toBe('ran-locked');
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(client.acquireRawConnection).toHaveBeenCalledTimes(3);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('reconnecting (1/5)'));
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('reconnecting (2/5)'));
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('continuing without a distributed lock')
+    );
+  });
+
+  it('falls back to pooled acquireConnection when connectionConfigProvider or external connectionPool is configured', async () => {
+    const { db, client } = createMockDb({ onRaw: defaultPostgresOnRaw });
+    client.connectionConfigProvider = jest.fn();
+    const dialect = new PostgresDialect(db);
+
+    const result = await dialect.withMigrationLock('strapi_migrations', async () => 'ok');
+
+    expect(result).toBe('ok');
+    expect(client.acquireConnection).toHaveBeenCalledTimes(1);
+    expect(client.acquireRawConnection).not.toHaveBeenCalled();
   });
 });
 
@@ -383,9 +446,19 @@ describe('PostgresDialect.withMigrationLock', () => {
       'BEGIN ISOLATION LEVEL READ COMMITTED',
       'SAVEPOINT strapi_migration_lock_settings',
       "SET LOCAL idle_in_transaction_session_timeout = '0'",
+      'RELEASE SAVEPOINT strapi_migration_lock_settings',
+      'SAVEPOINT strapi_migration_lock_settings',
       "SELECT set_config('transaction_timeout', '0', true) WHERE current_setting('transaction_timeout', true) IS NOT NULL",
+      'RELEASE SAVEPOINT strapi_migration_lock_settings',
+      'SAVEPOINT strapi_migration_lock_settings',
       'SET LOCAL tcp_keepalives_idle = 60',
       'ROLLBACK TO SAVEPOINT strapi_migration_lock_settings',
+      'RELEASE SAVEPOINT strapi_migration_lock_settings',
+      'SAVEPOINT strapi_migration_lock_settings',
+      'SET LOCAL tcp_keepalives_interval = 10',
+      'RELEASE SAVEPOINT strapi_migration_lock_settings',
+      'SAVEPOINT strapi_migration_lock_settings',
+      'SET LOCAL tcp_keepalives_count = 6',
       'RELEASE SAVEPOINT strapi_migration_lock_settings',
       `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`,
       'COMMIT',
