@@ -230,11 +230,17 @@ export const parseMysqlLockResult = (rawValue: unknown): 0 | 1 | null => {
  * exact same connection, always released in `finally` without masking errors
  * thrown by `fn`.
  *
- * Fail-open guarantee: if acquiring the lock connection or acquiring the lock
- * fails for any reason other than an explicit `MigrationLockTimeoutError` (for
- * example PXC `pxc_strict_mode`, MariaDB Galera, unsupported proxy/GUC, or
- * permission errors), the lock connection is cleaned up, a warning is logged,
- * and `fn` runs without a distributed lock (matching unlocked behavior).
+ * Fail-open guarantee (when `allowUnlocked` is not `false`): if the client
+ * cannot open out-of-pool raw connections, or if acquiring the lock connection
+ * or lock fails before another holder was seen (for example PXC
+ * `pxc_strict_mode`, MariaDB Galera, unsupported proxy/GUC, or permission
+ * errors), any opened lock connection is cleaned up, a warning is logged, and
+ * `fn` runs without a distributed lock. When `allowUnlocked` is `false`, those
+ * failures throw instead (unsupported clients throw before opening a
+ * connection). Once another holder was seen, a lost connection is retried up to
+ * `maxReconnects` consecutive times (reset on each confirming poll via
+ * `onWaiting`); if the reconnect budget or deadline is exhausted, it throws
+ * rather than falling back to an unlocked run.
  */
 export const runWithPinnedConnectionLock = async <T>(
   db: Database,
