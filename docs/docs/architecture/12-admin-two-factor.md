@@ -211,7 +211,18 @@ with the nightly sweep, and with their user through the foreign key.
 | `mfa.users.passkeys.remove`     | `POST /mfa/users/:id/passkeys/remove`                                  |
 | `security-settings.downgrade`   | `PUT /security-settings`, only when the save relaxes protection        |
 | `users.me.credentials`          | `PUT /users/me` changing the email or password of an enrolled account  |
-| `users.credentials`             | `PUT /users/:id` changing an email or password, see below              |
+| `users.credentials`             | `PUT /users/:id` changing an email, a password or (feature on) roles   |
+| `sso.providers.options.update`  | `PUT /providers/options` (EE SSO settings), see below                  |
+
+`PUT /providers/options` (EE, `ee/server/src/controllers/authentication.ts`) exists with the flag off,
+so it does not carry the feature's policies. With two-factor authentication on, its handler refuses
+an admin API token (403, as `admin::isSessionAuthenticated` would) and spends
+`sso.providers.options.update` after the body is validated: `ssoLockedRoles` decides who is exempt
+from two-factor authentication, and auto-registration hands out a role. Every caller steps up, with
+whatever `reauthMethods` offers. The SSO settings page (`ee/admin/.../SingleSignOnPage.tsx`) opens a
+`StepUpDialog` on save. With the feature off the route is unchanged. `PUT /users/:id` also counts a
+role change as a credential change with the feature on (see
+[Authentication](./08-authentication.md)).
 
 The passkey options route only checks the token, so a cancelled browser prompt can be retried
 with the same token while it lives; the register route spends it. The routes that spend a token

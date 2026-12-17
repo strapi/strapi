@@ -652,6 +652,8 @@
   "Settings.sso.form.localAuthenticationLock.description": "Select the roles for which you want to disable the local authentication",
   "Settings.sso.form.registration.description": "Create new user on SSO login if no account exists",
   "Settings.sso.form.registration.label": "Auto-registration",
+  "Settings.sso.stepUp.description": "These settings decide who can sign in with Single Sign-On, with which role, and who is exempt from two-factor authentication. Confirm it is you to save them.",
+  "Settings.sso.stepUp.title": "Save the Single Sign-On settings?",
   "Settings.sso.title": "Single Sign-On",
   "Settings.sso.not-available": "SSO is only available as part of a paid plan. Upgrade to configure additional sign-in & sign-up methods for your administration panel.",
   "Settings.content-history.title": "Content History",

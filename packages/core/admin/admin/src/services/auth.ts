@@ -293,14 +293,17 @@ const authService = adminApi
         },
         providesTags: ['ProvidersOptions'],
       }),
+      /** `reauthToken`: a step-up for `sso.providers.options.update`, which the server asks for
+       * while two-factor authentication is on. */
       updateProviderOptions: builder.mutation<
         ProvidersOptions.Response['data'],
-        ProvidersOptions.Request['body']
+        ProvidersOptions.Request['body'] & { reauthToken?: string }
       >({
-        query: (body) => ({
+        query: ({ reauthToken, ...body }) => ({
           url: '/admin/providers/options',
           method: 'PUT',
           data: body,
+          ...(reauthToken ? { config: { headers: { [REAUTH_HEADER]: reauthToken } } } : {}),
         }),
         transformResponse(res: ProvidersOptions.Response) {
           return res.data;

@@ -85,6 +85,7 @@ export const STEP_UP_ACTIONS = [
   'security-settings.downgrade',
   'users.me.credentials',
   'users.credentials',
+  'sso.providers.options.update',
 ] as const;
 
 export type StepUpAction = (typeof STEP_UP_ACTIONS)[number];
