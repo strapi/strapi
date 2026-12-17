@@ -106,9 +106,23 @@ const registeredDefinitions = (strapi: Core.Strapi): ContentApiConditionDefiniti
  * Where a definition came from is decided by whoever registers it, never by the definition: a
  * `source` it names is replaced. Anything that is not a definition is passed on as
  * it is, for core to refuse.
+ *
+ * Core still takes a `{ name, ... }` definition with no `query` (the shape other plugins used before
+ * the Content API had conditions), but such a condition never grants anything and the admin does
+ * not list it. A project or plugin condition registered here is meant for the Content API, so a
+ * missing or misspelled `query` is refused here rather than registering a condition nobody can use.
  */
-const withSource = (definition: unknown, source: ConditionSource): unknown =>
-  isPlain(definition) ? { ...definition, source } : definition;
+const withSource = (definition: unknown, source: ConditionSource): unknown => {
+  if (!isPlain(definition)) {
+    return definition;
+  }
+
+  if ((definition as { query?: unknown }).query === undefined) {
+    throw new Error('query must be a filter object or a function');
+  }
+
+  return { ...definition, source };
+};
 
 /**
  * A project condition named without a namespace (`shared-notes`) is the project's own:

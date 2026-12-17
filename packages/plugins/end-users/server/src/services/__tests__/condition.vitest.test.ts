@@ -135,6 +135,19 @@ describe('condition service', () => {
     );
   });
 
+  it('service register refuses a definition without a query, before core sees it', async () => {
+    const { conditions, register } = setup();
+    const { query: _query, ...withoutQuery } = definition('api::no-query') as unknown as Record<
+      string,
+      unknown
+    >;
+
+    await expect(
+      conditions.register(withoutQuery as unknown as Parameters<typeof conditions.register>[0])
+    ).rejects.toThrow('query must be a filter object or a function');
+    expect(register).not.toHaveBeenCalled();
+  });
+
   it('lists what the provider holds', async () => {
     const { conditions } = setup();
 
@@ -216,6 +229,18 @@ exports.default = {
       expect((register.mock.calls[0][0].query as () => unknown)()).toEqual({
         roles: { documentId: { $in: '$user.roles.documentId' } },
       });
+    });
+
+    it('refuses to start on a code file whose definition has no query, naming the file', async () => {
+      // A misspelled `query` would otherwise register a condition that grants nothing
+      put('typo.js', `module.exports = { name: 'typo', displayName: 'Typo', querry: () => true };`);
+
+      const { conditions, register } = setup(dir);
+
+      await expect(conditions.loadProjectConditions()).rejects.toThrow(
+        /typo\.js: query must be a filter object or a function/
+      );
+      expect(register).not.toHaveBeenCalled();
     });
 
     it('sets the source of a code file itself, whatever it says of its own', async () => {
