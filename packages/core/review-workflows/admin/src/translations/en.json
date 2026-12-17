@@ -28,6 +28,7 @@
   "stage.notification.error": "Could not update the review stage.",
   "stage.placeholder": "Select…",
   "stages.no-transition": "You do not have permission to change the review stage.",
+  "stages.some-locked": "You do not have a role that can move entries to {stages}.",
   "stages.save-first": "Save this entry to set a review stage.",
   "stages.single-stage": "This workflow has only one stage. Add stages to move entries between them.",
   "stages.limit.title": "You have reached the limit of stages for this workflow in your plan",

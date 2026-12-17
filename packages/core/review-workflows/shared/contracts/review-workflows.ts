@@ -57,7 +57,12 @@ namespace GetStages {
   }
 
   export interface Response {
-    data: Stage[];
+    /**
+     * The other stages of the workflow, in order: empty when the user cannot move the entity out of
+     * its current stage. `canTransitionTo` is false for a stage none of the user's roles can move
+     * entities to; the server refuses that move.
+     */
+    data: Array<Stage & { canTransitionTo: boolean }>;
     meta?: { workflowCount: number; stageCount?: number; canTransition?: boolean };
     error?: errors.ApplicationError;
   }

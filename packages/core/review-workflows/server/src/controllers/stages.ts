@@ -143,8 +143,10 @@ export default {
   },
 
   /**
-   * List all the stages that are available for a user to transition an entity to.
-   * Stages are filtered by both "from" permission on the current stage AND "to" permission on each target stage.
+   * List the stages of the entity's workflow, other than its current stage, that a user may move it to.
+   * Without the "from" permission on the current stage, the list is empty. Otherwise it has every
+   * other stage, in workflow order, with `canTransitionTo` false when no role of the user has the
+   * "to" permission on it. The stages come without their permissions.
    * @async
    * @param {*} ctx
    * @param {string} ctx.params.model_uid - The model UID of the entity.
@@ -216,13 +218,13 @@ export default {
       return;
     }
 
-    const otherStages = workflowStages.filter(
-      (stage: { id: number; permissions?: unknown[] }) => stage.id !== entityStageId
-    );
-
-    const data = otherStages.filter((stage: { id: number; permissions?: unknown[] }) =>
-      stagePermissions.canTransitionToStageWithPermissions(stage)
-    );
+    // The permissions carry the roles of each stage, which the user may not be allowed to read
+    const data = workflowStages
+      .filter((stage: { id: number }) => stage.id !== entityStageId)
+      .map(({ permissions, ...stage }: { id: number; permissions?: unknown[] }) => ({
+        ...stage,
+        canTransitionTo: stagePermissions.canTransitionToStageWithPermissions({ permissions }),
+      }));
 
     ctx.body = {
       data,

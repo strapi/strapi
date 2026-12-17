@@ -16,8 +16,10 @@ import {
 } from '@strapi/design-system';
 import { useIntl } from 'react-intl';
 import { useParams } from 'react-router-dom';
+import { styled } from 'styled-components';
 
-import { Stage } from '../../../../../../../shared/contracts/review-workflows';
+import { GetStages, Stage } from '../../../../../../../shared/contracts/review-workflows';
+import { InjectionZone } from '../../../../../components/InjectionZone';
 import { LimitsModal, LimitsModalProps } from '../../../../../components/LimitsModal';
 import { CHARGEBEE_STAGES_PER_WORKFLOW_ENTITLEMENT_NAME } from '../../../../../constants';
 import { useGetStagesQuery, useUpdateStageMutation } from '../../../../../services/content-manager';
@@ -63,7 +65,11 @@ const Select = ({
   activeWorkflowStage,
   isLoading,
   ...props
-}: SingleSelectProps & { stages: Stage[]; activeWorkflowStage: Stage; isLoading: boolean }) => {
+}: SingleSelectProps & {
+  stages: GetStages.Response['data'];
+  activeWorkflowStage: Stage;
+  isLoading: boolean;
+}) => {
   const { formatMessage } = useIntl();
   const { themeColorName } = getStageColorByHex(activeWorkflowStage?.color) ?? {};
 
@@ -101,12 +107,15 @@ const Select = ({
       }}
       {...props}
     >
-      {stages.map(({ id, color, name }) => {
+      {stages.map((stage) => {
+        const { id, color, name, canTransitionTo } = stage;
         const { themeColorName } = getStageColorByHex(color) ?? {};
 
         return (
-          <SingleSelectOption
+          <StageOption
             key={id}
+            // The user has no role that can move entries to this stage: the server refuses the move
+            disabled={!canTransitionTo}
             startIcon={
               <Flex
                 height={2}
@@ -120,13 +129,24 @@ const Select = ({
             value={id}
             textValue={name}
           >
-            {name}
-          </SingleSelectOption>
+            <Flex tag="span" justifyContent="space-between" gap={2}>
+              <Typography textColor={canTransitionTo ? undefined : 'neutral500'}>{name}</Typography>
+              <InjectionZone area="entry.stageOption" stage={stage} />
+            </Flex>
+          </StageOption>
         );
       })}
     </SingleSelect>
   );
 };
+
+// The design system styles a disabled option like the others, hover included
+const StageOption = styled(SingleSelectOption)`
+  &[data-disabled]:hover {
+    background-color: ${({ theme }) => theme.colors.neutral0};
+    cursor: not-allowed;
+  }
+`;
 
 export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
   const {
@@ -138,7 +158,7 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
     slug: string;
     id: string;
   }>();
-  const { formatMessage } = useIntl();
+  const { formatMessage, formatList } = useIntl();
   const { _unstableFormatAPIError: formatAPIError } = useAPIErrorHandler();
   const { toggleNotification } = useNotification();
   const [{ query }] = useQueryParams();
@@ -173,6 +193,7 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
   );
 
   const { meta, stages = [] } = data ?? {};
+  const openStages = stages.filter(({ canTransitionTo }) => canTransitionTo);
 
   const { getFeature } = useLicenseLimits();
   const [showLimitModal, setShowLimitModal] = React.useState<'stage' | null>(null);
@@ -199,7 +220,7 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
        */
       if (
         limits?.[CHARGEBEE_STAGES_PER_WORKFLOW_ENTITLEMENT_NAME] &&
-        parseInt(limits[CHARGEBEE_STAGES_PER_WORKFLOW_ENTITLEMENT_NAME], 10) < stages.length
+        parseInt(limits[CHARGEBEE_STAGES_PER_WORKFLOW_ENTITLEMENT_NAME], 10) < openStages.length
       ) {
         setShowLimitModal('stage');
       } else {
@@ -264,8 +285,9 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
         id: 'review-workflows.stages.save-first',
         defaultMessage: 'Save this entry to set a review stage.',
       });
-    } else if (stages.length === 0) {
-      if (canTransition && totalWorkflowStages === 1) {
+    } else if (openStages.length === 0) {
+      // With other stages listed but all disabled, the list still opens to show them
+      if (stages.length === 0 && canTransition && totalWorkflowStages === 1) {
         reviewStageHint = formatMessage({
           id: 'review-workflows.stages.single-stage',
           defaultMessage:
@@ -277,6 +299,20 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
           defaultMessage: 'You do not have permission to change the review stage.',
         });
       }
+    } else if (openStages.length < stages.length) {
+      // Named here as well: keyboard and screen reader users never reach a disabled option
+      reviewStageHint = formatMessage(
+        {
+          id: 'review-workflows.stages.some-locked',
+          defaultMessage: 'You do not have a role that can move entries to {stages}.',
+        },
+        {
+          stages: formatList(
+            stages.filter(({ canTransitionTo }) => !canTransitionTo).map(({ name }) => name),
+            { type: 'conjunction' }
+          ),
+        }
+      );
     }
   }
 
