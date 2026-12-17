@@ -6,6 +6,7 @@ import Dialect from '../dialect';
 import {
   DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS,
   DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS,
+  MigrationLockConnectionLostError,
   MigrationLockTimeoutError,
   getPostgresAdvisoryLockKeys,
   runWithPinnedConnectionLock,
@@ -135,73 +136,90 @@ export default class PostgresDialect extends Dialect {
     // that would block CREATE INDEX CONCURRENTLY in user migrations.
     const tryLockSql = `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`;
 
+    // The wait belongs to the whole acquisition, not to one connection: a reconnect
+    // keeps the same deadline and log cadence.
+    const waitStartedAt = Date.now();
+    let waitDeadline = Number.POSITIVE_INFINITY;
+    if (timeoutSeconds !== undefined) {
+      waitDeadline = timeoutSeconds <= 0 ? 0 : waitStartedAt + timeoutSeconds * 1000;
+    }
+    let nextLogAt =
+      waitLogIntervalMs > 0 ? waitStartedAt + waitLogIntervalMs : Number.POSITIVE_INFINITY;
+    // Once another instance has been seen holding the lock, a connection error means the
+    // connection was lost while waiting, not that advisory locks are unsupported.
+    let sawWaiting = false;
+
     return runWithPinnedConnectionLock(
       this.db,
       {
         lockName,
+        reconnectDelayMs: pollIntervalMs,
         acquire: async (conn) => {
-          // Force READ COMMITTED so servers configured with REPEATABLE READ or
-          // SERIALIZABLE default_transaction_isolation do not hold a snapshot
-          // that blocks CREATE INDEX CONCURRENTLY.
-          await this.db.connection.raw('BEGIN ISOLATION LEVEL READ COMMITTED').connection(conn);
-
           try {
-            await this.applyOptionalLockSettings(conn);
+            // Force READ COMMITTED so servers configured with REPEATABLE READ or
+            // SERIALIZABLE default_transaction_isolation do not hold a snapshot
+            // that blocks CREATE INDEX CONCURRENTLY.
+            await this.db.connection.raw('BEGIN ISOLATION LEVEL READ COMMITTED').connection(conn);
 
-            const startedAt = Date.now();
-            let deadline = Number.POSITIVE_INFINITY;
-            if (timeoutSeconds !== undefined) {
-              deadline = timeoutSeconds <= 0 ? 0 : startedAt + timeoutSeconds * 1000;
-            }
-            let nextLogAt = waitLogIntervalMs > 0 ? startedAt + waitLogIntervalMs : Infinity;
-            let lockAcquired = false;
-
-            while (!lockAcquired) {
-              const tryResult = await this.db.connection.raw(tryLockSql).connection(conn);
-              const acquired = tryResult?.rows?.[0]?.acquired;
-
-              if (acquired === true) {
-                lockAcquired = true;
-                break;
-              }
-
-              // Anything other than an explicit `false` (NULL, a string, a missing row)
-              // is unexpected. Throw so the fail-open path handles it instead of
-              // silently treating it as "held by someone else" and polling forever.
-              if (acquired !== false) {
-                throw new Error(
-                  `Unexpected result from pg_try_advisory_xact_lock for "${lockName}": ${String(acquired)}`
-                );
-              }
-
-              const now = Date.now();
-              if (timeoutSeconds !== undefined && (timeoutSeconds <= 0 || now >= deadline)) {
-                throw new MigrationLockTimeoutError(
-                  `Timed out after ${timeoutSeconds}s waiting for PostgreSQL migration lock "${lockName}"`
-                );
-              }
-
-              if (now >= nextLogAt) {
-                const waitedSeconds = Math.floor((now - startedAt) / 1000);
-                this.db.logger?.info(
-                  `Waiting for PostgreSQL migration lock "${lockName}" (${waitedSeconds}s elapsed)...`
-                );
-                nextLogAt = now + waitLogIntervalMs;
-              }
-
-              const sleepMs =
-                timeoutSeconds === undefined
-                  ? pollIntervalMs
-                  : Math.min(pollIntervalMs, Math.max(0, deadline - now));
-              await sleep(sleepMs);
-            }
-          } catch (acquireErr) {
             try {
-              await this.db.connection.raw('ROLLBACK').connection(conn);
-            } catch {
-              // Preserve the original acquire error; runWithPinnedConnectionLock will dispose the connection.
+              await this.applyOptionalLockSettings(conn);
+
+              let lockAcquired = false;
+
+              while (!lockAcquired) {
+                const tryResult = await this.db.connection.raw(tryLockSql).connection(conn);
+                const acquired = tryResult?.rows?.[0]?.acquired;
+
+                if (acquired === true) {
+                  lockAcquired = true;
+                  break;
+                }
+
+                // Anything other than an explicit `false` (NULL, a string, a missing row)
+                // is unexpected. Throw so the fail-open path handles it instead of
+                // silently treating it as "held by someone else" and polling forever.
+                if (acquired !== false) {
+                  throw new Error(
+                    `Unexpected result from pg_try_advisory_xact_lock for "${lockName}": ${String(acquired)}`
+                  );
+                }
+
+                sawWaiting = true;
+
+                const now = Date.now();
+                if (timeoutSeconds !== undefined && (timeoutSeconds <= 0 || now >= waitDeadline)) {
+                  throw new MigrationLockTimeoutError(
+                    `Timed out after ${timeoutSeconds}s waiting for PostgreSQL migration lock "${lockName}"`
+                  );
+                }
+
+                if (now >= nextLogAt) {
+                  const waitedSeconds = Math.floor((now - waitStartedAt) / 1000);
+                  this.db.logger?.info(
+                    `Waiting for PostgreSQL migration lock "${lockName}" (${waitedSeconds}s elapsed)...`
+                  );
+                  nextLogAt = now + waitLogIntervalMs;
+                }
+
+                const sleepMs =
+                  timeoutSeconds === undefined
+                    ? pollIntervalMs
+                    : Math.min(pollIntervalMs, Math.max(0, waitDeadline - now));
+                await sleep(sleepMs);
+              }
+            } catch (acquireErr) {
+              try {
+                await this.db.connection.raw('ROLLBACK').connection(conn);
+              } catch {
+                // Preserve the original acquire error; runWithPinnedConnectionLock will dispose the connection.
+              }
+              throw acquireErr;
             }
-            throw acquireErr;
+          } catch (error) {
+            if (sawWaiting && !(error instanceof MigrationLockTimeoutError)) {
+              throw new MigrationLockConnectionLostError(lockName, error);
+            }
+            throw error;
           }
         },
         release: async (conn) => {

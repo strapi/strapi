@@ -422,6 +422,97 @@ describe('PostgresDialect.withMigrationLock', () => {
     }
   );
 
+  it('reconnects with a new lock connection and keeps waiting when the connection drops mid-wait', async () => {
+    let polls = 0;
+    let rawConnections = 0;
+    const { db, client, logger } = createMockDb({
+      async acquireRawConnectionImpl() {
+        rawConnections += 1;
+        return { __knexUid: `raw-${rawConnections}` };
+      },
+      async onRaw(sql) {
+        if (sql.includes('pg_try_advisory_xact_lock')) {
+          polls += 1;
+          if (polls === 1) {
+            return { rows: [{ acquired: false }] };
+          }
+          if (polls === 2) {
+            throw new Error('Client has encountered a connection error and is not queryable');
+          }
+          return { rows: [{ acquired: true }] };
+        }
+        return { rows: [] };
+      },
+    });
+    const dialect = new PostgresDialect(db);
+    const fn = jest.fn().mockResolvedValue('ran-locked');
+
+    const result = await dialect.withMigrationLock('strapi_migrations', fn, {
+      pollIntervalMs: 1,
+      waitLogIntervalMs: 0,
+    });
+
+    expect(result).toBe('ran-locked');
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(client.acquireRawConnection).toHaveBeenCalledTimes(2);
+    expect(client.destroyRawConnection).toHaveBeenCalledTimes(2);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('reconnecting (1/5)'));
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('continuing without a distributed lock')
+    );
+  });
+
+  it('gives up reconnecting after the maximum and fails open with a warning', async () => {
+    let polls = 0;
+    const { db, client, logger } = createMockDb({
+      async onRaw(sql) {
+        if (sql.includes('pg_try_advisory_xact_lock')) {
+          polls += 1;
+          if (polls === 1) {
+            return { rows: [{ acquired: false }] };
+          }
+          throw new Error('Client has encountered a connection error and is not queryable');
+        }
+        return { rows: [] };
+      },
+    });
+    const dialect = new PostgresDialect(db);
+    const fn = jest.fn().mockResolvedValue('ran-unlocked');
+
+    const result = await dialect.withMigrationLock('strapi_migrations', fn, {
+      pollIntervalMs: 1,
+      waitLogIntervalMs: 0,
+    });
+
+    expect(result).toBe('ran-unlocked');
+    expect(fn).toHaveBeenCalledTimes(1);
+    // One initial connection plus five reconnects.
+    expect(client.acquireRawConnection).toHaveBeenCalledTimes(6);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('reconnecting (5/5)'));
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('continuing without a distributed lock')
+    );
+  });
+
+  it('does not reconnect when the lock query fails before this instance has waited', async () => {
+    const { db, client, logger } = createMockDb({
+      async onRaw(sql) {
+        if (sql.includes('pg_try_advisory_xact_lock')) {
+          throw new Error('permission denied for function pg_try_advisory_xact_lock');
+        }
+        return { rows: [] };
+      },
+    });
+    const dialect = new PostgresDialect(db);
+    const fn = jest.fn().mockResolvedValue('ran-unlocked');
+
+    await dialect.withMigrationLock('strapi_migrations', fn, { pollIntervalMs: 1 });
+
+    expect(client.acquireRawConnection).toHaveBeenCalledTimes(1);
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('reconnecting'));
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
   it('fails open with a warning when acquiring the raw lock connection itself fails', async () => {
     const { db, logger } = createMockDb({
       async acquireRawConnectionImpl() {
@@ -569,6 +660,73 @@ describe('MysqlDialect.withMigrationLock', () => {
     expect(logger.info).toHaveBeenCalledWith(
       expect.stringContaining('Waiting for MySQL migration lock "strapi_migrations"')
     );
+  });
+
+  it('reconnects with a new lock connection and keeps waiting when the connection drops mid-wait', async () => {
+    let attempts = 0;
+    let rawConnections = 0;
+    const { db, client, logger } = createMockDb({
+      async acquireRawConnectionImpl() {
+        rawConnections += 1;
+        return { __knexUid: `raw-${rawConnections}` };
+      },
+      async onRaw(sql) {
+        if (sql.includes('SELECT DATABASE()')) {
+          return [[{ db: 'strapi_db' }], []];
+        }
+        if (sql.includes('GET_LOCK')) {
+          attempts += 1;
+          if (attempts === 1) {
+            return [[{ acquired: 0 }], []];
+          }
+          if (attempts === 2) {
+            throw new Error('Connection lost: The server closed the connection.');
+          }
+          return [[{ acquired: 1 }], []];
+        }
+        return [[{ released: 1 }], []];
+      },
+    });
+    const dialect = new MysqlDialect(db);
+    const fn = jest.fn().mockResolvedValue('ran-locked');
+
+    const result = await dialect.withMigrationLock('strapi_migrations', fn, {
+      pollIntervalMs: 1,
+      waitLogIntervalMs: 0,
+    });
+
+    expect(result).toBe('ran-locked');
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(client.acquireRawConnection).toHaveBeenCalledTimes(2);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('reconnecting (1/5)'));
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('continuing without a distributed lock')
+    );
+  });
+
+  it('fails open without reconnecting when GET_LOCK errors before this instance has waited', async () => {
+    const { db, client, logger } = createMockDb({
+      async onRaw(sql) {
+        if (sql.includes('SELECT DATABASE()')) {
+          return [[{ db: 'strapi_db' }], []];
+        }
+        if (sql.includes('GET_LOCK')) {
+          throw new Error('pxc_strict_mode prevents GET_LOCK');
+        }
+        return [[], []];
+      },
+    });
+    const dialect = new MysqlDialect(db);
+    const fn = jest.fn().mockResolvedValue('ran-unlocked');
+
+    await dialect.withMigrationLock('strapi_migrations', fn, { pollIntervalMs: 1 });
+
+    expect(client.acquireRawConnection).toHaveBeenCalledTimes(1);
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('reconnecting'));
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('continuing without a distributed lock')
+    );
+    expect(fn).toHaveBeenCalledTimes(1);
   });
 
   it.each([

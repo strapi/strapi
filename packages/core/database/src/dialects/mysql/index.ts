@@ -6,6 +6,7 @@ import {
   DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS,
   DEFAULT_MYSQL_LOCK_KEEPALIVE_INTERVAL_MS,
   DEFAULT_MYSQL_LOCK_WAIT_TIMEOUT_SECONDS,
+  MigrationLockConnectionLostError,
   MigrationLockTimeoutError,
   getMysqlLockName,
   parseMysqlLockResult,
@@ -129,81 +130,98 @@ export default class MysqlDialect extends Dialect {
     const fallbackDatabase = this.db.connection.client?.connectionSettings?.database ?? '';
     let mysqlLockName = getMysqlLockName(fallbackDatabase, lockName);
 
+    // The wait belongs to the whole acquisition, not to one connection: a reconnect
+    // keeps the same deadline and log cadence.
+    const waitStartedAt = Date.now();
+    let waitDeadline = Number.POSITIVE_INFINITY;
+    if (timeoutSeconds !== undefined) {
+      waitDeadline = timeoutSeconds <= 0 ? 0 : waitStartedAt + timeoutSeconds * 1000;
+    }
+    let nextLogAt =
+      waitLogIntervalMs > 0 ? waitStartedAt + waitLogIntervalMs : Number.POSITIVE_INFINITY;
+    // Once another instance has been seen holding the lock, a connection error means the
+    // connection was lost while waiting, not that GET_LOCK is unsupported.
+    let sawWaiting = false;
+
     return runWithPinnedConnectionLock(
       this.db,
       {
         lockName,
+        reconnectDelayMs: pollIntervalMs,
         acquire: async (conn) => {
-          const [dbRows] = (await this.db.connection
-            .raw('SELECT DATABASE() AS db')
-            .connection(conn)) ?? [[]];
-          const activeDatabase =
-            typeof dbRows?.[0]?.db === 'string' && dbRows[0].db.length > 0
-              ? dbRows[0].db
-              : fallbackDatabase;
-          mysqlLockName = getMysqlLockName(activeDatabase, lockName);
-
-          // Bound dead-host lock retention on MySQL/MariaDB; the keepAlive ping
-          // keeps the lock session alive while migrations run.
           try {
-            await this.db.connection
-              .raw(`SET SESSION wait_timeout = ${DEFAULT_MYSQL_LOCK_WAIT_TIMEOUT_SECONDS}`)
-              .connection(conn);
-          } catch {
-            // Ignore when restricted by the server or proxy.
-          }
+            const [dbRows] = (await this.db.connection
+              .raw('SELECT DATABASE() AS db')
+              .connection(conn)) ?? [[]];
+            const activeDatabase =
+              typeof dbRows?.[0]?.db === 'string' && dbRows[0].db.length > 0
+                ? dbRows[0].db
+                : fallbackDatabase;
+            mysqlLockName = getMysqlLockName(activeDatabase, lockName);
 
-          const startedAt = Date.now();
-          let deadline = Number.POSITIVE_INFINITY;
-          if (timeoutSeconds !== undefined) {
-            deadline = timeoutSeconds <= 0 ? 0 : startedAt + timeoutSeconds * 1000;
-          }
-          let nextLogAt = waitLogIntervalMs > 0 ? startedAt + waitLogIntervalMs : Infinity;
-          let lockAcquired = false;
-
-          while (!lockAcquired) {
-            const [rows] = (await this.db.connection
-              .raw('SELECT GET_LOCK(?, 0) AS acquired', [mysqlLockName])
-              .connection(conn)) as [Array<{ acquired?: unknown }> | undefined];
-
-            const rawValue = rows?.[0]?.acquired;
-            const result = parseMysqlLockResult(rawValue);
-
-            if (result === 1) {
-              lockAcquired = true;
-              break;
+            // Bound dead-host lock retention on MySQL/MariaDB; the keepAlive ping
+            // keeps the lock session alive while migrations run.
+            try {
+              await this.db.connection
+                .raw(`SET SESSION wait_timeout = ${DEFAULT_MYSQL_LOCK_WAIT_TIMEOUT_SECONDS}`)
+                .connection(conn);
+            } catch {
+              // Ignore when restricted by the server or proxy.
             }
 
-            if (result === 0) {
-              const now = Date.now();
-              if (timeoutSeconds !== undefined && (timeoutSeconds <= 0 || now >= deadline)) {
-                throw new MigrationLockTimeoutError(
-                  `Timed out after ${timeoutSeconds}s waiting to acquire MySQL migration lock "${lockName}".`
-                );
+            let lockAcquired = false;
+
+            while (!lockAcquired) {
+              const [rows] = (await this.db.connection
+                .raw('SELECT GET_LOCK(?, 0) AS acquired', [mysqlLockName])
+                .connection(conn)) as [Array<{ acquired?: unknown }> | undefined];
+
+              const rawValue = rows?.[0]?.acquired;
+              const result = parseMysqlLockResult(rawValue);
+
+              if (result === 1) {
+                lockAcquired = true;
+                break;
               }
 
-              if (now >= nextLogAt) {
-                const waitedSeconds = Math.floor((now - startedAt) / 1000);
-                this.db.logger?.info(
-                  `Waiting for MySQL migration lock "${lockName}" (${waitedSeconds}s elapsed)...`
-                );
-                nextLogAt = now + waitLogIntervalMs;
+              if (result === 0) {
+                sawWaiting = true;
+
+                const now = Date.now();
+                if (timeoutSeconds !== undefined && (timeoutSeconds <= 0 || now >= waitDeadline)) {
+                  throw new MigrationLockTimeoutError(
+                    `Timed out after ${timeoutSeconds}s waiting to acquire MySQL migration lock "${lockName}".`
+                  );
+                }
+
+                if (now >= nextLogAt) {
+                  const waitedSeconds = Math.floor((now - waitStartedAt) / 1000);
+                  this.db.logger?.info(
+                    `Waiting for MySQL migration lock "${lockName}" (${waitedSeconds}s elapsed)...`
+                  );
+                  nextLogAt = now + waitLogIntervalMs;
+                }
+
+                const sleepMs =
+                  timeoutSeconds === undefined
+                    ? pollIntervalMs
+                    : Math.min(pollIntervalMs, Math.max(0, waitDeadline - now));
+                await sleep(sleepMs);
+                continue;
               }
 
-              const sleepMs =
-                timeoutSeconds === undefined
-                  ? pollIntervalMs
-                  : Math.min(pollIntervalMs, Math.max(0, deadline - now));
-              await sleep(sleepMs);
-              continue;
+              throw new Error(
+                `Failed to acquire MySQL migration lock "${lockName}" (GET_LOCK returned ${String(rawValue)}).`
+              );
             }
 
-            throw new Error(
-              `Failed to acquire MySQL migration lock "${lockName}" (GET_LOCK returned ${String(rawValue)}).`
-            );
+            return true;
+          } catch (error) {
+            if (sawWaiting && !(error instanceof MigrationLockTimeoutError)) {
+              throw new MigrationLockConnectionLostError(lockName, error);
+            }
+            throw error;
           }
-
-          return true;
         },
         keepAlive: {
           intervalMs: DEFAULT_MYSQL_LOCK_KEEPALIVE_INTERVAL_MS,
