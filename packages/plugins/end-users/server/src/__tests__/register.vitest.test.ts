@@ -29,12 +29,15 @@ const setup = ({
   user = true,
   distSrc = '/nonexistent/dist/src',
   graphql = true,
+  relaxRequiredOutput = false,
   tables = [USER_TABLE],
 }: {
   user?: boolean;
   distSrc?: string;
   /** Whether the GraphQL plugin is installed */
   graphql?: boolean;
+  /** The GraphQL plugin's `relaxRequiredOutput` setting */
+  relaxRequiredOutput?: boolean;
   /** The tables of the engine */
   tables?: Table[];
 } = {}) => {
@@ -56,13 +59,20 @@ const setup = ({
       return { service };
     }
 
-    return graphql ? { service: graphqlService } : undefined;
+    return graphql
+      ? {
+          service: graphqlService,
+          config: (key: string, fallback: unknown) =>
+            key === 'relaxRequiredOutput' ? relaxRequiredOutput : fallback,
+        }
+      : undefined;
   });
   // Core's condition registry: what the plugin registers its conditions with
   const conditionRegister = vi.fn<(definition: { name: string }) => Promise<void>>(async () => {});
   // Core's registry of Content API validators (`strapi.validators`)
   const validatorsAdd = vi.fn();
   const configSet = vi.fn();
+  const warn = vi.fn();
   // Core's Koa server, and the registry of extra Content API query params
   const serverUse = vi.fn();
   const addQueryParams = vi.fn();
@@ -83,6 +93,7 @@ const setup = ({
     server: { use: serverUse },
     validators: { add: validatorsAdd },
     plugin,
+    log: { warn },
     config: { get: vi.fn(), set: configSet },
     // The start control registers its `beforeSync` handler on a hook
     hook: vi.fn(() => ({ register: vi.fn() })),
@@ -118,6 +129,7 @@ const setup = ({
     disable,
     disableQueries,
     graphqlService,
+    warn,
   };
 };
 
@@ -256,6 +268,26 @@ describe('register', () => {
         'plugin::end-users.permission',
         'plugin::end-users.role',
       ]);
+    });
+
+    it('warns once that required fields stay non-null while relaxRequiredOutput is off', () => {
+      const { strapi, warn } = setup({ tables });
+
+      register({ strapi });
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('relaxRequiredOutput: true'));
+    });
+
+    it('does not warn when relaxRequiredOutput is on or GraphQL is not installed', () => {
+      const relaxed = setup({ tables, relaxRequiredOutput: true });
+      const absent = setup({ tables, graphql: false });
+
+      register({ strapi: relaxed.strapi });
+      register({ strapi: absent.strapi });
+
+      expect(relaxed.warn).not.toHaveBeenCalled();
+      expect(absent.warn).not.toHaveBeenCalled();
     });
 
     it('does nothing when the GraphQL plugin is not installed', () => {
@@ -589,7 +621,7 @@ describe('the development secret', () => {
     Object.assign(strapi, {
       config: { get: (key: string) => values[key], set },
       fs: { appendFile },
-      log: { info },
+      log: { info, warn: vi.fn() },
     });
 
     return { strapi, set, info, appendFile, ...rest };

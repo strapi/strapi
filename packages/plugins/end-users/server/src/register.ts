@@ -42,6 +42,24 @@ import { engineOwnedUserFieldsValidator } from './utils/engine-owned-user-fields
  * Which of them exist depends on the engine's configuration, so they are the names the generator
  * registered, not a fixed list.
  */
+/**
+ * A field rule that hides a required field gives null for it, which a non-null GraphQL type turns
+ * into an error on the field's parent. The GraphQL plugin makes required output fields nullable
+ * with `relaxRequiredOutput`, which is off by default, so say so once.
+ */
+const warnAboutRequiredOutput = (strapi: Core.Strapi) => {
+  const graphql = strapi.plugin('graphql');
+
+  if (graphql && !graphql.config('relaxRequiredOutput', false)) {
+    strapi.log.warn(
+      `${PLUGIN_ID}: the GraphQL plugin keeps required fields non-null in its output types. A field ` +
+        `rule that hides a required field makes GraphQL return an error for the parent of that ` +
+        `field. Set "relaxRequiredOutput: true" in the graphql plugin config (config/plugins) to ` +
+        `make required output fields nullable.`
+    );
+  }
+};
+
 const hideEngineTypesFromGraphQL = (strapi: Core.Strapi, registered: string[]) => {
   const graphql = strapi.plugin('graphql');
 
@@ -122,6 +140,7 @@ const register = ({ strapi }: { strapi: Core.Strapi }): Promise<void> => {
   const { usersPermissions: compat } = readCompatConfig(strapi);
 
   hideEngineTypesFromGraphQL(strapi, registerGeneratedContentTypes(strapi, engine));
+  warnAboutRequiredOutput(strapi);
   // Decides at the start whether to migrate from Users & Permissions, before the schema is synced
   registerMigrationControl(strapi);
 
