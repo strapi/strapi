@@ -24,6 +24,8 @@ v5.x.x _GA_ or _STABLE_ releases of Strapi are supported for updates and bug fix
 
 Non-stable releases (RC, Beta, Alpha) are considered End Of Life once the corresponding GA/Stable version is released.
 
+**Strapi Cloud:** this policy covers the Strapi packages. Report vulnerabilities in the Strapi Cloud platform itself (the hosting service, its dashboard and its deployment pipeline) by email to `security+cloud@strapi.io`. Test only against projects you own, as the [Safe Harbor](#safe-harbor) requires.
+
 **End-of-life versions:** we don't accept reports for, fix, or request CVEs for vulnerabilities that only affect end-of-life versions. Other CNAs may assign CVEs for those (CNA Operational Rule 4.2.17.4). When a vulnerability affects a supported version as well, our advisory and its CVE cover every affected version, end-of-life versions included, so there is one CVE for it (CNA Operational Rule 4.2.17.8).
 
 ## Scope
@@ -88,7 +90,7 @@ These are documented production settings, not vulnerabilities in Strapi (CNA Ope
 
 Submit your vulnerability via [this link](https://github.com/strapi/strapi/security/advisories/new).
 
-`security@strapi.io` is used in three cases only: reporting when GitHub is blocked in your jurisdiction (see [If you can't use GitHub](#if-you-cant-use-github)), escalating a report that has had no response after 10 business days (see [If you have not heard from us](#if-you-have-not-heard-from-us)), and contact from CNAs and coordinators (see [CVE Assignment](#cve-assignment)).
+`security@strapi.io` is used in three cases only (Strapi Cloud platform reports go to `security+cloud@strapi.io`, see [Scope](#scope)): reporting when GitHub is blocked in your jurisdiction (see [If you can't use GitHub](#if-you-cant-use-github)), escalating a report that has had no response after 10 business days (see [If you have not heard from us](#if-you-have-not-heard-from-us)), and contact from CNAs and coordinators (see [CVE Assignment](#cve-assignment)).
 
 **Do not submit a CVE request yourself**, to GitHub or to any other CVE Numbering Authority (CNA). We request the CVE ourselves, at the end of the disclosure process. See [CVE Assignment](#cve-assignment) for when and why.
 
