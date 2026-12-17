@@ -8,7 +8,6 @@ export interface Options {
   quickstart?: boolean;
   run?: boolean;
   dbclient?: DBClient;
-  skipCloud?: boolean;
   skipDb?: boolean;
   dbhost?: string;
   dbport?: string;
@@ -24,8 +23,22 @@ export interface Options {
   example?: boolean;
   gitInit?: boolean;
   nonInteractive?: boolean;
+  interactive?: boolean;
   templateBranch?: string;
   templatePath?: string;
+  adminEmail?: string;
+  adminPassword?: string;
+  adminFirstname?: string;
+}
+
+export interface AdminUser {
+  email: string;
+  /**
+   * As given. `admin:create-user --password-stdin` removes one final line break, and
+   * create-strapi-app checks the password without it (see `parseAdminOptions`).
+   */
+  password: string;
+  firstname: string;
 }
 
 export type DBClient = 'mysql' | 'postgres' | 'sqlite';
@@ -67,7 +80,13 @@ export interface Scope {
   useTypescript?: boolean;
   useExample?: boolean;
   gitInit?: boolean;
-  shouldCreateGrowthSsoTrial: boolean;
+  /** Super admin to create after the install. `null` or missing: the project has no admin. */
+  admin?: AdminUser | null;
+  /**
+   * @deprecated The Growth SSO trial was removed. This field is ignored and kept only so
+   * existing callers that still pass it keep compiling.
+   */
+  shouldCreateGrowthSsoTrial?: boolean;
   /** How the CLI was started: by an agent, in CI, by a person at a terminal, or unknown. */
   invocation: Invocation;
   agentName: string | null;
@@ -92,13 +111,4 @@ export interface DatabaseInfo {
 
 export interface StderrError extends Error {
   stderr: string;
-}
-
-export function isStderrError(error: unknown): error is StderrError {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'stderr' in error &&
-    typeof error.stderr === 'string'
-  );
 }

@@ -70,6 +70,7 @@ import { createComponentUid, createUid } from './utils/createUid';
 import { getAttributesToDisplay } from './utils/getAttributesToDisplay';
 import { getFormInputNames } from './utils/getFormInputNames';
 import { getRenameStorageChange, type RenameStorageChange } from './utils/getRenameStorageChange';
+import { hasErrorForInputs, omitErrorsForInput } from './utils/inputErrors';
 
 import type { AnyAttribute, ContentType } from '../../types';
 import type { FormAPI } from '../../utils/formAPI';
@@ -225,6 +226,7 @@ export const FormModal = () => {
     reservedNames,
     confirmAttributeRenameMigration,
     attributeRenameMigrationMode,
+    strictRelations,
   } = useDataManager();
 
   const {
@@ -549,7 +551,6 @@ export const FormModal = () => {
     } else {
       // The user is either in the addComponentToDynamicZone modal or
       // in step 1 of the add component (modalType=attribute&attributeType=component) but not creating a component
-      // eslint-disable-next-line no-lonely-if
       if (isInFirstComponentStep && isCreatingComponentFromAView) {
         schema = forms.component.schema(
           Object.keys(components) as Internal.UID.Component[],
@@ -592,7 +593,9 @@ export const FormModal = () => {
         val = value;
       }
 
-      const clonedErrors = Object.assign({}, formErrors);
+      // Since the onBlur is deactivated we remove the errors directly when changing an input,
+      // with those on its nested keys, as a plugin input that holds an object gets them there
+      const clonedErrors = omitErrorsForInput(formErrors, name);
 
       // Reset min error when modifying the max
       if (name === 'max') {
@@ -603,9 +606,6 @@ export const FormModal = () => {
       if (name === 'maxLength') {
         delete clonedErrors.minLength;
       }
-
-      // Since the onBlur is deactivated we remove the errors directly when changing an input
-      delete clonedErrors[name];
 
       dispatch(
         actions.setErrors({
@@ -916,7 +916,6 @@ export const FormModal = () => {
 
           // Adding an existing component
         }
-        // eslint-disable-next-line no-lonely-if
         if (isInFirstComponentStep) {
           // Navigate the user to step 2
           onNavigateToCreateComponentStep2();
@@ -1234,6 +1233,7 @@ export const FormModal = () => {
     targetUid,
     forTarget,
     contentTypeSchema: type,
+    ...(isCreatingContentType && { kind: isCreating ? kind : (modifiedData.kind ?? kind) }),
   };
 
   const advancedForm = formToDisplay.advanced({
@@ -1246,6 +1246,7 @@ export const FormModal = () => {
     forTarget,
     contentTypeSchema: type || {},
     customField,
+    strictRelations,
   }).sections;
   const baseForm = formToDisplay.base({
     data: modifiedData,
@@ -1262,13 +1263,9 @@ export const FormModal = () => {
   const baseFormInputNames = getFormInputNames(baseForm);
 
   const advancedFormInputNames = getFormInputNames(advancedForm);
-  const doesBaseFormHasError = Object.keys(formErrors).some((key) =>
-    baseFormInputNames.includes(key)
-  );
+  const doesBaseFormHasError = hasErrorForInputs(formErrors, baseFormInputNames);
 
-  const doesAdvancedFormHasError = Object.keys(formErrors).some((key) =>
-    advancedFormInputNames.includes(key)
-  );
+  const doesAdvancedFormHasError = hasErrorForInputs(formErrors, advancedFormInputNames);
 
   const schemaKind = get(contentTypes, [targetUid, 'kind']);
 

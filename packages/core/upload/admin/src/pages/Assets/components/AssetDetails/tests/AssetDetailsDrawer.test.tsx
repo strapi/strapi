@@ -1,6 +1,6 @@
 import * as React from 'react';
 
-import { fireEvent, render, screen, server, waitFor } from '@tests/utils';
+import { act, fireEvent, render, screen, server, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 
 import { ASSET_DETAILS_TRIGGER_PROPS, ASSET_ITEM_CONTROL_PROPS } from '../../../constants';
@@ -321,6 +321,114 @@ describe('AssetDetails (asset details drawer body)', () => {
     fireEvent.change(fileInput, { target: { files: [file] } });
 
     await screen.findByText('photo.png exceeds size limit of 100 KB.');
+  });
+
+  describe('replace rejected as too large', () => {
+    const replaceWith = async (response: () => Response) => {
+      server.use(http.post('*/upload/files/:id/replace', response));
+
+      const utils = render(<AssetDetails asset={baseAsset} closeDetails={jest.fn()} />);
+      await screen.findByRole('combobox');
+
+      await utils.user.click(await screen.findByRole('button', { name: 'Replace this file' }));
+      await screen.findByText(/Replace this media file\?/i);
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+
+      const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+      const file = new File(['hello'], 'photo.png', { type: 'image/png' });
+      fireEvent.change(fileInput, { target: { files: [file] } });
+
+      return utils;
+    };
+
+    const bodyParserRejection = () =>
+      HttpResponse.json(
+        {
+          data: null,
+          error: {
+            status: 413,
+            name: 'PayloadTooLargeError',
+            message: 'FileTooBig',
+            details: { code: 'FileTooBig', limit: 200 * 1024 * 1024 },
+          },
+        },
+        { status: 413 }
+      );
+
+    it('names the body parser limit and keeps the toast until dismissed', async () => {
+      jest.useFakeTimers({ advanceTimers: true });
+
+      try {
+        await replaceWith(bodyParserRejection);
+
+        const cause = await screen.findByText(/Exceeds the server request limit of 210 MB\./);
+        expect(cause).toHaveTextContent(
+          'Exceeds the server request limit of 210 MB. To raise it, a developer can increase formidable.maxFileSize on the strapi::body middleware, together with upload.config.sizeLimit.'
+        );
+
+        act(() => {
+          jest.advanceTimersByTime(60_000);
+        });
+
+        expect(
+          screen.getByText(/Exceeds the server request limit of 210 MB\./)
+        ).toBeInTheDocument();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('clears the toast when the drawer switches to another asset', async () => {
+      const { rerender } = await replaceWith(bodyParserRejection);
+
+      await screen.findByText(/Exceeds the server request limit of 210 MB\./);
+
+      rerender(
+        <AssetDetails asset={{ ...baseAsset, id: 2, name: 'other.png' }} closeDetails={jest.fn()} />
+      );
+
+      await waitFor(() =>
+        expect(
+          screen.queryByText(/Exceeds the server request limit of 210 MB\./)
+        ).not.toBeInTheDocument()
+      );
+    });
+
+    it('names upload.config.sizeLimit when the upload plugin rejected the file', async () => {
+      await replaceWith(() =>
+        HttpResponse.json(
+          {
+            data: null,
+            error: {
+              status: 413,
+              name: 'PayloadTooLargeError',
+              message: 'photo.png exceeds size limit of 100 KB.',
+              details: { code: 'SizeLimitExceeded', limit: 100000 },
+            },
+          },
+          { status: 413 }
+        )
+      );
+
+      const cause = await screen.findByText(/Exceeds the Media Library upload limit of 100 KB\./);
+      expect(cause).toHaveTextContent(
+        'Exceeds the Media Library upload limit of 100 KB. To raise it, a developer can increase upload.config.sizeLimit.'
+      );
+    });
+
+    it('points outside Strapi when a proxy answered 413', async () => {
+      await replaceWith(
+        () =>
+          new HttpResponse('<html><body>413 Request Entity Too Large</body></html>', {
+            status: 413,
+            headers: { 'Content-Type': 'text/html' },
+          })
+      );
+
+      await screen.findByText(
+        'Rejected as too large before reaching Strapi. A limit outside Strapi, such as a reverse proxy, is the likely cause.'
+      );
+    });
   });
 
   it('opens the confirm dialog when the trigger is clicked and uploads the file picked after Continue', async () => {
@@ -699,7 +807,6 @@ describe('Replace media placement', () => {
 
     // The server pins the replacement to the old extension, so a cross-type pick
     // would leave the bytes and the URL disagreeing.
-    // eslint-disable-next-line testing-library/no-node-access
     expect(document.querySelector('input[type="file"]')).toHaveAttribute(
       'accept',
       'application/pdf'
@@ -1208,5 +1315,109 @@ describe('AssetDetailsDrawer outside-click dismissal', () => {
     fireEvent.pointerUp(screen.getByTestId('page-background'));
 
     expect(drawer).toHaveAttribute('data-state', 'open');
+  });
+});
+
+describe('AssetDetails | read-only', () => {
+  beforeEach(() => {
+    server.use(
+      http.get('/upload/folders', () =>
+        HttpResponse.json({
+          data: [
+            { id: 1, name: 'Central', pathId: 1, path: '/1', readOnly: true },
+            { id: 2, name: 'Second', pathId: 2, path: '/2' },
+          ],
+        })
+      ),
+      buildSettingsHandler()
+    );
+  });
+
+  it('offers no read-only folder as a new location', async () => {
+    const { user } = render(<AssetDetails asset={baseAsset} closeDetails={jest.fn()} />);
+
+    await user.click(await screen.findByRole('combobox'));
+
+    expect(await screen.findByRole('option', { name: 'Second' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Central' })).not.toBeInTheDocument();
+  });
+
+  it('keeps listing the read-only folder the file is in, after another one is picked', async () => {
+    const { user } = render(
+      <AssetDetails asset={{ ...baseAsset, folder: 1 }} closeDetails={jest.fn()} />
+    );
+
+    await user.click(await screen.findByRole('combobox'));
+    await user.click(await screen.findByRole('option', { name: 'Second' }));
+    await user.click(screen.getByRole('combobox'));
+
+    expect(await screen.findByRole('option', { name: 'Central' })).toBeInTheDocument();
+  });
+
+  it('offers no "Save as copy" of a crop when the copy would land in a read-only folder', async () => {
+    server.use(
+      http.get('/upload/folders/:id', () =>
+        HttpResponse.json({
+          data: { id: 1, name: 'Central', pathId: 1, path: '/1', readOnly: true },
+        })
+      )
+    );
+
+    const { user } = render(
+      <AssetDetails asset={{ ...baseAsset, folder: 1 }} closeDetails={jest.fn()} />
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'Crop' }));
+
+    expect(await screen.findByRole('button', { name: 'Apply' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Save as copy' })).not.toBeInTheDocument()
+    );
+  });
+
+  it('cannot change a read-only file', async () => {
+    render(<AssetDetails asset={{ ...baseAsset, readOnly: true }} closeDetails={jest.fn()} />);
+
+    const select = await screen.findByRole('combobox');
+    // Let `useRBAC` commit `assets.update`, which would enable the form
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+
+    expect(select).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByDisplayValue('photo.png')).toBeDisabled();
+  });
+
+  it('says why a read-only file cannot be changed, in the header and as text', async () => {
+    const reason = 'Central files are managed in the Control center.';
+    server.use(
+      // The route answers the file itself, not `{ data }`
+      http.get('/upload/files/:id', () =>
+        HttpResponse.json({ ...baseAsset, readOnly: true, readOnlyReason: reason })
+      )
+    );
+
+    render(<AssetDetailsDrawer assetId={1} onClose={jest.fn()} />);
+
+    expect(await screen.findByRole('heading', { name: 'photo.png' })).toBeInTheDocument();
+    // The lock next to the title carries the reason for screen readers and on hover
+    expect(screen.getByRole('img', { name: reason })).toBeInTheDocument();
+    // The same reason in plain text, for keyboard and touch users
+    expect(screen.getByTestId('asset-read-only-reason')).toHaveTextContent(reason);
+  });
+
+  it('falls back to a generic sentence when the plugin gives no reason', async () => {
+    render(<AssetDetails asset={{ ...baseAsset, readOnly: true }} closeDetails={jest.fn()} />);
+
+    expect(await screen.findByText('This file is read-only.')).toBeInTheDocument();
+  });
+
+  it('shows no reason for a writable file', async () => {
+    render(<AssetDetails asset={baseAsset} closeDetails={jest.fn()} />);
+
+    await screen.findByRole('combobox');
+    expect(screen.queryByTestId('asset-read-only-reason')).not.toBeInTheDocument();
   });
 });
