@@ -3,8 +3,7 @@ import {
   getTokenOptions,
   createToken,
   expiresInToSeconds,
-  hasUserConfiguredAuthOptionsExpiresIn,
-  getLegacyExpiresInSeconds,
+  getSessionsOptionsExpiresInSeconds,
 } from '../token';
 
 describe('expiresInToSeconds', () => {
@@ -279,40 +278,15 @@ describe('Token', () => {
     });
   });
 
-  describe('hasUserConfiguredAuthOptionsExpiresIn', () => {
-    test('returns false when options are undefined', () => {
-      expect(hasUserConfiguredAuthOptionsExpiresIn(undefined)).toBe(false);
-    });
-
-    test('returns false when options are null', () => {
-      expect(hasUserConfiguredAuthOptionsExpiresIn(null)).toBe(false);
-    });
-
-    test('returns false when options omit expiresIn', () => {
-      expect(hasUserConfiguredAuthOptionsExpiresIn({ algorithm: 'HS256' })).toBe(false);
-    });
-
-    test('returns false for non-object values', () => {
-      expect(hasUserConfiguredAuthOptionsExpiresIn('string')).toBe(false);
-      expect(hasUserConfiguredAuthOptionsExpiresIn(42)).toBe(false);
-    });
-
-    test('returns true when expiresIn is set', () => {
-      expect(hasUserConfiguredAuthOptionsExpiresIn({ expiresIn: '7d' })).toBe(true);
-      expect(hasUserConfiguredAuthOptionsExpiresIn({ expiresIn: 3600 })).toBe(true);
-    });
-
-    test('returns false when expiresIn is explicitly null', () => {
-      expect(hasUserConfiguredAuthOptionsExpiresIn({ expiresIn: null })).toBe(false);
-    });
-  });
-
-  describe('getLegacyExpiresInSeconds', () => {
+  describe('getSessionsOptionsExpiresInSeconds', () => {
     const mockConfig = (adminAuth: unknown, sessionsOptions: unknown = {}) => {
       global.strapi = {
         config: {
           get: vi.fn((key: string) => {
             if (key === 'admin.auth') return adminAuth;
+            if (key === 'admin.auth.options') {
+              return (adminAuth as { options?: unknown } | undefined)?.options;
+            }
             if (key === 'admin.auth.sessions.options') return sessionsOptions;
             return undefined;
           }),
@@ -325,31 +299,31 @@ describe('Token', () => {
       // maxSessionLifespan default (see GitHub #25989).
       mockConfig({ secret: '123' });
 
-      expect(getLegacyExpiresInSeconds()).toBeUndefined();
+      expect(getSessionsOptionsExpiresInSeconds()).toBeUndefined();
     });
 
-    test('returns undefined when admin.auth.options omits expiresIn', () => {
+    test('returns undefined when admin.auth.sessions.options omits expiresIn', () => {
       mockConfig({ secret: '123', options: { algorithm: 'HS256' } }, { issuer: 'test-issuer' });
 
-      expect(getLegacyExpiresInSeconds()).toBeUndefined();
+      expect(getSessionsOptionsExpiresInSeconds()).toBeUndefined();
     });
 
-    test('reads the deprecated admin.auth.options.expiresIn', () => {
+    test('ignores the removed admin.auth.options.expiresIn', () => {
       mockConfig({ secret: '123', options: { expiresIn: '3d' } });
 
-      expect(getLegacyExpiresInSeconds()).toBe(3 * 24 * 60 * 60);
+      expect(getSessionsOptionsExpiresInSeconds()).toBeUndefined();
     });
 
-    test('admin.auth.sessions.options.expiresIn takes precedence over admin.auth.options', () => {
+    test('reads admin.auth.sessions.options.expiresIn', () => {
       mockConfig({ secret: '123', options: { expiresIn: '3d' } }, { expiresIn: '2h' });
 
-      expect(getLegacyExpiresInSeconds()).toBe(2 * 60 * 60);
+      expect(getSessionsOptionsExpiresInSeconds()).toBe(2 * 60 * 60);
     });
 
     test('returns undefined for an invalid expiresIn', () => {
-      mockConfig({ secret: '123', options: { expiresIn: 'bad' } });
+      mockConfig({ secret: '123' }, { expiresIn: 'bad' });
 
-      expect(getLegacyExpiresInSeconds()).toBeUndefined();
+      expect(getSessionsOptionsExpiresInSeconds()).toBeUndefined();
     });
   });
 
