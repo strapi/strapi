@@ -41,8 +41,8 @@ const basePluginsConfig = ({
       // other host needs https. Bearer mode does not use cookies, so it does not depend on this.
       cookies: { crossSite: true },
 
-      // Better Auth limits sign-ups and sign-ins to a few a minute from one address. The browser
-      // tests (`end-users-frontend`) all come from one, so they switch the limit off here.
+      // Better Auth limits sign-ups and sign-ins to a few a minute from one address. Browser tests
+      // all come from one, so they can switch the limit off with END_USERS_RATE_LIMIT=false.
       // Leave it on everywhere else.
       rateLimit: { enabled: env.bool('END_USERS_RATE_LIMIT', true) },
     },
@@ -60,16 +60,4 @@ const basePluginsConfig = ({
   },
 });
 
-type Harness = typeof import('../e2e-migration/harness');
-
-const pluginsConfig = (params: Core.Config.Shared.ConfigParams): Core.Config.Plugin => {
-  const config = basePluginsConfig(params);
-
-  // The migration test harness is loaded only when a run asks for it, so this file works when it
-  // is copied without the `e2e-migration` folder
-  return params.env('END_USERS_E2E_MIGRATION')
-    ? (require('../e2e-migration/harness') as Harness).withMigrationHarness(config, params)
-    : config;
-};
-
-export default pluginsConfig;
+export default basePluginsConfig;

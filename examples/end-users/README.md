@@ -1,8 +1,8 @@
 # End users example: Strapi
 
 A Strapi application that signs people in with `@strapi/plugin-end-users` (Better Auth) and does not
-install `@strapi/plugin-users-permissions`. It is the back end for [`../end-users-frontend`](../end-users-frontend),
-a Vite + React app on another origin, so anyone testing the plugin has a front end to test with.
+install `@strapi/plugin-users-permissions`. It is set up for a front end on another origin (`FRONTEND_URL`), such as an
+app built with the Better Auth client or Better Auth UI.
 
 The plugin serves Better Auth's own endpoints under `/api/auth` (for example `POST /api/auth/sign-up/email`).
 
@@ -19,14 +19,7 @@ cp .env.example .env
 yarn develop
 ```
 
-Strapi is then on <http://localhost:1337>. Start the front end in a second terminal, see
-[`../end-users-frontend`](../end-users-frontend/README.md):
-
-```bash
-cd examples/end-users-frontend
-cp .env.example .env
-yarn dev
-```
+Strapi is then on <http://localhost:1337>.
 
 ## What is configured
 

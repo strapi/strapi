@@ -75,9 +75,3 @@ build
 types/generated
 .strapi
 
-############################
-# End-to-end tests
-############################
-
-# The conditions the admin specs of examples/end-users-frontend create with the condition builder
-src/end-users/conditions/e2e-*.json
