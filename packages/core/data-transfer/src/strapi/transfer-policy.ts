@@ -47,6 +47,44 @@ export const getProtectedTransferUIDs = (strapi: Core.Strapi): string[] => {
   ];
 };
 
+/**
+ * `core_store` rows that hold the admin's two-factor policy. They exist only on an install that has
+ * run with the `unstableAdminMfa` future flag, so keeping them out of every transfer changes nothing
+ * for one that never has. Kept whatever the destination's flag: a policy written while the flag is
+ * off would apply the day it is turned on.
+ */
+const ADMIN_MFA_CORE_STORE_KEYS = [
+  // `admin::security-settings`: enforcement mode, grace period, trusted devices, passkeys
+  'core_admin_security-settings',
+  // `admin::mfa` `syncFeatureState`: whether the feature was on at the last boot
+  'core_admin_mfa-feature-state',
+] as const;
+
+/**
+ * The admin authentication settings (SSO auto-registration, default role, SSO-locked roles). With
+ * two-factor authentication on, the SSO-locked roles decide who is exempt from it, so the row is
+ * kept out of transfers then. With the flag off it transfers as before.
+ */
+const ADMIN_AUTH_CORE_STORE_KEY = 'core_admin_auth';
+
+/** Read here rather than imported: data-transfer does not depend on the admin package. */
+const ADMIN_MFA_FUTURE_FLAG = 'unstableAdminMfa';
+
+const isAdminMfaFlagOn = (strapi: Core.Strapi): boolean => {
+  const future = (strapi as { features?: Partial<Core.Strapi['features']> }).features?.future;
+  return typeof future?.isEnabled === 'function' && future.isEnabled(ADMIN_MFA_FUTURE_FLAG);
+};
+
+/**
+ * The `core_store` keys a transfer never writes or deletes on the destination: the admin's security
+ * policy is changed through the admin, with its permissions and confirmation, not by a transfer.
+ * Applies to every transfer into a local Strapi (remote push, import, local transfer).
+ */
+export const getProtectedCoreStoreKeys = (strapi: Core.Strapi): string[] => [
+  ...ADMIN_MFA_CORE_STORE_KEYS,
+  ...(isAdminMfaFlagOn(strapi) ? [ADMIN_AUTH_CORE_STORE_KEY] : []),
+];
+
 export const normalizeRemoteRestoreOptions = (
   strapi: Core.Strapi,
   restore: IRestoreOptions = {}

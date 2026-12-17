@@ -59,7 +59,7 @@ The provider adds no exclusion of its own, so a caller that passes no `entities`
 
 The `admin::` internal models are not in `strapi.contentTypes`, so no source streams them and the `admin::` entity filter never sees them. Without the exclusion, a restore would clear them and nothing would write them back: for example, every admin user's two-factor factors and recovery codes. See [Admin two-factor authentication](../../../../../architecture/12-admin-two-factor.md).
 
-The configuration stage is separate: with `configuration.coreStore`, the restore replaces every `strapi::core-store` row with the source's. That includes the admin `security-settings` entry (two-factor enforcement mode, grace days, trusted devices, passkeys), which is organisation policy and travels with the configuration on purpose. Skip the configuration stage (`--exclude config`) to keep the destination's settings.
+The configuration stage is separate: with `configuration.coreStore`, the restore replaces the `strapi::core-store` rows with the source's, except the keys from `getProtectedCoreStoreKeys` (`transfer-policy.ts`). Those are the admin's security policy: `core_admin_security-settings` (two-factor enforcement mode, grace days, trusted devices, passkeys) and `core_admin_mfa-feature-state` always, plus `core_admin_auth` (SSO settings) when the destination runs with the `unstableAdminMfa` future flag. `deleteConfigurationRecords` leaves them out of its `deleteMany`, and `restoreCoreStore` (`strategies/restore/configuration.ts`) skips a streamed row with one of those keys, so the destination keeps its own whatever the caller passes. The first two keys exist only on an install that ran the flag, so a transfer without it is unchanged.
 
 ### Rollbacks
 

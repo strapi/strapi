@@ -5,11 +5,19 @@ import type { Core } from '@strapi/types';
 import { ProviderTransferError } from '../../../../../errors/providers';
 import { IConfiguration, Transaction } from '../../../../../types';
 import { restoreProjectSettingsRow } from '../../../../utils/project-settings-logos';
+import { getProtectedCoreStoreKeys } from '../../../../transfer-policy';
 
 const omitInvalidCreationAttributes = <T extends object>(data: T) => omit(data, ['id']);
 
 const restoreCoreStore = async <T extends { value: unknown }>(strapi: Core.Strapi, values: T) => {
   const data = omitInvalidCreationAttributes(values);
+
+  // The destination's own row stays; see `getProtectedCoreStoreKeys`
+  const { key } = data as { key?: unknown };
+  if (typeof key === 'string' && getProtectedCoreStoreKeys(strapi).includes(key)) {
+    return undefined;
+  }
+
   const row = await restoreProjectSettingsRow(
     strapi,
     data as unknown as { key: string; value: unknown }

@@ -538,10 +538,14 @@ The `admin::` uid prefix keeps every model in the data transfer's protected set,
 a remote push (`normalizeRemoteRestoreOptions`), so a restore keeps the destination's rows: its own
 admin users keep their factors, recovery codes and locks. See the
 [local destination](../packages/core/data-transfer/02-providers/04-local-strapi/02-destination.md#excluded-models).
-The admin `security-settings` core-store entry (enforcement mode, grace days, trusted devices,
-passkeys) is organisation policy and does travel with the configuration stage: a transfer with that
-stage replaces the destination's settings with the source's, while the role requirements stay. Use
-`--exclude config` to keep the destination's settings.
+The configuration stage does not touch the destination's two-factor policy either:
+`getProtectedCoreStoreKeys` (`transfer-policy.ts`) lists `core_admin_security-settings` (enforcement
+mode, grace days, trusted devices, passkeys) and `core_admin_mfa-feature-state` always, and
+`core_admin_auth` (SSO settings, whose SSO-locked roles exempt users from two-factor authentication)
+when the destination runs with the flag on. The restore neither clears nor writes them, for a remote
+push, an import and a local transfer alike, so the policy changes only through the admin, with its
+permissions and step-up. The first two exist only on an install that ran the flag, so a flag-off
+transfer is unchanged.
 
 **`admin::mfa-factor`.** `status` is `pending` or `active`. A TOTP row holds the encrypted secret
 (`secret`) and the replay guard (`lastUsedStep`, a `biginteger` that some dialects read back as a

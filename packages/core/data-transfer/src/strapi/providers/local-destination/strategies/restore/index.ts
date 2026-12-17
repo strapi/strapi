@@ -2,6 +2,7 @@ import type { Core, UID, Struct } from '@strapi/types';
 import type { Model } from '@strapi/database';
 import { ProviderTransferError } from '../../../../../errors/providers';
 import * as queries from '../../../../queries';
+import { getProtectedCoreStoreKeys } from '../../../../transfer-policy';
 
 export interface IRestoreOptions {
   assets?: boolean; // delete media library files before transfer
@@ -131,7 +132,12 @@ const deleteConfigurationRecords = async (
   const [results, updateResults] = useResults(models);
 
   const deletePromises = models.map(async (uid) => {
-    const result = await strapi.db.query(uid).deleteMany({});
+    // The admin's security settings are not replaced by a transfer, so they are not cleared first
+    const params =
+      uid === 'strapi::core-store'
+        ? { where: { key: { $notIn: getProtectedCoreStoreKeys(strapi) } } }
+        : {};
+    const result = await strapi.db.query(uid).deleteMany(params);
 
     if (result) {
       updateResults(result.count, uid);

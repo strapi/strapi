@@ -77,6 +77,51 @@ const resetMfaRows = () =>
     });
   });
 
+/**
+ * `core_store` rows that hold the admin's two-factor policy and, with the flag on, its SSO settings
+ * (whose SSO-locked roles exempt users from two-factor authentication). An import neither writes
+ * nor clears them: the destination keeps its own. `core_admin_mfa-feature-state` is protected too,
+ * but every boot rewrites it, so a test cannot tell the archive's value from the destination's.
+ */
+const PROTECTED_STORE = {
+  archive: {
+    'core_admin_security-settings': { mode: 'optional', graceDays: 3 },
+    core_admin_auth: {
+      providers: { autoRegister: true, defaultRole: null, ssoLockedRoles: [] },
+    },
+  },
+  destination: {
+    'core_admin_security-settings': { mode: 'optional', graceDays: 9 },
+    core_admin_auth: {
+      providers: { autoRegister: false, defaultRole: null, ssoLockedRoles: [] },
+    },
+  },
+};
+
+/** An ordinary row, which a full import still replaces with the archive's. */
+const ORDINARY_KEY = 'plugin_tests_transfer-marker';
+
+const setStoreRows = (rows: Record<string, unknown>) =>
+  withServer(async (server) => {
+    for (const [key, value] of Object.entries(rows)) {
+      await queryDb(server, 'strapi::core-store', 'deleteMany', { where: { key } });
+      await queryDb(server, 'strapi::core-store', 'create', {
+        data: { key, value: JSON.stringify(value), type: 'object' },
+      });
+    }
+  });
+
+const readStoreRows = (keys: string[]) =>
+  withServer(async (server) => {
+    const rows = await queryDb<Array<{ key: string; value: string }>>(
+      server,
+      'strapi::core-store',
+      'findMany',
+      { where: { key: { $in: keys } } }
+    );
+    return Object.fromEntries(rows.map(({ key, value }) => [key, JSON.parse(value)]));
+  });
+
 let archive: string;
 
 describe('import into an app with two-factor data', () => {
@@ -88,6 +133,7 @@ describe('import into an app with two-factor data', () => {
     await seedContent(app, database);
     const { adminUsers } = await seedApp(app, { adminUsers: [ADMIN] }, { database });
     userId = adminUsers[0].id;
+    await setStoreRows({ ...PROTECTED_STORE.archive, [ORDINARY_KEY]: { from: 'archive' } });
 
     const result = await strapi(['export', '--no-encrypt', '--no-compress', '-f', 'output']);
     expect(result.code, result.output).toBe(0);
@@ -122,4 +168,29 @@ describe('import into an app with two-factor data', () => {
 
     expect(await countRows()).toEqual(expected);
   });
+
+  it.each([
+    ['a full import', [], 'archive'],
+    ['--only content', ['--only', 'content'], 'destination'],
+    ['--exclude config', ['--exclude', 'config'], 'destination'],
+  ])(
+    'keeps the admin security settings in core_store after %s',
+    async (_label, args, ordinaryFrom) => {
+      await setStoreRows({
+        ...PROTECTED_STORE.destination,
+        [ORDINARY_KEY]: { from: 'destination' },
+      });
+
+      const result = await strapi(['import', '-f', archive, '--force', ...args]);
+      expect(result.code, result.output).toBe(0);
+
+      const keys = [...Object.keys(PROTECTED_STORE.destination), ORDINARY_KEY];
+      const rows = await readStoreRows(keys);
+      expect(rows['core_admin_security-settings']).toEqual(
+        PROTECTED_STORE.destination['core_admin_security-settings']
+      );
+      expect(rows.core_admin_auth).toMatchObject(PROTECTED_STORE.destination.core_admin_auth);
+      expect(rows[ORDINARY_KEY]).toEqual({ from: ordinaryFrom });
+    }
+  );
 });
