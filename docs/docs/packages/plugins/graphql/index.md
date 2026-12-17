@@ -28,7 +28,7 @@ Providers implement `GraphQLProviderModule` exported from `@strapi/plugin-graphq
   - `getCspDirectives?(): Record<string, string[]>` — optional CSP directive additions merged by `@strapi/core`'s `strapi::security` middleware when the provider's playground is enabled
   - `destroy?(): Promise<void>`
 
-[`server/src/providers/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/plugins/graphql/server/src/providers/index.ts) resolves short names like `yoga`, `apollo`, or `http` to `@strapi/provider-graphql-<name>`, falling back to the raw package name or an inline provider module.
+[`server/src/providers/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/plugins/graphql/server/src/providers/index.ts) loads a provider by full package name or path (such as `@strapi/provider-graphql-yoga`, `@strapi/provider-graphql-apollo`, or `@strapi/provider-graphql-http`), or accepts a pre-loaded `{ init }` module object directly.
 
 ### Bootstrap and HTTP bridge
 

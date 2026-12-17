@@ -301,11 +301,12 @@ export interface GraphQLScaffoldOptions {
  */
 export const scaffoldGraphQL = (app: App, options: GraphQLScaffoldOptions = {}) => {
   const { provider = 'yoga', config = {} } = options;
+  const packageName = `@strapi/provider-graphql-${provider}`;
   scaffoldDependency(app, '@strapi/plugin-graphql');
-  scaffoldDependency(app, `@strapi/provider-graphql-${provider}`);
+  scaffoldDependency(app, packageName);
   scaffoldPlugin(app, 'graphql', {
     config: {
-      provider,
+      provider: packageName,
       ...config,
     },
   });

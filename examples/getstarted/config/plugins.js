@@ -9,7 +9,7 @@ module.exports = () => ({
       defaultLimit: 25,
       maxLimit: 100,
 
-      provider: 'yoga',
+      provider: '@strapi/provider-graphql-yoga',
       providerOptions: {},
 
       v4CompatibilityMode: true,

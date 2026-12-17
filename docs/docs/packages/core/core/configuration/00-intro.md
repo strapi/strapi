@@ -74,7 +74,7 @@ module.exports = () => ({
   graphql: {
     enabled: true,
     config: {
-      provider: 'yoga',
+      provider: '@strapi/provider-graphql-yoga',
       endpoint: '/graphql',
 
       defaultLimit: 25,
