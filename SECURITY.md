@@ -62,7 +62,7 @@ Consequences, so they don't need a report:
 
 - Code in an installed plugin, lifecycle hook, middleware or controller runs with the application's full authority.
 - Changing environment variables or configuration files (including `NODE_ENV`) requires server access the operator already controls.
-- A data transfer token can overwrite any content, including admin users and API tokens. Treat data transfer tokens, and full-access API tokens, as administrator credentials: store them as secrets and rotate them.
+- A data transfer token can overwrite content in the environment it's sent to. Treat data transfer tokens, and full-access API tokens, as administrator credentials: store them as secrets and rotate them.
 - An admin acting within their role's permissions, including on content other admins created, is using the access they were given.
 - Requests a webhook makes to the destination an administrator configured, and anything a valid data transfer token writes, are covered under [What Is Not a Vulnerability](#what-is-not-a-vulnerability).
 
