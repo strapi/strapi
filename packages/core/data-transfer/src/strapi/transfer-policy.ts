@@ -92,14 +92,33 @@ export const getProtectedCoreStoreKeys = (strapi: Core.Strapi): string[] => [
  */
 const CORE_STORE_KEY_PATTERN = /^[A-Za-z0-9_.:@/-]+$/;
 
+/**
+ * A rough stand-in for a lenient database collation: compatibility-normalised (fullwidth to ASCII),
+ * accents and invisible characters removed, whitespace dropped, lowercased. Only used to refuse
+ * keys, never to accept one.
+ */
+const foldCoreStoreKey = (key: string): string =>
+  key
+    .normalize('NFKD')
+    .replace(/[\p{M}\p{Cf}\s]/gu, '')
+    .replace(/\u0131/g, 'i')
+    .toLowerCase();
+
+const FOLDED_TWO_FACTOR_POLICY_KEYS: ReadonlySet<string> = new Set(
+  ADMIN_MFA_CORE_STORE_KEYS.map((key) => foldCoreStoreKey(key))
+);
+
+const foldsToTwoFactorPolicyKey = (key: string): boolean =>
+  FOLDED_TWO_FACTOR_POLICY_KEYS.has(foldCoreStoreKey(key));
+
 export type CoreStoreKeyCheck = 'allowed' | 'protected' | 'invalid';
 
 /**
  * Whether a transfer may write a `core_store` row with this key. Decided from the key alone, never
  * from what the destination holds:
  *
- * - `invalid`: not a string, or, with the two-factor flag on, a character outside
- *   `CORE_STORE_KEY_PATTERN`. Databases compare
+ * - `invalid`: not a string, or a character outside `CORE_STORE_KEY_PATTERN` when the two-factor
+ *   flag is on or the key folds to a two-factor policy key. Databases compare
  *   keys through their collation (MySQL's default ignores case, accents, width and trailing
  *   spaces), so a key with any other character could be the row a later lookup of a protected key
  *   finds. No such key is ever written.
@@ -110,10 +129,13 @@ export const checkCoreStoreKey = (strapi: Core.Strapi, key: unknown): CoreStoreK
   if (typeof key !== 'string') {
     return 'invalid';
   }
-  // The character check only matters while the admin reads the protected keys, so with the flag
-  // off a transfer keeps every key it kept before.
-  if (isAdminMfaFlagOn(strapi) && !CORE_STORE_KEY_PATTERN.test(key)) {
-    return 'invalid';
+  if (!CORE_STORE_KEY_PATTERN.test(key)) {
+    // With the flag on, no key outside the pattern is written. With it off, other keys keep
+    // transferring as before, but one that folds to a two-factor policy key is still refused: the
+    // flag may be turned on later, and the database could then read it as the real row.
+    if (isAdminMfaFlagOn(strapi) || foldsToTwoFactorPolicyKey(key)) {
+      return 'invalid';
+    }
   }
   const lowered = key.toLowerCase();
   return getProtectedCoreStoreKeys(strapi).some(

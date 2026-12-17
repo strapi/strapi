@@ -143,6 +143,21 @@ describe('admin security settings in core_store during a transfer', () => {
       expect(findMany).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ['padded', 'core_admin_security-settings '],
+      ['accented', 'core_admin_s\u00e9curity-settings'],
+      ['with a combining accent', 'core_admin_se\u0301curity-settings'],
+      ['with a dotless i', 'core_admin_secur\u0131ty-settings'],
+      ['fullwidth', '\uff43\uff4f\uff52\uff45_admin_security-settings'],
+      ['with a zero-width space', 'core_admin_mfa-feature-state\u200b'],
+    ])('skips a two-factor policy key %s with the flag off too', async (_label, key) => {
+      const { strapi, create } = createStrapi({ mfaFlag: false });
+
+      await expect(restoreConfigs(strapi, coreStoreRow(key))).resolves.toEqual({ skipped: key });
+
+      expect(create).not.toHaveBeenCalled();
+    });
+
     // With the flag off the admin never reads the protected keys, so transfers keep every other
     // key exactly as before.
     it('writes a key with characters Strapi keys never use when the flag is off', async () => {
