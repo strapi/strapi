@@ -37,9 +37,22 @@ const USERS_PERMISSIONS_KEY = 'users-permissions';
 const SECRET_CALL = "env('END_USERS_SECRET')";
 const JWT_SECRET_CALL = "env('JWT_SECRET')";
 
-/** Loaded on first use, so a start that plans no files never pays for the parser */
+/**
+ * Loaded on first use, so a start that plans no files never pays for the parser. It is not a
+ * runtime dependency of this plugin (an optional peer): `@strapi/strapi` already installs it.
+ */
 const loadTypescript = async (): Promise<Typescript> => {
-  const loaded = (await import('typescript')) as Typescript & { default?: Typescript };
+  let loaded: Typescript & { default?: Typescript };
+
+  try {
+    loaded = (await import('typescript')) as Typescript & { default?: Typescript };
+  } catch (error) {
+    throw new Error(
+      'Rewriting config/plugins needs the `typescript` package, which @strapi/strapi installs. ' +
+        'Install it in the project (npm install typescript) and start again.',
+      { cause: error }
+    );
+  }
 
   return loaded.default ?? loaded;
 };
