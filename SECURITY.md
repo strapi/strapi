@@ -29,6 +29,8 @@ This security policy applies to the packages published from the [`strapi/strapi`
 - Strapi Cloud production tenants you do not own or operate
 - Forks and derivative projects
 
+**End-of-life versions:** we don't accept reports for, fix, or request CVEs for vulnerabilities that only affect end-of-life versions. Other CNAs may assign CVEs for those (CNA Operational Rule 4.2.17.4). When a vulnerability affects a supported version as well, our advisory and its CVE cover every affected version, end-of-life versions included, so there is one CVE for it (CNA Operational Rule 4.2.17.8).
+
 ### Testing Requirements
 
 Reporters are expected to validate findings against a **properly configured production application** before submitting a report. Strapi ships a number of defaults that intentionally favor developer ergonomics during local development, and certain "vulnerabilities" only manifest when the application is run with development-mode defaults. Hardening an application for production deployment is the responsibility of the developer / operator and is documented in the Strapi deployment guides. That means running with `NODE_ENV=production`, as the [deployment guide](https://docs.strapi.io/cms/deployment) does. `strapi start` does not set it, and without it Strapi runs in development mode.
@@ -150,7 +152,7 @@ If we determine that we need additional materials (scripts, archives, screenshot
 
 <!-- prettier-ignore -->
 > [!IMPORTANT]
-> **We can no longer commit to a specific response timeframe.** Due to the significant rise in AI-generated vulnerability reports, the overall volume of submissions we receive has increased drastically. This makes it impractical for us to guarantee a fixed initial-response SLA. We process reports in good faith and as quickly as our triage capacity allows, prioritizing well-written, manually-validated reports with clear impact and reproduction steps.
+> **We can no longer commit to a specific response timeframe for vulnerability reports.** (CNAs and coordinators: see [CVE Assignment](#cve-assignment).) Due to the significant rise in AI-generated vulnerability reports, the overall volume of submissions we receive has increased drastically. This makes it impractical for us to guarantee a fixed initial-response SLA. We process reports in good faith and as quickly as our triage capacity allows, prioritizing well-written, manually-validated reports with clear impact and reproduction steps.
 
 #### If you have not heard from us
 
@@ -172,15 +174,15 @@ Before doing any public disclosure we do ask that you speak to us first to ensur
 
 Pursuant to the [CNA Operational Rules](https://www.cve.org/resourcessupport/allresources/cnarules) there are certain exclusions that apply that SHOULD NOT be reported to us as vulnerabilities, these include but are not limited to:
 
-- Vulnerable packages and/or libraries that have vulnerabilities in them (CNA Operational Rule 4.1.12) but are used by Strapi UNLESS there is significant proof that the libraries cause a new vulnerability within Strapi (CNA Operational Rule 4.1.14):
-  > 4.1.12 The act of updating Product dependencies MUST NOT be determined to be a Vulnerability, regardless of whether the dependencies have Vulnerabilities. For example, updating a library to address a Vulnerability in that library MUST NOT be determined to be a new Vulnerability in a Product that uses the library, and a Vulnerability advisory for the Product SHOULD reference the CVE ID for the Vulnerability in the library.
-- End of Life versions of Strapi (CNA Operational Rule 4.1.13)
-  > 4.1.13 The state of a Product being EOL, by itself, MUST NOT be determined to be a Vulnerability.
+- Vulnerable packages and/or libraries that have vulnerabilities in them (CNA Operational Rule 4.1.11) but are used by Strapi UNLESS there is significant proof that the libraries cause a new vulnerability within Strapi (CNA Operational Rule 4.2.14):
+  > 4.1.11 The act of updating Product dependencies MUST NOT be determined to be a Vulnerability, regardless of whether the dependencies have Vulnerabilities. For example, updating a library to address a Vulnerability in that library MUST NOT be determined to be a new Vulnerability in a Product that uses the library, and a Vulnerability advisory for the Product SHOULD reference the CVE ID for the Vulnerability in the library.
 - If the vulnerability is the result of improper configuration made by an authorized user assuming they are either well-documented or well-understood (CNA Operational Rule 4.1.3)
   > 4.1.3 Well-documented or commonly understood non-default configuration or runtime changes made by an authorized user SHOULD NOT be determined to be Vulnerabilities.
 - Conditions or behaviors that do not lead to a security impact (CNA Operational Rule 4.1.2)
   > 4.1.2 Conditions or behaviors that do not lead to a security impact SHOULD NOT be determined to be Vulnerabilities. Examples of security impacts include an increase in access for an attacker, a decrease in availability of a target, or another violation of security policy.
-- Requests a webhook sends to a destination configured by an administrator with webhook permissions, including localhost, internal network addresses, and any address that destination redirects to or later resolves to, along with the responses shown when the webhook is triggered (CNA Operational Rules 4.1.3 and 4.1.2, quoted above). Internal destinations, such as a frontend on the same server or network, are a supported setup, and the webhook permissions are the security boundary. The URL check Strapi runs when a webhook is saved in production catches common mistakes but is not a security control, so getting around it is not a vulnerability, with or without `NODE_ENV=production`. This replaces the position Strapi took in [GHSA-v8wj-f5c7-pvxf](https://github.com/strapi/strapi/security/advisories/GHSA-v8wj-f5c7-pvxf) (CVE-2024-52588). It does not cover a user without webhook permissions creating, editing or triggering a webhook, or requests to a destination that did not come from a webhook an administrator configured.
+- Physical-access attacks against developer machines or production servers (CNA Operational Rule 4.1.4)
+  > 4.1.4 Physical attacks SHOULD NOT be determined to be Vulnerabilities unless there is a specific security feature, supported claim, or policy that defends the Product against the physical attack.
+- Requests a webhook sends to a destination configured by an administrator with webhook permissions, including localhost, internal network addresses, and any address that destination redirects to or later resolves to, along with the responses shown when the webhook is triggered (CNA Operational Rules 4.1.3 and 4.1.2, quoted above). Internal destinations, such as a frontend on the same server or network, are a supported setup, and the webhook permissions are the security boundary. The URL check Strapi runs when a webhook is saved in production catches common mistakes but is not a security control, so getting around it is not a vulnerability (CNA Operational Rule 4.1.6: bypassing an imperfect detection or mitigation technique is not a Vulnerability), with or without `NODE_ENV=production`. This replaces the position Strapi took in [GHSA-v8wj-f5c7-pvxf](https://github.com/strapi/strapi/security/advisories/GHSA-v8wj-f5c7-pvxf) (CVE-2024-52588). It does not cover a user without webhook permissions creating, editing or triggering a webhook, or requests to a destination that did not come from a webhook an administrator configured.
 
 In addition to the CNA Operational Rules, the following classes of report are consistently low-signal and will typically be closed without remediation unless the reporter can demonstrate concrete, non-theoretical impact:
 
@@ -189,7 +191,7 @@ In addition to the CNA Operational Rules, the following classes of report are co
 - **Theoretical vulnerabilities** described in prose but lacking a working, reproducible Proof of Concept
 - **Raw output from automated scanners** (SAST, DAST, dependency scanners, AI vulnerability scanners) submitted without manual validation, root-cause analysis, or demonstrated impact
 - **Missing security headers** (CSP, X-Frame-Options, HSTS, etc.) without a demonstrated exploit
-- **Missing rate limiting** on endpoints that do not change state and have no demonstrated security impact (e.g. data exfiltration, account takeover, resource exhaustion at meaningful scale)
+- **Missing rate limiting** on endpoints that do not change state and have no demonstrated security impact (e.g. data exfiltration, account takeover, resource exhaustion at meaningful scale). Brute-force denial of service is not a Vulnerability under CNA Operational Rule 4.1.5
 - **Clickjacking / UI redress** on pages without sensitive state-changing actions
 - **Banner, version, or stack disclosure** on public surfaces without a demonstrated downstream exploit
 - **CSRF** on endpoints that do not change state, or on endpoints already protected by authentication / token mechanisms
@@ -200,7 +202,6 @@ In addition to the CNA Operational Rules, the following classes of report are co
 - **Issues in third-party plugins or community marketplace plugins** — report these directly to the plugin maintainer
 - **Reports composed primarily of LLM-generated narrative** without a manually-validated reproduction by the submitter
 - **Social-engineering attacks** against Strapi staff, contributors, or community members
-- **Physical-access attacks** against developer machines or production servers
 - **Best-practice recommendations** that do not correspond to an actual security boundary violation (e.g. "you should rotate keys more often")
 - **Unvalidated payload content accepted via a Data Transfer (DTS) transfer token** — a `push` or `pull` transfer token is an administrator-issued, RBAC-gated credential whose entire purpose is to fully mirror one environment's data onto another, exactly as sent. This includes, without limitation: path traversal or arbitrary file write via unsanitized asset metadata (`hash`/`ext`), and writing or overwriting rows in any content type — including administrative types such as `admin::user`, `admin::role`, and `admin::api-token` — since a legitimate environment mirror must be able to carry an application's real admin roster along with its content. The receiving side of a mirror operation has no way to distinguish an attacker-crafted payload from a legitimate one; the only thing it can verify, and the only thing it is designed to verify, is that the sender holds a valid token. That is the security boundary, not payload content. Reports in this class will be closed unless they demonstrate the token can be forged, guessed, or obtained without an administrator granting it.
 
@@ -249,7 +250,7 @@ If you are a CNA, a coordinator, or a bug bounty or research platform and you re
 - **Send the reporter to our GHSA intake:** <https://github.com/strapi/strapi/security/advisories/new>. A report that is filed with us stays with us until it is disclosed.
 - **Do not reserve, assign or publish a CVE for a report that is open with us.** We'll request one through GitHub when the advisory is ready to publish.
 
-We're glad to work with CNAs and coordinators that contact us first. Please don't treat a period of silence as a reason to assign: our response times are described in [Response Times and Disclosure Process](#response-times-and-disclosure-process), and `security@strapi.io` reaches the security team.
+**We acknowledge mail from a CNA or coordinator at `security@strapi.io` within 72 hours**, the first-refusal window in CNA Operational Rule 4.2.1.2. This commitment is for CNAs and coordinators only; reports from researchers follow [Response Times and Disclosure Process](#response-times-and-disclosure-process). We're glad to work with CNAs and coordinators that contact us first.
 
 ### If a CVE is assigned without contacting us
 
