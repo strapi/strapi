@@ -26,7 +26,6 @@ export interface MigrationLockOptions {
 }
 
 interface KnexLockClient {
-  pool?: { max?: unknown };
   acquireConnection(): Promise<unknown>;
   releaseConnection(connection: unknown): Promise<unknown>;
   acquireRawConnection?: () => Promise<unknown>;
@@ -43,6 +42,11 @@ export interface AdvisoryLockHandlers {
   acquire: (conn: unknown) => Promise<boolean | void>;
   release: (conn: unknown) => Promise<void>;
   keepAlive?: AdvisoryLockKeepAlive;
+  /**
+   * When `false`, non-timeout lock acquisition errors are rethrown instead of
+   * falling back to unlocked execution. Defaults to `true`.
+   */
+  allowUnlocked?: boolean;
 }
 
 const syncLockStorage = new AsyncLocalStorage<Map<Database, Set<string>>>();
@@ -163,7 +167,7 @@ export const parseMysqlLockResult = (rawValue: unknown): 0 | 1 | null => {
  */
 export const runWithPinnedConnectionLock = async <T>(
   db: Database,
-  { lockName, acquire, release, keepAlive }: AdvisoryLockHandlers,
+  { lockName, acquire, release, keepAlive, allowUnlocked = true }: AdvisoryLockHandlers,
   fn: () => Promise<T>
 ): Promise<T> => {
   const client = db.connection.client as KnexLockClient;
@@ -174,8 +178,6 @@ export const runWithPinnedConnectionLock = async <T>(
   let conn: unknown;
   let hasConnection = false;
   let lockAcquired = false;
-  let acquireError: unknown;
-  let hasAcquireError = false;
 
   const disposeAndReleaseConnection = async (shouldDisposePooled: boolean, reason?: unknown) => {
     if (!hasConnection) {
@@ -230,12 +232,9 @@ export const runWithPinnedConnectionLock = async <T>(
     const acquired = await acquire(conn);
     lockAcquired = acquired !== false;
   } catch (error) {
-    hasAcquireError = true;
-    acquireError = error;
-
     await disposeAndReleaseConnection(true, error);
 
-    if (error instanceof MigrationLockTimeoutError) {
+    if (error instanceof MigrationLockTimeoutError || allowUnlocked === false) {
       throw error;
     }
 
@@ -294,9 +293,6 @@ export const runWithPinnedConnectionLock = async <T>(
       }
     }
 
-    await disposeAndReleaseConnection(
-      hasUnlockError || hasAcquireError,
-      hasUnlockError ? unlockError : acquireError
-    );
+    await disposeAndReleaseConnection(hasUnlockError, unlockError);
   }
 };
