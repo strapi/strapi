@@ -91,8 +91,8 @@ advertise the endpoints or leak validation messages. That is one registered poli
 `admin::isMfaEnabled` (`server/src/policies/isMfaEnabled.ts`), carried by every MFA route
 including the three `/login/mfa*` ones and the security-settings pair. Being a policy is what puts
 it ahead of body validation: validating first would answer 400 for a malformed body and 404 for a
-well-formed one, and that difference is itself a feature-presence tell. It calls `isEnabled()` in
-`server/src/services/mfa.ts` on every request. The future flag is read each time, but
+well-formed one, and that difference is itself a feature-presence tell. It calls `isEnabled()` (in
+`server/src/services/mfa-context.ts`, through the `admin::mfa` service) on every request. The future flag is read each time, but
 `admin.auth.mfa` is read once and cached for the life of the process, so changing it needs a
 restart, like any other file-based configuration. The `security-settings.*` actions also stay
 unregistered while the kill switch is off; the roles' grants of them are kept
@@ -295,11 +295,11 @@ the other. Every verify issues a fresh set of recovery codes, an app added besid
 included.
 
 A successful `/mfa/enrol/verify`, for a first enrolment as for a replacement, then signs out every
-other device of the account and keeps the caller's (`signOutOtherDevices` in
-`server/src/services/mfa-sessions.ts`, the eviction `/mfa/disable` uses: by device, so a superseded
-refresh row goes too). A session that predates the second factor, or the authenticator it
-replaces, must not outlive it. A deployment without a session manager is refused before the code
-is checked. Adding a passkey signs nobody out.
+other login of the account and keeps the caller's (`confirmEnrolment` in
+`server/src/services/mfa-totp.ts`, which uses the eviction `/mfa/disable` uses, see
+[Signing other logins out](#signing-other-logins-out)). A session that predates the second factor,
+or the authenticator it replaces, must not outlive it. A deployment without a session manager is
+refused before the code is checked. Adding a passkey signs nobody out.
 
 `/mfa/recovery-codes/ack` exists so the UI can stop nagging. `codesAcknowledged` on `/mfa/me`
 reflects it.
@@ -363,7 +363,7 @@ The caller then completes the challenge:
 | `POST /admin/login/mfa/webauthn`         | `{ challengeToken, assertion, trustDevice?, deviceId?, rememberMe? }` | Passkey assertion                            |
 
 All three routes are `auth: false` and carry `admin::rateLimit`, keyed on the address with a ceiling of 50 because the body has no email. The challenge token is the only
-credential on the follow-up call, and it is single-use. The row stores its sha256 (`hashTrustToken`),
+credential on the follow-up call, and it is single-use. The row stores its sha256 (`sha256Hex`),
 as trusted devices do, so a database read does not yield a usable token.
 
 `deviceId` and `rememberMe` matter on the follow-up call, not just on `/login`: `issueSession`
@@ -381,14 +381,27 @@ with a second factor: the session may be the thing that was taken. In order:
   and every trusted device, evicts the user's sessions on other devices while keeping the
   caller's, records `disabled`, and answers 204.
 
-The service does all of it in one transaction (`disable` in `server/src/services/mfa.ts`), the
-eviction first: if the eviction or the event write fails, the factors, codes and trusted devices
+The service does all of it in one transaction (`disable` in `server/src/services/mfa-removal.ts`),
+the eviction first: if the eviction or the event write fails, the factors, codes and trusted devices
 stay where they were and nothing is announced. The notice goes out after the commit. Every removal
 that can leave an account with no factor ends the same way inside its own transaction: the
 authenticator app or the only passkey removed by the account holder (other devices signed out, the
 caller's kept), and an administrator's removal of another user's passkeys or a reset (every session
 of that user signed out). A deployment without the admin session origin is refused there too, so a
 removal never commits without its eviction.
+
+### Signing other logins out
+
+Every eviction goes through the core session manager, never a query of `admin::session`
+(`server/src/services/mfa-sessions.ts`). Keeping the caller signed in means keeping the caller's
+**login family** (see [Notices and events](#notices-and-events)): `signOutOtherLogins` reads the
+family from the caller's own session row (`findSession`), then
+`invalidateOtherFamilies(userId, familyId)` deletes every other row of the user in one statement,
+whatever its status. A rotation leaves the superseded row behind, and the auth strategy's
+`isSessionActive` does not consult status, so the rotated rows of another login must go too. The
+client-supplied `deviceId` plays no part: two logins sending the same `deviceId` are still two
+families. With no caller session, or one that names no session of this user, every login is signed
+out rather than guessed at.
 
 ### Removing the authenticator app
 
@@ -612,7 +625,7 @@ Reset such a database, or drop the `strapi_admin_mfa_*` tables and remove them f
 `mfa_required` on `admin_roles` are dropped by the next boot.
 
 Expired challenge, step-up and trusted-device rows are swept at bootstrap and again daily at 03:30
-(`bootstrap` in `server/src/services/mfa.ts`, called from the feature's bootstrap in `server/src/mfa/index.ts`, through `strapi.cron.add`). The sweep is wrapped in a `try`/`catch` so
+(`bootstrap` in `server/src/services/mfa-maintenance.ts`, called from the feature's bootstrap in `server/src/mfa/index.ts`, through `strapi.cron.add`). The sweep is wrapped in a `try`/`catch` so
 cleanup can never stop the admin booting. Nothing about the security of the flow depends on the
 sweep having run: expired rows are rejected on read. The three tables index `expires_at`, so the
 sweep does not read the whole table to find the expired set.
@@ -623,7 +636,8 @@ it is one statement per replica against the same three tables at the same moment
 
 ## Notices and events
 
-Two functions in `server/src/services/mfa.ts` record what happens:
+Two functions record what happens, `recordEvent` (`server/src/services/mfa-events.ts`) and `notify`
+(`server/src/services/mfa-notices.ts`):
 
 - `recordEvent` writes an `admin::mfa-event` row, and prunes the user's oldest rows past a soft cap
   when no transaction is open.
@@ -634,14 +648,16 @@ Two functions in `server/src/services/mfa.ts` record what happens:
   `passkey_used` are emitted with no row.
 
 Each row records, in its `familyId` column, the **login family** of the request that caused it.
-A family is one login and every session a refresh rotates out of it: `issueSession` (and the EE
-SSO callback) store a random `familyId` and the `loginAt` time in the session's `metadata`
-(`buildAdminSessionMetadata` in `shared/utils/session-auth.ts`), and the session manager copies
-`metadata` onto every rotated child. Keying on the session id instead stopped a login recognising
-its own events after its first refresh. The family id is server-generated, unlike the
-client-supplied `deviceId`. Sessions from before this existed are their own family. A login has no
-session yet while it writes its rows (a recovery code used, a device trusted), so `issueSession`
-returns the new `familyId` and the authentication controller's `issueAdminSession` passes it to
+A family is one login and every session a refresh rotates out of it: the core session manager
+gives every login a random `familyId` and copies it onto every rotated child (see
+[Sessions and JWT](./08-authentication.md#login-families)). `issueSession` (and the EE SSO callback)
+store the `loginAt` time, and `authMethod: 'sso'` for an SSO login, in the session's `metadata`
+(`buildAdminSessionMetadata` in `shared/utils/session-auth.ts`); `sessionFamilyOf` reads the
+family from the row's `familyId`, never from `metadata`. Keying on the session id instead stopped a
+login recognising its own events after its first refresh. The family id is server-generated,
+unlike the client-supplied `deviceId`. Sessions from before families existed are their own family.
+A login has no session yet while it writes its rows (a recovery code used, a device trusted), so
+`issueSession` returns the new `familyId` (from `generateRefreshToken`) and the authentication controller's `issueAdminSession` passes it to
 `claimRequestEvents`, which hands those rows to the family it just started. System and
 administrator events (grace started, locked, unlocked, reset) carry no family.
 
@@ -774,13 +790,39 @@ otpauth URI or a recovery code:
 whose only factor is a passkey, and a line saying kept passkeys work again once the organisation
 turns passkeys back on.
 
+The handler is one call, `describeAccount` (`server/src/services/mfa-profile.ts`). It reads the
+`security-settings` document once, the account's active factor rows once and its state row once,
+then derives every field from them and hands what it read to the step-up description, which would
+otherwise read the factors again. For an enrolled account that is six reads (policy, factors,
+state row, session family, recovery-code count, acknowledgement marker), plus the role reads
+`isMfaRequiredFor` needs under `optional` enforcement or with SSO-locked roles. The separate
+helpers it replaced took sixteen for the same account: the policy document four times, the factors
+six times, and the account row once more.
+
 ## Key files
 
 Server:
 
-- Service: `packages/core/admin/server/src/services/mfa.ts` (the hub; the trusted-device, passkey
-  and step-up modules, `mfa-step-up.ts`, are composed into it so policy and enrolment invariants
-  hold for every caller)
+- Service: `packages/core/admin/server/src/services/mfa.ts`, a thin facade that builds the
+  two-factor modules and returns the `admin::mfa` surface, so policy and enrolment invariants hold
+  for every caller. One module per concern, all in `server/src/services/`:
+  - `mfa-context.ts`: config, the feature switch, the model queries, the account state row
+  - `mfa-types.ts`: the shared types and constants
+  - `mfa-sessions.ts`: session family reads and every eviction, through the session manager
+  - `mfa-notices.ts` (hub events and emails) and `mfa-events.ts` (notice and history rows)
+  - `mfa-attempts.ts` (the per-account attempt limit) and `mfa-recovery-codes.ts`
+  - `mfa-factors.ts` (which factors an account holds and can use)
+  - `mfa-requirement.ts` (who the policy requires) and `mfa-enforcement.ts` (grace, lock, unlock)
+  - `mfa-totp.ts` (the authenticator app and enrolment) and `mfa-challenges.ts` (the login
+    challenge, code and password checks)
+  - `mfa-removal.ts` (disable, factor removal, reset, purge)
+  - `mfa-profile.ts` (`GET /mfa/me`, from one read of the policy, the factors and the state row)
+  - `mfa-maintenance.ts` (boot housekeeping and the daily sweep)
+  - `mfa-step-up.ts`, `mfa-trusted-devices.ts`, `mfa-passkeys.ts` and `mfa-passkeys-rp.ts`
+- Policy reader: `packages/core/admin/server/src/mfa/settings.ts` (the `security-settings`
+  document, read once by `readSecurityPolicy`) over `mfa/admin-store.ts` (the admin `core_store`
+  keys the feature uses, read and written by exact key, see [Enforcement](./13-admin-mfa-enforcement.md))
+- Token hashing: `packages/core/admin/server/src/utils/hash.ts` (`sha256Hex`, `hmacSha256Hex`)
 - TOTP and recovery-code primitives: `packages/core/admin/server/src/utils/totp.ts`, internal to
   the admin server
 - Config validation: `packages/core/admin/server/src/config/mfa.ts`

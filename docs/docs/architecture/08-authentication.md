@@ -24,16 +24,51 @@ Per-origin configuration is defined at bootstrap time with:
 - `maxRefreshTokenLifespan`, `idleRefreshTokenLifespan` (seconds)
 - `maxSessionLifespan`, `idleSessionLifespan` (seconds)
 
-Each origin stores session rows in `admin::session` (hidden content-type) using the table/collection `strapi_sessions`, containing `userId`, `sessionId`, `deviceId`, `origin`, `expiresAt`, `absoluteExpiresAt`, `status`, `type`.
+Each origin stores session rows in `admin::session` (hidden content-type) using the table/collection `strapi_sessions`, containing `userId`, `sessionId`, `deviceId`, `familyId`, `origin`, `expiresAt`, `absoluteExpiresAt`, `status`, `type`, `childId` and `metadata`.
 
 ### Public API (per origin)
 
-- `generateRefreshToken(userId, deviceId?, { type?: 'refresh' | 'session' })`
+- `generateRefreshToken(userId, deviceId?, { type?: 'refresh' | 'session', metadata? })`, returns `{ token, sessionId, familyId, absoluteExpiresAt }`
 - `rotateRefreshToken(refreshToken)`
 - `generateAccessToken(refreshToken)`
 - `validateAccessToken(token)`
 - `invalidateRefreshToken(userId, deviceId?)`
+- `listSessions(userId)`, the active rows
+- `revokeSessionById(userId, sessionId)`
 - `isSessionActive(sessionId)`
+- `findSession(sessionId)`, the row of this origin (any status) with its `familyId` resolved, or null
+- `invalidateFamily(userId, familyId)`
+- `invalidateOtherFamilies(userId, keepFamilyId)`
+
+### Login families
+
+A login family is one login and every row a refresh rotates out of it. `generateRefreshToken`
+gives the new row a random `familyId` (a UUID, server-generated, never taken from the client) and
+returns it; `rotateRefreshToken` copies it onto the child. So the family names "the same login"
+across refreshes, where the `sessionId` changes on every rotation and the client-supplied
+`deviceId` can be shared by several logins.
+
+Rows created before families existed have no `familyId`. Each is its own family, keyed by its own
+`sessionId`, and a rotation of such a row gives the child that `sessionId` as its family.
+`findSession` applies the same rule, so its `familyId` is always set.
+
+`invalidateFamily(userId, familyId)` and `invalidateOtherFamilies(userId, keepFamilyId)` delete
+whole families of one user and origin, whatever the status of each row (a rotated row still backs
+the access tokens issued from it until they expire, since `isSessionActive` does not read status).
+Each is one `DELETE` statement through the `SessionProvider`, so it removes the family, or every
+other one, in one step, and runs inside the caller's transaction when there is one. Both refuse an
+empty `userId` or family id rather than widen the delete. The admin two-factor code signs other
+logins out with them (see [Admin two-factor authentication](./12-admin-two-factor.md#signing-other-logins-out)).
+
+### SessionProvider
+
+The session manager reaches storage only through a `SessionProvider`. The default one,
+`DatabaseSessionProvider`, queries `admin::session` with the query engine. Its methods: `create`,
+`findBySessionId`, `findByUser`, `updateBySessionId`, `deleteBySessionId`, `deleteExpired`,
+`deleteBy({ userId?, origin?, deviceId? })`, `deleteFamily({ userId, origin, familyId })` and
+`deleteOtherFamilies({ userId, origin, keepFamilyId })`. The two family deletes spell the null
+case out: `<>` never matches a null `familyId`, so a negated match would keep every row created
+before families existed.
 
 Locations:
 

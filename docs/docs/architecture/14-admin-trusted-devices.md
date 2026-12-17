@@ -46,7 +46,7 @@ What happens on a grant, all inside one transaction:
    token is full-entropy random, so there is nothing to slow down a guesser about
 2. A row is written with `expiresAt = now + days`, a device name parsed from the user agent, and
    the **password binding**: an HMAC-SHA256 of the user's stored password hash keyed with
-   `admin.auth.secret` (`passwordBindingOf`), so the row holds nothing a password could be checked
+   `admin.auth.secret` (`passwordBindingOf`, over `hmacSha256Hex` in `server/src/utils/hash.ts`), so the row holds nothing a password could be checked
    against, even by someone who also holds the password hash. `admin.auth.secret` is the key
    because every deployment that can sign an admin in has it (the admin session tokens are signed
    with it), while the encryption key is optional. Rotating it ends every trust, as it ends every
@@ -154,8 +154,10 @@ security of the flow depends on the sweep having run.
 
 ## Key files
 
-- Service: `packages/core/admin/server/src/services/mfa-trusted-devices.ts` (composed into
-  `services/mfa.ts`; it never reads the settings store itself, the policy is injected)
+- Service: `packages/core/admin/server/src/services/mfa-trusted-devices.ts` (composed into the
+  `admin::mfa` facade, `services/mfa.ts`; it never reads the settings store itself, the policy is
+  injected from `mfa/settings.ts`)
+- Token hashing: `packages/core/admin/server/src/utils/hash.ts` (`sha256Hex`, `hmacSha256Hex`)
 - Cookie helpers: `packages/core/admin/shared/utils/session-auth.ts`
 - Controller: `packages/core/admin/server/src/controllers/mfa.ts`,
   `controllers/authentication.ts`

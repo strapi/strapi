@@ -41,6 +41,22 @@ adding it, and dropping one relaxes nothing.
 Anything unreadable in the stored document falls back to the default with a warning rather than
 failing the request, the same rule the config validator uses.
 
+The document is read in one place, `server/src/mfa/settings.ts`, which the `admin::mfa` and
+`admin::security-settings` services both use and which uses neither of them.
+`readSecurityPolicy` parses the whole document from one read; `getSettings` uses it, and so does
+`GET /mfa/me`. The single-part readers (`readMfaEnforcement`, `readTrustedDeviceSettings`,
+`readPasskeySettings`) are for the paths that need one part.
+
+**Read and written by exact key.** The admin `core_store` keys two-factor authentication relies
+on (`security-settings`, `mfa-feature-state`, and `auth` where enforcement reads the SSO-locked
+roles) go through `server/src/mfa/admin-store.ts`, not `strapi.store().get()`. It reads the
+candidate rows by key and keeps only the row whose stored key is byte-for-byte the requested one;
+no exact match reads as a missing row, so the defaults apply. Under a case- or accent-insensitive
+collation (MySQL's default) the database would otherwise also match a row whose key differs in
+case, accents, width or trailing spaces, and could return it for the policy. A write updates the
+exact row, or creates it beside such rows, which it leaves untouched. Values are encoded as the
+core store encodes them, so either path reads what the other wrote.
+
 ## Exemptions
 
 EE SSO logins bypass the second factor entirely, by design: the identity provider owns that
@@ -326,7 +342,7 @@ save.
   Settings > Security. `hooks/useRoleTwoFactorRequirement.ts` reads `GET /admin/security-settings`
   (holders of `admin::security-settings.read`, flag on) and tells whether a role is covered:
   everyone ("required"), or the role is in `mfa.requiredRoles`. A role in `mfaExemptRoles` (the
-  SSO-locked roles the server exempts, from `exemptRoleIds` in `services/mfa.ts`, matched as
+  SSO-locked roles the server exempts, from `exemptRoleIds` in `services/mfa-requirement.ts`, matched as
   `isExemptGiven` does) is never covered, so these pages agree with the users list. On Edit a role,
   a covered role shows an `Alert` under the header ("Users with this role must set up two-factor
   authentication. Change this in Settings › Security.") with a link to the Security page. The Roles
@@ -339,18 +355,22 @@ save.
 `GET /admin/users` and `GET /admin/users/:id` append `mfaEnabledAt`, `mfaGraceUntil`,
 `mfaLockedAt` and `mfaRequired` for a caller holding `admin::users.update` (`withMfaState` in
 `controllers/user.ts`), so the list shows state without a call per row. The first three are
-computed by `summariseUsers` in `services/mfa.ts` from the factors and the user state, with two
+computed by `summariseUsers` in `services/mfa-factors.ts` from the factors and the user state, with two
 queries for the page and none while the feature is off. Other readers get
 `mfaLockedAt` alone, because the lock is a login state shown in the user status, and the
 two-factor column and panel stay hidden from them. `mfaRequired` comes from
-`requiredForUsers` in `services/mfa.ts`, the same rules as `isMfaRequiredFor` with exemptions
+`requiredForUsers` in `services/mfa-requirement.ts`, the same rules as `isMfaRequiredFor` with exemptions
 applied, reading the settings and the SSO-locked roles once per page.
 
 ## Key files
 
-- Service: `packages/core/admin/server/src/services/security-settings.ts` (policy read/write, the
-  guard, the downgrade gate) and `services/mfa.ts` (`isExemptFromMfa`, `isMfaRequiredFor`,
-  `enforce`, `unlock`)
+- Service: `packages/core/admin/server/src/services/security-settings.ts` (policy write, the
+  guard, the downgrade gate), `services/mfa-requirement.ts` (`isExemptFromMfa`,
+  `isMfaRequiredFor`, `requiredForUsers`, `enforcementImpact`) and `services/mfa-enforcement.ts`
+  (`enforce`, `unlock`, `isLocked`, `syncFeatureState`), composed by the `admin::mfa` facade
+  (`services/mfa.ts`)
+- Policy reader: `packages/core/admin/server/src/mfa/settings.ts`, over the exact-key
+  `core_store` access in `mfa/admin-store.ts`
 - Error codes: `packages/core/admin/shared/utils/mfa-error-codes.ts`
 - Routes: `packages/core/admin/server/src/routes/security-settings.ts`
 - Actions: `packages/core/admin/server/src/config/admin-actions.ts`

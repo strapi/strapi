@@ -263,7 +263,8 @@ even while the policy is off. It stays a `POST` with the id in the body.
 
 Removing the account's last factor (its only passkey, with no authenticator app) is
 `/mfa/disable`: refused with `MFA_REQUIRED` while enforcement requires the account, and otherwise
-the recovery codes and trusted devices go, the other devices are signed out and `disabled` is
+the recovery codes and trusted devices go, the other logins are signed out (by login family, see
+[Signing other logins out](./12-admin-two-factor.md#signing-other-logins-out)) and `disabled` is
 recorded. The controller checks this before anything is spent; the service decides again inside
 the removal's transaction, which first locks the account's state row (not on SQLite, which runs one
 write transaction at a time). So two removals at once, the app and the only passkey, cannot leave a
@@ -279,8 +280,9 @@ An administrator's view of another user:
 The administrator removal refuses the acting administrator's own account, as a reset does: the
 profile is the way. When the passkeys were the user's last factor, the user is left as a reset
 leaves them: recovery codes and trusted devices removed, every session signed out, `disabled`
-recorded and announced. The service (`clearPasskeys`) does this and records `passkey_removed` inside
-the removal's transaction, so a failed eviction puts the passkeys back.
+recorded and announced. The service (`clearPasskeys` in `services/mfa-removal.ts`) does this and
+records `passkey_removed` inside the removal's transaction, so a failed eviction puts the passkeys
+back.
 
 A count, not an inventory of somebody's hardware.
 
@@ -335,10 +337,11 @@ use `role="gridcell"`, not `cell`.
 
 ## Key files
 
-- Service: `packages/core/admin/server/src/services/mfa-passkeys.ts` (`resolveWebauthnRp`, both
-  ceremonies, the user handle). Composed into `services/mfa.ts`, which wraps the two registration
-  entry points so the policy and enrolment invariants hold for every caller, not only the
-  controller, and owns the last-factor rules of the removals
+- Service: `packages/core/admin/server/src/services/mfa-passkeys.ts` (both ceremonies, the user
+  handle) and `services/mfa-passkeys-rp.ts` (`resolveWebauthnRp`, re-exported by
+  `mfa-passkeys.ts`). Composed into the `admin::mfa` facade (`services/mfa.ts`), which wraps the
+  two registration entry points so the policy and enrolment invariants hold for every caller, not
+  only the controller. The last-factor rules of the removals are in `services/mfa-removal.ts`
 - Model: `packages/core/admin/server/src/mfa/models/mfa-factor.ts`
 - Contracts: `packages/core/admin/shared/contracts/mfa.ts`
 - Admin panel: `admin/src/utils/webauthn.ts` (browser-support detection and the ceremony wrappers),
