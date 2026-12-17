@@ -1,4 +1,4 @@
-import crypto from 'node:crypto';
+import { sha256Hex } from '../../utils/hash';
 
 const ADMIN_USERS_TABLE = 'admin_users';
 const REGISTRATION_TOKEN_COLUMN = 'registration_token';
@@ -40,8 +40,7 @@ type Migration = {
   down(): Promise<void>;
 };
 
-const hashRegistrationToken = (token: string): string =>
-  crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+const hashRegistrationToken = sha256Hex;
 
 /**
  * Admin invitation tokens are now stored as their sha256 with an expiry. Pending invitations

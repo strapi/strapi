@@ -7,6 +7,7 @@ import type { MfaEventMetadata, MfaEventType } from './mfa';
 import { createMfaQuery } from '../mfa/query';
 import { isMfaFlagOn } from '../mfa/flag';
 import { TRUSTED_DEVICE_UID } from '../mfa/models';
+import { hmacSha256Hex, sha256Hex, timingSafeEqualString } from '../utils/hash';
 
 export { TRUSTED_DEVICE_UID };
 
@@ -30,10 +31,8 @@ export interface TrustedDeviceRow {
   createdAt: Date | string;
 }
 
-/** sha256, not bcrypt: 256 bits of CSPRNG output leave nothing for a slow hash to protect.
- * Recovery codes are bcrypted because those carry 50. */
-export const hashTrustToken = (token: string): string =>
-  crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+/** The stored form of a trust cookie (see `sha256Hex`). */
+export const hashTrustToken = sha256Hex;
 
 /** Domain separation: the binding key must never produce a value any other use of the secret does. */
 const PASSWORD_BINDING_LABEL = 'strapi:admin:mfa:trusted-device:password-binding';
@@ -52,17 +51,10 @@ const PASSWORD_BINDING_LABEL = 'strapi:admin:mfa:trusted-device:password-binding
 export const passwordBindingOf = (
   secret: string,
   passwordHash: string | null | undefined
-): string =>
-  crypto
-    .createHmac('sha256', secret)
-    .update(`${PASSWORD_BINDING_LABEL}\0`, 'utf8')
-    .update(passwordHash ?? '', 'utf8')
-    .digest('hex');
+): string => hmacSha256Hex(secret, PASSWORD_BINDING_LABEL, passwordHash ?? '');
 
 const bindingMatches = (stored: string | null | undefined, current: string): boolean =>
-  typeof stored === 'string' &&
-  stored.length === current.length &&
-  crypto.timingSafeEqual(Buffer.from(stored), Buffer.from(current));
+  typeof stored === 'string' && timingSafeEqualString(stored, current);
 
 /** The stored expiry is the promise made at grant and never slides; the ceiling is current policy.
  * So lowering `days` cuts every trust immediately with no row rewrite, and raising it extends

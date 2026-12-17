@@ -19,7 +19,7 @@ import { MFA_REAUTH_EVENT } from '../audit-logs/mfa';
 import { createMfaQuery } from '../mfa/query';
 import { STEP_UP_UID } from '../mfa/models';
 import { getCallingAdminToken } from './permission/ceiling-requester';
-import { hashTrustToken } from './mfa-trusted-devices';
+import { sha256Hex } from '../utils/hash';
 
 export { STEP_UP_UID };
 
@@ -250,7 +250,7 @@ export const createStepUp = (deps: StepUpDeps) => {
     const reauthToken = crypto.randomBytes(TOKEN_BYTES).toString('base64url');
     await query().create({
       data: {
-        tokenHash: hashTrustToken(reauthToken),
+        tokenHash: sha256Hex(reauthToken),
         userId: Number(user.id),
         familyId: family.familyId,
         action: credential.action,
@@ -286,7 +286,7 @@ export const createStepUp = (deps: StepUpDeps) => {
       throw reauthInvalid();
     }
     return {
-      tokenHash: hashTrustToken(token),
+      tokenHash: sha256Hex(token),
       userId: Number(user.id),
       familyId: family.familyId,
       action,

@@ -21,7 +21,7 @@ import type { PasskeySettings } from '../../../shared/contracts/security-setting
 import type { MfaConfig } from '../config/mfa';
 import type { AttemptReservation, MfaEventMetadata, MfaEventType } from './mfa';
 import { warnOnce } from '../mfa/settings';
-import { hashTrustToken } from './mfa-trusted-devices';
+import { sha256Hex } from '../utils/hash';
 import { createMfaQuery } from '../mfa/query';
 import { CHALLENGE_UID, FACTOR_UID, USER_STATE_UID } from '../mfa/models';
 
@@ -549,7 +549,7 @@ export const createPasskeys = ({
     pendingPasswordHash?: string | null;
   } | null> => {
     const challenge = await challengeQuery().findOne({
-      where: { token: hashTrustToken(challengeToken), ...scopeWhere(scope) },
+      where: { token: sha256Hex(challengeToken), ...scopeWhere(scope) },
     });
     if (!challenge || challenge.consumedAt) {
       return null;
@@ -816,7 +816,7 @@ export const createPasskeys = ({
     const challengeToken = crypto.randomBytes(32).toString('hex');
     const created = await challengeQuery().create({
       data: {
-        token: hashTrustToken(challengeToken),
+        token: sha256Hex(challengeToken),
         userId: Number(userId),
         purpose: 'reauth',
         familyId,

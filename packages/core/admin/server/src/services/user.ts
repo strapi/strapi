@@ -24,7 +24,7 @@ import type {
 import { password as passwordValidator } from '../validation/common-validators';
 import { getService } from '../utils';
 import type { AdminRoleWithUsersCount } from './role';
-import { hashTrustToken as hashToken } from './mfa-trusted-devices';
+import { sha256Hex as hashToken } from '../utils/hash';
 import { expiresInToSeconds } from './token';
 
 const { SUPER_ADMIN_CODE } = constants;

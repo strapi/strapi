@@ -29,7 +29,8 @@ import type {
   MfaEnforcement,
   MfaEnforcementMode,
 } from '../../../shared/contracts/security-settings';
-import { createTrustedDevices, hashTrustToken } from './mfa-trusted-devices';
+import { createTrustedDevices } from './mfa-trusted-devices';
+import { sha256Hex } from '../utils/hash';
 import { createPasskeys, PASSKEYS_DISABLED, PASSKEY_NEEDS_ENROLMENT } from './mfa-passkeys';
 import { createStepUp } from './mfa-step-up';
 import { signOutOtherLogins } from './mfa-sessions';
@@ -1945,7 +1946,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
 
     await challengeQuery().create({
       data: {
-        token: hashTrustToken(token),
+        token: sha256Hex(token),
         userId: userIdOf(userId),
         purpose: 'login',
         attempts: 0,
@@ -2006,7 +2007,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
   const verifyChallenge = async (token: string, code: string): Promise<VerifyChallengeResult> => {
     // `login` only: a step-up challenge must never complete a login
     const challenge = await challengeQuery().findOne({
-      where: { token: hashTrustToken(token), purpose: 'login' },
+      where: { token: sha256Hex(token), purpose: 'login' },
     });
 
     if (!challenge || challenge.consumedAt) {
