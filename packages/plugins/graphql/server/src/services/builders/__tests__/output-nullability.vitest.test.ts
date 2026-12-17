@@ -2,12 +2,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import createTypeBuilder from '../type';
 
-/** A strapi whose graphql plugin offers what `buildTypeDefinition` reads, opted in to nullable output or not */
+/** A strapi whose graphql plugin offers what `buildTypeDefinition` reads, with `relaxRequiredOutput` on or off */
 const makeStrapi = (optedIn: boolean) => {
   const services: Record<string, any> = {
     extension: {
       shadowCRUD: () => ({ field: () => ({ hasOutputEnabled: () => true }) }),
-      isRequiredOutputRelaxed: () => optedIn,
     },
     utils: {
       naming: {
@@ -30,7 +29,11 @@ const makeStrapi = (optedIn: boolean) => {
   return {
     plugin(name: string) {
       if (name === 'graphql') {
-        return { service: (service: string) => services[service], config: () => false };
+        return {
+          service: (service: string) => services[service],
+          config: (key: string, fallback: unknown) =>
+            key === 'relaxRequiredOutput' ? optedIn : fallback,
+        };
       }
 
       return undefined;
@@ -82,7 +85,7 @@ describe('output types', () => {
     delete (globalThis as any).strapi;
   });
 
-  it('keep required fields non-null when no plugin opted in', () => {
+  it('keep required fields non-null when relaxRequiredOutput is off', () => {
     expect(fieldsOf(false)).toEqual({
       documentId: { nonNull: true },
       title: { nonNull: true },
@@ -90,7 +93,7 @@ describe('output types', () => {
     });
   });
 
-  it('make required output fields nullable once a plugin opted in, and keep documentId non-null', () => {
+  it('make required output fields nullable when relaxRequiredOutput is on, and keep documentId non-null', () => {
     expect(fieldsOf(true)).toEqual({
       documentId: { nonNull: true },
       title: { nonNull: false },
@@ -118,7 +121,6 @@ describe('relation fields where the association resolver hides the relation', ()
           isDisabled: () => false,
         }),
         use: vi.fn(),
-        isRequiredOutputRelaxed: () => false,
       },
       utils: {
         naming: {

@@ -24,6 +24,21 @@ yarn add @strapi/plugin-end-users
 npm install @strapi/plugin-end-users
 ```
 
+## GraphQL
+
+A role can hide fields from a caller, and a hidden field is `null` in a GraphQL response. A required field is non-null in the schema, so a hidden one would turn into an error and null its parent. If your roles hide required fields, set `relaxRequiredOutput` in the GraphQL plugin's configuration, which makes required fields nullable in output types (input types are unchanged):
+
+```js
+// config/plugins.js
+module.exports = {
+  graphql: {
+    config: {
+      relaxRequiredOutput: true,
+    },
+  },
+};
+```
+
 ## Documentation
 
 - [End Users plugin](https://docs.strapi.io/cms/plugins/end-users)

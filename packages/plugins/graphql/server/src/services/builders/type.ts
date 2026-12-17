@@ -19,12 +19,12 @@ export default (context: Context) => {
 
   const extension = getGraphQLService('extension');
 
-  // When a plugin opted in (end-users, outside migration check mode), a field the caller's role
-  // cannot read is null, and so is a required one: an output type that kept it non-null would turn
-  // a hidden field into an error that nulls its whole parent. Input types keep `required`, and
-  // `documentId` stays non-null. This is read once per schema build (a builders instance is made
-  // for each), so the schema is the same for every request.
-  const relaxRequired = extension.isRequiredOutputRelaxed();
+  // With `relaxRequiredOutput` on in the plugin's config, a field the caller's role cannot read
+  // (a plugin that hides fields) is null, and so is a required one: an output type that kept it
+  // non-null would turn a hidden field into an error that nulls its whole parent. Input types keep
+  // `required`, and `documentId` stays non-null. This is read once per schema build (a builders
+  // instance is made for each), so the schema is the same for every request.
+  const relaxRequired = !!strapi.plugin('graphql').config('relaxRequiredOutput', false);
 
   /**
    * Add a scalar attribute to the type definition
