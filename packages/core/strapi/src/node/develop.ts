@@ -6,7 +6,6 @@ import type { CLIContext } from '../cli/types';
 import { cleanupDistDirectory } from './core/clean-dist';
 import { handleAdminDependencies } from './core/ensure-admin-dependencies';
 import { getTimer, prettyTime } from './core/timer';
-import type { WebpackWatcher } from './webpack/watch';
 import type { ViteWatcher } from './vite/watch';
 import type { Logger } from '../cli/utils/logger';
 
@@ -28,12 +27,6 @@ const buildCtx = lazy<typeof import('./create-build-context')>('./create-build-c
 const staticFs = lazy<typeof import('./staticFiles')>('./staticFiles');
 
 interface DevelopOptions extends CLIContext {
-  /**
-   * Which bundler to use for building.
-   *
-   * @default vite
-   */
-  bundler?: 'webpack' | 'vite';
   polling?: boolean;
   /**
    * Open the admin in a browser after the server listens. `true` opens it on the first start of
@@ -126,13 +119,8 @@ const develop = async ({
 
       await staticFs().writeStaticClientFiles(ctx);
 
-      if (ctx.bundler === 'webpack') {
-        const { build: buildWebpack } = await import('./webpack/build');
-        await buildWebpack(ctx);
-      } else if (ctx.bundler === 'vite') {
-        const { build: buildVite } = await import('./vite/build');
-        await buildVite(ctx);
-      }
+      const { build: buildVite } = await import('./vite/build');
+      await buildVite(ctx);
 
       const adminDuration = timer.end('creatingAdmin');
       adminSpinner.text = `Creating admin (${prettyTime(adminDuration)})`;
@@ -207,7 +195,7 @@ const develop = async ({
      * If we're watching the admin panel then we're going to attach the watcher
      * as a strapi middleware.
      */
-    let bundleWatcher: WebpackWatcher | ViteWatcher | undefined;
+    let bundleWatcher: ViteWatcher | undefined;
 
     const strapiInstance = await strapi.load();
 
@@ -263,13 +251,8 @@ const develop = async ({
 
         await staticFs().writeStaticClientFiles(ctx);
 
-        if (ctx.bundler === 'webpack') {
-          const { watch: watchWebpack } = await import('./webpack/watch');
-          bundleWatcher = await watchWebpack(ctx);
-        } else if (ctx.bundler === 'vite') {
-          const { watch: watchVite } = await import('./vite/watch');
-          bundleWatcher = await watchVite(ctx);
-        }
+        const { watch: watchVite } = await import('./vite/watch');
+        bundleWatcher = await watchVite(ctx);
 
         const adminDuration = timer.end('creatingAdmin');
         adminSpinner.text = `Creating admin (${prettyTime(adminDuration)})`;

@@ -47,7 +47,6 @@ const buildContext = (overrides: Record<string, unknown> = {}): BuildContext =>
     runtimeDir: `${process.cwd()}/.strapi/client`,
     logger: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
     strapi: { internal_config: {}, server: { httpServer: http.createServer() } },
-    bundler: 'vite' as const,
     options: { minify: true, sourcemap: false },
     plugins: [],
     scanRoots: [],

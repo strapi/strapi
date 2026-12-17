@@ -7,12 +7,6 @@ import { writeStaticClientFiles } from './staticFiles';
 
 interface BuildOptions extends CLIContext {
   /**
-   * Which bundler to use for building.
-   *
-   * @default vite
-   */
-  bundler?: 'webpack' | 'vite';
-  /**
    * Minify the output
    *
    * @default true
@@ -90,13 +84,8 @@ const build = async ({ logger, cwd, tsconfig, installDeps = false, ...options }:
   try {
     await writeStaticClientFiles(ctx);
 
-    if (ctx.bundler === 'webpack') {
-      const { build: buildWebpack } = await import('./webpack/build');
-      await buildWebpack(ctx);
-    } else if (ctx.bundler === 'vite') {
-      const { build: buildVite } = await import('./vite/build');
-      await buildVite(ctx);
-    }
+    const { build: buildVite } = await import('./vite/build');
+    await buildVite(ctx);
 
     const buildDuration = timer.end('buildAdmin');
     buildingSpinner.text = `Building admin panel (${prettyTime(buildDuration)})`;
