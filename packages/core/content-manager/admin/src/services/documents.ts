@@ -411,6 +411,7 @@ const documentApi = contentManagerApi.injectEndpoints({
           },
           { type: 'Document', id: `${model}_LIST` },
           'Relations',
+          { type: 'UidAvailability', id: model },
           'RecentDocumentList',
           'CountDocuments',
           'UpcomingReleasesList',
@@ -436,6 +437,7 @@ const documentApi = contentManagerApi.injectEndpoints({
       invalidatesTags: (_res, _error, { model, documentIds }) => {
         return [
           ...documentIds.map((id) => ({ type: 'Document' as const, id: `${model}_${id}` })),
+          { type: 'UidAvailability', id: model },
           'RecentDocumentList',
           'CountDocuments',
           'UpcomingReleasesList',
@@ -548,6 +550,7 @@ const documentApi = contentManagerApi.injectEndpoints({
             type: 'Document',
             id: collectionType !== SINGLE_TYPES ? `${model}_${documentId}` : model,
           },
+          { type: 'UidAvailability', id: model },
           'RecentDocumentList',
           'CountDocuments',
           'UpcomingReleasesList',
@@ -571,6 +574,7 @@ const documentApi = contentManagerApi.injectEndpoints({
       }),
       invalidatesTags: (_res, _error, { model, documentIds }) => [
         ...documentIds.map((id) => ({ type: 'Document' as const, id: `${model}_${id}` })),
+        { type: 'UidAvailability', id: model },
         'RecentDocumentList',
         'CountDocuments',
         'UpcomingReleasesList',

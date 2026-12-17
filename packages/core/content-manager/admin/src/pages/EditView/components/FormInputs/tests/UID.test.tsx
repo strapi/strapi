@@ -3,6 +3,7 @@ import { render as renderRTL, waitFor, act, screen, server } from '@tests/utils'
 import { http, HttpResponse } from 'msw';
 import { Route, Routes } from 'react-router-dom';
 
+import { RelationModalRenderer } from '../Relations/RelationModal';
 import { UIDInput, UIDInputProps } from '../UID';
 
 const waitForInput = async () => {
@@ -12,28 +13,45 @@ const waitForInput = async () => {
 
 const render = ({
   initialValues = { name: 'test' },
+  initialEntry = '/content-manager/collection-types/api::address.address/create',
+  inRelationModal = false,
   ...props
-}: Partial<UIDInputProps> & { initialValues?: object } = {}) =>
-  renderRTL(<UIDInput label="Label" name="name" type="uid" {...props} />, {
+}: Partial<UIDInputProps> & {
+  initialValues?: object;
+  initialEntry?: string;
+  inRelationModal?: boolean;
+} = {}) => {
+  const input = <UIDInput label="Label" name="name" type="uid" {...props} />;
+  const ui = inRelationModal ? <RelationModalRenderer>{() => input}</RelationModalRenderer> : input;
+
+  return renderRTL(ui, {
     renderOptions: {
       wrapper: ({ children }) => (
         <Routes>
-          <Route
-            path="/content-manager/:collectionType/:slug/:id"
-            element={
-              <Form method="POST" onSubmit={jest.fn()} initialValues={initialValues}>
-                {children}
-              </Form>
-            }
-          />
+          {[
+            '/content-manager/:collectionType/:slug',
+            '/content-manager/:collectionType/:slug/:id',
+            '/content-manager/:collectionType/:slug/clone/:origin',
+          ].map((path) => (
+            <Route
+              key={path}
+              path={path}
+              element={
+                <Form method="POST" onSubmit={jest.fn()} initialValues={initialValues}>
+                  {children}
+                </Form>
+              }
+            />
+          ))}
         </Routes>
       ),
     },
     userEventOptions: {
       advanceTimers: jest.advanceTimersByTime,
     },
-    initialEntries: ['/content-manager/collection-types/api::address.address/create'],
+    initialEntries: [initialEntry],
   });
+};
 
 describe('UIDInput', () => {
   // If a previous test throws before `jest.useRealTimers()`, fake timers leak into
@@ -248,5 +266,78 @@ describe('UIDInput', () => {
 
     expect(screen.queryByText('Available')).not.toBeInTheDocument();
     expect(screen.queryByText('Unavailable')).not.toBeInTheDocument();
+  });
+
+  test.each([
+    ['the document being edited', 'collection-types/api::address.address/12345', '12345', false],
+    ['the document of a single type', 'single-types/api::address.address', '12345', false],
+    ['no document when creating', 'collection-types/api::address.address/create', undefined, false],
+    [
+      'no document when cloning',
+      'collection-types/api::address.address/clone/12345',
+      undefined,
+      false,
+    ],
+    [
+      'the document of a relation modal opened when cloning',
+      'collection-types/api::address.address/clone/12345',
+      '12345',
+      true,
+    ],
+  ])('Sends %s with the generate request', async (_label, path, expected, inRelationModal) => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'setImmediate'] });
+    let body: { documentId?: string } = { documentId: 'no request yet' };
+    server.use(
+      http.get('/content-manager/single-types/:uid', () =>
+        HttpResponse.json({ data: { documentId: '12345', id: 1 }, meta: {} })
+      ),
+      http.post<never, { documentId?: string }>(
+        '/content-manager/uid/generate',
+        async ({ request }) => {
+          body = await request.json();
+
+          return HttpResponse.json({ data: 'regenerated' });
+        }
+      )
+    );
+
+    const { user } = render({
+      initialEntry: `/content-manager/${path}`,
+      inRelationModal,
+    });
+    await waitForInput();
+
+    await waitFor(async () => {
+      await user.click(screen.getByRole('button', { name: /regenerate/i }));
+      expect(body.documentId).toBe(expected);
+    });
+  });
+
+  test.each([
+    ['Checks the unchanged value when cloning', false, 1],
+    ['Does not check the unchanged value in a relation modal opened when cloning', true, 0],
+  ])('%s', async (_label, inRelationModal, expected) => {
+    let availabilityChecks = 0;
+    server.use(
+      http.post('/content-manager/uid/check-availability', () => {
+        availabilityChecks += 1;
+
+        return HttpResponse.json({ isAvailable: false });
+      })
+    );
+
+    render({
+      initialEntry: '/content-manager/collection-types/api::address.address/clone/12345',
+      inRelationModal,
+    });
+    await waitForInput();
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 500);
+      });
+    });
+
+    expect(availabilityChecks).toBe(expected);
+    expect(screen.queryAllByText('Unavailable')).toHaveLength(expected);
   });
 });

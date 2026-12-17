@@ -176,6 +176,9 @@ paths:
                 data:
                   type: object
                   description: Current value of the entry being created or edited
+                documentId:
+                  type: string
+                  description: Document being edited, whose own published version is ignored
       responses:
         200:
           description: A generated uid value
@@ -210,6 +213,9 @@ paths:
                   type: string
                 value:
                   type: string
+                documentId:
+                  type: string
+                  description: Document being edited, whose own published version is ignored
       responses:
         200:
           description: A generated uid value

@@ -20,6 +20,7 @@ const generateUIDInputSchema = z.object({
   contentTypeUID: z.string(),
   field: z.string(),
   data: z.looseObject({}),
+  documentId: z.string().optional(),
 });
 
 const createCheckUIDAvailabilityInputSchema = (regex?: string) => {
@@ -30,6 +31,7 @@ const createCheckUIDAvailabilityInputSchema = (regex?: string) => {
     value: z.string().refine((value) => value === '' || pattern.test(value), {
       error: `Must match the custom regex or the default one "/^[A-Za-z0-9-_.~]*$/"`,
     }),
+    documentId: z.string().optional(),
   });
 };
 

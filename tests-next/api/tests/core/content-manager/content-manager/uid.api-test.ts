@@ -33,12 +33,32 @@ const model: ContentTypeDefinition = {
   },
 };
 
+const articleUid: UID.ContentType = 'api::uid-article.uid-article';
+
+const articleModel: ContentTypeDefinition = {
+  kind: 'collectionType',
+  displayName: 'uid-article',
+  singularName: 'uid-article',
+  pluralName: 'uid-articles',
+  draftAndPublish: true,
+  attributes: {
+    title: {
+      type: 'string',
+    },
+    slug: {
+      type: 'uid',
+      targetField: 'title',
+    },
+  },
+};
+
 describe('Content Manager single types', () => {
   beforeAll(async () => {
     ctx = await setupApp({
       name: 'cm-content-manager-uid',
       scaffold(app) {
         scaffoldContentType(app, model);
+        scaffoldContentType(app, articleModel);
       },
     });
 
@@ -434,6 +454,77 @@ describe('Content Manager single types', () => {
         isAvailable: false,
         suggestion: 'custom-slug-1',
       });
+    });
+  });
+
+  describe('With a slug used only by a published entry', () => {
+    let documentId: string;
+
+    const checkAvailability = (body: Record<string, unknown>) =>
+      rq({
+        url: `/content-manager/uid/check-availability`,
+        method: 'POST',
+        body: { contentTypeUID: articleUid, field: 'slug', ...body },
+      });
+
+    const generate = (body: Record<string, unknown>) =>
+      rq({
+        url: `/content-manager/uid/generate`,
+        method: 'POST',
+        body: { contentTypeUID: articleUid, field: 'slug', ...body },
+      });
+
+    beforeAll(async () => {
+      const published = await rq({
+        url: `/content-manager/collection-types/${articleUid}/actions/publish`,
+        method: 'POST',
+        body: { title: 'First post', slug: 'first-post' },
+      });
+      expect(published.statusCode).toBe(200);
+      documentId = published.body.data.documentId;
+
+      const renamed = await rq({
+        url: `/content-manager/collection-types/${articleUid}/${documentId}`,
+        method: 'PUT',
+        body: { title: 'First post', slug: 'first-post-v2' },
+      });
+      expect(renamed.statusCode).toBe(200);
+    });
+
+    test('Is not available for another entry, which could not publish it', async () => {
+      const res = await checkAvailability({ value: 'first-post' });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toEqual({ isAvailable: false, suggestion: 'first-post-1' });
+
+      const publish = await rq({
+        url: `/content-manager/collection-types/${articleUid}/actions/publish`,
+        method: 'POST',
+        body: { title: 'Hello again', slug: 'first-post' },
+      });
+      expect(publish.statusCode).toBe(400);
+    });
+
+    test('Is not generated for another entry', async () => {
+      const res = await generate({ data: { title: 'First post' } });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body.data).toBe('first-post-1');
+    });
+
+    test('Stays available for the entry that published it', async () => {
+      const available = await checkAvailability({ value: 'first-post', documentId });
+      expect(available.body).toEqual({ isAvailable: true, suggestion: null });
+
+      const generated = await generate({ data: { title: 'First post' }, documentId });
+      expect(generated.body.data).toBe('first-post');
+
+      const publish = await rq({
+        url: `/content-manager/collection-types/${articleUid}/${documentId}/actions/publish`,
+        method: 'POST',
+        body: { title: 'First post', slug: 'first-post' },
+      });
+      expect(publish.statusCode).toBe(200);
     });
   });
 });

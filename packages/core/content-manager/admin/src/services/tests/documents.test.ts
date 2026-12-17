@@ -2,7 +2,13 @@ import { act, renderHook, server, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 import { useStore } from 'react-redux';
 
-import { useGetDocumentQuery, useUpdateDocumentMutation } from '../documents';
+import {
+  useGetDocumentQuery,
+  usePublishDocumentMutation,
+  useUnpublishDocumentMutation,
+  useUpdateDocumentMutation,
+} from '../documents';
+import { useGetAvailabilityQuery } from '../uid';
 
 const documentArg = {
   collectionType: 'collection-types',
@@ -161,5 +167,43 @@ describe('updateDocument', () => {
     });
 
     await waitFor(() => expect(result.current.document.data?.data?.title).toBe('Saved title'));
+  });
+});
+
+describe('UID availability', () => {
+  it('is checked again after a document is published or unpublished', async () => {
+    let checks = 0;
+    server.use(
+      http.post('/content-manager/uid/check-availability', () => {
+        checks += 1;
+
+        return HttpResponse.json({ isAvailable: true, suggestion: null });
+      }),
+      http.post('/content-manager/collection-types/:model/:documentId/actions/:action', () =>
+        HttpResponse.json(documentResponse)
+      )
+    );
+
+    const { result } = renderHook(() => ({
+      availability: useGetAvailabilityQuery({
+        contentTypeUID: documentArg.model,
+        field: 'slug',
+        value: 'first-post',
+        params: {},
+      }),
+      publish: usePublishDocumentMutation(),
+      unpublish: useUnpublishDocumentMutation(),
+    }));
+    await waitFor(() => expect(checks).toBe(1));
+
+    await act(async () => {
+      await result.current.publish[0]({ ...documentArg, data: {} });
+    });
+    await waitFor(() => expect(checks).toBe(2));
+
+    await act(async () => {
+      await result.current.unpublish[0]({ ...documentArg, data: {} });
+    });
+    await waitFor(() => expect(checks).toBe(3));
   });
 });
