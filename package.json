@@ -106,7 +106,9 @@
     "tmp@^0.2.3": "0.2.7",
     "tmp@~0.2.1": "0.2.7",
     "@types/node": "22.20.0",
-    "@types/react": "18.3.2"
+    "@types/react": "18.3.2",
+    "semver@7.8.5": "7.8.6",
+    "semver@~7.5.4": "7.8.6"
   },
   "dependenciesMeta": {
     "better-sqlite3": {
@@ -183,7 +185,7 @@
     "rimraf": "6.1.3",
     "rollup": "4.64.12",
     "rollup-plugin-html": "0.2.1",
-    "semver": "7.7.4",
+    "semver": "7.8.6",
     "syncpack": "13.0.4",
     "tar": "8.1.5",
     "tsx": "4.22.4",
