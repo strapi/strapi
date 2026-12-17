@@ -79,20 +79,26 @@ export default class PostgresDialect extends Dialect {
       'SET LOCAL tcp_keepalives_count = 6',
     ];
 
-    await this.db.connection.raw(`SAVEPOINT ${savepoint}`).connection(conn);
+    for (const sql of settings) {
+      await this.db.connection.raw(`SAVEPOINT ${savepoint}`).connection(conn);
 
-    try {
-      for (const sql of settings) {
+      try {
         await this.db.connection.raw(sql).connection(conn);
+        await this.db.connection.raw(`RELEASE SAVEPOINT ${savepoint}`).connection(conn);
+      } catch (error) {
+        try {
+          await this.db.connection.raw(`ROLLBACK TO SAVEPOINT ${savepoint}`).connection(conn);
+          await this.db.connection.raw(`RELEASE SAVEPOINT ${savepoint}`).connection(conn);
+        } catch {
+          // If rolling back the savepoint fails, the connection itself is broken;
+          // preserve the original error instead of logging a misleading GUC warning.
+          throw error;
+        }
+        const message = error instanceof Error ? error.message : String(error);
+        this.db.logger?.warn(
+          `Could not apply optional PostgreSQL migration lock settings (${message}); continuing with server defaults.`
+        );
       }
-      await this.db.connection.raw(`RELEASE SAVEPOINT ${savepoint}`).connection(conn);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.db.logger?.warn(
-        `Could not apply optional PostgreSQL migration lock settings (${message}); continuing with server defaults.`
-      );
-      await this.db.connection.raw(`ROLLBACK TO SAVEPOINT ${savepoint}`).connection(conn);
-      await this.db.connection.raw(`RELEASE SAVEPOINT ${savepoint}`).connection(conn);
     }
   }
 
@@ -154,6 +160,14 @@ export default class PostgresDialect extends Dialect {
       {
         lockName,
         reconnectDelayMs: pollIntervalMs,
+        deadlineMs: timeoutSeconds !== undefined ? waitDeadline : undefined,
+        createTimeoutError:
+          timeoutSeconds !== undefined
+            ? () =>
+                new MigrationLockTimeoutError(
+                  `Timed out after ${timeoutSeconds}s waiting for PostgreSQL migration lock "${lockName}"`
+                )
+            : undefined,
         acquire: async (conn) => {
           try {
             // Force READ COMMITTED so servers configured with REPEATABLE READ or

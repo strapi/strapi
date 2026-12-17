@@ -32,6 +32,9 @@ interface KnexLockClient {
   releaseConnection(connection: unknown): Promise<unknown>;
   acquireRawConnection?: () => Promise<unknown>;
   destroyRawConnection?: (connection: unknown) => Promise<unknown>;
+  config?: { connectionPool?: unknown };
+  _ownsPool?: boolean;
+  connectionConfigProvider?: unknown;
 }
 
 export interface AdvisoryLockKeepAlive {
@@ -55,6 +58,13 @@ export interface AdvisoryLockHandlers {
    */
   maxReconnects?: number;
   reconnectDelayMs?: number;
+  /**
+   * Optional absolute deadline (ms since epoch) when an explicit timeoutSeconds
+   * was requested, so mid-wait reconnects respect the timeout instead of sleeping
+   * past it or failing open.
+   */
+  deadlineMs?: number;
+  createTimeoutError?: () => MigrationLockTimeoutError;
 }
 
 const syncLockStorage = new AsyncLocalStorage<Map<Database, Set<string>>>();
@@ -201,11 +211,17 @@ export const runWithPinnedConnectionLock = async <T>(
     allowUnlocked = true,
     maxReconnects = DEFAULT_MIGRATION_LOCK_MAX_RECONNECTS,
     reconnectDelayMs = DEFAULT_MIGRATION_LOCK_RECONNECT_DELAY_MS,
+    deadlineMs,
+    createTimeoutError,
   }: AdvisoryLockHandlers,
   fn: () => Promise<T>
 ): Promise<T> => {
   const client = db.connection.client as KnexLockClient;
+  const hasExternalPool = Boolean(client.config?.connectionPool) || client._ownsPool === false;
+  const hasDynamicConnection = typeof client.connectionConfigProvider === 'function';
   const useRawConnection =
+    !hasExternalPool &&
+    !hasDynamicConnection &&
     typeof client.acquireRawConnection === 'function' &&
     typeof client.destroyRawConnection === 'function';
 
@@ -241,7 +257,7 @@ export const runWithPinnedConnectionLock = async <T>(
       // immediately so the database server releases any session-scoped lock
       // or rolls back any open lock transaction.
       (activeConn as { __knex__disposed?: unknown }).__knex__disposed = disposeReason;
-      if (typeof client.destroyRawConnection === 'function') {
+      if (!hasExternalPool && typeof client.destroyRawConnection === 'function') {
         try {
           await client.destroyRawConnection(activeConn);
         } catch {
@@ -257,6 +273,8 @@ export const runWithPinnedConnectionLock = async <T>(
     }
   };
 
+  let wasWaiting = false;
+
   for (let reconnects = 0; ; reconnects += 1) {
     try {
       conn = useRawConnection
@@ -270,18 +288,40 @@ export const runWithPinnedConnectionLock = async <T>(
     } catch (error) {
       await disposeAndReleaseConnection(true, error);
 
-      if (error instanceof MigrationLockTimeoutError || allowUnlocked === false) {
+      if (error instanceof MigrationLockTimeoutError) {
         throw error;
       }
 
-      // The connection dropped while waiting for another instance. Open a new one and
+      if (error instanceof MigrationLockConnectionLostError) {
+        wasWaiting = true;
+      }
+
+      if (wasWaiting && deadlineMs !== undefined && Date.now() >= deadlineMs) {
+        throw (
+          createTimeoutError?.() ??
+          new MigrationLockTimeoutError(
+            `Timed out waiting for migration lock "${lockName}" after connection loss.`
+          )
+        );
+      }
+
+      // The connection dropped while waiting for another instance (or a reconnect
+      // attempt failed to establish a replacement connection). Open a new one and
       // keep waiting, so the wait does not turn into an unlocked run.
-      if (error instanceof MigrationLockConnectionLostError && reconnects < maxReconnects) {
+      if (wasWaiting && reconnects < maxReconnects) {
         db.logger?.warn(
           `${formatErrorMessage(error)}; reconnecting (${reconnects + 1}/${maxReconnects}).`
         );
-        await sleep(reconnectDelayMs);
+        const sleepMs =
+          deadlineMs === undefined
+            ? reconnectDelayMs
+            : Math.min(reconnectDelayMs, Math.max(0, deadlineMs - Date.now()));
+        await sleep(sleepMs);
         continue;
+      }
+
+      if (allowUnlocked === false) {
+        throw error;
       }
 
       db.logger?.warn(
