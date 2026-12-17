@@ -86,11 +86,13 @@ const defaultPostgresOnRaw = async (sql: string) => {
 
 const expectedPostgresSetupSql = [
   'BEGIN ISOLATION LEVEL READ COMMITTED',
+  'SAVEPOINT strapi_migration_lock_settings',
   "SET LOCAL idle_in_transaction_session_timeout = '0'",
   "SELECT set_config('transaction_timeout', '0', true) WHERE current_setting('transaction_timeout', true) IS NOT NULL",
   'SET LOCAL tcp_keepalives_idle = 60',
   'SET LOCAL tcp_keepalives_interval = 10',
   'SET LOCAL tcp_keepalives_count = 6',
+  'RELEASE SAVEPOINT strapi_migration_lock_settings',
 ];
 
 describe('migration lock helpers', () => {
@@ -327,8 +329,8 @@ describe('PostgresDialect.withMigrationLock', () => {
   it('fails open with a warning and runs callback unlocked when a non-timeout error occurs during lock acquisition', async () => {
     const { db, client, calls, rawConn, logger } = createMockDb({
       async onRaw(sql) {
-        if (sql.includes('tcp_keepalives_idle')) {
-          throw new Error('permission denied to set parameter "tcp_keepalives_idle"');
+        if (sql.includes('pg_try_advisory_xact_lock')) {
+          throw new Error('permission denied for function pg_try_advisory_xact_lock');
         }
         return { rows: [] };
       },
@@ -350,6 +352,75 @@ describe('PostgresDialect.withMigrationLock', () => {
     });
     expect(client.destroyRawConnection).toHaveBeenCalledWith(rawConn);
   });
+
+  it('keeps the advisory lock when an optional session setting is rejected, by rolling back to the savepoint', async () => {
+    const { db, client, calls, logger } = createMockDb({
+      async onRaw(sql) {
+        if (sql.startsWith('SET LOCAL tcp_keepalives_idle')) {
+          throw new Error('permission denied to set parameter "tcp_keepalives_idle"');
+        }
+        if (sql.includes('pg_try_advisory_xact_lock')) {
+          return { rows: [{ acquired: true }] };
+        }
+        return { rows: [] };
+      },
+    });
+    const dialect = new PostgresDialect(db);
+    const [key1, key2] = getPostgresAdvisoryLockKeys('strapi:public:strapi_migrations');
+    const fn = jest.fn().mockResolvedValue('ran-locked');
+
+    const result = await dialect.withMigrationLock('strapi_migrations', fn);
+
+    expect(result).toBe('ran-locked');
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Could not apply optional PostgreSQL migration lock settings')
+    );
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('continuing without a distributed lock')
+    );
+    expect(calls.map((c) => c.sql)).toEqual([
+      'BEGIN ISOLATION LEVEL READ COMMITTED',
+      'SAVEPOINT strapi_migration_lock_settings',
+      "SET LOCAL idle_in_transaction_session_timeout = '0'",
+      "SELECT set_config('transaction_timeout', '0', true) WHERE current_setting('transaction_timeout', true) IS NOT NULL",
+      'SET LOCAL tcp_keepalives_idle = 60',
+      'ROLLBACK TO SAVEPOINT strapi_migration_lock_settings',
+      'RELEASE SAVEPOINT strapi_migration_lock_settings',
+      `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`,
+      'COMMIT',
+    ]);
+    expect(client.destroyRawConnection).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['null', null],
+    ['a string', 't'],
+    ['undefined', undefined],
+  ])(
+    'fails open instead of polling when pg_try_advisory_xact_lock returns %s',
+    async (_label, acquired) => {
+      const { db, calls, logger } = createMockDb({
+        async onRaw(sql) {
+          if (sql.includes('pg_try_advisory_xact_lock')) {
+            return { rows: [{ acquired }] };
+          }
+          return { rows: [] };
+        },
+      });
+      const dialect = new PostgresDialect(db);
+      const fn = jest.fn().mockResolvedValue('ran-unlocked');
+
+      const result = await dialect.withMigrationLock('strapi_migrations', fn);
+
+      expect(result).toBe('ran-unlocked');
+      expect(fn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Unexpected result from pg_try_advisory_xact_lock')
+      );
+      expect(calls.filter((c) => c.sql.includes('pg_try_advisory_xact_lock'))).toHaveLength(1);
+    }
+  );
 
   it('fails open with a warning when acquiring the raw lock connection itself fails', async () => {
     const { db, logger } = createMockDb({
