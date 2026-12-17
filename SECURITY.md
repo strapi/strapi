@@ -16,11 +16,11 @@ v5.x.x _GA_ or _STABLE_ releases of Strapi are supported for updates and bug fix
 
 **Security fixes ship in the latest 5.x minor release only.** We don't backport them to older minors; to get a fix, upgrade to the latest 5.x release. A vulnerability that also affects older minors is still one advisory, and its affected range lists every affected version.
 
-| Version | Support Starts | Support Ends  | Security Updates Until | Notes       |
-| ------- | -------------- | ------------- | ---------------------- | ----------- |
-| 5.x.x   | September 2024 |               |                        | LTS         |
-| 4.x.x   | November 2021  | October 2025  | April 2026             | End Of Life |
-| 3.x.x   | May 2020       | November 2022 | November 2022          | End Of Life |
+| Version | Support Starts | Support Ends  | Security Updates Until | Notes                                          |
+| ------- | -------------- | ------------- | ---------------------- | ---------------------------------------------- |
+| 5.x.x   | September 2024 |               |                        | Supported (security fixes in the latest minor) |
+| 4.x.x   | November 2021  | October 2025  | April 2026             | End Of Life                                    |
+| 3.x.x   | May 2020       | November 2022 | November 2022          | End Of Life                                    |
 
 Non-stable releases (RC, Beta, Alpha) are considered End Of Life once the corresponding GA/Stable version is released.
 
@@ -82,7 +82,7 @@ Examples of expected development-mode behavior that should **NOT** be reported a
 - MIME type and file extension restrictions for uploads not being enforced by default
 - Verbose error responses, stack traces, or debug output that only appear in development mode
 - The default admin URL, default API token configuration, and similar deploy-time choices that are documented as requiring operator configuration
-- Any behavior that reproduces in development mode but not with `NODE_ENV=production` and a hardened production configuration
+- Any behavior that reproduces in development mode but not with `NODE_ENV=production` and the production configuration described above
 
 These are documented production settings, not vulnerabilities in Strapi (CNA Operational Rule 4.1.3.4, see [What Is Not a Vulnerability](#what-is-not-a-vulnerability)). If a report only reproduces in development mode or with default development configuration, it will be closed as out of scope.
 
@@ -94,7 +94,7 @@ Submit your vulnerability via [this link](https://github.com/strapi/strapi/secur
 
 `security@strapi.io` is used in three cases only (Strapi Cloud platform reports go to `security+cloud@strapi.io` and other Strapi infrastructure to `security+infra@strapi.io`, see [Scope](#scope)): reporting when GitHub is blocked in your jurisdiction (see [If you can't use GitHub](#if-you-cant-use-github)), escalating a report that has had no response after 10 business days (see [If you have not heard from us](#if-you-have-not-heard-from-us)), and contact from CNAs and coordinators (see [CVE Assignment](#cve-assignment)).
 
-**Do not submit a CVE request yourself**, to GitHub or to any other CVE Numbering Authority (CNA). We request the CVE ourselves, at the end of the disclosure process. See [CVE Assignment](#cve-assignment) for when and why.
+For anything in [Scope](#scope), **do not submit a CVE request yourself**, to GitHub or to any other CVE Numbering Authority (CNA). We request the CVE ourselves, at the end of the disclosure process. See [CVE Assignment](#cve-assignment) for when and why.
 
 A machine-readable copy of our security contact information is also published per [RFC 9116](https://www.rfc-editor.org/rfc/rfc9116) at [`.well-known/security.txt`](https://github.com/strapi/strapi/blob/main/.well-known/security.txt) in this repository.
 
@@ -180,13 +180,13 @@ If we determine that we need additional materials (scripts, archives, screenshot
 
 ### How we classify reports
 
-| Outcome                   | What it means                                                                                                                           | What happens                                                                                        |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| **Vulnerability**         | Crosses a boundary in the [Trust Model](#trust-model) with a security impact                                                            | Accepted as a draft advisory, fixed, disclosed with a CVE                                           |
-| **Security-relevant bug** | Real, worth fixing, but no security impact under the CNA Operational Rules (for example a missing permission check on display settings) | Closed on the advisory with the reason, fixed in the open as an ordinary issue. No advisory, no CVE |
-| **Ordinary bug**          | A defect with no security dimension                                                                                                     | Closed with a pointer to the public issue tracker                                                   |
-| **Duplicate**             | Covers the same vulnerability as another report                                                                                         | Closed, and credited on the parent advisory (see [Duplicate Reports](#duplicate-reports))           |
-| **Not a vulnerability**   | Expected behaviour under the Trust Model, out of scope, or listed in [What Is Not a Vulnerability](#what-is-not-a-vulnerability)        | Closed with the reason                                                                              |
+| Outcome                   | What it means                                                                                                                          | What happens                                                                                        |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| **Vulnerability**         | Crosses a boundary in the [Trust Model](#trust-model) with a security impact                                                           | Accepted as a draft advisory, fixed, disclosed with a CVE                                           |
+| **Security-relevant bug** | Real, worth fixing, but no security impact under the CNA Operational Rules (for example a missing input check that can't be exploited) | Closed on the advisory with the reason, fixed in the open as an ordinary issue. No advisory, no CVE |
+| **Ordinary bug**          | A defect with no security dimension                                                                                                    | Closed with a pointer to the public issue tracker                                                   |
+| **Duplicate**             | Covers the same vulnerability as another report                                                                                        | Closed, and credited on the parent advisory (see [Duplicate Reports](#duplicate-reports))           |
+| **Not a vulnerability**   | Expected behaviour under the Trust Model, out of scope, or listed in [What Is Not a Vulnerability](#what-is-not-a-vulnerability)       | Closed with the reason                                                                              |
 
 ### Duplicate Reports
 
@@ -203,7 +203,7 @@ Please follow this escalation path rather than re-submitting or contacting us el
 
 1. **Wait 5 business days** from your initial submission.
 2. **After 5 business days with no review, post a polite follow-up comment on the GHSA thread itself.** This is the only supported escalation channel.
-3. **Do not** open duplicate advisories, email Strapi employees directly, post in Discord / Slack / social media, or contact `security@strapi.io` to escalate — email is not an escalation channel and these actions will not move the report forward.
+3. **Do not** open duplicate advisories, email Strapi employees directly, post in Discord / Slack / social media, or email `security@strapi.io` before the 10 business days below have passed. These actions will not move the report forward.
 
 If a further 5 business days pass with no response on the GHSA thread, you may then email `security@strapi.io` referencing the GHSA ID. At that point we will investigate why the report was not picked up.
 
@@ -281,11 +281,11 @@ The CNA with the most appropriate scope for the packages this policy covers is G
 
 If you are a CNA, a coordinator, or a bug bounty or research platform and you receive a report about these packages:
 
-- **Contact `security@strapi.io` before you assign or publish anything.** This is the first-refusal contact the CNA Operational Rules require (4.2.1.1), and the check for requests already made elsewhere (4.2.16.7 to 4.2.16.9). Many reports you receive will already be open with us through GHSA.
+- **Contact `security@strapi.io` before you assign or publish anything.** We are the supplier, and we coordinate with GitHub's CNA, which assigns our CVEs. This is the supplier contact behind the first-refusal rule (CNA Operational Rule 4.2.1.1), and the check for requests already made elsewhere (4.2.16.7 to 4.2.16.9). Many reports you receive will already be open with us through GHSA.
 - **Send the reporter to our GHSA intake:** <https://github.com/strapi/strapi/security/advisories/new>. A report is **open with us** from the day it is submitted until its advisory is published or the report is closed.
 - **Do not reserve, assign or publish a CVE for a report that is open with us.** We'll request one through GitHub when the advisory is ready to publish.
 
-**We acknowledge mail from a CNA or coordinator at `security@strapi.io` within 72 hours**, the first-refusal window in CNA Operational Rule 4.2.1.2. This commitment is for CNAs and coordinators only; reports from researchers follow [After You Report](#after-you-report). We're glad to work with CNAs and coordinators that contact us first.
+**We acknowledge mail from a CNA or coordinator at `security@strapi.io` within 72 hours**, inside the 72-hour window CNA Operational Rule 4.2.1.2 sets for publicly disclosed vulnerabilities. This commitment is for CNAs and coordinators only; reports from researchers follow [After You Report](#after-you-report). We're glad to work with CNAs and coordinators that contact us first.
 
 ### If a CVE is assigned without contacting us
 
@@ -300,7 +300,7 @@ If you are a CNA, a coordinator, or a bug bounty or research platform and you re
 
 Pursuant to the [CNA Operational Rules](https://www.cve.org/resourcessupport/allresources/cnarules) (version 4.2.1) there are certain exclusions that apply that SHOULD NOT be reported to us as vulnerabilities, these include but are not limited to:
 
-- Vulnerable packages and/or libraries that have vulnerabilities in them (CNA Operational Rule 4.1.11) but are used by Strapi UNLESS there is significant proof that the libraries cause a new vulnerability within Strapi (CNA Operational Rule 4.2.14):
+- Vulnerable packages and/or libraries that have vulnerabilities in them (CNA Operational Rule 4.1.11) but are used by Strapi, unless Strapi's use of the library makes Strapi itself vulnerable (CNA Operational Rule 4.2.14):
   > 4.1.11 The act of updating Product dependencies MUST NOT be determined to be a Vulnerability, regardless of whether the dependencies have Vulnerabilities. For example, updating a library to address a Vulnerability in that library MUST NOT be determined to be a new Vulnerability in a Product that uses the library, and a Vulnerability advisory for the Product SHOULD reference the CVE ID for the Vulnerability in the library.
 - Configuration or runtime changes made by an authorized user, such as an operator or an administrator, that are well-documented or commonly understood. This includes permissions an administrator grants to a role (CNA Operational Rule 4.1.3.5)
   > 4.1.3.5 CNAs SHOULD NOT determine well-documented or commonly understood non-default configuration or runtime changes made by an authorized user to be Vulnerabilities.
