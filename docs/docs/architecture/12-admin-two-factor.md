@@ -228,7 +228,12 @@ acting on the session alone. With the feature off neither route asks for a step-
 [Authentication](./08-authentication.md).
 
 **CORS.** `X-Strapi-Reauth` is in the default allowed headers of `strapi::cors`. A deployment that
-serves the admin from another origin and sets its own `headers` list must add it.
+serves the admin from another origin and sets its own `headers` list must add it. The feature
+bootstrap (`server/src/mfa/index.ts`) calls `warnIfCorsBlocksReauthHeader`
+(`server/src/mfa/cors-check.ts`), which reads `config/middlewares` as core does and logs one warning
+naming the header when a `strapi::cors` entry has a `headers` list (array or comma-separated
+string) that has neither `X-Strapi-Reauth` (any case) nor `'*'`. A bare `'strapi::cors'` entry or one
+with no `headers` keeps the default list and gets no warning. With the flag off nothing is checked.
 
 **In the admin panel.** `admin/src/components/StepUp/useStepUp.ts` is the client side. A component
 calls `useStepUp(action, { subjectId })` and renders `StepUpFields` inside its own dialog, so one

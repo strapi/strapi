@@ -7,6 +7,7 @@ import isSessionAuthenticated from '../policies/isSessionAuthenticated';
 import mfaRateLimit from '../middlewares/mfa-rate-limit';
 import { MFA_ACTION_UIDS } from '../services/permission/dormant-actions';
 import { persistTablesWithPrefix } from '../../../ee/server/src/services/persist-tables';
+import { warnIfCorsBlocksReauthHeader } from './cors-check';
 import { isMfaFlagOn } from './flag';
 import { registerMfaModelHooks } from './model-hooks';
 import { MFA_MODELS } from './models';
@@ -61,6 +62,7 @@ export default {
       return;
     }
 
+    warnIfCorsBlocksReauthHeader(strapi);
     await persistTablesWithPrefix('strapi_admin_mfa');
     await registerMfaActions();
     registerMfaModelHooks();

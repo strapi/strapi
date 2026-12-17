@@ -196,7 +196,9 @@ single-use, 90-second token from `POST /admin/mfa/reauth`, sent in the `X-Strapi
 header and bound to the user, the login family, the action and the target user. See
 [Step-up re-authentication](./12-admin-two-factor.md#step-up-re-authentication). The header is in
 the default allowed headers of `strapi::cors` (`packages/core/core/src/middlewares/cors.ts`); a
-deployment that serves the admin from another origin with its own `headers` list must add it. An
+deployment that serves the admin from another origin with its own `headers` list must add it.
+With the feature on, the admin logs one warning at startup when a `strapi::cors` entry in
+`config/middlewares` sets a `headers` list without it (`server/src/mfa/cors-check.ts`). An
 admin API token cannot obtain a step-up token: the `admin::isSessionAuthenticated` policy refuses it
 on every two-factor and security settings route (403), and a token whose owner is locked out of
 two-factor authentication is refused at authentication (401).

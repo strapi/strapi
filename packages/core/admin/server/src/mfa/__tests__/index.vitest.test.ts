@@ -25,6 +25,8 @@ const setup = ({ flagOn, killSwitchOn = true }: { flagOn: boolean; killSwitchOn?
   };
 
   const strapi = {
+    config: { get: vi.fn(() => undefined) },
+    log: { warn: vi.fn() },
     features: {
       future: { isEnabled: vi.fn((name: string) => name === 'unstableAdminMfa' && flagOn) },
     },
