@@ -10,7 +10,7 @@ import {
   type SetStateAction,
 } from 'react';
 
-import { useQueryParams } from '@strapi/admin/strapi-admin';
+import { deepEncodeQueryValues, useQueryParams } from '@strapi/admin/strapi-admin';
 import { parse, stringify } from 'qs';
 
 type SetQuery<TQuery> = (nextParams: TQuery, method?: 'push' | 'remove', replace?: boolean) => void;
@@ -47,7 +47,7 @@ export const ListQueryStateProvider = ({ children }: ListQueryStateProviderProps
  * `encodeSearchQuery`) read back exactly what they would from the URL.
  */
 export const useListQueryParams = <TQuery extends object>() => {
-  const urlQueryParams = useQueryParams<TQuery>();
+  const [urlQuery, setUrlQuery] = useQueryParams<TQuery>();
   const memoryState = useContext(ListQueryStateContext);
 
   const memorySearch = memoryState?.search ?? '';
@@ -80,8 +80,39 @@ export const useListQueryParams = <TQuery extends object>() => {
     [setMemorySearch]
   );
 
+  /**
+   * The toolbar filter values (`plugins[<pluginId>][<name>]`) are read back decoded, and most
+   * writes here only pass the params they change. Encoding them again on every write keeps a
+   * value with `&` or `%` intact across folder, search and sort changes.
+   */
+  const { plugins } = urlQuery.query as { plugins?: unknown };
+  const setUrlQueryKeepingPlugins = useCallback<SetQuery<TQuery>>(
+    (...args) => {
+      const [nextParams, method, replace] = args;
+
+      if (plugins === undefined || 'plugins' in nextParams) {
+        setUrlQuery(...args);
+
+        return;
+      }
+
+      // `remove` would write the decoded values back: remove by setting the keys to undefined
+      const params =
+        method === 'remove'
+          ? Object.fromEntries(Object.keys(nextParams).map((key) => [key, undefined]))
+          : nextParams;
+
+      setUrlQuery(
+        { ...params, plugins: deepEncodeQueryValues(plugins) } as TQuery,
+        'push',
+        replace
+      );
+    },
+    [plugins, setUrlQuery]
+  );
+
   if (!memoryState) {
-    return urlQueryParams;
+    return [urlQuery, setUrlQueryKeepingPlugins] as const;
   }
 
   return [{ query: memoryQuery, rawQuery: memorySearch }, setMemoryQuery] as const;

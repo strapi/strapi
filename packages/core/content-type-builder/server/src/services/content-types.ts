@@ -169,6 +169,10 @@ export const createContentType = async (
     return builder.editComponent(options);
   });
 
+  if (!options.defaultBuilder) {
+    builder.assertRelationPairs();
+  }
+
   const generatedApiNames = options.generatedApiNames ?? [];
   let schemaAlreadyRolledBack = false;
 
@@ -337,6 +341,8 @@ export const editContentType = async (
     return builder.editComponent(replaceTmpUIDs(component));
   });
 
+  builder.assertRelationPairs();
+
   if (newKind !== previousKind) {
     let schemaAlreadyRolledBack = false;
     const apiHandler = strapi
@@ -382,7 +388,7 @@ export const editContentType = async (
       strapi.log.error(error);
     }
 
-    strapi.eventHub.emit('content-type.update', { contentType: updatedContentType });
+    await emitSchemaEvent('content-type.update', { contentType: updatedContentType });
 
     return updatedContentType;
   }

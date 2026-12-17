@@ -52,7 +52,6 @@ export const saveDefinitionToFileSystem = async (
  * Uses the existing config if one is defined in the project.
  */
 export const format = async (content: string): Promise<string> => {
-  // eslint-disable-next-line node/no-unsupported-features/es-syntax
   const prettier = await import('prettier'); // ESM-only
 
   const configFile = await prettier.resolveConfigFile();
@@ -68,6 +67,43 @@ export const format = async (content: string): Promise<string> => {
   Object.assign(config, { parser: 'typescript' });
 
   return prettier.format(content, config);
+};
+
+/**
+ * Read the message of a thrown value. Prettier plugins can throw anything, not only an Error, so a
+ * thrown object with a string `message` keeps its message.
+ */
+export const getErrorMessage = (error: unknown): string => {
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'message' in error &&
+    typeof error.message === 'string'
+  ) {
+    return error.message;
+  }
+
+  return String(error);
+};
+
+/**
+ * Format the given definitions, or return them unformatted when formatting throws (for example
+ * when a Prettier plugin of the project fails on the generated code).
+ * Unformatted definitions are still valid, so a formatting error must not abort the generation.
+ */
+export const formatOrWarn = async (
+  content: string,
+  { logger, filename }: { logger: Logger; filename: string }
+): Promise<{ output: string; formatted: boolean }> => {
+  try {
+    return { output: await format(content), formatted: true };
+  } catch (error) {
+    logger.warn(
+      `Could not format ${chalk.bold(filename)}, writing it unformatted: ${getErrorMessage(error)}`
+    );
+
+    return { output: content, formatted: false };
+  }
 };
 
 /**
@@ -200,12 +236,24 @@ export const timer = () => {
     get duration() {
       assert(state.start !== null, 'The timer has not been started');
 
-      return (((state.end ?? Date.now) as any) - (state.start as number)) / 1000;
+      return ((state.end ?? Date.now()) - state.start) / 1000;
     },
   };
 };
 
 export type Logger = ReturnType<typeof createLogger>;
+
+/**
+ * What each artifact generator (content-types, components) returns.
+ */
+export type GeneratorReport = {
+  output: string;
+  stats: Record<string, unknown>;
+  /**
+   * false when formatting failed and the output is written unformatted
+   */
+  formatted: boolean;
+};
 
 /**
  * Options passed to each artifact generator (content-types, components).

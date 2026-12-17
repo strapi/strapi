@@ -1034,6 +1034,9 @@ describe('API Token', () => {
       const res = await revoke(adminToken.id);
 
       expect(res).not.toBeNull();
+      if (!res) {
+        throw new Error('Expected admin token response');
+      }
       expect(res.kind).toBe('admin');
       if (res.kind !== 'admin') {
         throw new Error('Expected admin token response');
@@ -1417,6 +1420,56 @@ describe('API Token', () => {
 
       expect(res).not.toBeNull();
       expect(res?.kind).toBe('content-api');
+    });
+
+    test('regenerate should regenerate legacy null-kind tokens', async () => {
+      const service = createTokenService('content-api');
+      const update = vi.fn().mockResolvedValue({ id: 3, name: 'legacy', kind: null });
+      setupStrapiMock({ db: { query: () => ({ update }) } });
+
+      const res = await service.regenerate(3);
+
+      expect(res).toMatchObject({ id: 3, kind: 'content-api' });
+    });
+  });
+
+  // No match in the database stands for a token of the other kind:
+  // the kind `where` fragment excludes it.
+  describe.each([
+    [
+      'content-api',
+      createTokenService('content-api'),
+      { $or: [{ kind: 'content-api' }, { kind: { $null: true } }] },
+    ],
+    ['admin', createTokenService('admin'), { kind: 'admin' }],
+  ] as const)('createTokenService(%s) kind scope', (_, service, kindWhere) => {
+    const where = { id: 42, ...kindWhere };
+    const findOne = vi.fn();
+    const deleteToken = vi.fn();
+    const update = vi.fn();
+
+    beforeEach(() => {
+      findOne.mockReset().mockResolvedValue(null);
+      deleteToken.mockReset().mockResolvedValue(null);
+      update.mockReset().mockResolvedValue(null);
+      setupStrapiMock({ db: { query: () => ({ findOne, delete: deleteToken, update }) } });
+    });
+
+    test('revoke finds and deletes only tokens of its kind', async () => {
+      expect(await service.revoke(42)).toBeNull();
+      expect(findOne).toHaveBeenCalledWith(expect.objectContaining({ where }));
+      expect(deleteToken).toHaveBeenCalledWith(expect.objectContaining({ where }));
+    });
+
+    test('update finds only tokens of its kind', async () => {
+      await expect(service.update(42, { name: 'renamed' })).rejects.toThrow(errors.NotFoundError);
+      expect(findOne).toHaveBeenCalledWith(expect.objectContaining({ where }));
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    test('regenerate updates only tokens of its kind', async () => {
+      await expect(service.regenerate(42)).rejects.toThrow(errors.NotFoundError);
+      expect(update).toHaveBeenCalledWith(expect.objectContaining({ where }));
     });
   });
 

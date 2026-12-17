@@ -14,7 +14,7 @@ const baseMetadata: IAsset['metadata'] = {
   mime: 'image/jpeg',
 };
 
-const createMockStrapi = (uploadStream: jest.Mock) =>
+const createMockStrapi = (provider: Record<string, jest.Mock>) =>
   ({
     config: {
       get(service: string) {
@@ -36,14 +36,17 @@ const createMockStrapi = (uploadStream: jest.Mock) =>
     },
     plugin(name: string) {
       if (name === 'upload') {
-        return { provider: { uploadStream } };
+        return { provider };
       }
       return {};
     },
   }) as unknown as Core.Strapi;
 
-const createTestWritable = (uploadStream: jest.Mock) => {
-  const strapi = createMockStrapi(uploadStream);
+const createTestWritable = (uploadStream: jest.Mock) =>
+  createTestWritableWithProvider({ uploadStream });
+
+const createTestWritableWithProvider = (provider: Record<string, jest.Mock>) => {
+  const strapi = createMockStrapi(provider);
   const transaction = createTransaction(strapi);
   const stream = createAssetsDestinationWritable({
     strapi,
@@ -227,6 +230,41 @@ describe('createAssetsDestinationWritable (push transfer)', () => {
     transaction.end();
   });
 
+  test('falls back to upload with the buffered chunks when the provider has no uploadStream', async () => {
+    const passThrough = new PassThrough();
+    const upload = jest.fn().mockResolvedValue(undefined);
+    const { stream, transaction } = createTestWritableWithProvider({ upload });
+
+    const file: IAsset = {
+      filename: 'a.jpg',
+      filepath: '/a',
+      stats: { size: 5 },
+      stream: passThrough,
+      metadata: baseMetadata,
+    };
+
+    // Same push batch order as above: write() returns before any chunk arrives.
+    await writeAsset(stream, file);
+
+    expect(upload).not.toHaveBeenCalled();
+
+    passThrough.write(Buffer.from('hel'));
+    passThrough.write(Buffer.from('lo'));
+    passThrough.end();
+
+    await waitForUploadStream(upload);
+
+    expect(upload).toHaveBeenCalledTimes(1);
+    const uploadData = upload.mock.calls[0][0] as { buffer?: Buffer; stream?: Readable };
+    expect(uploadData.buffer).toEqual(Buffer.from('hello'));
+    expect(uploadData.stream).toBeUndefined();
+
+    await new Promise<void>((resolve, reject) => {
+      stream.end((err?: Error | null) => (err ? reject(err) : resolve()));
+    });
+    transaction.end();
+  });
+
   test('uploadStream receives a readable whose first sync read() is not null (cloud provider pattern)', async () => {
     const passThrough = new PassThrough();
     const uploadStream = jest.fn(async (file: { stream: Readable }) => {
@@ -308,5 +346,121 @@ describe('regression: pre-#26086 immediate Readable.from(PassThrough) (#26086)',
       stream.end((err?: Error | null) => (err ? reject(err) : resolve()));
     });
     transaction.end();
+  });
+
+  describe('provider_metadata of the restored file row', () => {
+    // A replace or delete finds the asset through `provider_metadata`, so the row must describe
+    // where the destination stored it, not where the source did.
+    const restoreAsset = async (
+      metadata: IAsset['metadata'],
+      uploadStream: jest.Mock,
+      entry: Record<string, unknown> = { id: 1, url: 'x.jpg', formats: {} }
+    ) => {
+      const query = {
+        findOne: jest.fn().mockResolvedValue(entry),
+        update: jest.fn().mockResolvedValue(null),
+      };
+      const strapi = createMockStrapi({ uploadStream });
+      (strapi.db.query as jest.Mock).mockReturnValue(query);
+      const transaction = createTransaction(strapi);
+      const stream = createAssetsDestinationWritable({
+        strapi,
+        transaction,
+        resolveUploadFileId: () => 1,
+        restoreMediaEntitiesContent: true,
+        removeAssetsBackup: async () => Promise.resolve(),
+      });
+
+      await writeAsset(stream, {
+        filename: 'a.jpg',
+        filepath: '/a',
+        stats: { size: 5 },
+        stream: Readable.from([Buffer.from('hello')]),
+        metadata,
+      });
+      await new Promise<void>((resolve, reject) => {
+        stream.end((err?: Error | null) => (err ? reject(err) : resolve()));
+      });
+      transaction.end();
+
+      return query.update;
+    };
+
+    const sourceMetadata = { public_id: 'src/h', resource_type: 'image', type: 'private' };
+
+    test('stores what the destination provider sets, not the source metadata', async () => {
+      const uploadStream = jest.fn(async (file: Record<string, unknown>) => {
+        expect(file.provider_metadata).toBeUndefined();
+        file.url = 'https://cdn/h.jpg';
+        file.provider_metadata = { public_id: 'h', resource_type: 'image', type: 'upload' };
+      });
+
+      const update = await restoreAsset(
+        { ...baseMetadata, provider_metadata: sourceMetadata },
+        uploadStream
+      );
+
+      expect(uploadStream).toHaveBeenCalledTimes(1);
+      expect(update).toHaveBeenCalledWith({
+        where: { id: 1 },
+        data: {
+          url: 'https://cdn/h.jpg',
+          provider: 'local',
+          provider_metadata: { public_id: 'h', resource_type: 'image', type: 'upload' },
+        },
+      });
+    });
+
+    test('clears the source metadata when the destination provider sets none', async () => {
+      const uploadStream = jest.fn(async (file: Record<string, unknown>) => {
+        file.url = '/uploads/h.jpg';
+      });
+
+      const update = await restoreAsset(
+        { ...baseMetadata, provider_metadata: sourceMetadata },
+        uploadStream
+      );
+
+      expect(update).toHaveBeenCalledWith({
+        where: { id: 1 },
+        data: { url: '/uploads/h.jpg', provider: 'local', provider_metadata: null },
+      });
+    });
+
+    test('stores what the destination provider sets on a format', async () => {
+      const uploadStream = jest.fn(async (file: Record<string, unknown>) => {
+        expect(file.provider_metadata).toBeUndefined();
+        file.url = 'https://cdn/thumbnail_h.jpg';
+        file.provider_metadata = { public_id: 'thumbnail_h', resource_type: 'image' };
+      });
+      const thumbnail = {
+        url: 'https://source/thumbnail_h.jpg',
+        provider_metadata: { public_id: 'src/thumbnail_h', resource_type: 'image' },
+      };
+
+      const update = await restoreAsset(
+        {
+          ...baseMetadata,
+          ...thumbnail,
+          type: 'thumbnail',
+          mainHash: 'h',
+        } as IAsset['metadata'],
+        uploadStream,
+        { id: 1, url: 'x.jpg', formats: { thumbnail: { ...thumbnail } } }
+      );
+
+      expect(update).toHaveBeenCalledWith({
+        where: { id: 1 },
+        data: {
+          formats: {
+            thumbnail: {
+              url: 'https://cdn/thumbnail_h.jpg',
+              provider_metadata: { public_id: 'thumbnail_h', resource_type: 'image' },
+            },
+          },
+          provider: 'local',
+        },
+      });
+    });
   });
 });

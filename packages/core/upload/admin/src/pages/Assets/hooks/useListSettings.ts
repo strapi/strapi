@@ -12,7 +12,11 @@ interface ListSettings {
    * divider between them. The page carries the count in its own header instead.
    */
   showSectionHeadings: boolean;
-  /** Narrowest a grid tile may get before the grid drops a column. */
+  /**
+   * Narrowest a grid tile may get before the grid drops a column. Also the
+   * `sizes` of the tile's preview image, so it must be an absolute length
+   * such as `240px`, not a percentage.
+   */
   gridMinTileWidth: string;
   /**
    * A "Select all" checkbox beside the grid's "Assets (n)" heading, the grid's
@@ -20,6 +24,11 @@ interface ListSettings {
    * from its bulk actions bar instead.
    */
   showGridSelectAll: boolean;
+  /**
+   * The columns plugins add to the table view (`unstable_inject-column-in-table`). The picker
+   * shows the core columns only
+   */
+  showPluginColumns: boolean;
 }
 
 const DEFAULT_LIST_SETTINGS: ListSettings = {
@@ -27,6 +36,7 @@ const DEFAULT_LIST_SETTINGS: ListSettings = {
   showSectionHeadings: false,
   gridMinTileWidth: '240px',
   showGridSelectAll: false,
+  showPluginColumns: true,
 };
 
 const ListSettingsContext = createContext<ListSettings>(DEFAULT_LIST_SETTINGS);
@@ -41,10 +51,17 @@ export const ListSettingsProvider = ({
   showSectionHeadings = DEFAULT_LIST_SETTINGS.showSectionHeadings,
   gridMinTileWidth = DEFAULT_LIST_SETTINGS.gridMinTileWidth,
   showGridSelectAll = DEFAULT_LIST_SETTINGS.showGridSelectAll,
+  showPluginColumns = DEFAULT_LIST_SETTINGS.showPluginColumns,
 }: ListSettingsProviderProps) => {
   const value = useMemo(
-    () => ({ showItemActions, showSectionHeadings, gridMinTileWidth, showGridSelectAll }),
-    [showItemActions, showSectionHeadings, gridMinTileWidth, showGridSelectAll]
+    () => ({
+      showItemActions,
+      showSectionHeadings,
+      gridMinTileWidth,
+      showGridSelectAll,
+      showPluginColumns,
+    }),
+    [showItemActions, showSectionHeadings, gridMinTileWidth, showGridSelectAll, showPluginColumns]
   );
 
   return createElement(ListSettingsContext.Provider, { value }, children);

@@ -17,6 +17,7 @@ import type { Model } from './types';
 import { createRepairManager, type RepairManager } from './repairs';
 import { installPoolDiagnostics, type PoolDiagnostics } from './pool-diagnostics';
 import { withStrapiKnexLog } from './utils/knex-log';
+import { createScopeRegistry, type ScopeRegistry } from './query/scopes';
 
 /**
  * Commit and rollback hooks run after the transaction has already settled.
@@ -58,6 +59,7 @@ export type {
   MigrationFileOperation,
 } from './migrations';
 export type { Event } from './lifecycles';
+export type { QueryScope, QueryScopeContext, ScopeRegistry } from './query/scopes';
 export type { Attribute, Model, JoinTable } from './types';
 export type { AttributeRenameHandler, AttributeRenames } from './schema';
 export type { Identifiers } from './utils/identifiers';
@@ -136,6 +138,39 @@ const afterCreate =
     });
   };
 
+const afterDestroyWrappers = new WeakSet<() => Promise<unknown>>();
+
+/**
+ * Once the pool is closed, knex rejects every query with "Unable to acquire a connection". Add
+ * why to that message. Only the rejection changes: a query that gets a connection, for example
+ * after `connection.initialize()` re-created the pool, runs as before.
+ */
+const explainQueriesAfterDestroy = (client: Knex.Client) => {
+  // A second destroy() must not wrap the wrapper: the knex error has to stay the `cause`
+  if (afterDestroyWrappers.has(client.acquireConnection) === true) {
+    return;
+  }
+
+  const acquireConnection: () => Promise<unknown> = client.acquireConnection;
+
+  client.acquireConnection = async function acquireConnectionAfterDestroy(this: Knex.Client) {
+    try {
+      return await acquireConnection.call(this);
+    } catch (error) {
+      if (this.pool === undefined) {
+        throw new Error(
+          'Unable to acquire a connection: the database connection was closed by destroy(). ' +
+            'Queries cannot run once the database, or the Strapi instance that owns it, is destroyed.',
+          { cause: error }
+        );
+      }
+
+      throw error;
+    }
+  };
+  afterDestroyWrappers.add(client.acquireConnection);
+};
+
 class Database {
   connection: Knex;
 
@@ -151,6 +186,8 @@ class Database {
 
   lifecycles: LifecycleProvider;
 
+  unstable_scopes: ScopeRegistry;
+
   entityManager: EntityManager;
 
   repair: RepairManager;
@@ -161,6 +198,9 @@ class Database {
   private poolDiagnostics?: PoolDiagnostics;
 
   private phase?: string;
+
+  /** Set by `init()`, so `query()` can tell an unknown model from a call made before init. */
+  private isInitialized = false;
 
   constructor(config: DatabaseConfig) {
     this.config = {
@@ -224,6 +264,7 @@ class Database {
 
     this.migrations = createMigrationsProvider(this);
     this.lifecycles = createLifecyclesProvider(this);
+    this.unstable_scopes = createScopeRegistry();
 
     this.entityManager = createEntityManager(this);
 
@@ -255,12 +296,20 @@ class Database {
     }
 
     this.metadata.loadModels(models);
+    this.isInitialized = true;
     await validateDatabase(this);
     return this;
   }
 
   query(uid: string) {
     if (!this.metadata.has(uid)) {
+      if (this.isInitialized === false) {
+        throw new Error(
+          `Model ${uid} not found: the database is not initialized yet. ` +
+            'Strapi initializes it when the bootstrap phase starts: query models from a bootstrap function or later, not from a register function.'
+        );
+      }
+
       throw new Error(`Model ${uid} not found`);
     }
 
@@ -298,6 +347,10 @@ class Database {
    * `commit` and `rollback` helpers: if you call `rollback` and return without
    * throwing, the implementation avoids attempting a second `commit` on an
    * already-finalised transactor.
+   *
+   * A call inside another transaction joins it, without a savepoint: it neither commits nor rolls
+   * back on its own. If `cb` throws and a caller catches the error, the writes `cb` made before
+   * the error are committed with the outer transaction. Use `savepoint` to undo them.
    */
   transaction(): Promise<TransactionObject>;
   transaction<TCallback extends Callback>(c: TCallback): Promise<ReturnType<TCallback>>;
@@ -469,6 +522,7 @@ class Database {
         this.logger.warn('Closing the database connection with transaction hooks still running');
       }
       await this.connection.destroy();
+      explainQueriesAfterDestroy(this.connection.client);
     } catch (error) {
       failedToClose = true;
       closeError = error;

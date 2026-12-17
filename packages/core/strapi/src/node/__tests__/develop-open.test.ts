@@ -21,7 +21,7 @@ const mockCompile = jest.fn().mockResolvedValue(undefined);
 
 jest.mock('@strapi/typescript-utils', () => ({
   compile: (...args: unknown[]) => mockCompile(...args),
-  generators: { generate: jest.fn().mockResolvedValue(undefined) },
+  generators: { generate: jest.fn().mockResolvedValue({}) },
 }));
 
 jest.mock('@strapi/utils', () => ({
@@ -39,7 +39,11 @@ const createStrapiInstance = () => {
     load: jest.fn(),
     start: jest.fn(),
     destroy: jest.fn().mockResolvedValue(undefined),
-    reload: Object.assign(jest.fn(), { isWatching: true, isReloading: false }),
+    reload: Object.assign(jest.fn(), {
+      isWatching: true,
+      isReloading: false,
+      onResumeWatching: jest.fn(),
+    }),
     dirs: { static: { public: '/app/public' } },
     config: { get: jest.fn((_key: string, defaultValue?: unknown) => defaultValue) },
     log: { info: jest.fn() },

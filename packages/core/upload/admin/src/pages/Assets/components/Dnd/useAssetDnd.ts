@@ -13,7 +13,8 @@ import type { DragFileData, DragFolderData, FolderTargetData } from '../../../..
 /**
  * Without an `AssetsDndProvider` (the Content Manager asset picker mounts none)
  * items are not draggable: nothing handles the drop. Their drag attributes are
- * withheld too, so they aren't announced as draggable.
+ * withheld too, so they aren't announced as draggable. Read-only items get the
+ * same: dnd-kit would mark them `aria-disabled`, although they still open.
  */
 const NO_DRAG_ATTRIBUTES: Partial<DraggableAttributes> = {};
 
@@ -27,6 +28,7 @@ export const useFileDraggable = (asset: {
   id: number;
   name: string;
   folder?: number | string | { id?: number } | null;
+  readOnly?: boolean;
 }) => {
   const dnd = useAssetsDndOptional();
   const isDndEnabled = dnd !== null;
@@ -45,7 +47,7 @@ export const useFileDraggable = (asset: {
   const draggable = useDraggable({
     id: toFileDraggableId(asset.id),
     data,
-    disabled: !isDndEnabled || isMovePending,
+    disabled: !isDndEnabled || isMovePending || Boolean(asset.readOnly),
   });
 
   const sortable = useAssetSortable(asset.id);
@@ -68,7 +70,7 @@ export const useFileDraggable = (asset: {
   // `dragData` is re-exposed (like `useFolderDraggableDroppable` does) so the
   // row's actions menu can hand the move dialog the asset's real folder.
   return {
-    ...withoutDrag(draggable, isDndEnabled),
+    ...withoutDrag(draggable, isDndEnabled && !asset.readOnly),
     dragStyle: undefined,
     dragHandle: undefined,
     dragData: data,
@@ -79,6 +81,7 @@ export const useFolderDraggableDroppable = (folder: {
   id: number;
   name: string;
   parent?: number | null | { id?: number };
+  readOnly?: boolean;
 }) => {
   const dnd = useAssetsDndOptional();
   const isDndEnabled = dnd !== null;
@@ -111,9 +114,9 @@ export const useFolderDraggableDroppable = (folder: {
     useDraggable({
       id: toFolderDraggableId(folder.id),
       data: dragData,
-      disabled: !isDndEnabled || isMovePending,
+      disabled: !isDndEnabled || isMovePending || Boolean(folder.readOnly),
     }),
-    isDndEnabled
+    isDndEnabled && !folder.readOnly
   );
 
   const droppable = useDroppable({

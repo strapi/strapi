@@ -116,11 +116,16 @@ const RepeatableComponent = ({
     if (search.has('field')) {
       const fieldParam = search.get('field');
 
-      if (!fieldParam) {
+      /**
+       * Only a field inside this repeatable concerns it. Without this check, a
+       * `field` that targets another attribute (e.g. `?field=title`) leaves `path`
+       * undefined and `path.split` throws, crashing the whole edit view.
+       */
+      if (!fieldParam || !fieldParam.startsWith(`${name}.`)) {
         return undefined;
       }
 
-      const [, path] = fieldParam.split(`${name}.`);
+      const path = fieldParam.slice(name.length + 1);
 
       if (getIn(value, path, undefined) !== undefined) {
         const [subpath] = path.split('.');
@@ -599,9 +604,13 @@ const Component = ({
   const { formatMessage } = useIntl();
   const isDesktop = useIsDesktop();
 
-  const displayValue = useForm<string | undefined>('RepeatableComponent', (state) => {
+  const mainFieldValue = useForm<string | undefined>('RepeatableComponent', (state) => {
     return getIn<string>(state.values, [...name.split('.'), mainField.name]);
   });
+  const displayValue =
+    mainField.type === 'enumeration' && mainFieldValue
+      ? formatMessage({ id: mainFieldValue, defaultMessage: mainFieldValue })
+      : mainFieldValue;
   const displayedValue = typeof displayValue === 'string' ? displayValue : '';
 
   const accordionRef = React.useRef<HTMLButtonElement>(null!);
