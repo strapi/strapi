@@ -22,6 +22,12 @@ export const validatePreviewUrl = async (
   validateZodSchema(getPreviewUrlSchema)(params);
 
   const newParams = pick(params, ['documentId', 'locale', 'status']) as HandlerParams;
+
+  // The query parser reads a bare `?locale` as null, which the handler params type does not admit
+  if (params.locale === null) {
+    delete newParams.locale;
+  }
+
   const model = strapi.getModel(uid);
 
   // If it's not a collection type or single type
@@ -37,7 +43,10 @@ export const validatePreviewUrl = async (
 
   // Fill the documentId if it's a single type
   if (isSingleType) {
-    const doc = await strapi.documents(uid).findFirst();
+    // Look in the requested locale, which may have an entry when the default locale does not
+    const doc = await strapi
+      .documents(uid)
+      .findFirst(newParams.locale ? { locale: newParams.locale } : {});
 
     if (!doc) {
       throw new errors.NotFoundError('Document not found');

@@ -5,6 +5,7 @@ import { getService } from '../utils';
 import actionDomain, { type Action } from '../domain/action';
 import { checkFieldsAreCorrectlyNested, checkFieldsDontHaveDuplicates } from './common-functions';
 import actions from '../domain/action/index';
+import constants from '../services/constants';
 
 const { actionFields } = actions;
 
@@ -12,13 +13,13 @@ const getActionFromProvider = (actionId: string) => {
   return getService('permission').actionProvider.get(actionId);
 };
 
-export const email = yup.string().email().lowercase();
+export const email = yup.string().email().lowercase().max(constants.USER_TEXT_MAX_LENGTH);
 
-export const firstname = yup.string().trim().min(1);
+export const firstname = yup.string().trim().min(1).max(constants.USER_TEXT_MAX_LENGTH);
 
-export const lastname = yup.string();
+export const lastname = yup.string().max(constants.USER_TEXT_MAX_LENGTH);
 
-export const username = yup.string().min(1);
+export const username = yup.string().min(1).max(constants.USER_TEXT_MAX_LENGTH);
 
 export const password = yup
   .string()
@@ -38,14 +39,6 @@ export const password = yup
   .matches(/\d/, '${path} must contain at least one number');
 
 export const roles = yup.array(yup.strapiID()).min(1);
-
-const isAPluginName = yup
-  .string()
-  .test('is-a-plugin-name', 'is not a plugin name', function checkPluginName(value) {
-    return [undefined, 'admin', ...Object.keys(strapi.plugins)].includes(value)
-      ? true
-      : this.createError({ path: this.path, message: `${this.path} is not an existing plugin` });
-  });
 
 export const arrayOfConditionNames = yup
   .array()
@@ -231,7 +224,6 @@ export default {
   username,
   password,
   roles,
-  isAPluginName,
   arrayOfConditionNames,
   permission,
   updatePermissions,

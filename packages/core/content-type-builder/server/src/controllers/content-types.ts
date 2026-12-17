@@ -64,11 +64,13 @@ export default {
   getContentType(ctx: Context) {
     const { uid } = ctx.params;
 
-    const contentType = strapi.contentTypes[uid];
-
-    if (!contentType) {
+    // Own-property check: a key such as `constructor` resolves on Object.prototype.
+    // Not `_.has`, which reads a dotted uid such as `admin::user.uid` as a path.
+    if (Object.hasOwn(strapi.contentTypes, uid) === false) {
       return ctx.send({ error: 'contentType.notFound' }, 404);
     }
+
+    const contentType = strapi.contentTypes[uid];
 
     if (!isContentTypeVisible(contentType)) {
       return ctx.send({ error: 'contentType.notFound' }, 404);
@@ -114,7 +116,7 @@ export default {
     } catch (err) {
       strapi.log.error(err);
 
-      // The server will not restart, so hand file changes back to the watcher
+      // The server does not restart for a refused save: only later file changes restart it
       strapi.reload.resumeWatching();
 
       strapi.telemetry
@@ -156,7 +158,7 @@ export default {
     } catch (error) {
       strapi.log.error(error);
 
-      // The server will not restart, so hand file changes back to the watcher
+      // The server does not restart for a refused save: only later file changes restart it
       strapi.reload.resumeWatching();
 
       ctx.send({ error: (error as Error)?.message || 'Unknown error' }, 400);
@@ -183,7 +185,7 @@ export default {
     } catch (error) {
       strapi.log.error(error);
 
-      // The server will not restart, so hand file changes back to the watcher
+      // The server does not restart for a refused save: only later file changes restart it
       strapi.reload.resumeWatching();
 
       ctx.send({ error: (error as Error)?.message || 'Unknown error' }, 400);

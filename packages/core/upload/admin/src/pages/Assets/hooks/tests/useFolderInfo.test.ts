@@ -107,6 +107,39 @@ describe('useFolderInfo', () => {
       expect(result.current.itemCount).toBe(1);
     });
 
+    it('reads a loaded read-only folder as read-only, with its reason', () => {
+      const folder = {
+        id: 5,
+        name: 'Central',
+        readOnly: true,
+        readOnlyReason: 'Managed centrally',
+      };
+      mockUseGetFolderQuery.mockReturnValue({
+        data: folder,
+        currentData: folder,
+        isLoading: false,
+      });
+
+      const { result } = renderHook(() => useFolderInfo(5));
+
+      expect(result.current.isReadOnly).toBe(true);
+      expect(result.current.readOnlyReason).toBe('Managed centrally');
+    });
+
+    it("does not carry the previous folder's read-only state while the next one loads", () => {
+      // RTK Query keeps the previous folder in `data` until the new one arrives
+      mockUseGetFolderQuery.mockReturnValue({
+        data: { id: 4, name: 'Central', readOnly: true, readOnlyReason: 'Managed centrally' },
+        currentData: undefined,
+        isLoading: false,
+      });
+
+      const { result } = renderHook(() => useFolderInfo(5));
+
+      expect(result.current.isReadOnly).toBe(false);
+      expect(result.current.readOnlyReason).toBeUndefined();
+    });
+
     it('returns empty title and itemCount 0 when folder data is not found', () => {
       mockUseGetFolderQuery.mockReturnValue({ data: undefined, isLoading: false });
 

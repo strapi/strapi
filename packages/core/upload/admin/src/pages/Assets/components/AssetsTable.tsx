@@ -23,10 +23,11 @@ import { formatBytes } from '../../../utils/files';
 import { getAssetIcon } from '../../../utils/getAssetIcon';
 import { isEventFromWithin } from '../../../utils/isEventFromWithin';
 import { getTranslationKey } from '../../../utils/translations';
-import { ASSET_DETAILS_TRIGGER_PROPS, ASSET_ITEM_CONTROL_PROPS, TABLE_HEADERS } from '../constants';
+import { ASSET_DETAILS_TRIGGER_PROPS, ASSET_ITEM_CONTROL_PROPS } from '../constants';
 import { useAssetSelection } from '../hooks/useAssetSelection';
 import { useBusyAssetsOptional } from '../hooks/useBusyAssets';
 import { useFolderNavigation } from '../hooks/useFolderNavigation';
+import { useTableHeaders, type ResolvedTableHeader } from '../hooks/useListExtensions';
 import { useListSettings } from '../hooks/useListSettings';
 import { type MixedItem } from '../utils/mergeMixedList';
 import { buildRenderedKeys } from '../utils/renderedKeys';
@@ -37,6 +38,7 @@ import { useAssetsDndOptional } from './Dnd/AssetsDndProvider';
 import { useFileDraggable, useFolderDraggableDroppable } from './Dnd/useAssetDnd';
 import { FolderActionsMenu } from './FolderActionsMenu';
 import { useItemContextMenuTrigger } from './ItemContextMenu';
+import { ReadOnlyIndicator } from './ReadOnlyIndicator';
 
 import type { File } from '../../../../../shared/contracts/files';
 import type { Folder } from '../../../../../shared/contracts/folders';
@@ -215,6 +217,9 @@ const MetadataWarning = styled(WarningCircle)`
 const NameButton = styled.button`
   display: inline-flex;
   max-width: 100%;
+  // A flex item next to the read-only lock: without this it keeps the full
+  // name's width and pushes the lock out instead of truncating
+  min-width: 0;
   border: none;
   background: transparent;
   padding: 0;
@@ -267,11 +272,13 @@ const AssetPreviewCell = ({ asset }: AssetPreviewCellProps) => {
 
 interface AssetRowProps {
   asset: File;
+  /** The cells between the name and the actions, in order */
+  columns: ResolvedTableHeader[];
   orderedItemKeys: ItemKey[];
   onAssetItemClick: (assetId: number) => void;
 }
 
-const AssetRow = ({ asset, orderedItemKeys, onAssetItemClick }: AssetRowProps) => {
+const AssetRow = ({ asset, columns, orderedItemKeys, onAssetItemClick }: AssetRowProps) => {
   const isDesktop = useIsDesktop();
   const { formatDate, formatMessage } = useIntl();
   const { isMovePending } = useAssetsDndOptional() ?? { isMovePending: false };
@@ -382,7 +389,7 @@ const AssetRow = ({ asset, orderedItemKeys, onAssetItemClick }: AssetRowProps) =
             <Flex>
               <Checkbox
                 checked={selected}
-                disabled={selectability === 'disabled'}
+                disabled={selectability !== 'enabled'}
                 onClick={handleCheckboxClick}
                 aria-label={formatMessage(
                   {
@@ -410,11 +417,14 @@ const AssetRow = ({ asset, orderedItemKeys, onAssetItemClick }: AssetRowProps) =
               <AssetPreviewCell asset={asset} />
             )}
             <Flex direction="column" alignItems="flex-start" minWidth={0}>
-              <NameButton type="button" onClick={handleNameClick}>
-                <TruncatedText textColor="neutral800" fontWeight="semiBold">
-                  {asset.name}
-                </TruncatedText>
-              </NameButton>
+              <Flex alignItems="center" maxWidth="100%">
+                <NameButton type="button" onClick={handleNameClick}>
+                  <TruncatedText textColor="neutral800" fontWeight="semiBold">
+                    {asset.name}
+                  </TruncatedText>
+                </NameButton>
+                <ReadOnlyIndicator readOnly={asset.readOnly} reason={asset.readOnlyReason} />
+              </Flex>
               {!isDesktop && (
                 <Typography textColor="neutral600" variant="pi">
                   {asset.size ? formatBytes(asset.size, 1) : '-'}
@@ -429,25 +439,25 @@ const AssetRow = ({ asset, orderedItemKeys, onAssetItemClick }: AssetRowProps) =
           )}
         </Flex>
       </NameTd>
-      {isDesktop && (
-        <>
-          <HugTd>
+      {columns.map(({ name, cellFormatter }) => (
+        <HugTd key={name}>
+          {cellFormatter ? (
+            cellFormatter({ kind: 'asset', asset })
+          ) : (
             <Typography textColor="neutral600">
-              {asset.createdAt ? formatDate(new Date(asset.createdAt), { dateStyle: 'long' }) : '-'}
+              {name === 'createdAt' &&
+                (asset.createdAt
+                  ? formatDate(new Date(asset.createdAt), { dateStyle: 'long' })
+                  : '-')}
+              {name === 'updatedAt' &&
+                (asset.updatedAt
+                  ? formatDate(new Date(asset.updatedAt), { dateStyle: 'long' })
+                  : '-')}
+              {name === 'size' && (asset.size ? formatBytes(asset.size, 1) : '-')}
             </Typography>
-          </HugTd>
-          <HugTd>
-            <Typography textColor="neutral600">
-              {asset.updatedAt ? formatDate(new Date(asset.updatedAt), { dateStyle: 'long' }) : '-'}
-            </Typography>
-          </HugTd>
-          <HugTd>
-            <Typography textColor="neutral600">
-              {asset.size ? formatBytes(asset.size, 1) : '-'}
-            </Typography>
-          </HugTd>
-        </>
-      )}
+          )}
+        </HugTd>
+      ))}
       {/* The row owns click, Enter and Space; none of them should reach it from
           the menu trigger (Enter would open the details drawer). */}
       {showItemActions && (
@@ -474,11 +484,11 @@ const FolderTr = styled(StyledTr)`
 
 interface FolderRowProps {
   folder: Folder;
+  columns: ResolvedTableHeader[];
   orderedItemKeys: ItemKey[];
 }
 
-const FolderRow = ({ folder, orderedItemKeys }: FolderRowProps) => {
-  const isDesktop = useIsDesktop();
+const FolderRow = ({ folder, columns, orderedItemKeys }: FolderRowProps) => {
   const { formatDate, formatMessage } = useIntl();
   const { navigateToFolder } = useFolderNavigation();
   const { isEnabled, isSelected, toggle, selectRange, getSelectability } = useAssetSelection();
@@ -582,7 +592,7 @@ const FolderRow = ({ folder, orderedItemKeys }: FolderRowProps) => {
             <Flex>
               <Checkbox
                 checked={isSelected(key)}
-                disabled={getSelectability(key) === 'disabled'}
+                disabled={getSelectability(key) !== 'enabled'}
                 onClick={handleCheckboxClick}
                 aria-label={formatMessage(
                   {
@@ -612,29 +622,28 @@ const FolderRow = ({ folder, orderedItemKeys }: FolderRowProps) => {
           <TruncatedText textColor="neutral800" fontWeight="semiBold">
             {folder.name}
           </TruncatedText>
+          <ReadOnlyIndicator readOnly={folder.readOnly} reason={folder.readOnlyReason} />
         </Flex>
       </NameTd>
-      {isDesktop && (
-        <>
-          <HugTd>
+      {columns.map(({ name, cellFormatter }) => (
+        <HugTd key={name}>
+          {cellFormatter ? (
+            cellFormatter({ kind: 'folder', folder })
+          ) : (
             <Typography textColor="neutral600">
-              {folder.createdAt
-                ? formatDate(new Date(folder.createdAt), { dateStyle: 'long' })
-                : '-'}
+              {name === 'createdAt' &&
+                (folder.createdAt
+                  ? formatDate(new Date(folder.createdAt), { dateStyle: 'long' })
+                  : '-')}
+              {name === 'updatedAt' &&
+                (folder.updatedAt
+                  ? formatDate(new Date(folder.updatedAt), { dateStyle: 'long' })
+                  : '-')}
+              {name === 'size' && '-'}
             </Typography>
-          </HugTd>
-          <HugTd>
-            <Typography textColor="neutral600">
-              {folder.updatedAt
-                ? formatDate(new Date(folder.updatedAt), { dateStyle: 'long' })
-                : '-'}
-            </Typography>
-          </HugTd>
-          <HugTd>
-            <Typography textColor="neutral600">-</Typography>
-          </HugTd>
-        </>
-      )}
+          )}
+        </HugTd>
+      ))}
       {/* The row owns click, Enter and Space; none of them should reach it from
           the menu trigger (Enter would navigate into the folder). */}
       {showItemActions && (
@@ -672,16 +681,16 @@ export const AssetsTable = ({
   const { formatMessage } = useIntl();
   const { isEnabled, canSelectAll, selectedKeys, selectAll, deselectAll, getSelectability } =
     useAssetSelection();
-  const { showItemActions } = useListSettings();
+  const { showItemActions, showPluginColumns } = useListSettings();
   const { trackUsage } = useTracking();
+  const headers = useTableHeaders(showPluginColumns);
 
   // Below the desktop breakpoint only the name (and actions) column is kept —
   // the date/size columns don't fit; size moves under the name as a subtitle.
   const visibleHeaders = (
-    isDesktop
-      ? TABLE_HEADERS
-      : TABLE_HEADERS.filter((h) => h.name === 'name' || h.name === 'actions')
+    isDesktop ? headers : headers.filter((h) => h.name === 'name' || h.name === 'actions')
   ).filter((h) => showItemActions || h.name !== 'actions');
+  const columns = visibleHeaders.filter((h) => h.name !== 'name' && h.name !== 'actions');
 
   // The checkbox column is a dedicated structural column (not part of
   // TABLE_HEADERS), shown whenever selection is on.
@@ -735,7 +744,6 @@ export const AssetsTable = ({
           )}
           {showCheckboxColumn && !canSelectAll && <EmptyCheckboxTh />}
           {visibleHeaders.map((header) => {
-            const tableHeaderLabel = formatMessage(header.label);
             const isVisuallyHidden = 'isVisuallyHidden' in header && header.isVisuallyHidden;
 
             if (isVisuallyHidden) {
@@ -754,7 +762,7 @@ export const AssetsTable = ({
             return (
               <StyledTh key={header.name} $flex={header.name === 'name'}>
                 <Typography textColor="neutral600" variant="sigma">
-                  {tableHeaderLabel}
+                  {header.label}
                 </Typography>
               </StyledTh>
             );
@@ -767,12 +775,14 @@ export const AssetsTable = ({
             <FolderRow
               key={`folder-${item.folder.id}`}
               folder={item.folder}
+              columns={columns}
               orderedItemKeys={orderedItemKeys}
             />
           ) : (
             <AssetRow
               key={item.asset.id}
               asset={item.asset}
+              columns={columns}
               orderedItemKeys={orderedItemKeys}
               onAssetItemClick={onAssetItemClick}
             />
@@ -783,6 +793,7 @@ export const AssetsTable = ({
             <FolderRow
               key={`folder-${folder.id}`}
               folder={folder}
+              columns={columns}
               orderedItemKeys={orderedItemKeys}
             />
           ))}
@@ -791,6 +802,7 @@ export const AssetsTable = ({
             <AssetRow
               key={asset.id}
               asset={asset}
+              columns={columns}
               orderedItemKeys={orderedItemKeys}
               onAssetItemClick={onAssetItemClick}
             />

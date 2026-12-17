@@ -91,7 +91,7 @@ const populate = traverseFactory()
   .intercept(isStringArray, async (visitor, options, populate, { recurse }) => {
     const populateObject = pathsToObjectPopulate(populate);
     const traversedPopulate = (await recurse(visitor, options, populateObject)) as PopulateObject;
-    const paths = objectPopulateToPaths(traversedPopulate);
+    const paths = objectPopulateToPaths(traversedPopulate, new Set(populate));
 
     // A string array cannot hold polymorphic `on` fragments. Return the sanitized object
     // as a whole when one is present, so consumers receive a valid populate representation.
@@ -175,7 +175,7 @@ const populate = traverseFactory()
     transform: identity,
 
     remove(key, data) {
-      // eslint-disable-next-line no-unused-vars
+      // oxlint-disable-next-line no-unused-vars
       const { [key]: ignored, ...rest } = data;
 
       return rest;
@@ -363,7 +363,15 @@ type PopulateObject = {
   [key: string]: true | { populate: PopulateObject };
 };
 
-const objectPopulateToPaths = (input: PopulateObject): string[] | undefined => {
+/**
+ * @param requestedPaths Paths the caller listed on their own. They are kept next to their nested
+ * paths, so ['rel.author', 'rel'] serializes to ['rel', 'rel.author']. A later pass that removes
+ * every nested key (e.g. a relation the caller can't read) still populates `rel` like ['rel'].
+ */
+const objectPopulateToPaths = (
+  input: PopulateObject,
+  requestedPaths: ReadonlySet<string> = new Set()
+): string[] | undefined => {
   const paths: string[] = [];
 
   function traverse(currentObj: PopulateObject, parentPath: string): boolean {
@@ -373,6 +381,14 @@ const objectPopulateToPaths = (input: PopulateObject): string[] | undefined => {
         paths.push(currentPath);
       } else {
         const nestedPopulate = (value as { populate?: PopulateObject }).populate;
+
+        if (nestedPopulate && requestedPaths.has(currentPath)) {
+          paths.push(currentPath);
+
+          if (isEmpty(nestedPopulate)) {
+            continue;
+          }
+        }
 
         if (!nestedPopulate || !traverse(nestedPopulate, currentPath)) {
           return false;
@@ -396,9 +412,14 @@ const pathsToObjectPopulate = (input: string[]): PopulateObject => {
   function traverse(object: PopulateObject, keys: string[]): void {
     const [first, ...rest] = keys;
     if (rest.length === 0) {
-      object[first] = true;
+      // A bare path must not replace a nested populate already built for the same key,
+      // so ['rel.media', 'rel'] populates the same thing as ['rel', 'rel.media'].
+      // Own keys only: attribute names such as `constructor` exist on Object.prototype.
+      if (!Object.hasOwn(object, first)) {
+        object[first] = true;
+      }
     } else {
-      if (!object[first] || typeof object[first] === 'boolean') {
+      if (!Object.hasOwn(object, first) || typeof object[first] === 'boolean') {
         object[first] = { populate: {} };
       }
       traverse((object[first] as { populate: PopulateObject }).populate, rest);

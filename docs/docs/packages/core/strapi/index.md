@@ -30,11 +30,13 @@ The `exports` field of `package.json` has three entries.
 
 ### Commands from other packages
 
-Some commands delegate their work. `export`, `import` and `transfer` use `@strapi/data-transfer`. `generate` starts `@strapi/generators`. `ts:generate-types` uses `@strapi/typescript-utils`. The cloud commands come from `@strapi/cloud-cli`. `openapi generate` calls `@strapi/openapi`.
+Some commands delegate their work. `export`, `import` and `transfer` use `@strapi/data-transfer`. `generate` starts `@strapi/generators`. `ts:generate-types` uses `@strapi/typescript-utils`, and exits with code 1 when type generation fails. With `--silent`, it prints nothing on a failure: only the exit code shows it. The cloud commands come from `@strapi/cloud-cli`. `openapi generate` calls `@strapi/openapi`.
 
 ### Admin build tooling
 
 `src/node` builds the admin panel of an application. `createBuildContext` reads the application and lists the plugins for the bundle. A module plugin is a dependency whose `package.json` has `strapi.kind: 'plugin'`. A local plugin is declared in `config/plugins` with `enabled` and `resolve`. `writeStaticClientFiles` then writes a generated entry module that imports `renderAdmin` from `@strapi/strapi/admin`. The bundle is built with Vite by default. Webpack is still available with `--bundler webpack` and logs a deprecation warning. See [build](./commands/01-build.md).
+
+Both bundlers alias `@strapi/admin/strapi-admin` to the copy of `@strapi/admin` that `@strapi/strapi` depends on. The admin keeps its React contexts and its store in module scope, so a plugin that loads another copy breaks. For the same reason, official packages mark their peer dependencies on `@strapi/admin`, `@strapi/content-manager`, `@strapi/data-transfer` and `@strapi/types` as optional in `peerDependenciesMeta`. Without it, npm can install the latest 5.x beside the pinned version.
 
 ### Development mode
 

@@ -1,5 +1,4 @@
 /* eslint-disable check-file/no-index */
-/* eslint-disable check-file/filename-naming-convention */
 import * as React from 'react';
 
 import { Page, useTracking, ConfirmDialog, useRBAC, Table } from '@strapi/admin/strapi-admin';
@@ -9,6 +8,7 @@ import { Pencil, Plus, Trash } from '@strapi/icons';
 import { useIntl } from 'react-intl';
 import { NavLink, Link, useNavigate } from 'react-router-dom';
 
+import { InjectionZone } from '../../components/InjectionZone';
 import { LimitsModal } from '../../components/LimitsModal';
 import { CHARGEBEE_WORKFLOW_ENTITLEMENT_NAME } from '../../constants';
 import { useTypedSelector } from '../../modules/hooks';
@@ -158,6 +158,7 @@ export const ReviewWorkflowsListView = () => {
       />
 
       <Layout.Root>
+        <InjectionZone area="listView.informations" workflows={workflows} />
         <Table.Root
           isLoading={isLoading}
           rows={workflows}

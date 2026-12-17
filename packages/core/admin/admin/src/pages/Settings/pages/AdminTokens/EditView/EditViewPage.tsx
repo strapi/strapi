@@ -50,7 +50,7 @@ const isCurrentUserTokenOwner = (
 export const EditView = () => {
   const { formatMessage } = useIntl();
   const { toggleNotification } = useNotification();
-  const { state: locationState } = useLocation();
+  const { state: locationState, pathname } = useLocation();
   const permissions = useTypedSelector((state) => state.admin_app.permissions);
   const [apiToken, setApiToken] = React.useState<ApiToken | null>(
     locationState?.apiToken?.accessKey !== undefined && locationState?.apiToken?.accessKey !== ''
@@ -78,6 +78,14 @@ export const EditView = () => {
 
   const navigate = useNavigate();
 
+  // The key is only seeded once from the creation redirect. Left in the history state it would
+  // come back on reload or Back, even after Regenerate has revoked it.
+  React.useEffect(() => {
+    if (locationState?.apiToken) {
+      navigate(pathname, { replace: true, state: null });
+    }
+  }, [locationState, pathname, navigate]);
+
   React.useEffect(() => {
     trackUsage(isCreating ? 'didAddTokenFromList' : 'didEditTokenFromList', {
       tokenType: API_TOKEN_TYPE,
@@ -100,7 +108,10 @@ export const EditView = () => {
 
   React.useEffect(() => {
     if (data) {
-      setApiToken(data);
+      setApiToken((prev) => ({
+        ...data,
+        accessKey: data.accessKey || (prev?.id === data.id ? prev?.accessKey : undefined),
+      }));
     }
   }, [data]);
 
@@ -243,6 +254,10 @@ export const EditView = () => {
 
   const ownerUserId =
     apiToken !== null && apiToken.kind === 'admin' ? getOwnerId(apiToken.adminUserOwner) : null;
+
+  if (!isCreating && apiToken === null && error) {
+    return <Page.Error />;
+  }
 
   if (isLoading || (!isCreating && apiToken === null)) {
     return <Page.Loading />;

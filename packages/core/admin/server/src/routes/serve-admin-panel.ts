@@ -15,11 +15,7 @@ const applyAdminShellCacheHeaders = (setHeader: (name: string, value: string) =>
 };
 
 const registerAdminPanelRoute = ({ strapi }: { strapi: Core.Strapi }) => {
-  let buildDir = resolve(strapi.dirs.dist.root, 'build');
-
-  if (!fse.pathExistsSync(buildDir)) {
-    buildDir = resolve(__dirname, '../../build');
-  }
+  const buildDir = resolve(strapi.dirs.dist.root, 'build');
 
   const serveAdminMiddleware = async (ctx: Context, next: Next) => {
     await next();
@@ -42,7 +38,7 @@ const registerAdminPanelRoute = ({ strapi }: { strapi: Core.Strapi }) => {
   strapi.server.routes([
     {
       method: 'GET',
-      path: `${strapi.config.admin.path}/:path*`,
+      path: `${strapi.config.get<string>('admin.path')}/:path*`,
       handler: [
         serveAdminMiddleware,
         serveStatic(buildDir, {

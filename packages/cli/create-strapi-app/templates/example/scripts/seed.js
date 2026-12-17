@@ -26,7 +26,7 @@ async function seedExampleApp() {
 
 async function isFirstRun() {
   const pluginStore = strapi.store({
-    environment: strapi.config.environment,
+    environment: strapi.config.get('environment'),
     type: 'type',
     name: 'setup',
   });
@@ -100,9 +100,15 @@ async function uploadFile(file, name) {
 // Create an entry and attach files if there are any
 async function createEntry({ model, entry }) {
   try {
+    const uid = `api::${model}.${model}`;
+    // The Document Service overrides `publishedAt` in `data` and creates a draft by default:
+    // ask for the published version explicitly on draft & publish types
+    const isDraftAndPublish = strapi.contentType(uid).options?.draftAndPublish === true;
+
     // Actually create the entry in Strapi
-    await strapi.documents(`api::${model}.${model}`).create({
+    await strapi.documents(uid).create({
       data: entry,
+      ...(isDraftAndPublish && { status: 'published' }),
     });
   } catch (error) {
     console.error({ model, entry, error });
@@ -177,8 +183,6 @@ async function importArticles() {
         ...article,
         cover,
         blocks: updatedBlocks,
-        // Make sure it's not a draft
-        publishedAt: Date.now(),
       },
     });
   }
@@ -192,8 +196,6 @@ async function importGlobal() {
     entry: {
       ...global,
       favicon,
-      // Make sure it's not a draft
-      publishedAt: Date.now(),
       defaultSeo: {
         ...global.defaultSeo,
         shareImage,
@@ -210,8 +212,6 @@ async function importAbout() {
     entry: {
       ...about,
       blocks: updatedBlocks,
-      // Make sure it's not a draft
-      publishedAt: Date.now(),
     },
   });
 }

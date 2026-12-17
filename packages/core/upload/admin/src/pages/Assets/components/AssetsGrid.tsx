@@ -15,7 +15,7 @@ import { styled, css } from 'styled-components';
 import { TruncatedText } from '../../../components/TruncatedText';
 import { ASSET_TYPES } from '../../../enums';
 import { useTracking } from '../../../hooks/useTracking';
-import { prefixFileUrlWithBackendUrl } from '../../../utils/files';
+import { getAssetSubtitle, prefixFileUrlWithBackendUrl } from '../../../utils/files';
 import { getAssetIcon } from '../../../utils/getAssetIcon';
 import { isEventFromWithin } from '../../../utils/isEventFromWithin';
 import { getTranslationKey } from '../../../utils/translations';
@@ -35,6 +35,7 @@ import { ReorderHandle } from './Dnd/ReorderHandle';
 import { useFileDraggable, useFolderDraggableDroppable } from './Dnd/useAssetDnd';
 import { FolderActionsMenu } from './FolderActionsMenu';
 import { useItemContextMenuTrigger } from './ItemContextMenu';
+import { ReadOnlyIndicator } from './ReadOnlyIndicator';
 
 import type { File } from '../../../../../shared/contracts/files';
 import type { Folder } from '../../../../../shared/contracts/folders';
@@ -282,7 +283,7 @@ const FolderCard = ({ folder, orderedItemKeys }: FolderCardProps) => {
         <Flex onKeyDown={(e: React.KeyboardEvent) => e.stopPropagation()}>
           <Checkbox
             checked={isSelected(key)}
-            disabled={selectability === 'disabled'}
+            disabled={selectability !== 'enabled'}
             onClick={handleCheckboxClick}
             aria-label={formatMessage(
               {
@@ -298,6 +299,7 @@ const FolderCard = ({ folder, orderedItemKeys }: FolderCardProps) => {
         <FolderIcon width={20} height={20} />
       </FolderIconContainer>
       <FolderName textColor="neutral800">{folder.name}</FolderName>
+      <ReadOnlyIndicator readOnly={folder.readOnly} reason={folder.readOnlyReason} />
       {showItemActions && (
         <Flex onClick={stopCardEvent} onKeyDown={stopCardEvent} onPointerDown={stopCardEvent}>
           <FolderActionsMenu folder={folder} dragData={dragData} />
@@ -311,10 +313,36 @@ const FolderCard = ({ folder, orderedItemKeys }: FolderCardProps) => {
  * AssetPreview
  * -----------------------------------------------------------------------------------------------*/
 
+// The preview box is 16:10 (`padding-bottom: 62.5%`) and the image fills it
+// with `object-fit: cover`.
+const PREVIEW_ASPECT_RATIO = 0.625;
+
+// How much a format may be stretched before a larger one is worth fetching.
+// Without it, 3:2, 4:3 and 16:9 thumbnails fall a few pixels short of a 240px
+// tile and every landscape image would load `small` on 1x screens too.
+const PREVIEW_UPSCALE_TOLERANCE = 1.2;
+
+/**
+ * The widest preview box a format fills well enough, used as its `w`
+ * descriptor. `cover` scales the image until both sides fill the box, so a
+ * portrait or square format is limited by its height: a 104×156 thumbnail
+ * only fills a box 104px wide (124px with the tolerance), far narrower than
+ * a grid tile.
+ */
+const getPreviewWidth = (format?: { width?: number | null; height?: number | null }) => {
+  if (!format?.width || !format?.height) {
+    return undefined;
+  }
+
+  const coverWidth = Math.min(format.width, format.height / PREVIEW_ASPECT_RATIO);
+
+  return Math.floor(coverWidth * PREVIEW_UPSCALE_TOLERANCE);
+};
+
 const PreviewContainer = styled(Box)`
   position: relative;
   width: 100%;
-  padding-bottom: 62.5%;
+  padding-bottom: ${PREVIEW_ASPECT_RATIO * 100}%;
   height: 0;
   overflow: hidden;
   background: repeating-conic-gradient(
@@ -349,6 +377,7 @@ interface AssetPreviewProps {
 
 const AssetPreview = ({ asset }: AssetPreviewProps) => {
   const { alternativeText, ext, formats, mime, url, updatedAt, isLocal, isUrlSigned } = asset;
+  const { gridMinTileWidth } = useListSettings();
 
   if (mime?.includes(ASSET_TYPES.Image)) {
     // Replace keeps the same hash/URL, so without a cache-buster the browser
@@ -367,11 +396,45 @@ const AssetPreview = ({ asset }: AssetPreviewProps) => {
       prefixFileUrlWithBackendUrl(formats?.thumbnail?.url) ?? prefixFileUrlWithBackendUrl(url);
     const mediaURL = rawMediaURL ? appendCacheBuster(rawMediaURL) : rawMediaURL;
 
+    // The thumbnail fits a 245×156 box, so it is upscaled on HiDPI screens,
+    // and a portrait or square one is upscaled on 1x screens too: `cover`
+    // stretches a 104×156 thumbnail across the whole tile width. Offer the
+    // `small` format as a larger candidate. `small` only exists for images
+    // larger than its breakpoint (and when responsive formats are enabled),
+    // so it is optional.
+    const rawLargerURL = formats?.thumbnail?.url
+      ? prefixFileUrlWithBackendUrl(formats?.small?.url)
+      : undefined;
+    const largerURL = rawLargerURL ? appendCacheBuster(rawLargerURL) : undefined;
+
+    // With the width each format fills, the browser picks the lightest one
+    // that fills the tile at the screen's density: the thumbnail for most
+    // landscape images on 1x screens, `small` for portrait, square and
+    // panoramic ones and on HiDPI screens. `sizes` is the narrowest a tile
+    // gets, so a landscape thumbnail can still be stretched in a wide tile,
+    // as before. Without dimensions, fall back to offering `small` to HiDPI
+    // screens only.
+    const thumbnailWidth = getPreviewWidth(formats?.thumbnail);
+    const largerWidth = getPreviewWidth(formats?.small);
+    const hasPreviewWidths = thumbnailWidth !== undefined && largerWidth !== undefined;
+
+    let srcSet: string | undefined;
+    if (largerURL && hasPreviewWidths) {
+      // A `small` that fills no wider a box than the thumbnail never helps.
+      if (largerWidth > thumbnailWidth) {
+        srcSet = `${mediaURL} ${thumbnailWidth}w, ${largerURL} ${largerWidth}w`;
+      }
+    } else if (largerURL) {
+      srcSet = `${largerURL} 2x`;
+    }
+
     if (mediaURL) {
       return (
         <PreviewContainer>
           <StyledImage
             src={mediaURL}
+            srcSet={srcSet}
+            sizes={srcSet && hasPreviewWidths ? gridMinTileWidth : undefined}
             alt={alternativeText || ''}
             // Only signed remote URLs need crossOrigin (cache collision with
             // the preview). Public/unsigned remote thumbnails must render
@@ -451,6 +514,7 @@ interface AssetCardProps {
 const AssetCard = ({ asset, orderedItemKeys, onAssetItemClick }: AssetCardProps) => {
   const { formatMessage } = useIntl();
   const TypeIcon = getAssetIcon(asset.mime, asset.ext);
+  const subtitle = getAssetSubtitle(asset);
   const { isMovePending } = useAssetsDndOptional() ?? { isMovePending: false };
   const { attributes, listeners, setNodeRef, isDragging, dragData, dragStyle, dragHandle } =
     useFileDraggable(asset);
@@ -555,7 +619,7 @@ const AssetCard = ({ asset, orderedItemKeys, onAssetItemClick }: AssetCardProps)
           >
             <Checkbox
               checked={selected}
-              disabled={selectability === 'disabled'}
+              disabled={selectability !== 'enabled'}
               onClick={handleCheckboxClick}
               aria-label={formatMessage(
                 {
@@ -585,9 +649,21 @@ const AssetCard = ({ asset, orderedItemKeys, onAssetItemClick }: AssetCardProps)
               <TypeIcon width={20} height={20} />
             </FileTypeIcon>
           )}
-          <NameButton type="button" onClick={handleNameClick}>
-            <FileName textColor="primary800">{asset.name}</FileName>
-          </NameButton>
+          {/* The subtitle sits outside the button so the button's name stays the
+              asset's name alone. */}
+          <Flex direction="column" alignItems="stretch" flex={1} minWidth={0}>
+            <Flex alignItems="center" minWidth={0}>
+              <NameButton type="button" onClick={handleNameClick}>
+                <FileName textColor="primary800">{asset.name}</FileName>
+              </NameButton>
+              <ReadOnlyIndicator readOnly={asset.readOnly} reason={asset.readOnlyReason} />
+            </Flex>
+            {subtitle && (
+              <Typography variant="pi" textColor="neutral600" ellipsis>
+                {subtitle}
+              </Typography>
+            )}
+          </Flex>
           {showItemActions && (
             <Flex
               {...ASSET_ITEM_CONTROL_PROPS}

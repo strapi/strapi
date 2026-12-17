@@ -1,5 +1,6 @@
 import _ from 'lodash';
 import type { Core } from '@strapi/types';
+import { routesOf } from '@strapi/utils';
 import { registerOpenAPIRoute } from './openapi';
 
 const createRouteScopeGenerator = (namespace: string) => (route: Core.RouteInput) => {
@@ -49,6 +50,26 @@ const registerAdminRoutes = (strapi: Core.Strapi) => {
 };
 
 /**
+ * A plugin router file may export an array of routes: wrap it, so that it is served as an admin
+ * router under the plugin prefix rather than on the root router. Its routes carry their info, as
+ * registration sets it, so that the wrapped router is a router from the start.
+ */
+export const toPluginRouter = (
+  router: Core.Router | Core.RouteInput[],
+  pluginName: string
+): Core.Router => {
+  if (Array.isArray(router) === false) {
+    return router;
+  }
+
+  return {
+    type: 'admin',
+    // Same route objects, mutated in place, in a new array
+    routes: router.map((route) => Object.assign(route, { info: { pluginName } })),
+  };
+};
+
+/**
  * Register plugin routes
  * @param {import('../../').Strapi} strapi
  */
@@ -59,30 +80,39 @@ const registerPluginRoutes = (strapi: Core.Strapi) => {
     const generateRouteScope = createRouteScopeGenerator(`plugin::${pluginName}`);
 
     if (Array.isArray(plugin.routes)) {
-      plugin.routes.forEach((route) => {
+      // Same route objects, mutated in place: the plugin keeps its array
+      const routes = plugin.routes.map((route) => {
         generateRouteScope(route);
-        route.info = { pluginName };
+        return Object.assign(route, { info: { pluginName } });
       });
-      strapi.contentAPI.applyExtraParamsToRoutes(plugin.routes);
 
+      // An array of routes is an admin router: content API extra params do not apply to it
       strapi.server.routes({
         type: 'admin',
         prefix: `/${pluginName}`,
-        routes: plugin.routes,
+        routes,
       });
     } else {
       // Instantiate function-like routers
       // Mutate plugin.routes in-place and make sure router factories are instantiated correctly
-      plugin.routes = instantiateRouterInputs(plugin.routes, strapi);
+      const routers = _.mapValues(instantiateRouterInputs(plugin.routes, strapi), (router) =>
+        toPluginRouter(router, pluginName)
+      );
+      plugin.routes = routers;
 
-      for (const router of Object.values(plugin.routes)) {
+      for (const router of Object.values(routers)) {
         router.type = router.type ?? 'admin';
         router.prefix = router.prefix ?? `/${pluginName}`;
-        router.routes.forEach((route) => {
+        // A router file may export an object without routes, e.g. `module.exports = {}`
+        const routes = routesOf(router);
+        routes.forEach((route) => {
           generateRouteScope(route);
           route.info = { pluginName };
         });
-        strapi.contentAPI.applyExtraParamsToRoutes(router.routes ?? []);
+        // Extra params from contentAPI.addQueryParams/addInputParams are for content API routes only
+        if (router.type === 'content-api') {
+          strapi.contentAPI.applyExtraParamsToRoutes(routes);
+        }
 
         strapi.server.routes(router);
       }
@@ -100,9 +130,10 @@ const registerAPIRoutes = (strapi: Core.Strapi) => {
     const generateRouteScope = createRouteScopeGenerator(`api::${apiName}`);
 
     // Mutate api.routes in-place and make sure router factories are instantiated correctly
-    api.routes = instantiateRouterInputs(api.routes, strapi);
+    const routers = instantiateRouterInputs(api.routes, strapi);
+    api.routes = routers;
 
-    for (const router of Object.values(api.routes)) {
+    for (const router of Object.values(routers)) {
       // TODO: remove once auth setup
       // pass meta down to compose endpoint
       router.type = 'content-api';

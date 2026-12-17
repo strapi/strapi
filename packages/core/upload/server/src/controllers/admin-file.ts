@@ -4,9 +4,22 @@ import { async } from '@strapi/utils';
 import type { Context } from 'koa';
 
 import { getService } from '../utils';
-import { ACTIONS, FILE_MODEL_UID } from '../constants';
+import { ACTIONS, ASSET_USAGE_FUTURE_FLAG, FILE_MODEL_UID } from '../constants';
 import { findEntityAndCheckPermissions } from './utils/find-entity-and-check-permissions';
+import { extractIsUsedFilter } from './utils/is-used-filter';
 import { validateGenerateAIMetadataBody } from './validation/admin/ai-metadata';
+import { validateFindReferencesQuery } from './validation/admin/asset-references';
+
+const addUsageFilter = <TQuery extends { filters?: object }>(query: TQuery, isUsed: boolean) => {
+  const usageFilter = {
+    id: { [isUsed ? '$in' : '$notIn']: getService('file').getUsedFileIdsSubquery() },
+  };
+
+  return {
+    ...query,
+    filters: query.filters ? { $and: [query.filters, usageFilter] } : usageFilter,
+  };
+};
 
 export default {
   async find(ctx: Context) {
@@ -26,8 +39,14 @@ export default {
       return ctx.forbidden();
     }
 
+    // Plugin list filters, read by the plugins that registered them
+    const { plugins: _plugins, ...queryWithoutPlugins } = ctx.query;
+    const { query: userQuery, isUsed } = strapi.features.future.isEnabled(ASSET_USAGE_FUTURE_FLAG)
+      ? extractIsUsedFilter(queryWithoutPlugins)
+      : { query: queryWithoutPlugins, isUsed: undefined };
+
     // validate the incoming user query params
-    await pm.validateQuery(ctx.query);
+    await pm.validateQuery(userQuery);
 
     const query = await async.pipe(
       // Start by sanitizing the incoming query
@@ -35,8 +54,10 @@ export default {
       // Add the default query which should not be validated or sanitized
       (q) => merge({}, defaultQuery, q),
       // Add the dynamic filters based on permissions' conditions
-      (q) => pm.addPermissionsQueryTo(q)
-    )(ctx.query);
+      (q) => pm.addPermissionsQueryTo(q),
+      // Added after validation and sanitization because the value is a knex subquery
+      (q) => (isUsed === undefined ? q : addUsageFilter(q, isUsed))
+    )(userQuery);
 
     const { results: files, pagination } = await getService('upload').findPage(query);
 
@@ -63,6 +84,37 @@ export default {
 
     const signedFile = await getService('file').signFileUrls(file);
     ctx.body = await pm.sanitizeOutput(signedFile);
+  },
+
+  /**
+   * `GET /upload/files/:id/references`
+   *
+   * The documents that use the file through a media field, one item per document. Documents the
+   * user cannot read in the Content Manager are counted in `meta.counts.hidden` but never listed.
+   */
+  async findReferences(ctx: Context) {
+    if (!strapi.features.future.isEnabled(ASSET_USAGE_FUTURE_FLAG)) {
+      return ctx.notFound();
+    }
+
+    const {
+      state: { userAbility },
+      params: { id },
+    } = ctx;
+
+    const query = await validateFindReferencesQuery(ctx.query);
+
+    const { file } = await findEntityAndCheckPermissions(
+      userAbility,
+      ACTIONS.read,
+      FILE_MODEL_UID,
+      id
+    );
+
+    ctx.body = await getService('assetReferences').findReferencesPage([file.id], {
+      ...query,
+      userAbility,
+    });
   },
 
   async destroy(ctx: Context) {
@@ -242,6 +294,11 @@ export default {
    * (see `GetLatestAIMetadataJob`). A client that reloads mid-run picks the
    * progress bar back up, and one that polls sees the run complete or fail.
    * 404s when no job exists or AI metadata is not enabled.
+   *
+   * A job whose server stopped or crashed is failed first, so the client sees
+   * it fail without waiting for a server to restart. If that sweep fails, the
+   * error is logged and the job is still sent: an error response would stop the
+   * settings page polling a job that may still run.
    */
   async getLatestAIMetadataJob(ctx: Context) {
     if ((await getService('aiMetadata').isEnabled()) === false) {
@@ -249,6 +306,19 @@ export default {
     }
 
     const jobService = getService('aiMetadataJobs');
+
+    try {
+      await jobService.failInterruptedJobs();
+    } catch (error) {
+      strapi.log.error(
+        'Could not fail the interrupted AI metadata jobs before reading the latest one',
+        {
+          message: error instanceof Error ? error.message : String(error),
+          error,
+        }
+      );
+    }
+
     const job = await jobService.getLatestActiveJob();
 
     if (!job) {
