@@ -11,8 +11,6 @@ export type {
   StrapiGraphQLContext,
 } from './types';
 
-const SHORT_PROVIDER_NAME_RE = /^[a-z0-9-]+$/;
-
 const isProviderModule = (value: unknown): value is GraphQLProviderModule =>
   typeof value === 'object' &&
   value !== null &&
@@ -20,8 +18,8 @@ const isProviderModule = (value: unknown): value is GraphQLProviderModule =>
   typeof (value as GraphQLProviderModule).init === 'function';
 
 /**
- * Resolves a GraphQL provider by short name (e.g. "yoga" -> "@strapi/provider-graphql-yoga"),
- * full package name/path, or a pre-loaded provider module object.
+ * Resolves a GraphQL provider by full package name/path (for example
+ * "@strapi/provider-graphql-yoga") or a pre-loaded provider module object.
  */
 export const resolveGraphQLProvider = (
   provider: string | GraphQLProviderModule
@@ -32,37 +30,18 @@ export const resolveGraphQLProvider = (
 
   if (typeof provider !== 'string' || provider.trim() === '') {
     throw new Error(
-      'GraphQL plugin requires a configured provider (for example: provider: "yoga", "apollo", or "http"). Install the matching @strapi/provider-graphql-* package.'
+      'GraphQL plugin requires a configured provider (for example: provider: "@strapi/provider-graphql-yoga"). Install the provider package or pass a provider module directly.'
     );
   }
 
   const trimmed = provider.trim();
-  const normalized = trimmed.toLowerCase();
-  let modulePath = trimmed;
-
-  if (SHORT_PROVIDER_NAME_RE.test(normalized)) {
-    try {
-      modulePath = require.resolve(`@strapi/provider-graphql-${normalized}`);
-    } catch (error) {
-      if (
-        error !== null &&
-        typeof error === 'object' &&
-        'code' in error &&
-        error.code === 'MODULE_NOT_FOUND'
-      ) {
-        modulePath = trimmed;
-      } else {
-        throw error;
-      }
-    }
-  }
 
   let loaded: unknown;
   try {
-    loaded = require(modulePath);
+    loaded = require(trimmed);
   } catch (err) {
     const newError = new Error(
-      `Could not load GraphQL provider "${provider}". Make sure "@strapi/provider-graphql-${normalized}" (or "${provider}") is installed.`
+      `Could not load GraphQL provider "${provider}". Make sure "${trimmed}" is installed.`
     );
     if (err instanceof Error) {
       newError.stack = err.stack;
