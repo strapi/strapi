@@ -147,7 +147,7 @@ export default class MysqlDialect extends Dialect {
       this.db,
       {
         lockName,
-        reconnectDelayMs: pollIntervalMs,
+        reconnectDelayMs: options?.reconnectDelayMs,
         deadlineMs: timeoutSeconds !== undefined ? waitDeadline : undefined,
         createTimeoutError:
           timeoutSeconds !== undefined
@@ -156,7 +156,7 @@ export default class MysqlDialect extends Dialect {
                   `Timed out after ${timeoutSeconds}s waiting to acquire MySQL migration lock "${lockName}".`
                 )
             : undefined,
-        acquire: async (conn) => {
+        acquire: async (conn, hooks) => {
           try {
             const [dbRows] = (await this.db.connection
               .raw('SELECT DATABASE() AS db')
@@ -194,6 +194,7 @@ export default class MysqlDialect extends Dialect {
 
               if (result === 0) {
                 sawWaiting = true;
+                hooks.onWaiting();
 
                 const now = Date.now();
                 if (timeoutSeconds !== undefined && (timeoutSeconds <= 0 || now >= waitDeadline)) {

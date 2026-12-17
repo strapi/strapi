@@ -27,11 +27,14 @@ export interface MigrationLockOptions {
   timeoutSeconds?: number;
   pollIntervalMs?: number;
   waitLogIntervalMs?: number;
+  /**
+   * Delay before opening a new lock connection after the previous one was lost
+   * while waiting. Defaults to DEFAULT_MIGRATION_LOCK_RECONNECT_DELAY_MS.
+   */
+  reconnectDelayMs?: number;
 }
 
 interface KnexLockClient {
-  acquireConnection(): Promise<unknown>;
-  releaseConnection(connection: unknown): Promise<unknown>;
   acquireRawConnection?: () => Promise<unknown>;
   destroyRawConnection?: (connection: unknown) => Promise<unknown>;
   config?: { connectionPool?: unknown };
@@ -39,14 +42,44 @@ interface KnexLockClient {
   connectionConfigProvider?: unknown;
 }
 
+/**
+ * Returns why the lock cannot run on a dedicated out-of-pool connection, or
+ * `undefined` when it can. A waiting instance holds its connection for the whole
+ * wait, so the lock must never take a connection from the Knex pool.
+ */
+const getUnsupportedLockReason = (client: KnexLockClient): string | undefined => {
+  if (Boolean(client.config?.connectionPool) || client._ownsPool === false) {
+    return 'an external connection pool is configured';
+  }
+  if (typeof client.connectionConfigProvider === 'function') {
+    return 'a dynamic connection configuration is configured';
+  }
+  if (
+    typeof client.acquireRawConnection !== 'function' ||
+    typeof client.destroyRawConnection !== 'function'
+  ) {
+    return 'the database client cannot open out-of-pool connections';
+  }
+  return undefined;
+};
+
 export interface AdvisoryLockKeepAlive {
   intervalMs: number;
   ping: (conn: unknown) => Promise<void>;
 }
 
+export interface AdvisoryLockAcquireHooks {
+  /**
+   * Called after a poll on the current connection confirmed that another instance
+   * holds the lock and this connection is healthy. Resets the consecutive
+   * reconnect budget, so only back-to-back failures count against `maxReconnects`.
+   */
+  onWaiting: () => void;
+}
+
 export interface AdvisoryLockHandlers {
   lockName: string;
-  acquire: (conn: unknown) => Promise<boolean | void>;
+  acquire: (conn: unknown, hooks: AdvisoryLockAcquireHooks) => Promise<boolean | void>;
   release: (conn: unknown) => Promise<void>;
   keepAlive?: AdvisoryLockKeepAlive;
   /**
@@ -190,8 +223,8 @@ export const parseMysqlLockResult = (rawValue: unknown): 0 | 1 | null => {
 };
 
 /**
- * Pins a dedicated database connection (preferring an out-of-pool raw
- * connection so the Knex pool is never starved) so session-scoped (MySQL
+ * Pins a dedicated out-of-pool raw connection (never taken from the Knex pool,
+ * so waiting instances cannot starve it) so session-scoped (MySQL
  * `GET_LOCK`) and transaction-scoped (PostgreSQL `pg_try_advisory_xact_lock`
  * inside an open transaction) advisory locks are acquired and released on the
  * exact same connection, always released in `finally` without masking errors
@@ -219,19 +252,23 @@ export const runWithPinnedConnectionLock = async <T>(
   fn: () => Promise<T>
 ): Promise<T> => {
   const client = db.connection.client as KnexLockClient;
-  const hasExternalPool = Boolean(client.config?.connectionPool) || client._ownsPool === false;
-  const hasDynamicConnection = typeof client.connectionConfigProvider === 'function';
-  const useRawConnection =
-    !hasExternalPool &&
-    !hasDynamicConnection &&
-    typeof client.acquireRawConnection === 'function' &&
-    typeof client.destroyRawConnection === 'function';
+  const unsupportedReason = getUnsupportedLockReason(client);
+  if (unsupportedReason) {
+    if (allowUnlocked === false) {
+      throw new Error(`Cannot acquire migration lock "${lockName}": ${unsupportedReason}.`);
+    }
+
+    db.logger?.warn(
+      `Migration lock "${lockName}" is not used because ${unsupportedReason}; continuing without a distributed lock.`
+    );
+    return fn();
+  }
 
   let conn: unknown;
   let hasConnection = false;
   let lockAcquired = false;
 
-  const disposeAndReleaseConnection = async (shouldDisposePooled: boolean, reason?: unknown) => {
+  const disposeConnection = async () => {
     if (!hasConnection) {
       return;
     }
@@ -240,55 +277,32 @@ export const runWithPinnedConnectionLock = async <T>(
     hasConnection = false;
     conn = undefined;
 
-    if (useRawConnection) {
-      try {
-        await client.destroyRawConnection!(activeConn);
-      } catch (error) {
-        db.logger?.warn(`Failed to close migration lock connection: ${formatErrorMessage(error)}`);
-      }
-      return;
-    }
-
-    if (shouldDisposePooled && activeConn && typeof activeConn === 'object') {
-      const disposeReason =
-        reason || new Error(`Failed to manage migration lock "${lockName}" connection`);
-
-      // Tarn's pool.release() returns the resource to the free list and only
-      // invokes validate() on the next acquire or idle reap. Mark the
-      // connection disposed so Tarn discards it, and destroy the raw socket
-      // immediately so the database server releases any session-scoped lock
-      // or rolls back any open lock transaction.
-      (activeConn as { __knex__disposed?: unknown }).__knex__disposed = disposeReason;
-      if (!hasExternalPool && typeof client.destroyRawConnection === 'function') {
-        try {
-          await client.destroyRawConnection(activeConn);
-        } catch {
-          // Connection may already be closed; Tarn will discard it via __knex__disposed.
-        }
-      }
-    }
-
     try {
-      await client.releaseConnection(activeConn);
+      await client.destroyRawConnection!(activeConn);
     } catch (error) {
-      db.logger?.warn(`Failed to release migration lock connection: ${formatErrorMessage(error)}`);
+      db.logger?.warn(`Failed to close migration lock connection: ${formatErrorMessage(error)}`);
     }
   };
 
   let wasWaiting = false;
+  // Reconnects since the last poll that confirmed another instance holds the lock.
+  let consecutiveReconnects = 0;
+  const acquireHooks: AdvisoryLockAcquireHooks = {
+    onWaiting() {
+      consecutiveReconnects = 0;
+    },
+  };
 
-  for (let reconnects = 0; ; reconnects += 1) {
+  for (;;) {
     try {
-      conn = useRawConnection
-        ? await client.acquireRawConnection!()
-        : await client.acquireConnection();
+      conn = await client.acquireRawConnection!();
       hasConnection = true;
 
-      const acquired = await acquire(conn);
+      const acquired = await acquire(conn, acquireHooks);
       lockAcquired = acquired !== false;
       break;
     } catch (error) {
-      await disposeAndReleaseConnection(true, error);
+      await disposeConnection();
 
       if (error instanceof MigrationLockTimeoutError) {
         throw error;
@@ -310,9 +324,10 @@ export const runWithPinnedConnectionLock = async <T>(
       // The connection dropped while waiting for another instance (or a reconnect
       // attempt failed to establish a replacement connection). Open a new one and
       // keep waiting, so the wait does not turn into an unlocked run.
-      if (wasWaiting && reconnects < maxReconnects) {
+      if (wasWaiting && consecutiveReconnects < maxReconnects) {
+        consecutiveReconnects += 1;
         db.logger?.warn(
-          `${formatErrorMessage(error)}; reconnecting (${reconnects + 1}/${maxReconnects}).`
+          `${formatErrorMessage(error)}; reconnecting (${consecutiveReconnects}/${maxReconnects}).`
         );
         const sleepMs =
           deadlineMs === undefined
@@ -367,21 +382,16 @@ export const runWithPinnedConnectionLock = async <T>(
       await keepAliveInFlight;
     }
 
-    let unlockError: unknown;
-    let hasUnlockError = false;
-
     if (lockAcquired && hasConnection) {
       try {
         await release(conn);
       } catch (error) {
-        hasUnlockError = true;
-        unlockError = error;
         db.logger?.warn(
           `Failed to release migration lock "${lockName}": ${formatErrorMessage(error)}`
         );
       }
     }
 
-    await disposeAndReleaseConnection(hasUnlockError, unlockError);
+    await disposeConnection();
   }
 };

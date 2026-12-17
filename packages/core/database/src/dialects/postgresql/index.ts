@@ -161,7 +161,7 @@ export default class PostgresDialect extends Dialect {
       this.db,
       {
         lockName,
-        reconnectDelayMs: pollIntervalMs,
+        reconnectDelayMs: options?.reconnectDelayMs,
         deadlineMs: timeoutSeconds !== undefined ? waitDeadline : undefined,
         createTimeoutError:
           timeoutSeconds !== undefined
@@ -170,7 +170,7 @@ export default class PostgresDialect extends Dialect {
                   `Timed out after ${timeoutSeconds}s waiting for PostgreSQL migration lock "${lockName}"`
                 )
             : undefined,
-        acquire: async (conn) => {
+        acquire: async (conn, hooks) => {
           let inTransaction = false;
 
           try {
@@ -202,10 +202,12 @@ export default class PostgresDialect extends Dialect {
                 );
               }
 
+              // Set before the ROLLBACK so a failure of that ROLLBACK counts as a lost
+              // connection while waiting, not as a lock that was never seen held.
+              sawWaiting = true;
               await this.db.connection.raw('ROLLBACK').connection(conn);
               inTransaction = false;
-
-              sawWaiting = true;
+              hooks.onWaiting();
 
               const now = Date.now();
               if (timeoutSeconds !== undefined && (timeoutSeconds <= 0 || now >= waitDeadline)) {
