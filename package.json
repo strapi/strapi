@@ -108,7 +108,8 @@
     "@types/node": "22.20.0",
     "@types/react": "18.3.2",
     "semver@7.8.5": "7.8.6",
-    "semver@~7.5.4": "7.8.6"
+    "semver@~7.5.4": "7.8.6",
+    "node-gyp": "12.4.0"
   },
   "dependenciesMeta": {
     "better-sqlite3": {
