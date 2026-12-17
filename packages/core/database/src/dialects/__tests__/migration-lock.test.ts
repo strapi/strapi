@@ -661,7 +661,7 @@ describe('PostgresDialect.withMigrationLock', () => {
     );
   });
 
-  it('gives up reconnecting after the maximum and fails open with a warning', async () => {
+  it('gives up reconnecting after the maximum and throws instead of running unlocked', async () => {
     let polls = 0;
     const { db, client, logger } = createMockDb({
       async onRaw(sql) {
@@ -678,18 +678,19 @@ describe('PostgresDialect.withMigrationLock', () => {
     const dialect = new PostgresDialect(db);
     const fn = jest.fn().mockResolvedValue('ran-unlocked');
 
-    const result = await dialect.withMigrationLock('strapi_migrations', fn, {
-      pollIntervalMs: 1,
-      reconnectDelayMs: 1,
-      waitLogIntervalMs: 0,
-    });
+    await expect(
+      dialect.withMigrationLock('strapi_migrations', fn, {
+        pollIntervalMs: 1,
+        reconnectDelayMs: 1,
+        waitLogIntervalMs: 0,
+      })
+    ).rejects.toThrow('Lost the connection while waiting for migration lock "strapi_migrations"');
 
-    expect(result).toBe('ran-unlocked');
-    expect(fn).toHaveBeenCalledTimes(1);
+    expect(fn).not.toHaveBeenCalled();
     // One initial connection plus five reconnects.
     expect(client.acquireRawConnection).toHaveBeenCalledTimes(6);
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('reconnecting (5/5)'));
-    expect(logger.warn).toHaveBeenCalledWith(
+    expect(logger.warn).not.toHaveBeenCalledWith(
       expect.stringContaining('continuing without a distributed lock')
     );
   });
