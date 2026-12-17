@@ -26,6 +26,9 @@ interface CredentialChangeDialogProps {
    * has a second factor, or has no local password.
    */
   requiresStepUp: boolean;
+  /** The change includes the user's roles, which two-factor authentication confirms like a
+   * credential change. Only changes the wording. */
+  changesRoles?: boolean;
   /**
    * Sends the change with the acting admin's password and the step-up token, as required.
    * Resolves to a refusal to show, or to `undefined` once the change went through (or failed in a
@@ -39,7 +42,7 @@ interface CredentialChangeDialogProps {
 }
 
 /**
- * Confirms a change to a user's email or password with the password of the admin making it, plus
+ * Confirms a change to a user's email or password (and, with two-factor authentication on, roles) with the password of the admin making it, plus
  * a step-up when two-factor authentication asks that admin for one. The password is a field of
  * the update itself; the step-up is a token in its header.
  *
@@ -47,12 +50,41 @@ interface CredentialChangeDialogProps {
  * the dialog's portal, so a dialog inside a form would also submit that form. The submit handler
  * stops propagation as well.
  */
+/** The dialog's opening line: what changes, and what confirming it asks for. */
+const introMessage = (changesRoles: boolean, requiresPassword: boolean) => {
+  if (changesRoles) {
+    return requiresPassword
+      ? {
+          id: 'Settings.permissions.users.form.credentials.confirm.intro.roles',
+          defaultMessage:
+            "You are changing this user's roles, email or password. Enter your password to confirm.",
+        }
+      : {
+          id: 'Settings.permissions.users.form.credentials.confirm.intro.roles.stepUp',
+          defaultMessage:
+            "You are changing this user's roles, email or password. Confirm it is you.",
+        };
+  }
+
+  return requiresPassword
+    ? {
+        id: 'Settings.permissions.users.form.credentials.confirm.intro',
+        defaultMessage:
+          "You are changing this user's email or password. Enter your password to confirm.",
+      }
+    : {
+        id: 'Settings.permissions.users.form.credentials.confirm.intro.stepUp',
+        defaultMessage: "You are changing this user's email or password. Confirm it is you.",
+      };
+};
+
 const CredentialChangeDialog = ({
   open,
   onClose,
   userId,
   requiresPassword,
   requiresStepUp,
+  changesRoles = false,
   onConfirm,
   loading = false,
 }: CredentialChangeDialogProps) => {
@@ -139,18 +171,7 @@ const CredentialChangeDialog = ({
         </>
       }
     >
-      <Typography>
-        {requiresPassword
-          ? formatMessage({
-              id: 'Settings.permissions.users.form.credentials.confirm.intro',
-              defaultMessage:
-                "You are changing this user's email or password. Enter your password to confirm.",
-            })
-          : formatMessage({
-              id: 'Settings.permissions.users.form.credentials.confirm.intro.stepUp',
-              defaultMessage: "You are changing this user's email or password. Confirm it is you.",
-            })}
-      </Typography>
+      <Typography>{formatMessage(introMessage(changesRoles, requiresPassword))}</Typography>
     </FormConfirmDialog>
   );
 };

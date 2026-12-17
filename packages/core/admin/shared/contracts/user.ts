@@ -129,9 +129,10 @@ export declare namespace Update {
     body: AdminUserUpdatePayload & {
       plugins?: PluginInputValues | null;
       /** The password of the admin making the request: required to change a user's email or
-       * password, unless that admin has no local password. With two-factor authentication on, an
-       * admin who has a second factor, or no local password, also sends a step-up token for
-       * `users.credentials` naming this user, in the `X-Strapi-Reauth` header. */
+       * password (and, with two-factor authentication on, roles), unless that admin has no local
+       * password. With two-factor authentication on, an admin who has a second factor, or no local
+       * password, also sends a step-up token for `users.credentials` naming this user, in the
+       * `X-Strapi-Reauth` header. */
       currentPassword?: string;
     };
     query: {};

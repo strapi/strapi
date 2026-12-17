@@ -402,6 +402,49 @@ describe('EE user controller', () => {
           expect(updateById).toHaveBeenCalledWith(id, { password: 'NewPassword1' });
         }
       );
+
+      const rolesCtx = (state: object = { user: actor }) =>
+        ({
+          params: { id: other.id },
+          state,
+          request: { body: { roles: [3], currentPassword: 'right' } },
+          badRequest: vi.fn(),
+          forbidden: vi.fn(),
+          notFound: vi.fn(),
+        }) as any;
+
+      test('refuses a role change without a step-up naming the user', async () => {
+        const { updateById, consumeStepUp } = setup({ stored: other, stepUp: false });
+
+        await expect(userController.update(rolesCtx())).rejects.toMatchObject({
+          details: { code: 'MFA_REAUTH_REQUIRED' },
+        });
+        expect(consumeStepUp).toHaveBeenCalledWith(expect.anything(), 'users.credentials', {
+          subjectId: other.id,
+        });
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test('applies a role change with the password and a step-up', async () => {
+        const { updateById } = setup({ stored: other, stepUp: true });
+
+        await userController.update(rolesCtx());
+
+        expect(updateById).toHaveBeenCalledWith(other.id, { roles: [3] });
+      });
+
+      test('refuses a role change to an admin API token', async () => {
+        const { updateById } = setup({ stored: other, stepUp: true });
+        const ctx = rolesCtx({
+          user: actor,
+          auth: { strategy: { name: 'admin-token' }, credentials: { id: 5 } },
+        });
+
+        await userController.update(ctx);
+
+        expect(ctx.forbidden).toHaveBeenCalled();
+        expect(updateById).not.toHaveBeenCalled();
+      });
     });
   });
 });

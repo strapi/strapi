@@ -254,6 +254,122 @@ describe('Admin credential changes with two-factor authentication on', { timeout
     expect(res.body.data.email).toBe(email);
   });
 
+  describe('a role change on PUT /admin/users/:id', () => {
+    const roleIdOf = async (code: string) =>
+      (await queryDb<{ id: number }>(ctx.server, 'admin::role', 'findOne', { where: { code } })).id;
+
+    const storedRoleIds = async (id: number) => {
+      const stored = await queryDb<{ roles: Array<{ id: number }> }>(
+        ctx.server,
+        'admin::user',
+        'findOne',
+        { where: { id }, populate: ['roles'] }
+      );
+      return stored.roles.map((role) => role.id).sort();
+    };
+
+    test('by an enrolled admin is refused without a step-up', async () => {
+      const target = await createTarget('roles-refused', ['strapi-editor']);
+      const before = await storedRoleIds(target.id);
+
+      const res = await putUser(target.id, {
+        roles: [await roleIdOf('strapi-author')],
+        currentPassword: superAdminLoginInfo.password,
+      });
+
+      expect(res.statusCode).toBe(400);
+      expect(res.body.error.details).toEqual({ code: 'MFA_REAUTH_REQUIRED' });
+      expect(await storedRoleIds(target.id)).toEqual(before);
+    });
+
+    test('by an enrolled admin needs the current password besides the step-up', async () => {
+      const target = await createTarget('roles-no-password', ['strapi-editor']);
+
+      const res = await putUser(
+        target.id,
+        { roles: [await roleIdOf('strapi-author')] },
+        await credentialsStepUp(target.id)
+      );
+
+      expect(res.statusCode).toBe(400);
+      expect(res.body.error.details).toHaveProperty('currentPassword');
+    });
+
+    test('by an enrolled admin goes through with the password and a step-up naming the user', async () => {
+      const target = await createTarget('roles-ok', ['strapi-editor']);
+      const authorId = await roleIdOf('strapi-author');
+
+      const res = await putUser(
+        target.id,
+        { roles: [authorId], currentPassword: superAdminLoginInfo.password },
+        await credentialsStepUp(target.id)
+      );
+
+      expect(res.statusCode).toBe(200);
+      expect(await storedRoleIds(target.id)).toEqual([authorId]);
+    });
+
+    test('resending the stored roles needs no step-up', async () => {
+      const target = await createTarget('roles-resend', ['strapi-editor']);
+
+      const res = await putUser(target.id, {
+        roles: [await roleIdOf('strapi-editor')],
+        firstname: 'Resent',
+      });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body.data.firstname).toBe('Resent');
+    });
+
+    test('of a super admin is refused to an admin who is not a super admin', async () => {
+      const editorAdmin = await createTarget('roles-actor', ['strapi-editor']);
+      await queryDb(ctx.server, 'admin::permission', 'create', {
+        data: {
+          action: 'admin::users.update',
+          subject: null,
+          conditions: [],
+          properties: {},
+          role: await roleIdOf('strapi-editor'),
+        },
+      });
+      const superTarget = await createTarget('roles-super', [SUPER_ADMIN]);
+
+      const res = await putUser(
+        superTarget.id,
+        { roles: [await roleIdOf('strapi-author')], currentPassword: PASSWORD },
+        await bearerFor(ctx.server, editorAdmin.email)
+      );
+
+      expect(res.statusCode).toBe(403);
+      expect(await storedRoleIds(superTarget.id)).toEqual([await roleIdOf(SUPER_ADMIN)]);
+    });
+
+    test('is refused to an admin API token', async () => {
+      const target = await createTarget('roles-token', ['strapi-editor']);
+      const created = await http().post('/admin/admin-tokens', {
+        headers: superHeaders,
+        body: {
+          name: `roles-${randomUUID()}`,
+          adminPermissions: [
+            { action: 'admin::users.read', subject: null, conditions: [], properties: {} },
+            { action: 'admin::users.update', subject: null, conditions: [], properties: {} },
+          ],
+        },
+      });
+      expect(created.statusCode).toBe(201);
+      const token = createRequest(ctx.server, { token: created.body.data.accessKey });
+
+      const res = await token.put(`/admin/users/${target.id}`, {
+        body: { roles: [await roleIdOf('strapi-author')] },
+      });
+
+      expect(res.statusCode).toBe(403);
+      expect(res.body.error.message).toBe(
+        "An API token cannot change a user's email, password or roles"
+      );
+    });
+  });
+
   describe('POST /admin/users/:id/registration-token by an enrolled admin', () => {
     /** An invited user who has not registered, created through the panel's route. */
     const invite = async () => {

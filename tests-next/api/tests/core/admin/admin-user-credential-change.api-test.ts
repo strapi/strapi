@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
-import { scaffoldConfig, seed, stopAllServers } from '@strapi/tests-shared';
+import { queryDb, scaffoldConfig, seed, stopAllServers } from '@strapi/tests-shared';
 
 import {
   createAdminClient,
@@ -215,6 +215,23 @@ describe('Admin user credential changes (PUT /admin/users/:id)', () => {
 
       expect(res.status).toBe(200);
       expect(res.body.data.firstname).toBe('ViaToken');
+    });
+
+    // With two-factor authentication on, a role change is checked as a credential change
+    // (`admin-mfa-user-credential-change.api-test.ts`); without it, nothing changes
+    test("can still change a user's roles", async () => {
+      const target = await createUser('token-roles', ['strapi-editor']);
+      const token = await createTokenRequest();
+      const author = await queryDb<{ id: number }>(ctx.server, 'admin::role', 'findOne', {
+        where: { code: 'strapi-author' },
+      });
+
+      const res = await token.put(`/admin/users/${target.id}`, {
+        body: { roles: [author.id] },
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.roles.map((role: { id: number }) => role.id)).toEqual([author.id]);
     });
   });
 

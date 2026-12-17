@@ -1217,6 +1217,131 @@ describe('User Controller', () => {
       });
     });
 
+    describe('a change to the roles', () => {
+      const tokenState = {
+        auth: { strategy: { name: 'admin-token' }, credentials: { id: 5 } },
+      };
+
+      test('is not a credential change with two-factor authentication off', async () => {
+        const { updateById, validatePassword, consumeStepUp } = setup();
+
+        const { forbidden, badRequest } = await call({ roles: [1] }, { state: tokenState });
+
+        expect(forbidden).not.toHaveBeenCalled();
+        expect(badRequest).not.toHaveBeenCalled();
+        expect(validatePassword).not.toHaveBeenCalled();
+        expect(consumeStepUp).not.toHaveBeenCalled();
+        expect(updateById).toHaveBeenCalledWith(target.id, { roles: [1] });
+      });
+
+      describe('with two-factor authentication on', () => {
+        test('is refused to an admin API token', async () => {
+          const { updateById } = setup({ mfaEnabled: true });
+
+          const { forbidden } = await call({ roles: [1] }, { state: tokenState });
+
+          expect(forbidden).toHaveBeenCalledWith(
+            "An API token cannot change a user's email, password or roles"
+          );
+          expect(updateById).not.toHaveBeenCalled();
+        });
+
+        test('of a super admin is refused to an admin who is not a super admin', async () => {
+          const { updateById } = setup({
+            mfaEnabled: true,
+            stored: { ...target, roles: [superAdminRole] },
+          });
+
+          const { forbidden } = await call(
+            { roles: [2], currentPassword: 'right' },
+            { as: { ...actor, roles: [editorRole] } }
+          );
+
+          expect(forbidden).toHaveBeenCalledWith(
+            "Only a super admin can change a super admin's email, password or roles"
+          );
+          expect(updateById).not.toHaveBeenCalled();
+        });
+
+        test("needs the acting admin's current password", async () => {
+          const { updateById } = setup({ mfaEnabled: true });
+
+          const { badRequest } = await call({ roles: [1] });
+
+          expect(badRequest).toHaveBeenCalledWith('ValidationError', {
+            currentPassword: [
+              "Your current password is required to change a user's email, password or roles",
+            ],
+          });
+          expect(updateById).not.toHaveBeenCalled();
+        });
+
+        test('an admin with a password and no factor needs the password only', async () => {
+          const { updateById, consumeStepUp } = setup({ mfaEnabled: true });
+
+          await call({ roles: [1], currentPassword: 'right' });
+
+          expect(consumeStepUp).not.toHaveBeenCalled();
+          expect(updateById).toHaveBeenCalledWith(target.id, { roles: [1] });
+        });
+
+        test('an enrolled admin is refused without a step-up naming the user', async () => {
+          const { updateById, consumeStepUp } = setup({
+            mfaEnabled: true,
+            enrolled: true,
+            stepUp: false,
+          });
+
+          await expect(call({ roles: [1], currentPassword: 'right' })).rejects.toMatchObject({
+            details: { code: 'MFA_REAUTH_REQUIRED' },
+          });
+          expect(consumeStepUp).toHaveBeenCalledWith(expect.anything(), 'users.credentials', {
+            subjectId: target.id,
+          });
+          expect(updateById).not.toHaveBeenCalled();
+        });
+
+        test('an enrolled admin changes them with the password and a step-up', async () => {
+          const { updateById, consumeStepUp } = setup({ mfaEnabled: true, enrolled: true });
+
+          await call({ roles: [1, 2], currentPassword: 'right' });
+
+          expect(consumeStepUp).toHaveBeenCalledTimes(1);
+          expect(updateById).toHaveBeenCalledWith(target.id, { roles: [1, 2] });
+        });
+
+        test('an admin with no local password steps up instead', async () => {
+          const { updateById, consumeStepUp } = setup({ mfaEnabled: true, stepUp: false });
+
+          await expect(
+            call({ roles: [1] }, { as: { ...actor, password: null } })
+          ).rejects.toMatchObject({ details: { code: 'MFA_REAUTH_REQUIRED' } });
+          expect(consumeStepUp).toHaveBeenCalledWith(expect.anything(), 'users.credentials', {
+            subjectId: target.id,
+          });
+          expect(updateById).not.toHaveBeenCalled();
+        });
+
+        test.each([
+          ['the stored roles', [2]],
+          ['the stored roles as strings', ['2']],
+        ])('resending %s is not a change', async (_label, roles) => {
+          const { updateById, validatePassword, consumeStepUp } = setup({
+            mfaEnabled: true,
+            enrolled: true,
+          });
+
+          const { forbidden, badRequest } = await call({ roles, firstname: 'Tia' });
+
+          expect(forbidden).not.toHaveBeenCalled();
+          expect(badRequest).not.toHaveBeenCalled();
+          expect(validatePassword).not.toHaveBeenCalled();
+          expect(consumeStepUp).not.toHaveBeenCalled();
+          expect(updateById).toHaveBeenCalled();
+        });
+      });
+    });
+
     describe('a super admin target', () => {
       const superTarget = { ...target, roles: [superAdminRole] };
       const editor = { ...actor, roles: [editorRole] };

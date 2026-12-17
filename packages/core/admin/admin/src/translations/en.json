@@ -435,6 +435,8 @@
   "Settings.permissions.users.user-status": "User status",
   "Settings.permissions.users.form.credentials.confirm.intro": "You are changing this user's email or password. Enter your password to confirm.",
   "Settings.permissions.users.form.credentials.confirm.intro.stepUp": "You are changing this user's email or password. Confirm it is you.",
+  "Settings.permissions.users.form.credentials.confirm.intro.roles": "You are changing this user's roles, email or password. Enter your password to confirm.",
+  "Settings.permissions.users.form.credentials.confirm.intro.roles.stepUp": "You are changing this user's roles, email or password. Confirm it is you.",
   "Settings.permissions.users.form.credentials.confirm.password": "Your password",
   "Settings.permissions.users.form.credentials.confirm.title": "Confirm this change",
   "Settings.permissions.users.username": "Username",

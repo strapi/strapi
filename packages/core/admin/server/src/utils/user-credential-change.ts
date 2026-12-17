@@ -10,11 +10,24 @@ import { sendEmailChangedNotice } from './email-changed-notice';
 import { getService } from '.';
 
 interface CredentialChange {
-  /** The stored user, read when the request sends an email or a password. */
+  /** The stored user, read when the request sends an email or a password, or, with two-factor
+   * authentication on, roles. */
   target: AdminUser | null;
   isChangingEmail: boolean;
   isChangingPassword: boolean;
+  /** Only ever true with two-factor authentication on, where a role change counts as one. */
+  isChangingRoles: boolean;
 }
+
+/** Whether `roles` (ids from the request) names another set of roles than the stored user's. */
+const changesRoles = (roles: unknown, target: AdminUser): boolean => {
+  if (!Array.isArray(roles)) {
+    return false;
+  }
+  const requested = new Set(roles.map(String));
+  const stored = new Set((target.roles ?? []).map(({ id }) => String(id)));
+  return requested.size !== stored.size || [...requested].some((id) => !stored.has(id));
+};
 
 /**
  * Who may change a user's email or password through `PUT /users/:id`, and with what proof.
@@ -30,6 +43,9 @@ interface CredentialChange {
  *   recent login rather than acting on the session's authority alone.
  * - On their own account, an admin follows the profile's rules: an account with no local password
  *   cannot change its email, which its identity provider matches it by.
+ * - With two-factor authentication on, a change to the user's roles is checked the same way: roles
+ *   decide what the account may do, including whether two-factor authentication is required of it.
+ *   With the feature off, a role change is not a credential change.
  *
  * Resolves to the change it found, and to `refuse`, a function that answers the request with the
  * refusal, when the change may not go ahead. A missing or unusable step-up throws instead.
@@ -37,41 +53,44 @@ interface CredentialChange {
 export const checkUserCredentialChange = async (
   ctx: Context,
   id: Data.ID,
-  data: { email?: string; password?: string },
+  data: { email?: string; password?: string; roles?: unknown },
   currentPassword: string | undefined
 ): Promise<CredentialChange & { refuse: (() => unknown) | null }> => {
-  // Read only when the request sends a sign-in credential (the edit form always sends the email):
-  // the stored row tells a real email change from a resend and holds the target's roles.
+  const checksRoles = has(data, 'roles') && getService('mfa').isEnabled();
+
+  // Read only when the request sends something checked here (the edit form always sends the
+  // email): the stored row tells a real change from a resend and holds the target's roles.
   const target =
-    has(data, 'email') || has(data, 'password')
+    has(data, 'email') || has(data, 'password') || checksRoles
       ? ((await getService('user').findOne(id)) as AdminUser | null)
       : null;
 
-  // Resending the stored address is not a change.
+  // Resending the stored address, or the stored roles, is not a change.
   const isChangingEmail =
     target !== null && data.email !== undefined && data.email !== target.email?.toLowerCase();
   const isChangingPassword = target !== null && data.password !== undefined;
+  const isChangingRoles = checksRoles && target !== null && changesRoles(data.roles, target);
 
-  const change = { target, isChangingEmail, isChangingPassword };
+  const change = { target, isChangingEmail, isChangingPassword, isChangingRoles };
 
-  if (target === null || (!isChangingEmail && !isChangingPassword)) {
+  if (target === null || (!isChangingEmail && !isChangingPassword && !isChangingRoles)) {
     return { ...change, refuse: null };
   }
 
   const actor = ctx.state.user as AdminUser;
+  const what = isChangingRoles ? 'email, password or roles' : 'email or password';
 
   if (getCallingAdminToken(ctx) !== null) {
     return {
       ...change,
-      refuse: () => ctx.forbidden("An API token cannot change a user's email or password"),
+      refuse: () => ctx.forbidden(`An API token cannot change a user's ${what}`),
     };
   }
 
   if (hasSuperAdminRole(target) && !hasSuperAdminRole(actor)) {
     return {
       ...change,
-      refuse: () =>
-        ctx.forbidden("Only a super admin can change a super admin's email or password"),
+      refuse: () => ctx.forbidden(`Only a super admin can change a super admin's ${what}`),
     };
   }
 
@@ -97,9 +116,7 @@ export const checkUserCredentialChange = async (
       ...change,
       refuse: () =>
         ctx.badRequest('ValidationError', {
-          currentPassword: [
-            "Your current password is required to change a user's email or password",
-          ],
+          currentPassword: [`Your current password is required to change a user's ${what}`],
         }),
     };
   }

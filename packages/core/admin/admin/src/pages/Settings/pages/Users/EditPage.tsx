@@ -42,6 +42,8 @@ import { TwoFactorPanel } from './components/TwoFactorPanel';
 import { UserLockStatus } from './components/UserLockStatus';
 import { COMMON_USER_SCHEMA } from './utils/validation';
 
+import type { Data } from '@strapi/types';
+
 const EDIT_VALIDATION_SCHEMA = yup.object().shape({
   ...COMMON_USER_SCHEMA,
   isActive: yup.bool(),
@@ -117,8 +119,8 @@ const EditPage = () => {
   // `mfaStatus` undefined: no step-up.
   const mfaFeature = isMfaFeatureEnabled();
   const { data: mfaStatus } = useGetMfaStatusQuery(undefined, { skip: !mfaFeature });
-  const credentialChangeNeedsStepUp =
-    mfaFeature && mfaStatus !== undefined && (mfaStatus.enabled || !mfaStatus.hasLocalPassword);
+  const mfaOn = mfaFeature && mfaStatus !== undefined;
+  const credentialChangeNeedsStepUp = mfaOn && (mfaStatus.enabled || !mfaStatus.hasLocalPassword);
 
   const {
     data,
@@ -137,6 +139,7 @@ const EditPage = () => {
     body: Omit<InitialData, 'confirmPassword'>;
     values: InitialData;
     actions: FormHelpers<InitialData>;
+    changesRoles: boolean;
   } | null>(null);
 
   React.useEffect(() => {
@@ -248,12 +251,20 @@ const EditPage = () => {
       typeof bodyRest.email === 'string' &&
       bodyRest.email.toLowerCase() !== (user.email ?? '').toLowerCase();
     const isChangingPassword = Boolean(bodyRest.password);
+    // With two-factor authentication on, the server confirms a role change like a credential
+    // change. Resending the stored roles is not a change.
+    const isChangingRoles = mfaOn && changesRoles(bodyRest.roles, user.roles);
 
     if (
       (actorHasLocalPassword || credentialChangeNeedsStepUp) &&
-      (isChangingEmail || isChangingPassword)
+      (isChangingEmail || isChangingPassword || isChangingRoles)
     ) {
-      setPendingCredentialChange({ body: bodyRest, values: body, actions });
+      setPendingCredentialChange({
+        body: bodyRest,
+        values: body,
+        actions,
+        changesRoles: isChangingRoles,
+      });
       return;
     }
 
@@ -416,6 +427,7 @@ const EditPage = () => {
         userId={user.id}
         requiresPassword={actorHasLocalPassword}
         requiresStepUp={credentialChangeNeedsStepUp}
+        changesRoles={pendingCredentialChange?.changesRoles ?? false}
         loading={isUpdating}
         onConfirm={async (credentials) => {
           if (!pendingCredentialChange) {
@@ -431,6 +443,16 @@ const EditPage = () => {
       />
     </Page.Main>
   );
+};
+
+/** Whether the form's role ids name another set than the user's stored roles. */
+const changesRoles = (roles: unknown, stored: Array<{ id: Data.ID }>): boolean => {
+  if (!Array.isArray(roles)) {
+    return false;
+  }
+  const requested = new Set(roles.map(String));
+  const current = new Set(stored.map(({ id }) => String(id)));
+  return requested.size !== current.size || [...requested].some((id) => !current.has(id));
 };
 
 /* -------------------------------------------------------------------------------------------------

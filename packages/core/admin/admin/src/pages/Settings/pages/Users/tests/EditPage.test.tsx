@@ -544,6 +544,12 @@ describe('Users | EditPage', () => {
       await user.keyboard('new@doe.com');
     };
 
+    const addAuthorRole = async (user: ReturnType<typeof render>['user']) => {
+      await user.click(await screen.findByRole('combobox', { name: "User's roles" }));
+      await user.click(await screen.findByRole('option', { name: 'Author' }));
+      await user.keyboard('{Escape}');
+    };
+
     const clickSave = async () => {
       const save = screen.getByRole('button', { name: 'Save' });
       await waitFor(() => expect(save).toHaveAttribute('aria-disabled', 'false'));
@@ -597,6 +603,19 @@ describe('Users | EditPage', () => {
 
       await waitFor(() => expect(bodies).toHaveLength(1));
       expect(bodies[0]).toMatchObject({ email: 'john@doe.com', firstname: 'Jon' });
+      expect(bodies[0]).not.toHaveProperty('currentPassword');
+      expect(screen.queryByText('Confirm this change')).not.toBeInTheDocument();
+    });
+
+    it('saves a role change without asking while two-factor authentication is off', async () => {
+      const bodies = setup();
+      const { user } = render(<EditPage />, { initialEntries: ['/settings/users/1'] });
+
+      await addAuthorRole(user);
+      await clickSave();
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toMatchObject({ roles: ['1', '2'] });
       expect(bodies[0]).not.toHaveProperty('currentPassword');
       expect(screen.queryByText('Confirm this change')).not.toBeInTheDocument();
     });
@@ -722,6 +741,56 @@ describe('Users | EditPage', () => {
         ]);
         expect(bodies[0]).not.toHaveProperty('currentPassword');
         expect(bodies[0].header).toBe('step-up-token-1');
+      });
+
+      it('asks an enrolled admin for their password and a step-up before changing roles', async () => {
+        const { handlers, record } = mockStepUp({ methods: ['totp', 'recovery'] });
+        server.use(...handlers);
+        const bodies = setup();
+        const { user } = render(<EditPage />, { initialEntries: ['/settings/users/1'] });
+
+        await addAuthorRole(user);
+        await clickSave();
+
+        expect(await screen.findByText('Confirm this change')).toBeInTheDocument();
+        expect(
+          screen.getByText(
+            "You are changing this user's roles, email or password. Enter your password to confirm."
+          )
+        ).toBeInTheDocument();
+        expect(bodies).toHaveLength(0);
+        await user.type(screen.getByLabelText(/^your password/i), 'Secret123');
+        await user.type(await screen.findByLabelText(/authentication code/i), '123456');
+        await user.click(screen.getByRole('button', { name: 'Confirm' }));
+
+        await waitFor(() => expect(bodies).toHaveLength(1));
+        expect(record.bodies).toEqual([
+          { action: 'users.credentials', subjectId: 1, method: 'totp', code: '123456' },
+        ]);
+        expect(bodies[0]).toMatchObject({
+          roles: ['1', '2'],
+          currentPassword: 'Secret123',
+          header: 'step-up-token-1',
+        });
+      });
+
+      it('steps a single sign-on admin up before changing roles', async () => {
+        const { handlers, record } = mockStepUp({ methods: ['recent-login'] });
+        server.use(...handlers);
+        const bodies = setup({ hasLocalPassword: false });
+        const { user } = render(<EditPage />, { initialEntries: ['/settings/users/1'] });
+
+        await addAuthorRole(user);
+        await clickSave();
+
+        expect(await screen.findByText(/You signed in a few minutes ago/)).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Confirm' }));
+
+        await waitFor(() => expect(bodies).toHaveLength(1));
+        expect(record.bodies).toEqual([
+          { action: 'users.credentials', subjectId: 1, method: 'recent-login' },
+        ]);
+        expect(bodies[0]).toMatchObject({ roles: ['1', '2'], header: 'step-up-token-1' });
       });
 
       it('keeps the dialog open for a new step-up when the server refuses the token', async () => {
