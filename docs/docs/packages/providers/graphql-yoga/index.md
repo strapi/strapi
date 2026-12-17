@@ -13,7 +13,7 @@ status: draft
 
 ## Configuration
 
-Set `provider: 'yoga'` in your GraphQL plugin config and pass any `graphql-yoga` options (such as Envelop `plugins` or `graphiql` settings) under `providerOptions`.
+Set `provider: '@strapi/provider-graphql-yoga'` in your GraphQL plugin config and pass any `graphql-yoga` options (such as Envelop `plugins` or `graphiql` settings) under `providerOptions`.
 
 ## Key behaviors
 

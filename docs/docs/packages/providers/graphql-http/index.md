@@ -13,7 +13,7 @@ status: draft
 
 ## Configuration
 
-Set `provider: 'http'` in your GraphQL plugin config and pass `graphql-http` handler options under `providerOptions`.
+Set `provider: '@strapi/provider-graphql-http'` in your GraphQL plugin config and pass `graphql-http` handler options under `providerOptions`.
 
 ## Key behaviors
 
