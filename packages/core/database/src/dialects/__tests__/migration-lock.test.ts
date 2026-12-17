@@ -7,6 +7,7 @@ import {
   getPostgresAdvisoryLockKeys,
   isInsideSyncMigrationLock,
   parseMysqlLockResult,
+  runWithPinnedConnectionLock,
   runWithSyncMigrationLock,
 } from '../migration-lock';
 
@@ -149,6 +150,33 @@ describe('migration lock helpers', () => {
 
     expect(isInsideSyncMigrationLock(db, 'strapi_migrations')).toBe(false);
     expect(withMigrationLock).toHaveBeenCalledTimes(1);
+  });
+
+  it('rethrows non-timeout lock acquisition errors when allowUnlocked is false', async () => {
+    const { db, client, rawConn, logger } = createMockDb();
+    const acquireError = new Error('GET_LOCK refused');
+    const fn = jest.fn();
+
+    await expect(
+      runWithPinnedConnectionLock(
+        db,
+        {
+          lockName: 'strapi_migrations',
+          allowUnlocked: false,
+          async acquire() {
+            throw acquireError;
+          },
+          async release() {
+            // noop
+          },
+        },
+        fn
+      )
+    ).rejects.toBe(acquireError);
+
+    expect(fn).not.toHaveBeenCalled();
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(client.destroyRawConnection).toHaveBeenCalledWith(rawConn);
   });
 });
 
