@@ -115,6 +115,13 @@ type DpDocument = {
   promo: { id: Data.ID; label: string | null } | null;
 };
 
+/** The parts of the advertised `data` schema these tests read. */
+type AdvertisedDataSchema = {
+  description?: string;
+  required?: string[];
+  properties?: Record<string, unknown>;
+};
+
 /**
  * On a localized subject the permission must also carry `locales`; without it the permission
  * checker denies every locale and the tool returns "Forbidden access".
@@ -144,10 +151,12 @@ describe('MCP content-manager write contracts (api)', () => {
       populate: ['seo', 'items', 'sections', 'promo'],
     });
 
+  /** The advertised `data` field of a write tool. */
+  const dataSchemaOf = (tool: AdvertisedTool): AdvertisedDataSchema | undefined =>
+    (tool.inputSchema?.properties as { data?: AdvertisedDataSchema } | undefined)?.data;
+
   /** The `data` field description, which `update_*` / `write_*` build per token. */
-  const dataDescriptionOf = (tool: AdvertisedTool): string =>
-    ((tool.inputSchema?.properties as Record<string, { description?: string }> | undefined)?.data
-      ?.description ?? '') as string;
+  const dataDescriptionOf = (tool: AdvertisedTool): string => dataSchemaOf(tool)?.description ?? '';
 
   const findTool = (
     tools: AdvertisedTool[],
@@ -998,13 +1007,13 @@ describe('MCP content-manager write contracts (api)', () => {
       const tools = await mcp.listTools(token.accessKey);
       const createTool = findTool(tools, `create_${DP_SLUG}`);
 
-      const data = (createTool.inputSchema?.properties as Record<string, any>)?.data;
+      const data = dataSchemaOf(createTool);
       expect(data).toBeDefined();
       // `title` is required in the content type but not advertised as required on a D&P
       // create. `items` is: drafts do not relax required aggregates.
-      expect(data.required ?? []).not.toContain('title');
-      expect(data.required ?? []).toContain('items');
-      expect(JSON.stringify(data.properties.title)).toContain('fill it in before publishing');
+      expect(data?.required ?? []).not.toContain('title');
+      expect(data?.required ?? []).toContain('items');
+      expect(JSON.stringify(data?.properties?.title)).toContain('fill it in before publishing');
     });
 
     test('the `data` field of update and write names the fields required when they create', async () => {
@@ -1051,9 +1060,7 @@ describe('MCP content-manager write contracts (api)', () => {
 
       // `guarded.secretLinks` is a required list, so a create would need it, but it is private.
       expect(advertised).not.toContain('secretLinks');
-      const guarded = (
-        findTool(tools, `update_${DP_SLUG}`).inputSchema?.properties as Record<string, any>
-      )?.data?.properties?.guarded;
+      const guarded = dataSchemaOf(findTool(tools, `update_${DP_SLUG}`))?.properties?.guarded;
       expect(JSON.stringify(guarded)).toContain('label');
     });
 
@@ -1073,7 +1080,8 @@ describe('MCP content-manager write contracts (api)', () => {
 
       const tools = await mcp.listTools(restricted.accessKey);
       const dpUpdate = findTool(tools, `update_${DP_SLUG}`);
-      const data = (dpUpdate.inputSchema?.properties as Record<string, any>)?.data;
+      const data = dataSchemaOf(dpUpdate);
+      expect(data?.properties).toBeDefined();
 
       expect(dataDescriptionOf(dpUpdate)).toContain(
         'although this schema marks them optional: inside a component you send, promo.links.'
@@ -1083,7 +1091,7 @@ describe('MCP content-manager write contracts (api)', () => {
       for (const hidden of ['items', 'sharedRows']) {
         expect(dpUpdate.description).not.toContain(hidden);
         expect(dataDescriptionOf(dpUpdate)).not.toContain(hidden);
-        expect(Object.keys(data.properties)).not.toContain(hidden);
+        expect(Object.keys(data?.properties ?? {})).not.toContain(hidden);
       }
     });
 

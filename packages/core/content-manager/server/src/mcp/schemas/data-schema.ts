@@ -3,6 +3,7 @@ import type { Core, Schema, Struct } from '@strapi/types';
 
 import { buildBlocksInputSchema } from './blocks-schema';
 import { getComponentSchema } from '../component-registry';
+import { isPlainObject } from '../is-plain-object';
 import { isManyRelationForMcp } from '../sanitizers/shape-relations';
 import type { ContentManagerModelForMcp } from '../types';
 
@@ -368,23 +369,22 @@ const applyRelationalRequired = (
  *
  * Numeric strings stay accepted (JSON clients routinely stringify ids, and the server
  * stringifies ids to compare them), but only when they are digits — validated explicitly
- * rather than by coercion, so `""` and `"1.5"` fail instead of collapsing to a number.
+ * rather than by coercion, so `""` and `"1.5"` fail instead of collapsing to a number. The
+ * pattern excludes a leading zero, so the advertised JSON Schema rejects `"0"` like the parser.
  *
  * This does advertise a two-member `anyOf` (`integer` / digit-`pattern` string) instead of
  * the plain `number` the previous `z.coerce.number()` emitted. That is the cost of stating
  * the real contract: coercion advertised `number` while silently accepting `null` and
  * `false`, so the simpler JSON Schema was simply inaccurate.
  */
-const componentIdSchema = z
-  .union([
-    z.number().int().positive(),
-    z
-      .string()
-      .regex(/^\d+$/)
-      .transform((value) => Number(value))
-      .pipe(z.number().int().positive()),
-  ])
-  .describe('ID of an existing component row.');
+const componentIdSchema = z.union([
+  z.number().int().positive(),
+  z
+    .string()
+    .regex(/^[1-9]\d*$/)
+    .transform((value) => Number(value))
+    .pipe(z.number().int().positive()),
+]);
 
 /**
  * Whether a component object may carry an `id` that is then dropped: on `create_*`, inside a
@@ -441,9 +441,6 @@ const isMorphTargetUid = (strapi: Core.Strapi, uid: string): boolean => {
     !uid.startsWith('admin::')
   );
 };
-
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const formatIssue = (issue: z.core.$ZodIssue): string =>
   issue.path.length > 0 ? `${issue.path.join('.')}: ${issue.message}` : issue.message;
@@ -544,11 +541,14 @@ type ComponentObjectSchemas = {
 };
 
 /**
- * Whether a component attribute belongs in a write schema: writable, not private, and visible,
- * as the content-type attributes are at the top level (`buildDataSchema`). Visibility matters
- * here because the RBAC field tree, and so the Content Manager, only offers visible component
- * fields. The per-token field permissions of nested component fields are not applied here yet:
- * the schema is built per component, not per permitted path, which is a known follow-up.
+ * Whether a component attribute belongs in a write schema: writable, not private, and visible.
+ *
+ * `buildDataSchema` only checks the first two on content-type attributes. It needs no visibility
+ * check because the RBAC field tree leaves out `visible: false` attributes, so they are not in
+ * the token's `permittedFields`. The tree leaves them out inside components too, but the
+ * per-token field permissions of nested component fields are not applied here yet (the schema is
+ * built per component, not per permitted path, which is a known follow-up), so hidden ones are
+ * filtered explicitly.
  */
 const isWritableComponentAttribute = (component: Struct.ComponentSchema, key: string): boolean =>
   contentTypes.isWritableAttribute(component, key) === true &&

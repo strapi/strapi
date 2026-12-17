@@ -176,7 +176,7 @@ jest.mock('../sanitizers/shape-relations', () => ({
   shapeRelationsForMcp: jest.fn((_uid: unknown, data: unknown) => Promise.resolve(data)),
 }));
 
-const mockSetCreatorFields = jest.fn(() => (data: unknown) => Promise.resolve(data));
+const mockSetCreatorFields = jest.fn(() => (data: unknown) => data);
 
 jest.mock('@strapi/utils', () => {
   const actual = jest.requireActual('@strapi/utils');
@@ -1997,23 +1997,44 @@ describe('single-type handler: create/update (write)', () => {
     expect(mockSetCreatorFields).toHaveBeenCalledWith({ user: mockUser, isEdition: false });
   });
 
-  it('rejects a component id on the first write and on a new locale', async () => {
-    const withSeo = (findOneResult: unknown) => {
-      const { strapi } = makeStrapiForWrite(findOneResult);
-      Object.assign(strapi, {
-        getModel: jest.fn(() => ({
-          attributes: { seo: { type: 'component', component: 'shared.seo' } },
-        })),
-        components: { 'shared.seo': { attributes: { title: { type: 'string' } } } },
-      });
-      return strapi;
-    };
+  /** Same as `makeStrapiForWrite`, on a single type with a `seo` component. */
+  const makeStrapiWithSeo = (findOneResult: unknown) => {
+    const { strapi } = makeStrapiForWrite(findOneResult);
+    Object.assign(strapi, {
+      getModel: jest.fn(() => ({
+        attributes: { seo: { type: 'component', component: 'shared.seo' } },
+      })),
+      components: { 'shared.seo': { attributes: { title: { type: 'string' } } } },
+    });
+    return strapi;
+  };
 
+  it('accepts a component id when the draft already exists', async () => {
+    mockDocumentManager.findMany.mockResolvedValueOnce([{ documentId: 'st-1' }]);
+    mockDocumentManager.update.mockResolvedValueOnce({ documentId: 'st-1' });
+
+    const handler = writeTool().createHandler(makeStrapiWithSeo({ documentId: 'st-1' }), context);
+    await handler({
+      args: { data: { seo: { id: 1, title: 'new' } }, locale: 'en' },
+      extra: mockExtra,
+    });
+
+    expect(mockDocumentManager.update).toHaveBeenCalledWith(
+      'st-1',
+      uid,
+      expect.objectContaining({
+        data: expect.objectContaining({ seo: { id: 1, title: 'new' } }),
+      })
+    );
+    expect(mockDocumentManager.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a component id on the first write and on a new locale', async () => {
     // First write: no document at all.
     mockDocumentManager.findMany.mockResolvedValueOnce([]);
     await expect(
       writeTool().createHandler(
-        withSeo(null),
+        makeStrapiWithSeo(null),
         context
       )({
         args: { data: { seo: { id: 1 } }, locale: 'en' },
@@ -2025,7 +2046,7 @@ describe('single-type handler: create/update (write)', () => {
     mockDocumentManager.findMany.mockResolvedValueOnce([]);
     await expect(
       writeTool().createHandler(
-        withSeo({ documentId: 'st-1' }),
+        makeStrapiWithSeo({ documentId: 'st-1' }),
         context
       )({
         args: { data: { seo: { id: 1 } }, locale: 'fr' },

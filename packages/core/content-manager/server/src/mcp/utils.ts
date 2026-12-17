@@ -258,7 +258,6 @@ export const describeTool = (params: {
   apiID: string;
   uid: string;
   operation: string;
-  draftAndPublish?: boolean;
   localized?: boolean;
 }): { title: string; description: string } => {
   const { apiID, uid, operation, localized } = params;

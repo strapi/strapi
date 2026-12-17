@@ -298,7 +298,7 @@ describe('buildDataSchema | scalars, required/min projection, permissions', () =
     //
     // This test covers the schema projection only; the server-side behaviour it mirrors is
     // pinned by "aggregates are not draft-exempt" in
-    // packages/core/core/src/services/entity-validator/__tests__/index.test.ts.
+    // packages/core/core/src/services/entity-validator/__tests__/index.vitest.test.ts.
     const attrs = {
       title: { type: 'string', required: true },
       links: { type: 'component', component: 'shared.seo', repeatable: true, required: true },
@@ -328,7 +328,7 @@ describe('buildDataSchema | scalars, required/min projection, permissions', () =
     //
     // Schema projection only; the server-side branch this depends on is pinned by "Accepts
     // omitted required repeatable component and dynamic zone on update" in
-    // packages/core/core/src/services/entity-validator/__tests__/index.test.ts, which also
+    // packages/core/core/src/services/entity-validator/__tests__/index.vitest.test.ts, which also
     // covers explicit `null` still being rejected.
     const attrs = {
       links: { type: 'component', component: 'shared.seo', repeatable: true, required: true },
@@ -355,7 +355,7 @@ describe('buildDataSchema | scalars, required/min projection, permissions', () =
     // server-side — `createScalarAttributeValidator` passes `required: !isDraft && required`, so
     // `addRequiredValidation` takes its `.nullable()` else-branch. Pinned by "Does not throws on
     // required not respected" in
-    // packages/core/core/src/services/entity-validator/__tests__/index.test.ts, which persists
+    // packages/core/core/src/services/entity-validator/__tests__/index.vitest.test.ts, which persists
     // `{ title: null }` on a draft create. Gating it here would reject a write the server
     // accepts, and the MCP SDK validates the input schema before the handler runs.
     const attrs = {
@@ -415,7 +415,7 @@ describe('buildDataSchema | scalars, required/min projection, permissions', () =
     // and `createDzValidator` hard-code `required: true`, so `notNull()` survives on update
     // regardless of `isDraft`. Pinned by "Accepts omitted required repeatable component and
     // dynamic zone on update, but rejects explicit null" in
-    // packages/core/core/src/services/entity-validator/__tests__/index.test.ts.
+    // packages/core/core/src/services/entity-validator/__tests__/index.vitest.test.ts.
     const attrs = {
       links: { type: 'component', component: 'shared.seo', repeatable: true, required: true },
       sections: { type: 'dynamiczone', components: ['shared.seo'], required: true },

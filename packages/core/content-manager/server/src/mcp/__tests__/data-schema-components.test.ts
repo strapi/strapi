@@ -180,7 +180,7 @@ describe('buildDataSchema | components and dynamic zones', () => {
       }
       expect(json).toContain('"label"');
 
-      // Strict objects reject them like any unknown key, with or without an "id".
+      // Strict objects reject them like any unknown key.
       for (const key of ['secret', 'computed', 'internal']) {
         expect(schema.safeParse({ seo: { label: 'a', links: [], [key]: 'x' } }).success).toBe(
           false
@@ -192,6 +192,39 @@ describe('buildDataSchema | components and dynamic zones', () => {
       expect(schema.safeParse({ seo: { label: 'a', links: [] } }).success).toBe(true);
     }
   );
+
+  it.each([
+    ['update', makeModel],
+    ['D&P update', makeDpModel],
+  ])('%s: the "id" patch branch rejects guarded component fields', (_label, make) => {
+    const attrs = {
+      seo: { type: 'component', component: 'shared.guarded' },
+      rows: { type: 'component', component: 'shared.guarded', repeatable: true },
+    } as TestAttrs;
+    const schema = buildDataSchema(mockStrapi, make(attrs), attrs, null, { operation: 'update' });
+
+    // The same patches parse without the guarded key, so the key is what gets them rejected.
+    expect(schema.safeParse({ seo: { id: 1, label: 'a' } }).success).toBe(true);
+    expect(schema.safeParse({ rows: [{ id: 1, label: 'a' }] }).success).toBe(true);
+    for (const key of ['secret', 'computed', 'internal']) {
+      expect(schema.safeParse({ seo: { id: 1, label: 'a', [key]: 'x' } }).success).toBe(false);
+      expect(schema.safeParse({ rows: [{ id: 1, label: 'a', [key]: 'x' }] }).success).toBe(false);
+    }
+  });
+
+  it('advertises a component id pattern that rejects what the parser rejects', () => {
+    const attrs = { seo: { type: 'component', component: 'shared.seo' } } as TestAttrs;
+    const schema = buildDataSchema(mockStrapi, makeModel(attrs), attrs, null, {
+      operation: 'update',
+    });
+
+    const json = JSON.stringify(z.toJSONSchema(schema, { io: 'input' }));
+    expect(json).toContain(JSON.stringify('^[1-9]\\d*$'));
+    expect(schema.safeParse({ seo: { id: '10' } }).success).toBe(true);
+    for (const id of ['0', '00', '-1']) {
+      expect(schema.safeParse({ seo: { id } }).success).toBe(false);
+    }
+  });
 
   it('component union description follows the draft leniency of the replacement', () => {
     const attrs = { seo: { type: 'component', component: 'shared.reqseo' } } as TestAttrs;
