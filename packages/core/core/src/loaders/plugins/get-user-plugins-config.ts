@@ -1,6 +1,7 @@
 import { join } from 'path';
 import fse from 'fs-extra';
-import { merge } from 'lodash';
+import { mergeWith } from 'lodash';
+import { loadEnvConfig } from '../../configuration/env-config-loader';
 import { loadConfigFile } from '../../utils/load-config-file';
 
 export interface PluginDeclaration {
@@ -9,10 +10,14 @@ export interface PluginDeclaration {
   isModule: boolean;
 }
 
+const replaceArrays = (_objValue: unknown, srcValue: unknown) =>
+  Array.isArray(srcValue) ? srcValue : undefined;
+
 /**
- * Return user defined plugins' config
- * first load config from `config/plugins.js`
- * and then merge config from `config/env/{env}/plugins.js`
+ * Return user defined plugins' config:
+ * 1. Load fallback config from `STRAPI__PLUGINS__*` environment variables
+ * 2. Merge config from `config/plugins.js`
+ * 3. Merge config from `config/env/{env}/plugins.js`
  */
 export const getUserPluginsConfig = async () => {
   const globalUserConfigPath = join(strapi.dirs.dist.config, 'plugins.js');
@@ -22,16 +27,20 @@ export const getUserPluginsConfig = async () => {
     process.env.NODE_ENV as string,
     'plugins.js'
   );
-  let config: Record<string, PluginDeclaration | boolean> = {};
+  const envPluginsConfig = (loadEnvConfig().plugins ?? {}) as Record<
+    string,
+    PluginDeclaration | boolean
+  >;
+  let config: Record<string, PluginDeclaration | boolean> = { ...envPluginsConfig };
 
-  // assign global user config if exists
+  // merge global user config if exists
   if (await fse.pathExists(globalUserConfigPath)) {
-    config = loadConfigFile(globalUserConfigPath);
+    config = mergeWith({}, config, loadConfigFile(globalUserConfigPath), replaceArrays);
   }
 
   // and merge user config by environment if exists
   if (await fse.pathExists(currentEnvUserConfigPath)) {
-    config = merge({}, config, loadConfigFile(currentEnvUserConfigPath));
+    config = mergeWith({}, config, loadConfigFile(currentEnvUserConfigPath), replaceArrays);
   }
 
   return config;

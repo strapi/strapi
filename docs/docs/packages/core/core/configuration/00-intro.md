@@ -18,11 +18,18 @@ This means that configuration loading happens even before Strapi creates a logge
 
 NOTE: For now. in theory, we could define some configuration files that do not depend on being passed a `strapi` object and could provide logger settings in there, but at this time we do not have that capability.
 
-Currently, Strapi loads every .js and .json file within a project's `./config` directory directly into the strapi config object. That is, if there is a file called `./config/myconfig.js` it will be loaded automatically and accessible from `strapi.config.get('myconfig')`
+Currently, Strapi loads every `.js` and `.json` file within a project's `./config` directory directly into the strapi config object. That is, if there is a file called `./config/myconfig.js` it will be loaded automatically and accessible from `strapi.config.get('myconfig')`.
 
-(NOT YET IMPLEMENTED) Starting in Strapi v5, will load every defined value from the `STRAPI_` environment namespace into the configuration, using underscore (\_) as the object delimiter. For example, if you define `STRAPI_ADMIN_APP_KEYS=abcd,efg` it will be available from `strapi.config.get('admin.app.keys')` as `['abcd', 'efg']`
+Strapi also loads configuration fallbacks from environment variables with the `STRAPI__` prefix, using double underscore (`__`) as the object nesting separator. For example, setting `STRAPI__SERVER__APP__KEYS=abcd,efg` populates `server.app.keys` as `['abcd', 'efg']`, and `STRAPI__SERVER__PORT=8080` sets `server.port` as the number `8080`.
 
-Along with that feature, all configuration values will become case-insensitive. That is, accessing `strapi.config.get('admin.App.Keys')` will return the same value as `strapi.config.get('admin.app.keys')`.
+Precedence order (highest wins):
+
+1. Environment-specific config files (`config/env/<NODE_ENV>/*`)
+2. Base config files (`config/*`)
+3. `STRAPI__*` environment variable fallbacks
+4. Built-in Strapi defaults
+
+Built-in config namespaces (`server`, `admin`, `api`, `database`, `features`, and `plugins`) are resolved against `packages/core/core/src/configuration/config-schema.ts` to preserve canonical property casing and parse values into their runtime types. Unknown keys convert single underscores (`_`) to `camelCase` and keep string values. Under `STRAPI__PLUGINS__*`, plugin names convert single underscores to `kebab-case` (for example, `STRAPI__PLUGINS__USERS_PERMISSIONS__ENABLED=true` maps to `users-permissions.enabled`). Restricted top-level namespaces from `RESTRICTED_FILENAMES` are ignored with a warning.
 
 ## Base Strapi Configurations
 

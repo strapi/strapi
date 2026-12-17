@@ -12,7 +12,7 @@ const MISTAKEN_FILENAMES = {
 
 // the following are restricted to prevent conflicts with existing STRAPI_* env vars or root level config options
 // must all be lowercase to match validator
-const RESTRICTED_FILENAMES = [
+export const RESTRICTED_FILENAMES = [
   // existing env vars
   'uuid',
   'hosting',

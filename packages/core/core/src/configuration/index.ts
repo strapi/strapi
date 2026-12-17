@@ -8,6 +8,7 @@ import { strings } from '@strapi/utils';
 
 import { getConfigUrls, getAbsoluteAdminUrl, getAbsoluteServerUrl } from './urls';
 import loadConfigDir from './config-loader';
+import { loadEnvConfig } from './env-config-loader';
 import { getDirs } from './get-dirs';
 
 import type { StrapiOptions } from '../Strapi';
@@ -95,13 +96,22 @@ export const loadConfiguration = (opts: StrapiOptions) => {
     },
   };
 
+  const envFallbackConfig = omit(loadEnvConfig(), 'plugins');
+
   // See packages/core/core/src/domain/module/index.ts for plugin config loading
   const baseConfig = omit(loadConfigDir(configDir), 'plugins'); // plugin config will be loaded later
 
   const envDir = path.resolve(configDir, 'env', process.env.NODE_ENV as string);
   const envConfig = loadConfigDir(envDir);
 
-  const config = _.merge(rootConfig, defaultConfig, baseConfig, envConfig);
+  const config = _.mergeWith(
+    rootConfig,
+    defaultConfig,
+    envFallbackConfig,
+    baseConfig,
+    envConfig,
+    (_objValue, srcValue) => (Array.isArray(srcValue) ? srcValue : undefined)
+  );
 
   const { serverUrl, adminUrl } = getConfigUrls(config);
 
