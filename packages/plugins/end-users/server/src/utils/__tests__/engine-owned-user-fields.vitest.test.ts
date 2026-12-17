@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { validate } from '@strapi/utils';
+import { validate, withOptions } from '@strapi/utils';
 import type { Struct } from '@strapi/types';
 
 import { PLUGIN_ID, PROFILE_UID, USER_UID } from '../../constants';
@@ -71,6 +71,9 @@ const VALUES: Record<(typeof OWNED)[number], unknown> = {
 const run = (schema: Struct.ContentTypeSchema, data: unknown) =>
   engineOwnedUserFieldsValidator(schema)(data as never);
 
+/** As `strapi.validators.add(path, fn, { withOptions: true })` stores it, which register() does */
+const validatorOf = (validator: validate.Validator) => withOptions(validator);
+
 describe('the engine-owned user fields', () => {
   it('are the fields Better Auth and the plugin write', () => {
     expect(ENGINE_OWNED_USER_FIELDS).toEqual(OWNED);
@@ -112,7 +115,7 @@ describe('the engine-owned user fields', () => {
     const validators = validate.createAPIValidators({
       getModel: (uid: string) =>
         ({ [USER_UID]: USER_SCHEMA, [PROFILE_UID]: PROFILE_SCHEMA })[uid] as never,
-      validators: { input: [engineOwnedUserFieldsValidator] },
+      validators: { input: [validatorOf(engineOwnedUserFieldsValidator)] },
     });
 
     for (const action of ['create', 'update'] as const) {
@@ -146,7 +149,7 @@ describe('the engine-owned user fields', () => {
     const validators = validate.createAPIValidators({
       getModel: (uid: string) =>
         ({ [USER_UID]: USER_SCHEMA, [PROFILE_UID]: PROFILE_SCHEMA })[uid] as never,
-      validators: { input: [engineOwnedUserFieldsValidator] },
+      validators: { input: [validatorOf(engineOwnedUserFieldsValidator)] },
     });
 
     await expect(
@@ -173,15 +176,11 @@ describe('the engine-owned user fields', () => {
     await expect(run(USER_SCHEMA, null)).resolves.toBeNull();
   });
 
-  it('declares its parameters, so core hands it the auth and the action', () => {
-    expect(engineOwnedUserFieldsValidator.length).toBeGreaterThan(0);
-  });
-
   it("refuses them through core's own input validation of the Content API", async () => {
     const validators = validate.createAPIValidators({
       getModel: (uid: string) =>
         ({ [USER_UID]: USER_SCHEMA, [PROFILE_UID]: PROFILE_SCHEMA })[uid] as never,
-      validators: { input: [engineOwnedUserFieldsValidator] },
+      validators: { input: [validatorOf(engineOwnedUserFieldsValidator)] },
     });
 
     await expect(

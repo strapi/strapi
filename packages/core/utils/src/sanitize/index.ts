@@ -1,6 +1,7 @@
 import { CurriedFunction1, cloneDeep, isPlainObject, omit, pick } from 'lodash';
 import type { z } from 'zod/v4';
 
+import { acceptsOptions } from '../with-options';
 import { constants, getNonWritableAttributes } from '../content-types';
 import { ALLOWED_QUERY_PARAM_KEYS } from '../content-api-constants';
 import {
@@ -91,20 +92,19 @@ export interface Options {
 export type SanitizerOptions = Pick<Options, 'auth' | 'action'>;
 
 /**
- * A sanitizer registered through `strapi.sanitizers.add`. It receives `{ auth, action }` when it
- * declares parameters; a curried one (lodash's `curry`, whose `length` is 0) gets the schema alone.
+ * A sanitizer registered through `strapi.sanitizers.add`. It receives `{ auth, action }` as a second argument
+ * when it was registered with `{ withOptions: true }`; otherwise it gets the schema alone.
  */
 export interface Sanitizer {
   (schema: Model, options?: SanitizerOptions): CurriedFunction1<Entry, Promise<Entry>>;
 }
 
 /**
- * Calls a registry sanitizer for a schema. A curried `(schema, data) => …` (users-permissions
- * registers one) would run at once on a second argument, taking the options for its data, so a
- * function that declares no parameters gets the schema alone, as before the options existed.
+ * Calls a registry sanitizer for a schema. The options are passed only to one registered to take them: a
+ * curried `(schema, data) => …` would run at once on a second argument, taking the options for its data.
  */
 const callRegistered = (sanitizer: Sanitizer, schema: Model, options: SanitizerOptions) =>
-  sanitizer.length > 0 ? sanitizer(schema, options) : sanitizer(schema);
+  acceptsOptions(sanitizer) ? sanitizer(schema, options) : sanitizer(schema);
 export interface SanitizeFunc {
   (data: unknown, schema: Model, options?: Options): Promise<unknown>;
 }

@@ -173,7 +173,7 @@ const register = ({ strapi }: { strapi: Core.Strapi }): Promise<void> => {
   // ban): a Content API write of the user that carries one is a 400. The Content
   // Manager writes through the Document Service, which runs no Content API validator, so
   // administrators keep them
-  strapi.validators.add('content-api.input', engineOwnedUserFieldsValidator);
+  strapi.validators.add('content-api.input', engineOwnedUserFieldsValidator, { withOptions: true });
 
   // The Content Manager does the same by another road: an administrator's write of those fields
   // needs the Security panel's permission there too

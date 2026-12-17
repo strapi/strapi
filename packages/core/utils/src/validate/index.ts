@@ -1,6 +1,7 @@
 import { CurriedFunction1, has, isObject, isPlainObject } from 'lodash';
 import type { z } from 'zod/v4';
 
+import { acceptsOptions } from '../with-options';
 import {
   getNonWritableAttributes,
   constants,
@@ -101,20 +102,19 @@ export interface Options {
 export type ValidatorOptions = Pick<Options, 'auth' | 'action'>;
 
 /**
- * A validator registered through `strapi.validators.add`. It receives `{ auth, action }` when it
- * declares parameters; a curried one (lodash's `curry`, whose `length` is 0) gets the schema alone.
+ * A validator registered through `strapi.validators.add`. It receives `{ auth, action }` as a second argument
+ * when it was registered with `{ withOptions: true }`; otherwise it gets the schema alone.
  */
 export interface Validator {
   (schema: Model, options?: ValidatorOptions): CurriedFunction1<Entry, Promise<Entry>>;
 }
 
 /**
- * Calls a registry validator for a schema. A curried `(schema, data) => …` would run at once on a
- * second argument, taking the options for its data, so a function that declares no parameters gets
- * the schema alone, as before the options existed.
+ * Calls a registry validator for a schema. The options are passed only to one registered to take them: a
+ * curried `(schema, data) => …` would run at once on a second argument, taking the options for its data.
  */
 const callRegistered = (validator: Validator, schema: Model, options: ValidatorOptions) =>
-  validator.length > 0 ? validator(schema, options) : validator(schema);
+  acceptsOptions(validator) ? validator(schema, options) : validator(schema);
 export interface ValidateFunc {
   (data: unknown, schema: Model, options?: Options): Promise<void>;
 }

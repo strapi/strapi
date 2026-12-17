@@ -12,6 +12,7 @@ import {
   withDeny,
   type PermissionChecker,
 } from '../content-api-permissions';
+import { withOptions } from '../with-options';
 import { curry } from '../curry';
 import { createAPISanitizers } from '../sanitize';
 import { createAPIValidators } from '../validate';
@@ -144,7 +145,7 @@ const getModel = (uid: string) => models[uid];
 
 const auth = { strategy: { name: 'end-users' }, credentials: { id: 1 }, ability: {} };
 
-/** A registry sanitizer or validator that changes nothing, declaring both its parameters */
+/** A registry sanitizer or validator that changes nothing, registered to take the options */
 const passThrough = () => {
   const calls = vi.fn<(schema: Model, options?: unknown) => void>();
   const registered = (schema: Model, options?: unknown) => {
@@ -153,7 +154,7 @@ const passThrough = () => {
     return ((data: unknown) => data) as never;
   };
 
-  return Object.assign(registered, { calls });
+  return Object.assign(withOptions(registered), { calls });
 };
 
 const createAPI = (permissions?: PermissionChecker) => {
@@ -329,6 +330,18 @@ describe('Content API permissions: what sanitizers and validators are given', ()
       api.validate.input({ title: 'a' }, note, { auth, action: 'update' })
     ).resolves.toBeUndefined();
     expect(seen).toEqual([note, note, note]);
+  });
+
+  it('gives the options only to a function registered with them', async () => {
+    // It declares two parameters, but was not registered to take the options
+    const unmarked = vi.fn<(schema: Model, options?: unknown) => never>(
+      () => ((data: unknown) => data) as never
+    );
+    const api = createAPISanitizers({ getModel, sanitizers: { output: [unmarked] } });
+
+    await api.output({ title: 'a' }, note, { auth, action: 'find' });
+
+    expect(unmarked).toHaveBeenCalledWith(note);
   });
 
   it('asks an inactive checker nothing but isActive', async () => {

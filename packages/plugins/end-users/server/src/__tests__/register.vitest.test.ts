@@ -404,7 +404,11 @@ describe('register', () => {
     register({ strapi });
 
     expect(validatorsAdd).toHaveBeenCalledTimes(1);
-    expect(validatorsAdd).toHaveBeenCalledWith('content-api.input', engineOwnedUserFieldsValidator);
+    expect(validatorsAdd).toHaveBeenCalledWith(
+      'content-api.input',
+      engineOwnedUserFieldsValidator,
+      { withOptions: true }
+    );
   });
 
   it("points the Content Manager's writes of the user at the Security panel guard", () => {

@@ -6,6 +6,7 @@ export { default as traverseEntity } from './traverse-entity';
 export { default as importDefault } from './import-default';
 export { generateInstallId } from './install-id';
 export { createModelCache } from './model-cache';
+export { withOptions, acceptsOptions } from './with-options';
 
 export { validateYupSchema, validateYupSchemaSync } from './validators';
 export { formatYupErrors } from './format-yup-error';
