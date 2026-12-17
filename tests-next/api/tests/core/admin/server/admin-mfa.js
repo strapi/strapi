@@ -16,7 +16,7 @@ module.exports = {
     /**
      * The state every two-factor suite starts from: mode optional with 7 days of grace, trusted
      * devices on for 30 days, passkeys on, no role required, and the given users with no factor.
-     * Goes through the real store and service.
+     * Goes through the real store and the database layer.
      */
     async resetMfaState({ strapi }, { userIds = [] } = {}) {
       await strapi.store(SECURITY_SETTINGS).set({
@@ -30,8 +30,13 @@ module.exports = {
 
       await strapi.db.query('admin::mfa-role-requirement').deleteMany({ where: {} });
 
+      // Not the service's `disable`: that also signs the user's sessions out, and the suites keep
+      // using the session they opened before this reset. The same rows `disable` removes.
       for (const userId of userIds) {
-        await strapi.service('admin::mfa').disable(String(userId));
+        const where = { userId: Number(userId) };
+        await strapi.db.query('admin::mfa-factor').deleteMany({ where });
+        await strapi.db.query('admin::mfa-recovery-code').deleteMany({ where });
+        await strapi.db.query('admin::mfa-challenge').deleteMany({ where });
       }
 
       await strapi.db.query('admin::mfa-trusted-device').deleteMany({ where: {} });
