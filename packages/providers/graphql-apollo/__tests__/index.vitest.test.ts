@@ -4,6 +4,7 @@ import {
   GraphQLObjectType,
   GraphQLSchema,
   GraphQLString,
+  type GraphQLFormattedError,
   type ValidationRule,
 } from 'graphql';
 import apolloProvider from '../src';
@@ -261,6 +262,42 @@ describe('@strapi/provider-graphql-apollo', () => {
     const messages = json.errors?.map((e) => e.message) ?? [];
     expect(messages).toContain('Blocked by Strapi rule');
     expect(messages).toContain('Blocked in providerOptions');
+
+    await provider.destroy?.();
+  });
+
+  it('chains providerOptions.formatError into Strapi formatError so sanitization always runs', async () => {
+    const provider = await apolloProvider.init({
+      schema: createTestSchema(),
+      endpoint: '/graphql',
+      landingPage: false,
+      validationRules: [],
+      formatError: (formatted) => ({
+        ...formatted,
+        message: 'Sanitized Error',
+        extensions: { ...formatted.extensions, sanitized: true },
+      }),
+      providerOptions: {
+        formatError: (formatted: GraphQLFormattedError) => ({
+          ...formatted,
+          extensions: { ...formatted.extensions, fromUser: true },
+        }),
+      },
+    });
+
+    const response = await provider.fetch(
+      new Request('http://localhost:1337/graphql', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: '{ boom }' }),
+      }),
+      { state: {} }
+    );
+    const json = (await response.json()) as {
+      errors?: Array<{ message: string; extensions?: Record<string, unknown> }>;
+    };
+    expect(json.errors?.[0]?.message).toBe('Sanitized Error');
+    expect(json.errors?.[0]?.extensions).toMatchObject({ fromUser: true, sanitized: true });
 
     await provider.destroy?.();
   });
