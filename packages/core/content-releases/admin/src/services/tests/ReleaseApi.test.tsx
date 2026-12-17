@@ -1,8 +1,11 @@
+import * as React from 'react';
+
+import { adminApi } from '@strapi/admin/strapi-admin';
 import { unstable_useDocumentActions as useDocumentActions } from '@strapi/content-manager/strapi-admin';
 import { render, screen, server, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 
-import { useGetReleaseActionsQuery } from '../release';
+import { useGetReleaseActionsQuery, usePublishReleaseMutation } from '../release';
 
 const MODEL = 'api::article.article';
 
@@ -24,6 +27,44 @@ const EntryActions = () => {
       <button type="button" onClick={() => unpublish(entry)}>
         Unpublish entry
       </button>
+    </>
+  );
+};
+
+/**
+ * The Content Manager injects the query of its UID field in the shared API, but doesn't export it
+ */
+const { getAvailability } = adminApi.endpoints as unknown as {
+  getAvailability: {
+    useQuery: (args: object) => { data?: { isAvailable: boolean } };
+  };
+};
+
+const SlugAvailability = () => {
+  const { data } = getAvailability.useQuery({
+    contentTypeUID: MODEL,
+    field: 'slug',
+    value: 'first-post',
+    params: {},
+  });
+
+  return data ? <p>{data.isAvailable ? 'Available' : 'Unavailable'}</p> : null;
+};
+
+const ReleaseAndEntryPages = () => {
+  const [isEntryOpen, setIsEntryOpen] = React.useState(true);
+  const [publishRelease, { isSuccess }] = usePublishReleaseMutation();
+
+  return (
+    <>
+      <button type="button" onClick={() => setIsEntryOpen((isOpen) => !isOpen)}>
+        Toggle entry
+      </button>
+      <button type="button" onClick={() => publishRelease({ id: '1' })}>
+        Publish release
+      </button>
+      {isSuccess && <p>Release published</p>}
+      {isEntryOpen && <SlugAvailability />}
     </>
   );
 };
@@ -67,4 +108,29 @@ describe('release service', () => {
       await waitFor(() => expect(actionsRequests).toBe(2));
     }
   );
+
+  it('checks again if a slug is available after a release is published', async () => {
+    let isReleasePublished = false;
+    server.use(
+      http.post('/content-manager/uid/check-availability', () =>
+        HttpResponse.json({ isAvailable: isReleasePublished, suggestion: null })
+      ),
+      http.post('/content-releases/:releaseId/publish', () => {
+        isReleasePublished = true;
+
+        return HttpResponse.json({ data: { id: 1 }, meta: {} });
+      })
+    );
+
+    const { user } = render(<ReleaseAndEntryPages />);
+    await screen.findByText('Unavailable');
+
+    // Leaves the entry, publishes the release that frees the slug, then comes back
+    await user.click(screen.getByRole('button', { name: 'Toggle entry' }));
+    await user.click(screen.getByRole('button', { name: 'Publish release' }));
+    await screen.findByText('Release published');
+    await user.click(screen.getByRole('button', { name: 'Toggle entry' }));
+
+    expect(await screen.findByText('Available')).toBeInTheDocument();
+  });
 });
