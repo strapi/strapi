@@ -153,7 +153,9 @@ describe('admin security settings in core_store during a transfer', () => {
       ['with a control character', 'core_admin_security-settings\u0001'],
       ['with a soft hyphen', 'core_admin_secu\u00adrity-settings'],
       ['with other separators', 'core admin security settings'],
-    ])('skips a two-factor policy key %s with the flag off too', async (_label, key) => {
+      ['with a stroke letter', 'core_a\u0111min_security-settings'],
+      ['with any other non-ASCII character', 'plugin_\u00e6sthetics_settings'],
+    ])('skips a key %s with the flag off too', async (_label, key) => {
       const { strapi, create } = createStrapi({ mfaFlag: false });
 
       await expect(restoreConfigs(strapi, coreStoreRow(key))).resolves.toEqual({ skipped: key });
