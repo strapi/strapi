@@ -101,6 +101,7 @@ If GitHub is blocked or restricted in your jurisdiction and you are genuinely un
 
 - This exception is intended solely for jurisdictional access restrictions, not as a general alternate intake channel.
 - If you do not have a GitHub user account, we will not be able to share the private fork, pull request, draft advisory, or any other coordination artifacts with you during the process.
+- Credit for a report we open on your behalf: we'll ask how you want to be credited. Credits can only name GitHub user accounts (see [Credit](#credit)), so without one the advisory carries no credit.
 - All other rules in this policy still apply to email-initiated reports, including the [Required Report Contents](#required-report-contents), the [Required Report Template](#required-report-template), the AI disclosure requirement, and the no-attachments rule.
 
 Some (though not all) channels **we do not accept** reports through:
@@ -203,7 +204,7 @@ If we determine that we need additional materials (scripts, archives, screenshot
 
 When more than one report covers the same vulnerability, we keep one advisory as the parent and close the others as duplicates.
 
-- **The parent is the most complete report, not the first one submitted.** We pick the report with the clearest root cause, a working Proof of Concept and the most accurate impact and affected versions. The CNA Operational Rules don't require a first-come order, and who an advisory credits is the advisory author's decision (CNA Operational Rule 5.2.4).
+- **The parent is the most complete report, not the first one submitted.** We pick the report with the clearest root cause, a working Proof of Concept and the most accurate impact and affected versions. The CNA Operational Rules don't require a first-come order. They keep credits out of the CVE description and leave credit in an advisory to its author (CNA Operational Rule 5.2.4).
 - **Reporters of duplicates are credited on the parent advisory**, with the GitHub account that filed the duplicate, for the part of the vulnerability their report demonstrates. Ask for **no credit** if you don't want it.
 - **If your duplicate adds something the parent lacks**, such as another code path or a wider affected range, we add it to the parent.
 - **A duplicate's reporter can't see the parent advisory until it is published.** GitHub only shows a draft advisory to its collaborators, and a credit doesn't make you one.
@@ -272,7 +273,7 @@ If you do not state a preference, we credit the GitHub account that filed the re
 
 ## CVE Assignment
 
-Strapi's CVEs are assigned by GitHub's CNA through our GitHub Security Advisories. Every vulnerability in the packages this policy covers (see [Scope](#scope)) gets its CVE that way, and the CVE is published together with our advisory. Reports we classify as anything other than a vulnerability (see [How we classify reports](#how-we-classify-reports)) do not receive a CVE.
+Strapi's CVEs are assigned by GitHub's CNA through our GitHub Security Advisories. Every vulnerability in the packages this policy covers (see [Scope](#scope)) gets its CVE that way, and the CVE is published together with our advisory. The one exception is a CVE another CNA has already assigned, which we use instead of creating a duplicate (see [If a CVE is assigned without contacting us](#if-a-cve-is-assigned-without-contacting-us)). Reports we classify as anything other than a vulnerability (see [How we classify reports](#how-we-classify-reports)) do not receive a CVE.
 
 ### When we request a CVE, and why
 
@@ -324,7 +325,7 @@ The following are closed without remediation unless the report demonstrates conc
 
 - **Self-XSS** without a privilege-escalation, account-impersonation, or cross-user impact path
 - **Missing security headers** (CSP, X-Frame-Options, HSTS, etc.) without a demonstrated exploit
-- **Missing rate limiting** on endpoints that do not change state and have no demonstrated security impact (e.g. data exfiltration, account takeover, resource exhaustion at meaningful scale). Brute-force denial of service is not a Vulnerability under CNA Operational Rule 4.1.5
+- **Missing rate limiting** on endpoints that do not change state and have no demonstrated security impact (e.g. data exfiltration, account takeover, resource exhaustion at meaningful scale).
 - **Denial of service via resource exhaustion** that requires authenticated access to your own instance (e.g. uploading huge files as an admin to your own deployment)
 - **Clickjacking / UI redress** on pages without sensitive state-changing actions
 - **Banner, version, or stack disclosure** on public surfaces without a demonstrated downstream exploit
