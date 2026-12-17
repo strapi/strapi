@@ -19,6 +19,7 @@ describe('Local provider', () => {
 
     global.strapi = {
       dirs: { static: { public: publicDir } },
+      log: { warn: vi.fn() },
     } as any;
   });
 
@@ -251,16 +252,45 @@ describe('Local provider', () => {
       expect(fs.existsSync(oldPath())).toBe(true);
     });
 
-    test.each(['EPERM', 'EINVAL', 'ENOTSUP'])(
-      'Accepts a platform that cannot sync a folder (%s)',
-      async (code) => {
-        folderSyncError = Object.assign(new Error('unsupported'), { code });
+    describe('when the folder sync is not possible', () => {
+      const realPlatform = process.platform;
+      const setPlatform = (value: string) => Object.defineProperty(process, 'platform', { value });
+
+      beforeEach(() => {
+        vi.mocked(strapi.log.warn).mockClear();
+      });
+
+      afterEach(() => {
+        setPlatform(realPlatform);
+      });
+
+      test.each(['EACCES', 'EPERM', 'EINVAL', 'ENOTSUP'])(
+        'Accepts the uploads and warns once (%s)',
+        async (code) => {
+          setPlatform('linux');
+          folderSyncError = Object.assign(new Error('unsupported'), { code });
+          const provider = localProvider.init({});
+          const file = createFile();
+
+          await provider.uploadStream(file);
+          await provider.upload(createFile());
+
+          expect(file.url).toBe('/uploads/durable_new.txt');
+          expect(strapi.log.warn).toHaveBeenCalledTimes(1);
+          expect(strapi.log.warn).toHaveBeenCalledWith(expect.stringContaining(code));
+        }
+      );
+
+      test('Does not warn on Windows, which never supports it', async () => {
+        setPlatform('win32');
+        folderSyncError = Object.assign(new Error('unsupported'), { code: 'EPERM' });
         const file = createFile();
 
         await localProvider.init({}).uploadStream(file);
 
         expect(file.url).toBe('/uploads/durable_new.txt');
-      }
-    );
+        expect(strapi.log.warn).not.toHaveBeenCalled();
+      });
+    });
   });
 });

@@ -33,8 +33,9 @@ const { kbytesToBytes, bytesToHumanReadable } = utils.file;
 
 const UPLOADS_FOLDER_NAME = 'uploads';
 
-// Windows and some network filesystems can't open or sync a folder
-const FOLDER_SYNC_UNSUPPORTED_CODES = [
+// Opening or syncing a folder fails with one of these on Windows, on some network filesystems, and
+// when the process can write to the folder but not read it
+const FOLDER_SYNC_SKIPPED_CODES = [
   'EACCES',
   'EISDIR',
   'EINVAL',
@@ -46,21 +47,34 @@ const FOLDER_SYNC_UNSUPPORTED_CODES = [
 
 /**
  * Makes a new file's folder entry survive a power loss: syncing the file only covers its content.
+ * When the folder can't be synced the upload still succeeds, with a warning the first time.
  */
-const syncFolder = async (folderPath: string): Promise<void> => {
-  try {
-    const folder = await fs.promises.open(folderPath, 'r');
+const createFolderSync = (folderPath: string) => {
+  // Windows never supports it, so there is nothing to act on there
+  let shouldWarn = process.platform !== 'win32';
+
+  return async (): Promise<void> => {
     try {
-      await folder.sync();
-    } finally {
-      await folder.close();
+      const folder = await fs.promises.open(folderPath, 'r');
+      try {
+        await folder.sync();
+      } finally {
+        await folder.close();
+      }
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (!code || !FOLDER_SYNC_SKIPPED_CODES.includes(code)) {
+        throw error;
+      }
+
+      if (shouldWarn) {
+        shouldWarn = false;
+        strapi.log.warn(
+          `The upload folder (${folderPath}) can't be synced to disk (${code}). Files uploaded just before a power loss may be missing. Make sure Strapi can read the folder and that its filesystem supports syncing folders.`
+        );
+      }
     }
-  } catch (error) {
-    const { code } = error as NodeJS.ErrnoException;
-    if (!code || !FOLDER_SYNC_UNSUPPORTED_CODES.includes(code)) {
-      throw error;
-    }
-  }
+  };
 };
 
 interface InitOptions {
@@ -87,6 +101,8 @@ const providerModule = {
         `The upload folder (${uploadPath}) doesn't exist or is not accessible. Please make sure it exists.`
       );
     }
+
+    const syncUploadFolder = createFolderSync(uploadPath);
 
     return {
       checkFileSize(file: File, options: CheckFileSizeOptions) {
@@ -129,7 +145,7 @@ const providerModule = {
                 return reject(err);
               }
 
-              syncFolder(uploadPath).then(() => {
+              syncUploadFolder().then(() => {
                 file.url = `/${UPLOADS_FOLDER_NAME}/${file.hash}${file.ext}`;
 
                 resolve();
@@ -156,7 +172,7 @@ const providerModule = {
                 return reject(err);
               }
 
-              syncFolder(uploadPath).then(() => {
+              syncUploadFolder().then(() => {
                 file.url = `/${UPLOADS_FOLDER_NAME}/${file.hash}${file.ext}`;
 
                 resolve();
@@ -185,7 +201,7 @@ const providerModule = {
               return reject(err);
             }
 
-            syncFolder(uploadPath).then(() => {
+            syncUploadFolder().then(() => {
               newFile.url = `/${UPLOADS_FOLDER_NAME}/${newFile.hash}${newFile.ext}`;
 
               if (!samePath && fs.existsSync(oldPath)) {
@@ -220,7 +236,7 @@ const providerModule = {
               return reject(err);
             }
 
-            syncFolder(uploadPath).then(() => {
+            syncUploadFolder().then(() => {
               newFile.url = `/${UPLOADS_FOLDER_NAME}/${newFile.hash}${newFile.ext}`;
 
               if (!samePath && fs.existsSync(oldPath)) {
