@@ -104,6 +104,10 @@ A machine-readable copy of our security contact information is also published pe
 
 You can review past advisories and CVEs published by Strapi on our [GitHub Security Advisories page](https://github.com/strapi/strapi/security/advisories) — this is also the de-facto acknowledgments record for prior reporters.
 
+### If you think your own deployment was attacked
+
+Customers who think their Strapi deployment has been attacked should contact Strapi support through their usual channel. GHSA is for reporting new vulnerabilities in Strapi.
+
 ### If you can't use GitHub
 
 If GitHub is blocked or restricted in your jurisdiction and you are genuinely unable to access the GHSA submission flow, you may email `security@strapi.io` and we will open a GHSA on your behalf. Please note:
@@ -207,6 +211,10 @@ Please follow this escalation path rather than re-submitting or contacting us el
 
 If a further 5 business days pass with no response on the GHSA thread, you may then email `security@strapi.io` referencing the GHSA ID. At that point we will investigate why the report was not picked up.
 
+### If we ask you for more information
+
+Answer on the GHSA thread. If you don't reply within 30 days, we close the report; replying with the missing information reopens it.
+
 ### If you disagree with a close
 
 Reply on the GHSA thread with what changes the picture: a reproduction on a production configuration, or the impact the close said was missing. We review the new evidence and either reopen the report or explain why the close stands. Repeating the same argument without new evidence doesn't reopen a report.
@@ -215,7 +223,7 @@ Reply on the GHSA thread with what changes the picture: a reproduction on a prod
 
 Once a report has been confirmed as a valid vulnerability, we will release a patch as soon as possible depending on complexity.
 
-We follow a strict internal and public disclosure policy. The patch is released first, with a warning in the release notes that a security vulnerability has been fixed. Detailed disclosure follows **2 to 8 weeks** after the fixed release is published, to give users time to upgrade. If you have any resources such as blog posts that you intend to publish and would like us to include in our disclosure, please tell us as early as possible.
+We follow a strict internal and public disclosure policy. The patch is released first, with a warning in the release notes that a security vulnerability has been fixed. Detailed disclosure follows **2 to 8 weeks** after the fixed release is published, to give users time to upgrade. When the fixed release ships, we post the planned disclosure date on the GHSA thread. If you have any resources such as blog posts that you intend to publish and would like us to include in our disclosure, please tell us as early as possible.
 
 Please don't disclose anything publicly before the coordinated disclosure date (see [Safe Harbor](#safe-harbor)).
 
@@ -319,9 +327,9 @@ Pursuant to the [CNA Operational Rules](https://www.cve.org/resourcessupport/all
   - This replaces the position Strapi took in [GHSA-v8wj-f5c7-pvxf](https://github.com/strapi/strapi/security/advisories/GHSA-v8wj-f5c7-pvxf) (CVE-2024-52588).
 - **Payload content sent with a valid Data Transfer (DTS) transfer token** (CNA Operational Rule 4.1.2, and the [Trust Model](#trust-model))
   - A `push` or `pull` transfer token is an administrator-issued, RBAC-gated credential whose purpose is to mirror one environment's data onto another, exactly as sent.
-  - **Covers, without limitation:** path traversal or arbitrary file write via unsanitized asset metadata (`hash`/`ext`), and writing or overwriting rows in any content type, including administrative types such as `admin::user`, `admin::role` and `admin::api-token`. A real environment mirror has to carry the application's admin roster along with its content.
+  - **Covers anything in the payload, without limitation**, for example path traversal or arbitrary file write via unsanitized asset metadata (`hash`/`ext`), and writing or overwriting rows in any content type, including administrative types such as `admin::user`, `admin::role` and `admin::api-token`. A real environment mirror has to carry the application's admin roster along with its content.
   - **Why:** the receiving side can't tell an attacker-crafted payload from a legitimate one. What it verifies, and all it is designed to verify, is that the sender holds a valid token. That is the security boundary, not the payload.
-  - **Not covered:** a token that can be forged, guessed, or obtained without an administrator granting it. Reports in this class are closed unless they show that.
+  - **Not covered: the token and everything around it.** Forging, guessing or obtaining a token without an administrator granting it, and flaws in how tokens are generated, stored, accessed or checked, are vulnerabilities. Reports about payload content are closed unless they show one of these.
 
 ### Not a vulnerability without demonstrated impact
 
