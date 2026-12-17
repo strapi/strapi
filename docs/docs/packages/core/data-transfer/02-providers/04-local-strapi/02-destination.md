@@ -3,22 +3,25 @@ title: Destination
 description: 'Guide to using local Strapi instance as a data destination.'
 tags:
   - providers
+status: needs-review
+review_notes:
+  - Rollbacks says failed asset imports restore `uploads_backup_*`; `rollback()` only rolls back the DB transaction and the backup is removed when the assets stage finishes.
 ---
 
 # Local Strapi Destination Provider
 
-This provider inserts data into an initialized `strapi` instance through its Query Engine (`strapi.db.query`).
+This provider will insert data into an initialized `strapi` instance using its database layer (`strapi.db`), rather than the Document Service.
 
 ## Provider Options
 
-The accepted options are defined in `ILocalStrapiDestinationProviderOptions` (`providers/local-destination/index.ts`).
+The accepted options are defined in `ILocalStrapiDestinationProviderOptions`.
 
 ```typescript
   getStrapi(): Core.Strapi | Promise<Core.Strapi>; // return an initialized instance of Strapi
   autoDestroy?: boolean; // shut down the instance returned by getStrapi() at the end of the transfer
   restore?: restore.IRestoreOptions; // the options to use when strategy is 'restore'
   strategy: 'restore'; // conflict management strategy; only the restore strategy is available at this time
-  onTransferPhase?: (message: string) => void; // progress messages while the restore prepares
+  onTransferPhase?: (message: string) => void; // human-readable progress messages during restore preparation
 ```
 
 `strategy` defines the conflict management strategy used. Currently, only `"restore"` is available as an option.

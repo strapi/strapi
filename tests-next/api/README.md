@@ -208,8 +208,9 @@ What has no equivalent yet:
 ## Migrating a domain
 
 The legacy suite (`tests/api`) moved here domain by domain (`core/database` first, then the EE
-pilot `core/review-workflows`), and has no tests left. A migration PR moved the tests of a domain
-and deleted the old files. What follows explains how the migrated tests relate to the old ones.
+pilot `core/review-workflows`). A migration PR moved the tests of a domain and deleted the old
+files. The legacy suite and its runner are gone; an open PR that still adds a test under
+`tests/api` moves it here. What follows explains how the migrated tests relate to the old ones.
 
 - **Same place, new suffix**: `tests/api/<path>/<name>.test.api.(js|ts)` becomes
   `tests/<path>/<name>.api-test.ts`, in TypeScript (`core/database/db.test.api.js` →
@@ -318,8 +319,8 @@ Checklist for each migration PR:
    (kept, fixed, dropped).
 2. **Delete the legacy files** in the same PR, and the legacy helpers only they used. Update
    the references to their paths (contributor docs, comments).
-3. **Runtime**: give the runtime of the migrated files next to the legacy baseline (one local
-   run of `yarn test:api --db=sqlite tests/api/<domain>`).
+3. **Runtime**: give the runtime of the migrated files next to the legacy baseline (the legacy
+   runner is gone: take it from the old file's last CI run).
 4. **Check that each migrated test can fail**: break what it checks (a fixture row, the scope it
    tests, a step of the transaction) and see it fail on the assertion it exists for.
 5. **Run it on SQLite, Postgres and MySQL** (`TESTS_DATABASE`, with

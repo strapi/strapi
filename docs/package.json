@@ -33,7 +33,8 @@
     "uuid@^8.3.2": "11.1.1",
     "qs@~6.14.0": "6.15.2",
     "serialize-javascript@^6.0.0": "7.0.5",
-    "serialize-javascript@^6.0.1": "7.0.5"
+    "serialize-javascript@^6.0.1": "7.0.5",
+    "websocket-driver": "0.8.3"
   },
   "dependencies": {
     "@dagrejs/dagre": "3.1.1",

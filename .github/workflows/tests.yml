@@ -348,7 +348,7 @@ jobs:
           STRAPI_LICENSE: ${{ secrets.strapiLicense }}
           PLUGIN_VERSIONS: ${{ matrix.plugin-versions }}
         run: |
-          tests/scripts/install-enterprise-plugins.sh "$PLUGIN_VERSIONS" "$RUNNER_TEMP/enterprise-plugins"
+          tests-next/ui/scripts/install-enterprise-plugins.sh "$PLUGIN_VERSIONS" "$RUNNER_TEMP/enterprise-plugins"
           echo "STRAPI_ENTERPRISE_PLUGINS_PATH=$RUNNER_TEMP/enterprise-plugins" >> "$GITHUB_ENV"
 
       # The `enterprise-plugins` domain of the tests-next ui suite. Global setup enables the
@@ -445,7 +445,7 @@ jobs:
         run: find . -name "lcov.info" -type f
 
       - name: SonarQube Scan
-        uses: SonarSource/sonarqube-scan-action@22918119ff8e1ca75a623e15c8296b6ea4fbe28f # v8.2.1
+        uses: SonarSource/sonarqube-scan-action@4d1dc0c91ee400dcf8a6dddf2f705ac36542e304 # v8.4.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
@@ -706,6 +706,20 @@ jobs:
       - name: Check package versions
         run: yarn version:check
 
+  # A test added to a legacy folder of /tests would never run. Goes away with /tests.
+  legacy_test_paths:
+    name: No tests in legacy test folders
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the PR merge commit and its parents: HEAD^1 is the base branch
+          persist-credentials: false
+      - name: Check for tests added to legacy test folders
+        run: node scripts/check-legacy-test-paths.mjs HEAD^1 HEAD
+
   test_result:
     if: ${{ always() }}
     runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
@@ -718,6 +732,7 @@ jobs:
       [
         conditions,
         check-package-versions,
+        legacy_test_paths,
         pretty,
         lint,
         lint_oxlint,

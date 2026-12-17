@@ -2,7 +2,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 
 import { Navigation } from '../components';
 
-import { escapeRegExp } from './content-manager/relation-field';
+import { escapeRegExp } from './regexp';
 
 /** Home: the greeting, the guided tour overview and the widgets. */
 export class HomePage {

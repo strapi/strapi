@@ -16,7 +16,6 @@ packages/utils/      # Shared tooling: logger, eslint-config, tsconfig, vitest-c
 packages/cli/        # CLI tools: create-strapi-app, cloud-cli
 examples/            # Dev sandboxes only — not published, not for production fixes
 docs/                # Contributor docs site (contributor.strapi.io); package docs mirror packages/ under docs/docs/packages/
-tests/               # Legacy test infrastructure: the API runner scripts, removed at cutover; no tests left
 tests-next/          # New test suites being built (Test Infrastructure Overhaul), renamed tests/ at cutover:
                      #   shared/ (@strapi/tests-shared), ui/ (@strapi/tests-e2e, *.ui-test.ts),
                      #   api/ (@strapi/tests-api, *.api-test.ts), cli/ (@strapi/tests-cli, *.cli-test.ts)
@@ -64,6 +63,7 @@ yarn ai:status  # read-only report: linked / missing / conflict / stale
 - **Content Types** — Defined using a JSON-based notation (not JSON Schema spec). Each content type has a `schema.json` file — see any `packages/core/content-manager/server/src/content-types/` for examples. The database layer auto-generates tables from them. Never write raw migrations for content type changes.
 - **EE / CE split** — Some features are Enterprise Edition only, gated at runtime. See EE toggles in the Testing section below.
 - **`@strapi/types`** — Single source of truth for shared TypeScript types. Import from here; improve these types rather than duplicating locally.
+- **MCP server** — Disabled by default (`server.mcp.enabled`). Requires an admin API token; content API tokens are rejected. Endpoint is `POST /mcp`. Contributor doc: [docs/docs/packages/core/core/mcp-server.md](docs/docs/packages/core/core/mcp-server.md).
 
 ---
 
@@ -122,7 +122,7 @@ yarn nx build @strapi/admin   # single package
 
 ## Testing
 
-To write or review a `tests-next/` test, use the `test-suites` skill. To decide whether a new API or E2E test goes in `tests/` or `tests-next/`, or to migrate a domain, use the `test-suites-migration` skill.
+Every new API or E2E test goes in `tests-next/`: to write or review one, use the `test-suites` skill.
 
 ### Unit tests (fastest — run first)
 

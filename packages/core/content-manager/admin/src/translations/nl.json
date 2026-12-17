@@ -359,7 +359,7 @@
   "popUpWarning.bodyMessage.contentType.delete.all": "Weet je zeker dat je deze items wilt verwijderen?",
   "popUpWarning.bodyMessage.contentType.publish.all": "Weet je zeker dat je deze items wilt publiceren?",
   "popUpWarning.bodyMessage.contentType.unpublish.all": "Weet je zeker dat je deze items wilt depubliceren?",
-  "popUpWarning.warning.has-draft-relations.message": "Dit item is gerelateerd aan {count, plural, one {# conceptitem} other {# conceptitems}}. Publiceren kan leiden tot gebroken links in je applicatie.",
+  "popUpWarning.warning.has-draft-relations.message": "Dit item is gerelateerd aan {count, plural, one {# conceptitem} other {# conceptitems}}. {count, plural, one {Die relatie wordt niet opgenomen in de gepubliceerde versie. Zodra dat item is gepubliceerd, moet je dit item mogelijk opnieuw publiceren om de relatie op te nemen.} other {Die relaties worden niet opgenomen in de gepubliceerde versie. Zodra die items zijn gepubliceerd, moet je dit item mogelijk opnieuw publiceren om de relaties op te nemen.}} Breng eerst een wijziging aan in dit item om het opnieuw te publiceren.",
   "popUpWarning.warning.has-draft-m2m-relations.message": "{count, plural, one {# gekoppeld item is nog een concept. Het verschijnt op de live site zodra dat item is gepubliceerd.} other {# gekoppelde items zijn nog een concept. Ze verschijnen op de live site zodra die items zijn gepubliceerd.}}",
   "popUpWarning.warning.has-draft-m2m-relations.additional": "{count, plural, one {# many-to-many-koppeling verwijst} other {# many-to-many-koppelingen verwijzen}} naar conceptitems die zichtbaar worden zodra ze zijn gepubliceerd.",
   "popUpWarning.warning.has-draft-relations.title": "Bevestiging",

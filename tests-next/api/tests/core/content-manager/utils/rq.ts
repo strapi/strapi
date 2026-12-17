@@ -1,8 +1,8 @@
 import type { Client, Method, Response } from '../../../helpers';
 
 /**
- * The request helper of the old content-manager tests (`createAgent` in
- * packages/utils/api-tests): `rq({ method, url, body, qs })`, `rq.get(url, { qs })`… and
+ * The request helper of the old content-manager tests (`createAgent` of the
+ * old api-tests package): `rq({ method, url, body, qs })`, `rq.get(url, { qs })`… and
  * `setURLPrefix`. Responses keep supertest's `statusCode` and lower-case `headers` object, so the
  * migrated files keep their request calls and assertions as they were.
  */

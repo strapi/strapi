@@ -117,14 +117,14 @@ const createMockAsset = (id: number, name: string, mime = 'image/png', ext = '.p
   updatedAt: '2024-01-01T00:00:00.000Z',
 });
 
-const createMockFormat = (url: string) => ({
+const createMockFormat = (url: string, width = 500, height = 500) => ({
   name: url,
   hash: url,
   ext: '.jpg',
   mime: 'image/jpeg',
   path: null,
-  width: 500,
-  height: 500,
+  width,
+  height,
   size: 10,
   sizeInBytes: 10240,
   url,
@@ -295,11 +295,11 @@ describe('AssetsGrid', () => {
         expect(screen.getByRole('img')).toBeInTheDocument();
       });
 
-      it('offers the small format as the 2x candidate so HiDPI screens are not upscaled', () => {
+      it('describes each format by the tile width it fills, so the browser can pick small', () => {
         const asset = createMockAsset(1, 'test.jpg', 'image/jpeg', '.jpg');
         asset.formats = {
-          thumbnail: createMockFormat('/uploads/thumb_test.jpg'),
-          small: createMockFormat('/uploads/small_test.jpg'),
+          thumbnail: createMockFormat('/uploads/thumb_test.jpg', 245, 156),
+          small: createMockFormat('/uploads/small_test.jpg', 500, 318),
         };
         setup({ assets: [asset] });
 
@@ -307,8 +307,80 @@ describe('AssetsGrid', () => {
         expect(img).toHaveAttribute('src', expect.stringContaining('/uploads/thumb_test.jpg'));
         expect(img).toHaveAttribute(
           'srcset',
+          expect.stringMatching(
+            /^\S*\/uploads\/thumb_test\.jpg\S* 294w, \S*\/uploads\/small_test\.jpg\S* 600w$/
+          )
+        );
+        expect(img).toHaveAttribute('sizes', '240px');
+      });
+
+      it('limits a portrait thumbnail to the width it fills under object-fit: cover', () => {
+        const asset = createMockAsset(1, 'test.jpg', 'image/jpeg', '.jpg');
+        asset.formats = {
+          thumbnail: createMockFormat('/uploads/thumb_test.jpg', 104, 156),
+          small: createMockFormat('/uploads/small_test.jpg', 333, 500),
+        };
+        setup({ assets: [asset] });
+
+        const srcset = screen.getByRole('img').getAttribute('srcset') ?? '';
+        expect(srcset).toMatch(/thumb_test\.jpg\S* 124w, /);
+        expect(srcset).toMatch(/small_test\.jpg\S* 399w$/);
+      });
+
+      it('limits a format by its height when it is wider than the 16:10 tile', () => {
+        const asset = createMockAsset(1, 'test.jpg', 'image/jpeg', '.jpg');
+        asset.formats = {
+          thumbnail: createMockFormat('/uploads/thumb_test.jpg', 245, 100),
+          small: createMockFormat('/uploads/small_test.jpg', 500, 204),
+        };
+        setup({ assets: [asset] });
+
+        const srcset = screen.getByRole('img').getAttribute('srcset') ?? '';
+        expect(srcset).toMatch(/thumb_test\.jpg\S* 192w, /);
+        expect(srcset).toMatch(/small_test\.jpg\S* 391w$/);
+      });
+
+      it('lets a 4:3 thumbnail count as filling the narrowest tile on 1x screens', () => {
+        const asset = createMockAsset(1, 'test.jpg', 'image/jpeg', '.jpg');
+        asset.formats = {
+          thumbnail: createMockFormat('/uploads/thumb_test.jpg', 208, 156),
+          small: createMockFormat('/uploads/small_test.jpg', 500, 375),
+        };
+        setup({ assets: [asset] });
+
+        const img = screen.getByRole('img');
+        // 208px stretched to 240px is within the tolerance: 208 * 1.2 = 249 ≥ 240.
+        expect(img).toHaveAttribute('srcset', expect.stringMatching(/thumb_test\.jpg\S* 249w, /));
+        expect(img).toHaveAttribute('sizes', '240px');
+      });
+
+      it('falls back to small as the 2x candidate when the formats have no dimensions', () => {
+        const asset = createMockAsset(1, 'test.jpg', 'image/jpeg', '.jpg');
+        asset.formats = {
+          thumbnail: { url: '/uploads/thumb_test.jpg' },
+          small: { url: '/uploads/small_test.jpg' },
+        };
+        setup({ assets: [asset] });
+
+        const img = screen.getByRole('img');
+        expect(img).toHaveAttribute(
+          'srcset',
           expect.stringMatching(/\/uploads\/small_test\.jpg\S* 2x$/)
         );
+        expect(img).not.toHaveAttribute('sizes');
+      });
+
+      it('does not set srcset when small fills no wider a tile than the thumbnail', () => {
+        const asset = createMockAsset(1, 'test.jpg', 'image/jpeg', '.jpg');
+        asset.formats = {
+          thumbnail: createMockFormat('/uploads/thumb_test.jpg', 245, 156),
+          small: createMockFormat('/uploads/small_test.jpg', 245, 156),
+        };
+        setup({ assets: [asset] });
+
+        const img = screen.getByRole('img');
+        expect(img).not.toHaveAttribute('srcset');
+        expect(img).not.toHaveAttribute('sizes');
       });
 
       it('does not set srcset when the small format was not generated', () => {
@@ -327,12 +399,12 @@ describe('AssetsGrid', () => {
         expect(screen.getByRole('img')).not.toHaveAttribute('srcset');
       });
 
-      it('cache-busts the small 2x candidate too, but not when the URL is signed', () => {
+      it('cache-busts the small candidate too, but not when the URL is signed', () => {
         const asset = {
           ...createMockAsset(1, 'test.jpg', 'image/jpeg', '.jpg'),
           formats: {
-            thumbnail: createMockFormat('/uploads/thumb_test.jpg'),
-            small: createMockFormat('/uploads/small_test.jpg'),
+            thumbnail: createMockFormat('/uploads/thumb_test.jpg', 245, 156),
+            small: createMockFormat('/uploads/small_test.jpg', 500, 318),
           },
           updatedAt: '2024-05-06T00:00:00.000Z',
         };

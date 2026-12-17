@@ -6,6 +6,7 @@ export { ComponentField } from './content-manager/component-field';
 export { CopyComponentDialog } from './content-manager/copy-component-dialog';
 export { BulkPublishModal } from './content-manager/bulk-publish-modal';
 export { DraftRelationsDialog } from './content-manager/draft-relations-dialog';
+export { DuplicateDialog } from './content-manager/duplicate-dialog';
 export { DynamicZone } from './content-manager/dynamic-zone';
 export { EditViewPage } from './content-manager/edit-view-page';
 export { EntriesWidgets } from './content-manager/entries-widgets';

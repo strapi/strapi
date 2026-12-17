@@ -5,10 +5,13 @@ import { queryDb, scaffoldContentType, stopAllServers } from '@strapi/tests-shar
 import { createAdminClient, setupApp, SUPER_ADMIN, type TestApp } from '../../../helpers';
 import { asRq, type Rq } from '../utils/rq';
 
-type Row = { id: Data.ID; documentId: Data.DocumentID };
+/**
+ * The relations of an x-to-many field, page by page, as the edit view relation input and the list
+ * view relation cell load them (`GET /content-manager/relations/:model/:documentId/:field`). The
+ * failure cases of this route are in `find-relations.api-test.ts`.
+ */
 
-const difference = <T>(array: T[], values: T[]) => array.filter((item) => !values.includes(item));
-const toIds = (arr: Array<{ id: Data.ID }>) => [...new Set(arr.map((item) => item.id))];
+type Row = { id: Data.ID; documentId: Data.DocumentID };
 
 let ctx: TestApp;
 let rq: Rq;
@@ -109,14 +112,18 @@ const fixtures = {
   product: ({ shop, category }: { shop: Row[]; category: Row[] }) => [
     {
       name: 'PD.A',
-      categories: category.slice(0, PRODUCT_CATEGORY_COUNT).map((entry) => entry?.id),
-      shops: shop.slice(0, PRODUCT_SHOP_COUNT).map((entry) => entry?.id),
+      categories: category.slice(0, PRODUCT_CATEGORY_COUNT).map((entry) => entry.id),
+      shops: shop.slice(0, PRODUCT_SHOP_COUNT).map((entry) => entry.id),
     },
   ],
 };
 
-const getUID = (modelName: string) => `api::${modelName}.${modelName}`;
-const getCMPrefixUrl = (modelName: string) => `/content-manager/relations/${getUID(modelName)}`;
+const productUid: UID.ContentType = 'api::product.product';
+const relationsUrl = (field: string) =>
+  `/content-manager/relations/${productUid}/${data.product[0].documentId}/${field}`;
+
+const toDocumentIds = (rows: Array<{ documentId: Data.DocumentID }>) =>
+  rows.map((row) => row.documentId);
 
 const createFixtures = async (uid: UID.ContentType, entries: Record<string, unknown>[]) => {
   const rows: Row[] = [];
@@ -126,10 +133,7 @@ const createFixtures = async (uid: UID.ContentType, entries: Record<string, unkn
   return rows;
 };
 
-// TODO: Fix relations
-describe.skip('x-to-many RF Preview', () => {
-  const cmProductUrl = getCMPrefixUrl(productModel.singularName);
-
+describe('x-to-many relations of a document, page by page', () => {
   beforeAll(async () => {
     ctx = await setupApp({
       name: 'cm-api-x-to-many-rf-preview',
@@ -144,64 +148,29 @@ describe.skip('x-to-many RF Preview', () => {
 
     data.shop = await createFixtures('api::shop.shop', fixtures.shop);
     data.category = await createFixtures('api::category.category', fixtures.category);
-    data.product = await createFixtures('api::product.product', fixtures.product(data));
+    data.product = await createFixtures(productUid, fixtures.product(data));
   });
 
   afterAll(stopAllServers);
 
-  describe('Entity Misc', () => {
-    test.each(['foobar', 'name'])(`Throws if the targeted field is invalid (%s)`, async (field) => {
-      const product = data.product[0];
-      const { body, statusCode } = await rq.get(`${cmProductUrl}/${product.id}/${field}`);
-
-      expect(statusCode).toBe(400);
-      expect(body).toMatchObject({
-        data: null,
-        error: {
-          status: 400,
-          name: 'BadRequestError',
-          message: "This relational field doesn't exist",
-          details: {},
-        },
-      });
-    });
-
-    test('Throws if the entity does not exist', async () => {
-      const { body, statusCode } = await rq.get(`${cmProductUrl}/${data.shop[11].id}/categories`);
-
-      expect(statusCode).toBe(404);
-      expect(body).toMatchObject({
-        data: null,
-        error: {
-          status: 404,
-          name: 'NotFoundError',
-          message: 'Not Found',
-          details: {},
-        },
-      });
-    });
-  });
-
   describe('Default Behavior', () => {
-    test('Should return a preview for the shops field', async () => {
-      const product = data.product[0];
+    test('Returns the first page of the shops field', async () => {
+      const { body, statusCode } = await rq.get(relationsUrl('shops'));
 
-      const { body, statusCode } = await rq.get(`${cmProductUrl}/${product.id}/shops`);
       expect(statusCode).toBe(200);
       expect(body.results).toHaveLength(10);
       expect(body.pagination).toMatchObject({ page: 1, pageSize: 10, pageCount: 2, total: 12 });
-      expect(difference(toIds(body.results), toIds(data.shop))).toHaveLength(0);
+      expect(toDocumentIds(data.shop)).toEqual(expect.arrayContaining(toDocumentIds(body.results)));
     });
 
-    test('Should return a preview for the categories field', async () => {
-      const product = data.product[0];
-
-      const { body, statusCode } = await rq.get(`${cmProductUrl}/${product.id}/categories`);
+    test('Returns all the relations of the categories field', async () => {
+      const { body, statusCode } = await rq.get(relationsUrl('categories'));
 
       expect(statusCode).toBe(200);
-      expect(body.results).toHaveLength(5);
       expect(body.pagination).toMatchObject({ page: 1, pageSize: 10, pageCount: 1, total: 5 });
-      expect(difference(toIds(body.results), toIds(data.category))).toHaveLength(0);
+      expect(toDocumentIds(body.results).sort()).toEqual(
+        toDocumentIds(data.category.slice(0, PRODUCT_CATEGORY_COUNT)).sort()
+      );
     });
   });
 
@@ -213,19 +182,25 @@ describe.skip('x-to-many RF Preview', () => {
       [4, 2],
       [1, 100],
     ])('Custom pagination (%s, %s)', async (page, pageSize) => {
-      const product = data.product[0];
-
-      const { body, statusCode } = await rq.get(
-        `${cmProductUrl}/${product.id}/shops?page=${page}&pageSize=${pageSize}`
-      );
+      const { body, statusCode } = await rq.get(relationsUrl('shops'), {
+        qs: { page, pageSize },
+      });
 
       expect(statusCode).toBe(200);
 
       const { pagination, results } = body;
 
-      expect(pagination.page).toBe(page);
-      expect(pagination.pageSize).toBe(pageSize);
+      expect(pagination).toMatchObject({ page, pageSize, total: PRODUCT_SHOP_COUNT });
       expect(results).toHaveLength(Math.min(pageSize, PRODUCT_SHOP_COUNT - pageSize * (page - 1)));
+    });
+
+    test('The pages together hold every relation once', async () => {
+      const pages = await Promise.all(
+        [1, 2, 3].map((page) => rq.get(relationsUrl('shops'), { qs: { page, pageSize: 5 } }))
+      );
+
+      const documentIds = pages.flatMap(({ body }) => toDocumentIds(body.results));
+      expect(documentIds.sort()).toEqual(toDocumentIds(data.shop).sort());
     });
   });
 });

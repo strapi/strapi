@@ -221,9 +221,8 @@ describe('Test type UID', () => {
       expect(conflicting.statusCode).toBe(400);
     });
 
-    // TODO: Fix uniqueness and validations in document service -
-    test.skip('Cannot set value to be null', async () => {
-      const createRes = await rq.post(
+    test('Cannot set value to be null', async () => {
+      const res = await rq.post(
         '/content-manager/collection-types/api::withrequireduid.withrequireduid',
         {
           body: {
@@ -232,11 +231,11 @@ describe('Test type UID', () => {
         }
       );
 
-      const res = await rq.post(
-        `/content-manager/collection-types/api::withrequireduid.withrequireduid/${createRes.body.data.documentId}/actions/publish`
-      );
-
       expect(res.statusCode).toBe(400);
+      expect(res.body.error).toMatchObject({
+        name: 'ValidationError',
+        details: { errors: [expect.objectContaining({ path: ['slug'] })] },
+      });
     });
   });
 });

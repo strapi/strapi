@@ -162,7 +162,7 @@ describe('CM API - Basic + compo', () => {
       });
     });
 
-    test.skip('Cannot create product with compo - minLength', async () => {
+    test('Cannot create product with compo - minLength', async () => {
       const product = {
         name: 'Product 1',
         description: 'Product description',
@@ -174,15 +174,10 @@ describe('CM API - Basic + compo', () => {
         ],
       };
 
-      const creationRes = await rq({
+      const res = await rq({
         method: 'POST',
         url: '/content-manager/collection-types/api::product-with-compo.product-with-compo',
         body: product,
-      });
-
-      const res = await rq({
-        method: 'POST',
-        url: `/content-manager/collection-types/api::product-with-compo.product-with-compo/${creationRes.body.documentId}/actions/publish`,
       });
 
       expect(res.statusCode).toBe(400);
@@ -242,7 +237,7 @@ describe('CM API - Basic + compo', () => {
       });
     });
 
-    test.skip('Cannot create product with compo - required', async () => {
+    test('Cannot create product with compo - required', async () => {
       const product = {
         name: 'Product 1',
         description: 'Product description',
@@ -253,15 +248,10 @@ describe('CM API - Basic + compo', () => {
         ],
       };
 
-      const creationRes = await rq({
+      const res = await rq({
         method: 'POST',
         url: '/content-manager/collection-types/api::product-with-compo.product-with-compo',
         body: product,
-      });
-
-      const res = await rq({
-        method: 'POST',
-        url: `/content-manager/collection-types/api::product-with-compo.product-with-compo/${creationRes.body.documentId}/actions/publish`,
       });
 
       expect(res.statusCode).toBe(400);
@@ -270,12 +260,12 @@ describe('CM API - Basic + compo', () => {
         error: {
           status: 400,
           name: 'ValidationError',
-          message: 'compo[0].name must be a `string` type, but the final value was: `null`.',
+          message: 'compo[0].name must be defined.',
           details: {
             errors: [
               {
                 path: ['compo', '0', 'name'],
-                message: 'compo[0].name must be a `string` type, but the final value was: `null`.',
+                message: 'compo[0].name must be defined.',
                 name: 'ValidationError',
               },
             ],

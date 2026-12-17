@@ -142,11 +142,9 @@ Both commands must be running at same time; now you will be able to see the admi
 - `yarn commit` runs an interactive commit CLI to help you write a good commit message inline with our git conventions.
 - `yarn setup` installs dependencies.
 - `yarn lint` lints the codebase.
-- `yarn test:clean` removes the coverage reports.
 - `yarn test:front` runs front-end related tests.
 - `yarn test:front:watch` runs an interactive test watcher for the front-end.
 - `yarn test:unit` runs the back-end unit tests.
-- `yarn test:generate-app` generates a test application in `test-apps/base`.
 
 ---
 

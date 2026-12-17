@@ -121,4 +121,18 @@ describe('Upload content API - GET /upload/files/page (pagination)', () => {
     expect(Array.isArray(res.body)).toBe(true);
     expect(res.body).not.toHaveProperty('meta');
   });
+
+  test('the legacy GET /upload/files endpoint ignores pagination and returns every file', async () => {
+    const all = await rq({ method: 'GET', url: '/upload/files' });
+
+    const res = await rq({
+      method: 'GET',
+      url: '/upload/files',
+      qs: { pagination: { page: 1, pageSize: 2 } },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(all.body.length).toBeGreaterThanOrEqual(5);
+    expect(res.body).toHaveLength(all.body.length);
+  });
 });

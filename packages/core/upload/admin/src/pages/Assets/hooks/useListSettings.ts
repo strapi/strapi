@@ -12,7 +12,11 @@ interface ListSettings {
    * divider between them. The page carries the count in its own header instead.
    */
   showSectionHeadings: boolean;
-  /** Narrowest a grid tile may get before the grid drops a column. */
+  /**
+   * Narrowest a grid tile may get before the grid drops a column. Also the
+   * `sizes` of the tile's preview image, so it must be an absolute length
+   * such as `240px`, not a percentage.
+   */
   gridMinTileWidth: string;
   /**
    * A "Select all" checkbox beside the grid's "Assets (n)" heading, the grid's

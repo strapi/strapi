@@ -279,13 +279,12 @@ test('Super Admin can create a new role', { tag: ['@critical'] }, async ({ page 
   controls share no role or accessible name (its design-system `Field.Root` is a plain `div`),
   and a component's fields are named after their attribute (`title` and `seo.title` are both
   `title`).
-  [`editViewField`](./pages/content-manager/media-field.ts) takes the innermost `div` that
+  [`editViewField`](./pages/content-manager/edit-view-field.ts) takes the innermost `div` that
   holds the label and a control (`.last()`), and
   [`EditViewPage.textFieldAt`](./pages/content-manager/edit-view-page.ts) a textbox by its `name`
-  attribute. [`EditViewPage.addRepeatableEntry`](./pages/content-manager/edit-view-page.ts)
-  finds the empty-entry button of a repeatable field the same way. The other exception is the
-  i18n lock icon ([`EditViewPage.sharedFieldLock`](./pages/content-manager/edit-view-page.ts)),
-  which is `aria-hidden`. The Content-Type Builder's relation dialog has three more
+  attribute. The other exception is the i18n lock icon
+  ([`EditViewPage.sharedFieldLock`](./pages/content-manager/edit-view-page.ts)), which is
+  `aria-hidden`. The Content-Type Builder's relation dialog has three more
   ([`FieldDialog`](./pages/content-type-builder/content-type-builder-page.ts)): two kind
   buttons both named `has many` (`data-relation-type` tells them apart), two `Field name` boxes
   (their `name` attribute), and a target menu button named after the current target

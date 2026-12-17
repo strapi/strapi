@@ -137,11 +137,12 @@ export interface ProviderConfig {
 }
 
 export interface DefaultOptions extends S3ClientConfig {
-  // TODO Remove this in V5
+  // Deprecated: pass these inside `credentials` instead. TODO Remove this in V6
   accessKeyId?: AwsCredentialIdentity['accessKeyId'];
   secretAccessKey?: AwsCredentialIdentity['secretAccessKey'];
-  // Keep this for V5. Accepts either static credentials or an AWS credential
-  // provider function, which the SDK resolves (and refreshes) at runtime.
+  sessionToken?: AwsCredentialIdentity['sessionToken'];
+  // Accepts either static credentials or an AWS credential provider function,
+  // which the SDK resolves (and refreshes) at runtime.
   credentials?: AwsCredentialIdentity | AwsCredentialIdentityProvider;
   params?: AWSParams;
   [k: string]: unknown;
@@ -336,7 +337,7 @@ const providerModule = {
     // Validate configuration and emit warnings for potential issues
     validateProviderConfig(providerConfig, s3Options as DefaultOptions);
 
-    // TODO V5 change config structure to avoid having to do this
+    // TODO V6 change config structure to avoid having to do this
     const config = getConfig({ s3Options: s3Options as DefaultOptions, legacyS3Options });
     const s3Client = new S3Client(config);
     const filePrefix = rootPath ? `${rootPath.replace(/\/+$/, '')}/` : '';

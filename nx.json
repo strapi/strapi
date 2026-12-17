@@ -40,8 +40,7 @@
       "inputs": [
         "default",
         "{workspaceRoot}/jest-preset.unit.js",
-        "{workspaceRoot}/packages/utils/unit-test-utils/**",
-        "{workspaceRoot}/tests/setup/timezone-environment.js"
+        "{workspaceRoot}/packages/utils/unit-test-utils/**"
       ],
       "cache": true
     },
