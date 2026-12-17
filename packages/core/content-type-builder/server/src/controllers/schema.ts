@@ -3,6 +3,11 @@ import { isEmpty } from 'lodash';
 import type { Core } from '@strapi/types';
 
 import { getService } from '../utils';
+import { scheduleReloadAfterOutboundTelemetry } from '../utils/reload-after-telemetry';
+import {
+  getUpdateSchemaEventProperties,
+  type UpdateSchemaEventProperties,
+} from '../utils/update-schema-telemetry';
 import { validateUpdateSchema } from './validation/schema';
 
 export default ({ strapi }: { strapi: Core.Strapi }) => {
@@ -33,6 +38,9 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
       // a second request pass the guard and apply a second update.
       internals.hasRequestInFlight = true;
 
+      // Stays undefined when the payload is invalid, so the failure event has no counts
+      let eventProperties: UpdateSchemaEventProperties | undefined;
+
       try {
         const { data } = await validateUpdateSchema(ctx.request.body);
 
@@ -45,16 +53,21 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
           return;
         }
 
+        // Read the current content types before the write changes them
+        eventProperties = getUpdateSchemaEventProperties(data, strapi.contentTypes);
+
         internals.isUpdating = true;
         strapi.reload.isWatching = false;
 
         await getService('schema').updateSchema(data);
 
+        const telemetryPromise = strapi.telemetry.send('didUpdateCTBSchemaBatch', {
+          eventProperties: { ...eventProperties, success: true },
+        });
+
         // NOTE: we do not set isUpdating to false here.
         // We want to wait for the server to restart to get the isUpdate = false only
-        setImmediate(() => {
-          strapi.reload();
-        });
+        scheduleReloadAfterOutboundTelemetry(strapi, telemetryPromise);
 
         ctx.body = {};
       } catch (error) {
@@ -64,6 +77,13 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
         }
 
         internals.isUpdating = false;
+
+        strapi.telemetry
+          .send('didUpdateCTBSchemaBatch', {
+            eventProperties: { ...eventProperties, success: false },
+          })
+          .catch(() => {});
+
         const errorMessage = error instanceof Error ? error.message : String(error);
         return ctx.send({ error: errorMessage }, 400);
       } finally {
