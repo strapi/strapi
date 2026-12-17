@@ -24,6 +24,8 @@ type ReferencingVersion = {
   requiredField: boolean;
   /** The attributes holding the asset, from the row: `cover`, `seo.image`, `sections`… */
   fields: { path: string; requiredField: boolean }[];
+  /** The files, among those looked up, that this row references */
+  fileIds: Data.ID[];
 };
 
 type BuildReferencesPageOptions = {
