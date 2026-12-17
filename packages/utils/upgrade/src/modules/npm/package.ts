@@ -13,6 +13,7 @@ import connect from 'undici/lib/api/api-connect.js';
 /* eslint-enable import/extensions */
 import * as constants from './constants';
 import { getRegistryAuthHeader } from './registry-token';
+import { getYarnRegistryAuthHeader } from './yarn-registry-token';
 import { isLiteralSemVer } from '../version';
 
 import type { Package as PackageInterface, NPMPackage, NPMPackageVersion } from './types';
@@ -144,6 +145,24 @@ export class Package implements PackageInterface {
     return constants.NPM_REGISTRY_URL.replace(/\/$/, '');
   }
 
+  private async isYarnBerryProject(): Promise<boolean> {
+    try {
+      const packageManagerName = await packageManager.getPreferred(this.cwd);
+      return packageManagerName === 'yarn' && (await this.getYarnMajorVersion()) >= 2;
+    } catch {
+      return false;
+    }
+  }
+
+  private async getAuthHeader(registryUrl: string): Promise<string | undefined> {
+    if (await this.isYarnBerryProject()) {
+      const yarnAuthHeader = await getYarnRegistryAuthHeader(registryUrl);
+      if (yarnAuthHeader) return yarnAuthHeader;
+    }
+
+    return getRegistryAuthHeader(registryUrl, this.cwd);
+  }
+
   findVersion(version: Version.SemVer): NPMPackageVersion | undefined {
     const versions = this.getVersionsAsList();
 
@@ -156,7 +175,7 @@ export class Package implements PackageInterface {
 
     // Reuse the credentials the user already configured for their registry
     // (e.g. private registries that require authentication for reads).
-    const authHeader = getRegistryAuthHeader(registryUrl, this.cwd);
+    const authHeader = await this.getAuthHeader(registryUrl);
     if (authHeader) {
       this.logger.debug(`Using configured registry credentials for ${registryUrl}`);
     }
