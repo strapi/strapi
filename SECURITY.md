@@ -311,28 +311,40 @@ Pursuant to the [CNA Operational Rules](https://www.cve.org/resourcessupport/all
 
 ### Not a vulnerability without demonstrated impact
 
-The following are closed without remediation unless the report demonstrates concrete, non-theoretical impact:
+These are not vulnerabilities on their own. We close them unless the report shows the impact in the
+right-hand column; a report that does is assessed like any other.
 
-- **Self-XSS** without a privilege-escalation, account-impersonation, or cross-user impact path
-- **Missing security headers** (CSP, X-Frame-Options, HSTS, etc.) without a demonstrated exploit
-- **Missing rate limiting** on endpoints that do not change state and have no demonstrated security impact (e.g. data exfiltration, account takeover, resource exhaustion at meaningful scale).
-- **Denial of service via resource exhaustion** that requires authenticated access to your own instance (e.g. uploading huge files as an admin to your own deployment)
-- **Clickjacking / UI redress** on pages without sensitive state-changing actions
-- **Banner, version, or stack disclosure** on public surfaces without a demonstrated downstream exploit
-- **CSRF** on endpoints that do not change state, or on endpoints already protected by authentication / token mechanisms
-- **Open redirect** reports without demonstrated impact (e.g. token theft, OAuth abuse)
-- **Username / email enumeration** without a demonstrated downstream impact
-- **Vulnerabilities requiring attacker control** of the victim's network, browser extensions, host machine, or developer environment
-- **Best-practice recommendations** that do not correspond to an actual security boundary violation (e.g. "you should rotate keys more often")
+| Report                                                                                                            | Unless it shows                                                                                            |
+| ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| **Self-XSS** (script you can only run in your own session)                                                        | a path to another user's session, impersonation, or privilege escalation                                   |
+| **Missing security headers** (CSP, X-Frame-Options, HSTS, etc.)                                                   | a working exploit that the header would have stopped                                                       |
+| **Missing rate limiting** on endpoints that don't change state                                                    | a security impact, such as data exfiltration, account takeover, or resource exhaustion at meaningful scale |
+| **Denial of service by an admin against their own instance** (e.g. uploading very large files)                    | the same effect without admin access                                                                       |
+| **Clickjacking / UI redress**                                                                                     | a sensitive, state-changing action on the framed page                                                      |
+| **Banner, version, or stack disclosure** on public pages                                                          | an exploit that uses the information                                                                       |
+| **CSRF**                                                                                                          | a state-changing endpoint that isn't already protected by authentication or a token                        |
+| **Open redirect**                                                                                                 | an impact such as token theft or OAuth abuse                                                               |
+| **Username or email enumeration**                                                                                 | a downstream impact beyond learning that an account exists                                                 |
+| **Attacks that need control of the victim's network, browser extensions, host machine, or developer environment** | a way to get that control through Strapi                                                                   |
+| **Best-practice recommendations** (e.g. "you should rotate keys more often")                                      | an actual security boundary that is crossed                                                                |
 
-### Reports we close without review
+### Reports we close at review
 
-- **Reports that only reproduce in development mode** or against the default development configuration (see [Testing Requirements](#testing-requirements))
-- **Theoretical vulnerabilities** described in prose but lacking a working, reproducible Proof of Concept
-- **Raw output from automated scanners** (SAST, DAST, dependency scanners, AI vulnerability scanners) submitted without manual validation, root-cause analysis, or demonstrated impact
-- **Reports composed primarily of LLM-generated narrative** without a manually-validated reproduction by the submitter
-- **Issues in third-party plugins or community marketplace plugins** — report these directly to the plugin maintainer
-- **Social-engineering attacks** against Strapi staff, contributors, or community members
+These don't meet the requirements of this policy, so we close them at review without investigating
+the claim. Fix what the line says and submit a new report.
+
+- **Reproduces only in development mode** or with the default development configuration. Reproduce it
+  on a production configuration (see [Testing Requirements](#testing-requirements)).
+- **No working Proof of Concept**: a theoretical vulnerability described in prose. Add a reproduction
+  that shows the impact.
+- **Raw scanner output** (SAST, DAST, dependency scanners, AI vulnerability scanners) with no manual
+  validation, root cause, or demonstrated impact. Validate it yourself first.
+- **Mostly LLM-generated narrative** with no reproduction the submitter ran themselves (see
+  [Use of AI](#use-of-ai-in-vulnerability-discovery-or-disclosure)).
+- **Third-party or community marketplace plugins.** These are out of [Scope](#scope); report them to
+  the plugin's maintainer.
+- **Social engineering** of Strapi staff, contributors, or community members. Out of scope, and not
+  covered by the [Safe Harbor](#safe-harbor).
 
 ## Safe Harbor
 
