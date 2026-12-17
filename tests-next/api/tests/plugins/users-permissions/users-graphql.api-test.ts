@@ -48,7 +48,7 @@ describe('Simple Test GraphQL Users API End to End', () => {
       name: 'up-users-graphql',
       scaffold(app) {
         scaffoldGraphQL(app, {
-          provider: '@strapi/provider-graphql-apollo',
+          provider: 'apollo',
           config: { providerOptions: { allowBatchedHttpRequests: true } },
         });
         scaffoldPlugin(app, 'users-permissions', {
