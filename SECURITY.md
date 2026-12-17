@@ -132,7 +132,7 @@ GitHub's report form has a field for each part of a report. Fill them in like th
 
 | Field                                     | What to put                                                                                                                                                                                      |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Title**                                 | One line naming the component and the problem, e.g. "Content API returns draft entries to the Public role"                                                                                       |
+| **Title**                                 | One line naming the component and the problem, e.g. "Admin password reset succeeds without a valid reset token"                                                                                  |
 | **CVE identifier** (if the form shows it) | Leave it at its default. Don't request a CVE; see [CVE Assignment](#cve-assignment)                                                                                                              |
 | **Summary**                               | One or two sentences: what the vulnerability is and who can exploit it                                                                                                                           |
 | **Details**                               | The technical description: what it does, what it can access, and the code involved. End with your **AI usage disclosure** (see [Use of AI](#use-of-ai-in-vulnerability-discovery-or-disclosure)) |
