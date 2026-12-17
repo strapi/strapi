@@ -285,9 +285,8 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
         id: 'review-workflows.stages.save-first',
         defaultMessage: 'Save this entry to set a review stage.',
       });
-    } else if (openStages.length === 0) {
-      // With other stages listed but all disabled, the list still opens to show them
-      if (stages.length === 0 && canTransition && totalWorkflowStages === 1) {
+    } else if (stages.length === 0) {
+      if (canTransition && totalWorkflowStages === 1) {
         reviewStageHint = formatMessage({
           id: 'review-workflows.stages.single-stage',
           defaultMessage:
@@ -300,10 +299,11 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
         });
       }
     } else if (openStages.length < stages.length) {
-      // Named here as well: keyboard and screen reader users never reach a disabled option
+      // Named here as well: keyboard and screen reader users never reach a disabled option.
+      // When every listed stage is disabled, the list still opens to show them.
       reviewStageHint = formatMessage(
         {
-          id: 'review-workflows.stages.some-locked',
+          id: 'review-workflows.stages.locked',
           defaultMessage: 'You do not have a role that can move entries to {stages}.',
         },
         {
