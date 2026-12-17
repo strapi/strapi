@@ -1,3 +1,4 @@
+import { REAUTH_HEADER } from '../../../shared/contracts/mfa';
 import * as Permissions from '../../../shared/contracts/permissions';
 import * as Roles from '../../../shared/contracts/roles';
 import * as Users from '../../../shared/contracts/user';
@@ -5,6 +6,11 @@ import * as Users from '../../../shared/contracts/user';
 import { adminApi } from './api';
 
 import type { Data } from '@strapi/types';
+
+/** `GET /admin/users(/:id)` append the two-factor state for `admin::users.update` holders. */
+type AdminUserListItem = Users.FindAll.Response['data']['results'][number] &
+  Users.AdminUserMfaState &
+  Pick<Users.FindOne.Response['data'], 'isRegistrationPending'>;
 
 const usersService = adminApi
   .enhanceEndpoints({
@@ -26,12 +32,17 @@ const usersService = adminApi
       }),
       updateUser: builder.mutation<
         Users.Update.Response['data'],
-        Omit<Users.Update.Request['body'] & Users.Update.Params, 'blocked'>
+        /** `reauthToken`: a step-up for `users.credentials` naming this user, sent with an email
+         * or password change when two-factor authentication asks the acting admin for one. */
+        Omit<Users.Update.Request['body'] & Users.Update.Params, 'blocked'> & {
+          reauthToken?: string;
+        }
       >({
-        query: ({ id, ...body }) => ({
+        query: ({ id, reauthToken, ...body }) => ({
           url: `/admin/users/${id}`,
           method: 'PUT',
           data: body,
+          ...(reauthToken ? { config: { headers: { [REAUTH_HEADER]: reauthToken } } } : {}),
         }),
         invalidatesTags: (_res, _err, { id }) => [
           { type: 'User', id },
@@ -40,7 +51,7 @@ const usersService = adminApi
       }),
       getUsers: builder.query<
         {
-          users: Users.FindAll.Response['data']['results'];
+          users: AdminUserListItem[];
           pagination: Users.FindAll.Response['data']['pagination'] | null;
         },
         GetUsersParams
@@ -53,7 +64,7 @@ const usersService = adminApi
           },
         }),
         transformResponse: (res: Users.FindAll.Response | Users.FindOne.Response) => {
-          let users: Users.FindAll.Response['data']['results'] = [];
+          let users: AdminUserListItem[] = [];
 
           if (res.data) {
             if ('results' in res.data) {
@@ -80,6 +91,19 @@ const usersService = adminApi
             ];
           }
         },
+      }),
+      regenerateRegistrationToken: builder.mutation<
+        Users.RegenerateRegistrationToken.Response['data'],
+        /** `reauthToken`: a step-up for `users.credentials` naming this user, when two-factor
+         * authentication asks the acting admin for one. */
+        Users.RegenerateRegistrationToken.Params & { reauthToken?: string }
+      >({
+        query: ({ id, reauthToken }) => ({
+          url: `/admin/users/${id}/registration-token`,
+          method: 'POST',
+          ...(reauthToken ? { config: { headers: { [REAUTH_HEADER]: reauthToken } } } : {}),
+        }),
+        transformResponse: (res: Users.RegenerateRegistrationToken.Response) => res.data,
       }),
       deleteManyUsers: builder.mutation<
         Users.DeleteMany.Response['data'],
@@ -208,6 +232,7 @@ const {
   useGetUsersQuery,
   useUpdateUserMutation,
   useDeleteManyUsersMutation,
+  useRegenerateRegistrationTokenMutation,
   useGetRolesQuery,
   useCreateRoleMutation,
   useUpdateRoleMutation,
@@ -220,6 +245,7 @@ const useAdminUsers = useGetUsersQuery;
 
 export {
   useUpdateUserMutation,
+  useRegenerateRegistrationTokenMutation,
   useGetRolesQuery,
   useAdminUsers,
   useDeleteManyUsersMutation,
@@ -230,4 +256,4 @@ export {
   useUpdateRolePermissionsMutation,
   useUpdateRoleMutation,
 };
-export type { GetRolesParams, GetUsersParams, GetRolePermissionsParams };
+export type { GetRolesParams, GetUsersParams, GetRolePermissionsParams, AdminUserListItem };

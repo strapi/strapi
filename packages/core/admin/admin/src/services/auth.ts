@@ -2,12 +2,21 @@ import { ProvidersOptions } from '../../../shared/contracts/admin';
 import {
   type AccessTokenExchange,
   type Login,
+  type LoginMfa,
+  type LoginOrMfaChallenge,
+  type MfaChallengeResponse,
   type ResetPassword,
+  type ResetPasswordOrMfaChallenge,
   type RegisterAdmin,
   type Register,
   type RegistrationInfo,
   ForgotPassword,
 } from '../../../shared/contracts/authentication';
+import {
+  REAUTH_HEADER,
+  type MfaWebauthnLogin,
+  type MfaWebauthnOptions,
+} from '../../../shared/contracts/mfa';
 import { Check } from '../../../shared/contracts/permissions';
 import { GetProviders, IsSSOLocked } from '../../../shared/contracts/providers';
 import {
@@ -47,11 +56,17 @@ const authService = adminApi
           return res.data;
         },
       }),
-      updateMe: builder.mutation<UpdateMe.Response['data'], UpdateMe.Request['body']>({
-        query: (body) => ({
+      /** `reauthToken`: a step-up for `users.me.credentials`, which an account with two-factor
+       * authentication sends with an email or password change (besides `currentPassword`). */
+      updateMe: builder.mutation<
+        UpdateMe.Response['data'],
+        UpdateMe.Request['body'] & { reauthToken?: string }
+      >({
+        query: ({ reauthToken, ...body }) => ({
           method: 'PUT',
           url: '/admin/users/me',
           data: body,
+          ...(reauthToken ? { config: { headers: { [REAUTH_HEADER]: reauthToken } } } : {}),
         }),
         transformResponse(res: UpdateMe.Response) {
           return res.data;
@@ -113,6 +128,66 @@ const authService = adminApi
         transformResponse(res: Login.Response) {
           return res.data;
         },
+        invalidatesTags: ['Me'],
+      }),
+      /**
+       * `login` typed for what `/login` answers with the `unstableAdminMfa` future flag on: a
+       * session, or a second-factor challenge. Kept apart so `login` keeps its published type.
+       */
+      loginOrMfaChallenge: builder.mutation<LoginOrMfaChallenge, Login.Request['body']>({
+        query: (body) => ({
+          method: 'POST',
+          url: '/admin/login',
+          data: body,
+        }),
+        transformResponse(res: Login.Response | MfaChallengeResponse) {
+          // Both shapes pass through untouched: the MFA challenge carries no token or user to
+          // transform, and the caller narrows on `mfaRequired` before treating it as a session.
+          return res.data;
+        },
+        invalidatesTags: ['Me'],
+      }),
+      /** Completes a login that `/login` answered with `MfaChallengeResponse`. */
+      loginMfa: builder.mutation<LoginMfa.Response['data'], LoginMfa.Request['body']>({
+        query: (body) => ({
+          method: 'POST',
+          url: '/admin/login/mfa',
+          data: body,
+        }),
+        transformResponse(res: LoginMfa.Response) {
+          return res.data;
+        },
+        invalidatesTags: ['Me'],
+      }),
+      /**
+       * Step one of the passkey login, beside `loginMfa` as an unauthenticated login endpoint. A
+       * mutation because it writes the ceremony challenge server-side.
+       */
+      loginMfaWebauthnOptions: builder.mutation<
+        MfaWebauthnOptions.Response['data'],
+        MfaWebauthnOptions.Request['body']
+      >({
+        query: (body) => ({
+          method: 'POST',
+          url: '/admin/login/mfa/webauthn/options',
+          data: body,
+        }),
+        transformResponse(res: MfaWebauthnOptions.Response) {
+          return res.data;
+        },
+      }),
+      /**
+       * Step two: the assertion in exchange for a session. Same response shape as `loginMfa`, so
+       * `features/Auth.tsx` persists its token through the identical code path.
+       */
+      loginMfaWebauthn: builder.mutation<
+        MfaWebauthnLogin.Response['data'],
+        MfaWebauthnLogin.Request['body']
+      >({
+        query: (body) => ({ method: 'POST', url: '/admin/login/mfa/webauthn', data: body }),
+        transformResponse(res: MfaWebauthnLogin.Response) {
+          return res.data;
+        },
       }),
       logout: builder.mutation<void, { deviceId?: string } | void>({
         query: (body) => ({
@@ -121,16 +196,15 @@ const authService = adminApi
           data: body,
         }),
       }),
-      resetPassword: builder.mutation<
-        ResetPassword.Response['data'],
-        ResetPassword.Request['body']
-      >({
+      resetPassword: builder.mutation<ResetPasswordOrMfaChallenge, ResetPassword.Request['body']>({
         query: (body) => ({
           method: 'POST',
           url: '/admin/reset-password',
           data: body,
         }),
-        transformResponse(res: ResetPassword.Response) {
+        transformResponse(res: ResetPassword.Response | MfaChallengeResponse) {
+          // Both shapes pass through untouched: the MFA challenge carries no token or user to
+          // transform, and the caller narrows on `mfaRequired` before treating it as a session.
           return res.data;
         },
       }),
@@ -219,14 +293,17 @@ const authService = adminApi
         },
         providesTags: ['ProvidersOptions'],
       }),
+      /** `reauthToken`: a step-up for `sso.providers.options.update`, which the server asks for
+       * while two-factor authentication is on. */
       updateProviderOptions: builder.mutation<
         ProvidersOptions.Response['data'],
-        ProvidersOptions.Request['body']
+        ProvidersOptions.Request['body'] & { reauthToken?: string }
       >({
-        query: (body) => ({
+        query: ({ reauthToken, ...body }) => ({
           url: '/admin/providers/options',
           method: 'PUT',
           data: body,
+          ...(reauthToken ? { config: { headers: { [REAUTH_HEADER]: reauthToken } } } : {}),
         }),
         transformResponse(res: ProvidersOptions.Response) {
           return res.data;
@@ -245,6 +322,10 @@ const {
   useRevokeSessionMutation,
   useRevokeAllSessionsMutation,
   useLoginMutation,
+  useLoginOrMfaChallengeMutation,
+  useLoginMfaMutation,
+  useLoginMfaWebauthnOptionsMutation,
+  useLoginMfaWebauthnMutation,
   useAccessTokenExchangeMutation,
   useLogoutMutation,
   useUpdateMeMutation,
@@ -269,6 +350,10 @@ export {
   useRevokeSessionMutation,
   useRevokeAllSessionsMutation,
   useLoginMutation,
+  useLoginOrMfaChallengeMutation,
+  useLoginMfaMutation,
+  useLoginMfaWebauthnOptionsMutation,
+  useLoginMfaWebauthnMutation,
   useAccessTokenExchangeMutation,
   useLogoutMutation,
   useUpdateMeMutation,

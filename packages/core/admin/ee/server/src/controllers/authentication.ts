@@ -9,12 +9,13 @@ import {
   AUDITED_EVENTS,
   getSsoSettingsChanges,
 } from '../../../../server/src/audit-logs/sso-settings';
+import { getCallingAdminToken } from '../../../../server/src/services/permission/ceiling-requester';
 
 const toProviderDTO = (provider: object) => pick(provider, ['uid', 'displayName', 'icon']);
 const toProviderLoginOptionsDTO = (options: object) =>
   pick(options, ['autoRegister', 'defaultRole', 'ssoLockedRoles']);
 
-const { ValidationError } = errors;
+const { PolicyError, ValidationError } = errors;
 
 const providerAuthenticationFlow = compose([
   middlewares.authenticate,
@@ -42,7 +43,21 @@ export default {
       request: { body },
     } = ctx;
 
+    // With two-factor authentication on, the SSO-locked roles decide who is exempt from it, and
+    // auto-registration hands out a role: changing them takes an interactive login and a step-up,
+    // as the security settings do. With the feature off nothing more is asked.
+    const mfa = strapi.service('admin::mfa');
+    const mfaOn = mfa.isEnabled();
+    if (mfaOn && getCallingAdminToken(ctx) !== null) {
+      throw new PolicyError('This action needs an interactive admin session, not an API token');
+    }
+
     await validateProviderOptionsUpdate(body);
+
+    if (mfaOn) {
+      // After the body is validated, so a malformed request does not burn the token
+      await mfa.consumeStepUp(ctx, 'sso.providers.options.update');
+    }
 
     const adminStore = await utils.getAdminStore();
     const currentAuthOptions = (await adminStore.get({ key: 'auth' })) as any;

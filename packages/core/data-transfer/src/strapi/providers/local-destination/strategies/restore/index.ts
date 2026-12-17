@@ -2,6 +2,7 @@ import type { Core, UID, Struct } from '@strapi/types';
 import type { Model } from '@strapi/database';
 import { ProviderTransferError } from '../../../../../errors/providers';
 import * as queries from '../../../../queries';
+import { getProtectedCoreStoreKeys } from '../../../../transfer-policy';
 
 export interface IRestoreOptions {
   assets?: boolean; // delete media library files before transfer
@@ -16,6 +17,16 @@ export interface IRestoreOptions {
     params?: { [uid: string]: unknown }; // params object passed to deleteMany before transfer for custom deletions
   };
 }
+
+/**
+ * What a restore clears of a model. `strapi::core-store` is an internal model too, so both the
+ * entities and the configuration paths can clear it: either way the admin's security settings
+ * stay (see `getProtectedCoreStoreKeys`), since the transfer will not write them back.
+ */
+const clearParams = (strapi: Core.Strapi, uid: string) =>
+  uid === 'strapi::core-store'
+    ? { where: { key: { $notIn: getProtectedCoreStoreKeys(strapi) } } }
+    : {};
 
 interface IDeleteResults {
   count: number;
@@ -100,7 +111,7 @@ const deleteEntitiesRecords = async (
   });
 
   const modelsPromises = modelsToClear.map(async (uid) => {
-    const result = await strapi.db.query(uid).deleteMany({});
+    const result = await strapi.db.query(uid).deleteMany(clearParams(strapi, uid));
 
     if (result) {
       updateResults(result.count || 0, uid);
@@ -131,7 +142,7 @@ const deleteConfigurationRecords = async (
   const [results, updateResults] = useResults(models);
 
   const deletePromises = models.map(async (uid) => {
-    const result = await strapi.db.query(uid).deleteMany({});
+    const result = await strapi.db.query(uid).deleteMany(clearParams(strapi, uid));
 
     if (result) {
       updateResults(result.count, uid);

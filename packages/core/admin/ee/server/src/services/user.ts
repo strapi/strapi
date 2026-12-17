@@ -281,6 +281,7 @@ const sanitizeUser = (user: any) => {
       'resetPasswordToken',
       'resetPasswordTokenExpiresAt',
       'registrationToken',
+      'registrationTokenExpiresAt',
       'roles',
     ]),
     roles: user.roles && user.roles.map(sanitizeUserRoles),

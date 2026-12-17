@@ -18,7 +18,9 @@ const defaults: Config = {
   maxAge: 31536000,
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'],
-  headers: ['Content-Type', 'Authorization', 'Origin', 'Accept'],
+  // `X-Strapi-Reauth` carries the admin's step-up token. A custom `headers` list replaces this one,
+  // so an admin served from another origin needs it listed there too.
+  headers: ['Content-Type', 'Authorization', 'Origin', 'Accept', 'X-Strapi-Reauth'],
   keepHeadersOnError: false,
 };
 

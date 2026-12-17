@@ -194,8 +194,10 @@ test.use({ appVariant: 'strapi-cloud' });
 
 - **The variants** are in [`setup/app-variants.ts`](./setup/app-variants.ts) (`APP_VARIANTS`):
   config files to scaffold and repo packages to add to the app's dependencies. Today:
-  `legacy-media-library` (`features.useLegacyMediaLibrary`) and `strapi-cloud`
-  (`@strapi/plugin-cloud`). Add one there rather than changing the default app for every file.
+  `legacy-media-library` (`features.useLegacyMediaLibrary`), `strapi-cloud`
+  (`@strapi/plugin-cloud`) and `admin-mfa` (`future.unstableAdminMfa`, the two-factor specs of
+  `tests/admin/mfa-*.ui-test.ts`). Add one there rather than changing the default app for every
+  file. A future flag goes in a variant too: the admin bundle reads it at build time.
 - **How it works**: `appVariant` is a worker option. Playwright never runs files with different
   worker options in the same worker: a file with a variant runs in a worker of its own (the files
   of the same variant share it), and the next file without it in a new worker on the default app.

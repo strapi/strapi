@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 
 import type { Data, UID } from '@strapi/types';
@@ -31,11 +32,27 @@ describe('Admin Auth End to End', () => {
   let rq: Client;
   let roleId: Data.ID;
 
-  /** An admin user written straight to the database, without a password. */
-  const createUser = (data: Record<string, unknown>) =>
-    queryDb<AdminUserRow>(ctx.server, userUID, 'create', {
-      data: { registrationToken: null, isActive: true, ...data },
+  /**
+   * An admin user written straight to the database, without a password. A `registrationToken`
+   * is stored the way the server stores one, as its sha256 with an expiry; the returned row
+   * carries the plaintext, as the invitation link would.
+   */
+  const createUser = async (data: Record<string, unknown>) => {
+    const { registrationToken = null, ...rest } = data as { registrationToken?: string | null };
+    const row = await queryDb<AdminUserRow>(ctx.server, userUID, 'create', {
+      data: {
+        isActive: true,
+        ...rest,
+        ...(typeof registrationToken === 'string'
+          ? {
+              registrationToken: createHash('sha256').update(registrationToken).digest('hex'),
+              registrationTokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
+            }
+          : { registrationToken: null }),
+      },
     });
+    return { ...row, registrationToken };
+  };
 
   const deleteUserById = (id: Data.ID) => queryDb(ctx.server, userUID, 'delete', { where: { id } });
 

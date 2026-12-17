@@ -7,6 +7,7 @@ import { getService } from '../../utils';
 import permissionDomain, { CreatePermissionPayload } from '../../domain/permission';
 import type { AdminUser, Permission } from '../../../../shared/contracts/shared';
 import { Action } from '../../domain/action';
+import { isDormantAction } from './dormant-actions';
 
 /**
  * Delete permissions of roles in database
@@ -123,7 +124,7 @@ const findRemovalReason = async (permission: Permission): Promise<string | undef
   const { actionProvider } = getService('permission');
 
   if (actionProvider.has(permission.action) === false) {
-    return 'unregistered action';
+    return isDormantAction(permission.action) ? undefined : 'unregistered action';
   }
 
   const { subjects, options = {} as Action['options'] } = actionProvider.get(
