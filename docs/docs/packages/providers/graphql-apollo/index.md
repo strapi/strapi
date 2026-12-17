@@ -13,7 +13,7 @@ status: draft
 
 ## Configuration
 
-Set `provider: 'apollo'` in your GraphQL plugin config and pass Apollo Server 5 options (such as `plugins`, `validationRules`, or `cache`) under `providerOptions`.
+Set `provider: '@strapi/provider-graphql-apollo'` in your GraphQL plugin config and pass Apollo Server 5 options (such as `plugins`, `validationRules`, or `cache`) under `providerOptions`.
 
 ## Key behaviors
 
