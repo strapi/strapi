@@ -3,7 +3,7 @@ title: Introduction
 description: 'Introduction to Strapi core configuration system and options.'
 status: needs-review
 review_notes:
-  - Contains '(NOT YET IMPLEMENTED) Starting in Strapi v5…' statements; v5 has shipped.
+  - Sections 'Base Strapi Configurations' (base config names and typings) have not been re-verified against the code.
 ---
 
 # Configuration
@@ -20,9 +20,7 @@ NOTE: For now. in theory, we could define some configuration files that do not d
 
 Currently, Strapi loads every .js and .json file within a project's `./config` directory directly into the strapi config object. That is, if there is a file called `./config/myconfig.js` it will be loaded automatically and accessible from `strapi.config.get('myconfig')`
 
-(NOT YET IMPLEMENTED) Starting in Strapi v5, will load every defined value from the `STRAPI_` environment namespace into the configuration, using underscore (\_) as the object delimiter. For example, if you define `STRAPI_ADMIN_APP_KEYS=abcd,efg` it will be available from `strapi.config.get('admin.app.keys')` as `['abcd', 'efg']`
-
-Along with that feature, all configuration values will become case-insensitive. That is, accessing `strapi.config.get('admin.App.Keys')` will return the same value as `strapi.config.get('admin.app.keys')`.
+Environment variables are not loaded into the configuration automatically. To read them, use the `env` helper in a config file, for example `port: env.int('PORT', 1337)`.
 
 ## Base Strapi Configurations
 
@@ -32,7 +30,7 @@ A Strapi configuration file must export either an object, or a function that ret
 
 WARNING: There are some discrepancies where certain configuration files such as middlewares may return an array and some files may not be able to export a function. Please confirm before use, and update this documentation when exceptions are found.
 
-(NOT YET IMPLEMENTED) Starting in Strapi v5, the contents of the base configurations will be strictly defined and no values that are not created by Strapi will be allowed in them; that is, an error will be thrown on unrecognized values. Any user additions must go in separate configuration namespaces.
+Strapi does not currently reject unrecognized keys in base configuration files. Put your own settings in a separate configuration namespace so they do not look like Strapi options.
 
 ### Base Config Names
 
@@ -88,7 +86,7 @@ module.exports = () => ({
 });
 ```
 
-NOTE: Because this configuration contains user and plugin keys and Strapi does not yet provide a method to extend the definitions, this configuration is not strictly typed and will not be loaded from the environment variables
+NOTE: Because this configuration contains user and plugin keys and Strapi does not yet provide a method to extend the definitions, this configuration is not strictly typed
 
 #### middlewares
 
@@ -100,22 +98,17 @@ NOTE: This is the only configuration that is currently an array rather than an o
 
 Most of the base configurations have been typed, although they are not currently publicly available. They can be found in: `packages/core/types/src/core/config`
 
-Any time a new configuration option is added to Strapi, it must also be added to the types for the appropriate config file (and once the env var loading feature is available, a parser for it such as string, integer, stringArray, etc must be defined)
-
-In Strapi v5, they will be used for:
-
-- user-facing config factories to assist in typing project configuration
-- as part of the environment variable configuration loading to validate the structure of the base config file parsers to parse and strongly type values from the environment
+Any time a new configuration option is added to Strapi, it must also be added to the types for the appropriate config file.
 
 ### Configuration filename restrictions
 
-In Strapi v5, environment variables with the prefix `STRAPI_` will be loaded automatically into Strapi configuration. Because of that, some naming restrictions have been added to prevent conflicts.
+Some naming restrictions prevent conflicts with `STRAPI_*` environment variables and with root-level config options.
 
 - filenames without extension must be case-insensitive unique (ie, only one file among ADMIN.js and admin.js or admin.js and admin.json)
 - All base Strapi configurations and a set of restricted names currently found in `packages/core/core/src/configuration/config-loader.ts` may not be used **even as prefixes**
 
-IMPORTANT: Any new base Strapi configurations should also be limited to a-z0-9, no special characters! This is necessary to allow environment variable loading. The same restriction does not apply to user config files, but if not followed that file will not support autoloading env.
+IMPORTANT: Any new base Strapi configurations should also be limited to a-z0-9, no special characters.
 
 ### Base attribute name restrictions
 
-Configuration options defined for Strapi configurations must include only a-zA-Z0-9! If a key is used with a special character, underscore, or dash, it will not be configurable from the environment variables, and people will get angry that it was poorly designed. Please use camelCase like all existing Strapi configuration keys. There are not currently any special characters defined in Strapi configurations, with the sole exception of plugins.js 'users-permissions', please keep it that way.
+Configuration options defined for Strapi configurations must include only a-zA-Z0-9. Use camelCase like all existing Strapi configuration keys. There are not currently any special characters defined in Strapi configurations, with the sole exception of plugins.js 'users-permissions', please keep it that way.
