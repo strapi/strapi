@@ -16,7 +16,6 @@ const mockPlugins: Record<string, unknown> = {};
 type ZoneComponent = Zones['listView']['informations'][number];
 
 const createPlugin = (injectionZones: Zones) => {
-  // As in `Plugin`, zones are looked up by name
   const zones: Record<string, Record<string, ZoneComponent[]>> = injectionZones;
 
   return {
@@ -161,7 +160,6 @@ describe('Review Workflows injection zones', () => {
     render(<InjectionZone area="entry.stageOption" stage={{ name: 'Reviewed' }} />);
 
     const reason = screen.getByText('No role for Reviewed');
-    // A stage option is a line of text: no block element
     expect(reason.parentElement?.tagName).toBe('SPAN');
   });
 

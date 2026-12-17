@@ -158,7 +158,6 @@ describe('review-workflows stages controller', () => {
       await stagesController.listAvailableStages(ctx);
 
       expect(ctx.body).toEqual({
-        // Without the permissions, which name the roles of each stage
         data: [
           { id: 11, name: 'Review', canTransitionTo: true },
           { id: 12, name: 'Done', canTransitionTo: false },

@@ -433,9 +433,7 @@ describeIfFeature(
         const res = await deniedRequest.get(stagesEndpoint(productUID, entry.documentId));
 
         expect(res.status).toBe(200);
-        // The entry is in "Open": the other stage is listed, locked, so the admin can show it disabled
         expect(listedStages(res)).toEqual([{ name: 'Restricted', canTransitionTo: false }]);
-        // The permissions name the roles of the stage, which this user cannot read
         expect(res.body.data[0]).not.toHaveProperty('permissions');
       });
 
