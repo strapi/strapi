@@ -408,7 +408,7 @@ export default {
       return ctx.internalServerError();
     }
 
-    const { user, pendingPasswordHash } = await getService('auth').resetPassword(input);
+    const { user, pendingPasswordHash } = await getService('auth').resetPasswordWithMfa(input);
     const mfa = getService('mfa');
 
     if (pendingPasswordHash) {

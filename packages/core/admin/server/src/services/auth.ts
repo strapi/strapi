@@ -62,33 +62,15 @@ export interface PasswordResetResult {
   pendingPasswordHash: string | null;
 }
 
-/**
- * Consume the reset token, then set the new password, or stage it when the account has a second
- * factor (see `PasswordResetResult`). Shared by the CE and EE auth services, after each has
- * validated the token. The token is consumed either way, so a link is single use even when the
- * second factor is never presented. A throttled enrolled account is refused before the token is
- * touched, so the link still works once the throttle lifts.
- */
-const completePasswordReset = async (
-  user: AdminUser,
-  password: string
-): Promise<PasswordResetResult> => {
+/** Whether a reset of this account must be staged behind its second factor. Never with the
+ * future flag off, so every path below then behaves as it always has. */
+const resetNeedsSecondFactor = async (user: AdminUser): Promise<boolean> => {
   const mfa = getService('mfa');
-  if (mfa.isEnabled() && (await mfa.isEnrolled(String(user.id)))) {
-    // Refuse before the token is consumed: the challenge the caller issues next applies the same
-    // throttle, and a refusal there would leave a spent link and an unchanged password.
-    if (await mfa.isAccountThrottled(String(user.id))) {
-      throw new RateLimitError();
-    }
+  return mfa.isEnabled() && mfa.isEnrolled(String(user.id));
+};
 
-    const pendingPasswordHash = await hashPassword(password);
-    const consumed = await getService('user').updateById(user.id, {
-      resetPasswordToken: null,
-      resetPasswordTokenExpiresAt: null,
-    });
-    return { user: consumed ?? user, pendingPasswordHash };
-  }
-
+/** Set the new password and consume the reset token. */
+const setPasswordFromReset = async (user: AdminUser, password: string): Promise<AdminUser> => {
   const updatedUser = await getService('user').updateById(user.id, {
     password,
     resetPasswordToken: null,
@@ -102,11 +84,55 @@ const completePasswordReset = async (
 
   await emitAudit({ strapi }, AUDITED_EVENTS.PASSWORD_RESET_CONFIRM, toAdminUserEvent(updatedUser));
 
-  return { user: updatedUser, pendingPasswordHash: null };
+  return updatedUser;
 };
 
 /**
- * The second half of a reset staged by `completePasswordReset`, once the second factor passed:
+ * Set the new password and consume the reset token. Shared by the CE and EE auth
+ * services, after each has validated the token.
+ *
+ * An account with a second factor (future flag `unstableAdminMfa` on) is refused before the token
+ * is touched: its reset must go through `completePasswordResetWithMfa`, which stages the password
+ * behind the second factor. Setting it here would let the reset link alone replace the password.
+ */
+const completePasswordReset = async (user: AdminUser, password: string): Promise<AdminUser> => {
+  if (await resetNeedsSecondFactor(user)) {
+    throw new ApplicationError();
+  }
+
+  return setPasswordFromReset(user, password);
+};
+
+/**
+ * `completePasswordReset` for the reset endpoint: sets the new password, or stages it when the
+ * account has a second factor (see `PasswordResetResult`). The token is consumed either way, so a
+ * link is single use even when the second factor is never presented. A throttled enrolled account
+ * is refused before the token is touched, so the link still works once the throttle lifts.
+ */
+const completePasswordResetWithMfa = async (
+  user: AdminUser,
+  password: string
+): Promise<PasswordResetResult> => {
+  if (!(await resetNeedsSecondFactor(user))) {
+    return { user: await setPasswordFromReset(user, password), pendingPasswordHash: null };
+  }
+
+  // Refuse before the token is consumed: the challenge the caller issues next applies the same
+  // throttle, and a refusal there would leave a spent link and an unchanged password.
+  if (await getService('mfa').isAccountThrottled(String(user.id))) {
+    throw new RateLimitError();
+  }
+
+  const pendingPasswordHash = await hashPassword(password);
+  const consumed = await getService('user').updateById(user.id, {
+    resetPasswordToken: null,
+    resetPasswordTokenExpiresAt: null,
+  });
+  return { user: consumed ?? user, pendingPasswordHash };
+};
+
+/**
+ * The second half of a reset staged by `completePasswordResetWithMfa`, once the second factor passed:
  * writes the password and does what a committed reset does, which is end every session (the
  * reason for a reset is usually a password believed lost or leaked). Trusted devices go with the
  * password change itself (the `admin::user` lifecycle in `bootstrap.ts`).
@@ -228,14 +254,8 @@ const forgotPassword = async ({ email } = {} as { email: string }) => {
     });
 };
 
-/**
- * Reset a user password
- * @param resetPasswordToken token generated to request a password reset
- * @param password new user password
- */
-const resetPassword = async (
-  { resetPasswordToken, password } = {} as { resetPasswordToken: string; password: string }
-): Promise<PasswordResetResult> => {
+/** The active account a reset token belongs to, once the token is known to be valid. */
+const findResettableUser = async (resetPasswordToken: string): Promise<AdminUser> => {
   const matchingUser: AdminUser | undefined = await strapi.db
     .query('admin::user')
     .findOne({ where: { resetPasswordToken, isActive: true } });
@@ -246,7 +266,32 @@ const resetPassword = async (
 
   await assertResetPasswordTokenIsValid(matchingUser);
 
+  return matchingUser;
+};
+
+/**
+ * Reset a user password
+ * @param resetPasswordToken token generated to request a password reset
+ * @param password new user password
+ */
+const resetPassword = async (
+  { resetPasswordToken, password } = {} as { resetPasswordToken: string; password: string }
+) => {
+  const matchingUser = await findResettableUser(resetPasswordToken);
+
   return completePasswordReset(matchingUser, password);
+};
+
+/**
+ * `resetPassword` for the reset endpoint, aware of the second factor: see
+ * `completePasswordResetWithMfa`.
+ */
+const resetPasswordWithMfa = async (
+  { resetPasswordToken, password } = {} as { resetPasswordToken: string; password: string }
+): Promise<PasswordResetResult> => {
+  const matchingUser = await findResettableUser(resetPasswordToken);
+
+  return completePasswordResetWithMfa(matchingUser, password);
 };
 
 export default {
@@ -255,6 +300,7 @@ export default {
   hashPassword,
   forgotPassword,
   resetPassword,
+  resetPasswordWithMfa,
   commitStagedPasswordReset,
 };
 export {
@@ -262,5 +308,6 @@ export {
   assignResetPasswordToken,
   assertResetPasswordTokenIsValid,
   completePasswordReset,
+  completePasswordResetWithMfa,
   commitStagedPasswordReset,
 };

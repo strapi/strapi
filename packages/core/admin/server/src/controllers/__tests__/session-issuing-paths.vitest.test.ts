@@ -92,7 +92,7 @@ const buildResetStrapi = ({
     })),
     admin: {
       services: {
-        auth: { resetPassword },
+        auth: { resetPasswordWithMfa: resetPassword },
         mfa: {
           claimRequestEvents: vi.fn(() => Promise.resolve()),
           isEnabled: vi.fn(() => true),
@@ -177,7 +177,7 @@ const buildPath = (
           createFirstAdmin: vi.fn(() => Promise.resolve(user)),
         },
         auth: {
-          resetPassword: vi.fn(() => Promise.resolve({ user, pendingPasswordHash: null })),
+          resetPasswordWithMfa: vi.fn(() => Promise.resolve({ user, pendingPasswordHash: null })),
         },
         mfa: {
           claimRequestEvents: vi.fn(() => Promise.resolve()),

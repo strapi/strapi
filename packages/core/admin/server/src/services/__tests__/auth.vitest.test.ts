@@ -491,7 +491,12 @@ describe('Auth', () => {
       vi.mocked(emitAudit).mockClear();
 
       const input = { resetPasswordToken, password: 'Test1234' };
-      await expect(resetPassword(input)).resolves.toMatchObject({ pendingPasswordHash: null });
+      // The develop signature: the updated user, not a staged-reset result
+      await expect(resetPassword(input)).resolves.toEqual({
+        id: 1,
+        email: 'test@strapi.io',
+        password: 'hash',
+      });
 
       expect(updateById).toHaveBeenCalledWith(user.id, {
         password: input.password,
@@ -529,7 +534,10 @@ describe('Auth', () => {
       } as any;
       vi.mocked(emitAudit).mockClear();
 
-      const result = await resetPassword({ resetPasswordToken: '123', password: 'Test1234' });
+      const result = await authService.resetPasswordWithMfa({
+        resetPasswordToken: '123',
+        password: 'Test1234',
+      });
 
       expect(result.pendingPasswordHash).toMatch(/^\$2[aby]\$/);
       // The link is spent, but the password column is not touched.
@@ -564,8 +572,60 @@ describe('Auth', () => {
       } as any;
 
       await expect(
-        resetPassword({ resetPasswordToken: '123', password: 'Test1234' })
+        authService.resetPasswordWithMfa({ resetPasswordToken: '123', password: 'Test1234' })
       ).rejects.toBeInstanceOf(errors.RateLimitError);
+      expect(updateById).not.toHaveBeenCalled();
+    });
+
+    test('resetPasswordWithMfa commits the password of an account with no second factor', async () => {
+      const user = {
+        id: 1,
+        resetPasswordTokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      };
+      const updated = { id: 1, email: 'test@strapi.io' };
+      const updateById = vi.fn(() => Promise.resolve(updated));
+      global.strapi = {
+        db: { query: () => ({ findOne: vi.fn(() => Promise.resolve(user)) }) },
+        admin: {
+          services: {
+            user: { updateById },
+            mfa: { isEnabled: () => false, isEnrolled: vi.fn() },
+          },
+        },
+        config: { get: (_key: string, defaultValue: unknown) => defaultValue },
+      } as any;
+
+      await expect(
+        authService.resetPasswordWithMfa({ resetPasswordToken: '123', password: 'Test1234' })
+      ).resolves.toEqual({ user: updated, pendingPasswordHash: null });
+      expect(updateById).toHaveBeenCalledWith(user.id, {
+        password: 'Test1234',
+        resetPasswordToken: null,
+        resetPasswordTokenExpiresAt: null,
+      });
+    });
+
+    test('resetPassword refuses an account with a second factor and leaves the link and password alone', async () => {
+      // The 2FA-unaware path must never set the password of an enrolled account from the link alone
+      const user = {
+        id: 1,
+        resetPasswordTokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      };
+      const updateById = vi.fn();
+      global.strapi = {
+        db: { query: () => ({ findOne: vi.fn(() => Promise.resolve(user)) }) },
+        admin: {
+          services: {
+            user: { updateById },
+            mfa: { isEnabled: () => true, isEnrolled: vi.fn(() => Promise.resolve(true)) },
+          },
+        },
+        config: { get: (_key: string, defaultValue: unknown) => defaultValue },
+      } as any;
+
+      await expect(
+        resetPassword({ resetPasswordToken: '123', password: 'Test1234' })
+      ).rejects.toBeInstanceOf(errors.ApplicationError);
       expect(updateById).not.toHaveBeenCalled();
     });
 

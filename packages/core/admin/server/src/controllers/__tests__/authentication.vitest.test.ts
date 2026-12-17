@@ -93,7 +93,7 @@ describe('authentication controller', () => {
       const trustedDeviceSettings = vi.fn(() => Promise.resolve({ enabled: true, days: 30 }));
       const consumeTrustedDevice = vi.fn(() => Promise.resolve(false));
       const trustDevice = vi.fn(() => Promise.resolve(null));
-      // The real service stages the password of an enrolled account (see `completePasswordReset`).
+      // The real service stages the password of an enrolled account (see `completePasswordResetWithMfa`).
       const resetPassword = vi.fn(async () => {
         const isEnabled = mfaOverrides.isEnabled as (() => boolean) | undefined;
         const isEnrolled = mfaOverrides.isEnrolled as (() => Promise<boolean>) | undefined;
@@ -120,7 +120,7 @@ describe('authentication controller', () => {
               ...mfaOverrides,
             },
             user: { sanitizeUser, findOne, ...userOverrides },
-            auth: { resetPassword, commitStagedPasswordReset },
+            auth: { resetPasswordWithMfa: resetPassword, commitStagedPasswordReset },
           },
         },
       });

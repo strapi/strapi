@@ -299,8 +299,13 @@ reflects it.
 
 `POST /admin/reset-password` answers an enrolled account the same way. It never honours a trust
 cookie: a reset is the classic second-factor bypass. It also does **not** change the password yet.
-`completePasswordReset` (`server/src/services/auth.ts`) consumes the reset token, hashes the new
-password and returns it as `pendingPasswordHash`, which the controller stores on the challenge row.
+The controller calls the auth service's `resetPasswordWithMfa` (CE and EE each have one; EE adds
+the SSO lock check), whose `completePasswordResetWithMfa` (`server/src/services/auth.ts`) consumes
+the reset token, hashes the new password and returns it as `pendingPasswordHash`, which the
+controller stores on the challenge row. The 2FA-unaware `resetPassword` and
+`completePasswordReset` keep their earlier signatures (they return the updated user) for any other
+caller, and refuse an enrolled account rather than set its password from the link alone; with the
+future flag off they behave exactly as before.
 Whichever login route consumes that challenge (`/login/mfa` or `/login/mfa/webauthn`) calls
 `commitStagedPasswordReset`: it writes the password through `setPasswordHash` (which revokes the
 trusted devices, as every password change does), ends every session and records the reset in the

@@ -133,7 +133,7 @@ For security, **password changes and resets automatically invalidate all active 
 
 - **Admin**: When an admin user changes their password via `PUT /admin/users/me` (with `currentPassword` and `password`), all admin sessions are revoked, including the current session. The user must re-authenticate.
 - **Admin**: When an admin sets another user's password via `PUT /admin/users/:id`, all of that user's admin sessions are revoked.
-- **Admin**: When an admin resets their password via `POST /admin/reset-password`, all existing admin sessions are revoked before issuing a new session.
+- **Admin**: When an admin resets their password via `POST /admin/reset-password`, all existing admin sessions are revoked before issuing a new session. With the `unstableAdminMfa` future flag on, an account with a second factor gets a login challenge instead: the new password is staged on it, and the password change and the session revocation happen only once the second factor passes (`resetPasswordWithMfa` and `commitStagedPasswordReset` in `server/src/services/auth.ts`, see [Admin two-factor authentication](./12-admin-two-factor.md)).
 - **Content API (refresh mode)**: When a user changes their password via `POST /api/auth/change-password` or resets it via `POST /api/auth/reset-password`, all users-permissions sessions are revoked. A new refresh token is issued for the current request.
 
 This behavior ensures that compromised refresh tokens cannot be used after a password change, mitigating persistent session hijacking attacks.
