@@ -14,6 +14,11 @@ import { loadStrapiMonorepo } from '../core/monorepo';
 import { getMonorepoAliases } from '../core/aliases';
 import type { BuildContext } from '../create-build-context';
 import { buildFilesPlugin } from './plugins';
+import {
+  getSharedModuleInputs,
+  isSharedModulesEnabled,
+  sharedModulesPlugin,
+} from './shared-modules';
 
 const resolveBaseConfig = async (ctx: BuildContext): Promise<InlineConfig> => {
   const { default: browserslistToEsbuild } = await import('browserslist-to-esbuild');
@@ -176,9 +181,14 @@ const resolveProductionConfig = async (ctx: BuildContext): Promise<InlineConfig>
   } = ctx;
 
   const baseConfig = await resolveBaseConfig(ctx);
+  const shareModules = isSharedModulesEnabled();
 
   return {
     ...baseConfig,
+    ...(shareModules && {
+      // The shared modules plugin edits the html, so it runs before the build-files plugin moves it
+      plugins: [sharedModulesPlugin(ctx), ...(baseConfig.plugins ?? [])],
+    }),
     logLevel: (process.env.STRAPI_VITE_LOG_LEVEL as 'info' | undefined) ?? 'silent',
     mode: 'production',
     build: {
@@ -189,7 +199,17 @@ const resolveProductionConfig = async (ctx: BuildContext): Promise<InlineConfig>
       rollupOptions: {
         input: {
           strapi: path.join(ctx.runtimeDir, 'index.html'),
+          ...(shareModules && getSharedModuleInputs()),
         },
+        output: {
+          // Rolldown wraps CommonJS modules (prismjs) in lazy initialisers but runs plain scripts
+          // (prismjs/components/*) where their chunk loads. When the chunk graph changes, a
+          // language component can run before prismjs defines the Prism global. Keep every
+          // module in import order. POC: STRAPI_VITE_STRICT_ORDER=0 turns it off
+          strictExecutionOrder: process.env.STRAPI_VITE_STRICT_ORDER !== '0',
+        },
+        // Keep the exports of the shared module entries: plugins import them
+        ...(shareModules && { preserveEntrySignatures: 'exports-only' as const }),
       },
     },
   };
