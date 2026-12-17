@@ -152,17 +152,17 @@ If we determine that we need additional materials (scripts, archives, screenshot
 
 <!-- prettier-ignore -->
 > [!IMPORTANT]
-> **We can no longer commit to a specific response timeframe for vulnerability reports.** (CNAs and coordinators: see [CVE Assignment](#cve-assignment).) Due to the significant rise in AI-generated vulnerability reports, the overall volume of submissions we receive has increased drastically. This makes it impractical for us to guarantee a fixed initial-response SLA. We process reports in good faith and as quickly as our triage capacity allows, prioritizing well-written, manually-validated reports with clear impact and reproduction steps.
+> **We review every report within 5 business days of submission.** A review ends in one of three outcomes on the GHSA thread: we accept the report as a draft advisory, we close it with the reason, or we ask you for what we need to decide. We do **not** commit to a timeframe for the fix, which depends on the issue. (CNAs and coordinators: see [CVE Assignment](#cve-assignment).)
 
 #### If you have not heard from us
 
-Because there is no fixed SLA, we ask reporters to follow this escalation path rather than re-submitting or contacting us elsewhere:
+Please follow this escalation path rather than re-submitting or contacting us elsewhere:
 
-1. **Wait at least 14 days** from your initial submission before escalating. Triage is queued, not first-in-first-out, and well-written reports with clear impact are picked up faster than reports we have to clarify with the reporter.
-2. **After 14 days with no acknowledgement, post a polite follow-up comment on the GHSA thread itself.** This is the only supported escalation channel.
-3. **Do not** open duplicate advisories, email Strapi employees directly, post in Discord / Slack / social media, or contact `security@strapi.io` to escalate — email is not an escalation channel and these actions will not move the report forward (and may push it down the queue).
+1. **Wait 5 business days** from your initial submission.
+2. **After 5 business days with no review, post a polite follow-up comment on the GHSA thread itself.** This is the only supported escalation channel.
+3. **Do not** open duplicate advisories, email Strapi employees directly, post in Discord / Slack / social media, or contact `security@strapi.io` to escalate — email is not an escalation channel and these actions will not move the report forward.
 
-If after a further reasonable period (≥ 14 days) you have still received no response on the GHSA thread, you may then email `security@strapi.io` referencing the GHSA ID. At that point we will investigate why the report was not picked up.
+If a further 5 business days pass with no response on the GHSA thread, you may then email `security@strapi.io` referencing the GHSA ID. At that point we will investigate why the report was not picked up.
 
 Once a report has been confirmed as a valid vulnerability, we will release a patch as soon as possible depending on complexity, but historically within a few days.
 
