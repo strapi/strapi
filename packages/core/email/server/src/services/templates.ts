@@ -54,6 +54,7 @@ interface RegisteredTemplate extends Omit<TemplateDefinition, 'variables'> {
 
 const templatesService = ({ strapi }: { strapi: Core.Strapi }) => {
   const registry = new Map<string, RegisteredTemplate>();
+  let onFirstRegistered: (() => void) | undefined;
 
   const query = () => strapi.db.query(TEMPLATE_UID);
 
@@ -146,6 +147,30 @@ const templatesService = ({ strapi }: { strapi: Core.Strapi }) => {
         secrets: declared.filter(({ secret }) => secret).map(({ name }) => name),
         urls: declared.filter(({ secret, url }) => secret || url).map(({ name }) => name),
       });
+
+      if (registry.size === 1 && onFirstRegistered) {
+        const callback = onFirstRegistered;
+
+        onFirstRegistered = undefined;
+        callback();
+      }
+    },
+
+    /** Whether any template is registered. */
+    has(): boolean {
+      return registry.size > 0;
+    },
+
+    /**
+     * Runs `callback` once a template is registered: now if one already is, otherwise on the first
+     * `register`, so a plugin that registers in its own `bootstrap()` is counted too.
+     */
+    whenRegistered(callback: () => void): void {
+      if (registry.size > 0) {
+        callback();
+      } else {
+        onFirstRegistered = callback;
+      }
     },
 
     /** The variables of a template that stand for a URL: the ones declared as URLs, and the secret ones. */

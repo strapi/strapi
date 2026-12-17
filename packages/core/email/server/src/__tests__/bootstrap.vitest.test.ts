@@ -9,10 +9,27 @@ vi.mock('@strapi/provider-email-sendmail', () => ({
   },
 }));
 
-const createStrapiMock = (provider = 'sendmail') => {
+const createStrapiMock = (provider = 'sendmail', hasTemplate = false) => {
+  let registered = hasTemplate;
   const warn = vi.fn();
   const registerMany = vi.fn().mockResolvedValue(undefined);
-  const emailPlugin = { provider: undefined as unknown };
+  // The templates service: `whenRegistered` keeps its callback until a template is registered
+  let pending: (() => void) | undefined;
+  const templates = {
+    has: () => registered,
+    whenRegistered(callback: () => void) {
+      if (registered) {
+        callback();
+      } else {
+        pending = callback;
+      }
+    },
+  };
+  const registerTemplate = () => {
+    registered = true;
+    pending?.();
+  };
+  const emailPlugin = { provider: undefined as unknown, service: () => templates };
 
   const strapi = {
     config: {
@@ -35,7 +52,7 @@ const createStrapiMock = (provider = 'sendmail') => {
     })),
   } as unknown as Core.Strapi;
 
-  return { strapi, warn, registerMany, emailPlugin };
+  return { strapi, warn, registerMany, emailPlugin, registerTemplate };
 };
 
 describe('Email plugin bootstrap', () => {
@@ -71,5 +88,37 @@ describe('Email plugin bootstrap', () => {
     await bootstrap({ strapi });
 
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  describe('permissions', () => {
+    const uidsOf = (registerMany: ReturnType<typeof vi.fn>) =>
+      registerMany.mock.calls.flatMap(([actions]) =>
+        actions.map(({ uid }: { uid: string }) => uid)
+      );
+
+    it('registers no template permissions, so no Templates link, when no template is registered', async () => {
+      const { strapi, registerMany } = createStrapiMock();
+
+      await bootstrap({ strapi });
+
+      expect(uidsOf(registerMany)).toEqual(['settings.read']);
+    });
+
+    it('registers the template permissions when a template is registered', async () => {
+      const { strapi, registerMany } = createStrapiMock('sendmail', true);
+
+      await bootstrap({ strapi });
+
+      expect(uidsOf(registerMany)).toEqual(['settings.read', 'templates.read', 'templates.update']);
+    });
+
+    it('registers them when a plugin registers its first template after this bootstrap', async () => {
+      const { strapi, registerMany, registerTemplate } = createStrapiMock();
+
+      await bootstrap({ strapi });
+      registerTemplate();
+
+      expect(uidsOf(registerMany)).toEqual(['settings.read', 'templates.read', 'templates.update']);
+    });
   });
 });

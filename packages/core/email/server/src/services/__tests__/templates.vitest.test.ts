@@ -65,6 +65,34 @@ describe('Templates service', () => {
     service.register('end-users.reset-password', defaultsDef);
   });
 
+  describe('whenRegistered', () => {
+    it('says whether a template is registered', () => {
+      expect(service.has()).toBe(true);
+      expect(createTemplatesService({ strapi: ctx.strapi }).has()).toBe(false);
+    });
+
+    it('runs at once when a template is already registered', () => {
+      const callback = vi.fn();
+
+      service.whenRegistered(callback);
+
+      expect(callback).toHaveBeenCalledTimes(1);
+    });
+
+    it('runs once, on the first template registered later', () => {
+      const empty = createTemplatesService({ strapi: ctx.strapi });
+      const callback = vi.fn();
+
+      empty.whenRegistered(callback);
+      expect(callback).not.toHaveBeenCalled();
+
+      empty.register('first', defaultsDef);
+      empty.register('second', defaultsDef);
+
+      expect(callback).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('register', () => {
     it('refuses a second register for the same key', () => {
       expect(() => service.register('end-users.reset-password', defaultsDef)).toThrow(
