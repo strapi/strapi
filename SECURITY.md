@@ -102,7 +102,7 @@ If GitHub is blocked or restricted in your jurisdiction and you are genuinely un
 - This exception is intended solely for jurisdictional access restrictions, not as a general alternate intake channel.
 - If you do not have a GitHub user account, we will not be able to share the private fork, pull request, draft advisory, or any other coordination artifacts with you during the process.
 - Credit for a report we open on your behalf: we'll ask how you want to be credited. Credits can only name GitHub user accounts (see [Credit](#credit)), so without one the advisory carries no credit.
-- All other rules in this policy still apply to email-initiated reports, including the [Required Report Contents](#required-report-contents), the [Required Report Template](#required-report-template), the AI disclosure requirement, and the no-attachments rule.
+- All other rules in this policy still apply to email-initiated reports, including the [Required Report Contents](#required-report-contents), the [Report Form](#report-form), the AI disclosure requirement, and the no-attachments rule.
 
 Some (though not all) channels **we do not accept** reports through:
 
@@ -122,47 +122,26 @@ Your initial report MUST contain all of the following:
 - Impact summary (who is impacted and how)
 - Disclosure of any AI usage (see [Use of AI](#use-of-ai-in-vulnerability-discovery-or-disclosure) below)
 
-Optionally you may also include your estimated [CVSS 4.0](https://www.first.org/cvss/calculator/4-0) score. We set the final score and may change yours.
+Optionally you may also include your estimated [CVSS 4.0](https://www.first.org/cvss/calculator/4-0) vector. We set the final score and may change yours. The [Report Form](#report-form) table shows which field each part goes in.
 
 **Language requirement:** We only accept vulnerability reports in **English**. The initial report and all subsequent correspondence (PoCs, follow-up details, screenshots, scripts requested via GHSA comments, etc.) must be in English. Reports submitted in other languages will be closed and the reporter asked to resubmit in English.
 
-### Required Report Template
+### Report Form
 
-At minimum, your GHSA report should follow this template:
+GitHub's report form has a field for each part of a report. Fill them in like this:
 
-```markdown
-## Summary
-
-<one or two sentence summary of the vulnerability>
-
-## Affected Versions
-
-<which Strapi versions are affected, e.g. 5.0.0 - 5.x.x>
-
-## Vulnerability Details
-
-<detailed technical description of the vulnerability, what it does, and what it can access>
-
-## Proof of Concept
-
-<step-by-step reproduction on a production configuration; include code samples inline using fenced code blocks. Do NOT attach files.>
-
-## Impact
-
-<who is impacted and how — e.g. authenticated users with X role can perform Y, leading to Z>
-
-## Suggested CVSS 4.0 Score (optional)
-
-<your estimate, if any — see https://www.first.org/cvss/calculator/4-0>
-
-## AI Usage Disclosure
-
-<state whether AI tools were used during discovery, analysis, validation, or drafting of this report. If yes, list which tools and at which stages, and confirm that findings were manually verified by a human.>
-
-## Credit (optional)
-
-<GitHub usernames of anyone else to credit, or "no credit">
-```
+| Field                                     | What to put                                                                                                                                                                                      |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Title**                                 | One line naming the component and the problem, e.g. "Content API returns draft entries to the Public role"                                                                                       |
+| **CVE identifier** (if the form shows it) | Leave it at its default. Don't request a CVE; see [CVE Assignment](#cve-assignment)                                                                                                              |
+| **Summary**                               | One or two sentences: what the vulnerability is and who can exploit it                                                                                                                           |
+| **Details**                               | The technical description: what it does, what it can access, and the code involved. End with your **AI usage disclosure** (see [Use of AI](#use-of-ai-in-vulnerability-discovery-or-disclosure)) |
+| **Proof of concept**                      | Step-by-step reproduction on a production configuration (see [Testing Requirements](#testing-requirements)), with code inline in fenced code blocks. **Don't attach files**                      |
+| **Impact**                                | Who is affected and how, e.g. "authenticated users with role X can do Y, leading to Z"                                                                                                           |
+| **Affected products**                     | Ecosystem **npm**, the affected `@strapi/*` package, and the affected versions as a range (e.g. `>= 5.0.0, < 5.12.0`). Leave **Patched versions** empty; we fill it in                           |
+| **Severity** (optional)                   | Your CVSS 4.0 vector, if you have one. We set the final severity and may change yours                                                                                                            |
+| **Weaknesses** (optional)                 | The CWE, if you know it                                                                                                                                                                          |
+| **Credits** (optional)                    | GitHub users to credit alongside you (see [Credit](#credit)). To ask for no credit, say so in Details                                                                                            |
 
 ### Use of AI in Vulnerability Discovery or Disclosure
 
