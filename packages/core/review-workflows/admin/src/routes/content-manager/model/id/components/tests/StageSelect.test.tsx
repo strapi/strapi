@@ -120,7 +120,6 @@ describe('StageSelect', () => {
     const { user } = render();
 
     await waitForElementToBeRemoved(() => screen.queryByTestId('loader'));
-    // Named, as keyboard and screen reader users cannot reach a disabled option
     await screen.findByText('You do not have a role that can move entries to Stage 2 and Stage 3.');
 
     expect(screen.getByRole('combobox')).not.toHaveAttribute('aria-disabled', 'true');

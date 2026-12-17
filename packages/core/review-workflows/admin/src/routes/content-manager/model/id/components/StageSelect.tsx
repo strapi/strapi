@@ -114,7 +114,6 @@ const Select = ({
         return (
           <StageOption
             key={id}
-            // The user has no role that can move entries to this stage: the server refuses the move
             disabled={!canTransitionTo}
             startIcon={
               <Flex
@@ -299,8 +298,7 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
         });
       }
     } else if (openStages.length < stages.length) {
-      // Named here as well: keyboard and screen reader users never reach a disabled option.
-      // When every listed stage is disabled, the list still opens to show them.
+      // Keyboard and screen reader users cannot reach a disabled option: the hint names them
       reviewStageHint = formatMessage(
         {
           id: 'review-workflows.stages.locked',
