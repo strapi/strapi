@@ -2,16 +2,14 @@ import { errors } from '@strapi/utils';
 import type { Core, Data } from '@strapi/types';
 import type createMfaService from './mfa';
 import type {
-  MfaEnforcement,
   MfaEnforcementMode,
-  PasskeySettings,
   SecuritySettings,
-  TrustedDeviceSettings,
   UpdateSecuritySettings,
 } from '../../../shared/contracts/security-settings';
 import { MFA_ERROR_CODES } from '../../../shared/utils/mfa-error-codes';
 import { SUPER_ADMIN_CODE } from '../../../shared/utils/super-admin';
 import { createMfaQuery } from '../mfa/query';
+import { readSecurityPolicy, writeSecuritySettings } from '../mfa/settings';
 import { ROLE_REQUIREMENT_UID, USER_STATE_UID } from '../mfa/models';
 import {
   enforcedRoleIds,
@@ -22,168 +20,26 @@ import {
 
 const { ValidationError } = errors;
 
-export const SECURITY_SETTINGS_KEY = 'security-settings';
-
-export const MFA_ENFORCEMENT_MODES: readonly MfaEnforcementMode[] = ['off', 'optional', 'required'];
-
-export const DEFAULT_MFA_ENFORCEMENT: MfaEnforcement = { mode: 'off', graceDays: 7 };
-
-export const MIN_GRACE_DAYS = 1;
-export const MAX_GRACE_DAYS = 30;
-
-export const DEFAULT_TRUSTED_DEVICES: TrustedDeviceSettings = { enabled: true, days: 30 };
-
-export const MIN_TRUST_DAYS = 1;
-export const MAX_TRUST_DAYS = 90;
-
-export const DEFAULT_PASSKEYS: PasskeySettings = { enabled: true };
-
-/** `requiredRoles` lives on `admin::role`, not here. */
-export interface StoredSecuritySettings {
-  mfa?: Partial<MfaEnforcement>;
-  trustedDevices?: Partial<TrustedDeviceSettings>;
-  passkeys?: Partial<PasskeySettings>;
-}
-
-const isMode = (value: unknown): value is MfaEnforcementMode =>
-  typeof value === 'string' && (MFA_ENFORCEMENT_MODES as readonly string[]).includes(value);
-
-const isGraceDays = (value: unknown): value is number =>
-  typeof value === 'number' &&
-  Number.isInteger(value) &&
-  value >= MIN_GRACE_DAYS &&
-  value <= MAX_GRACE_DAYS;
-
-const isTrustDays = (value: unknown): value is number =>
-  typeof value === 'number' &&
-  Number.isInteger(value) &&
-  value >= MIN_TRUST_DAYS &&
-  value <= MAX_TRUST_DAYS;
-
-const adminStore = (strapi: Core.Strapi) => strapi.store({ type: 'core', name: 'admin' });
-
-type WarnableKey =
-  | 'mode'
-  | 'graceDays'
-  | 'trustedDevices.enabled'
-  | 'trustedDevices.days'
-  | 'passkeys.enabled'
-  | 'webauthn.rp';
-
-/** The readers run on every session issue, so a persistently corrupt row would otherwise warn on
- * every login. Once per key per process instead. */
-const warnedKeys = new Set<WarnableKey>();
-
-/**
- * Exported so `resolveWebauthnRp` dedupes through the same surface. `level` and `prefix` exist for
- * that caller: an RP misconfiguration is an operator error with an action attached, and a config
- * fault rather than a stored-value one.
- */
-export const warnOnce = (
-  strapi: Core.Strapi,
-  key: WarnableKey,
-  message: string,
-  level: 'warn' | 'error' = 'warn',
-  prefix = '[security-settings]'
-): void => {
-  if (warnedKeys.has(key)) {
-    return;
-  }
-  warnedKeys.add(key);
-  const noun = level === 'error' ? 'message' : 'warning';
-  strapi.log[level](`${prefix} ${message} (this ${noun} is logged once per process).`);
-};
-
-/** Test-only: clears the per-process dedupe. */
-export const resetSecuritySettingsWarnings = (): void => {
-  warnedKeys.clear();
-};
-
-/**
- * Read on every session issue, so it must never throw on a corrupt row: a bad value falls back to
- * the default for that key, which is `off` rather than anything that could lock a user out.
- *
- * This is the stored mode, which enforcement acts on. `getSettings` is what reports it: there,
- * `optional` with no role flagged reads as `off`.
- */
-export const readMfaEnforcement = async (strapi: Core.Strapi): Promise<MfaEnforcement> => {
-  const stored = (await adminStore(strapi).get({ key: SECURITY_SETTINGS_KEY })) as
-    StoredSecuritySettings | null | undefined;
-  const mfa = stored?.mfa ?? {};
-
-  const mode = isMode(mfa.mode) ? mfa.mode : DEFAULT_MFA_ENFORCEMENT.mode;
-  const graceDays = isGraceDays(mfa.graceDays) ? mfa.graceDays : DEFAULT_MFA_ENFORCEMENT.graceDays;
-
-  if (mfa.mode !== undefined && !isMode(mfa.mode)) {
-    warnOnce(
-      strapi,
-      'mode',
-      `stored mfa.mode is not one of ${MFA_ENFORCEMENT_MODES.join(', ')}; using "${mode}"`
-    );
-  }
-  if (mfa.graceDays !== undefined && !isGraceDays(mfa.graceDays)) {
-    warnOnce(
-      strapi,
-      'graceDays',
-      `stored mfa.graceDays is not an integer in ${MIN_GRACE_DAYS}..${MAX_GRACE_DAYS}; using ${graceDays}`
-    );
-  }
-
-  return { mode, graceDays };
-};
-
-/** Same tolerance as `readMfaEnforcement`. The fallback is the default rather than `false`,
- * because a corrupt value is not a decision to turn the feature off. */
-export const readTrustedDeviceSettings = async (
-  strapi: Core.Strapi
-): Promise<TrustedDeviceSettings> => {
-  const stored = (await adminStore(strapi).get({ key: SECURITY_SETTINGS_KEY })) as
-    StoredSecuritySettings | null | undefined;
-  const raw = stored?.trustedDevices ?? {};
-
-  const enabled = typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_TRUSTED_DEVICES.enabled;
-  const days = isTrustDays(raw.days) ? raw.days : DEFAULT_TRUSTED_DEVICES.days;
-
-  if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean') {
-    warnOnce(
-      strapi,
-      'trustedDevices.enabled',
-      `stored trustedDevices.enabled is not a boolean; using ${enabled}`
-    );
-  }
-  if (raw.days !== undefined && !isTrustDays(raw.days)) {
-    warnOnce(
-      strapi,
-      'trustedDevices.days',
-      `stored trustedDevices.days is not an integer in ${MIN_TRUST_DAYS}..${MAX_TRUST_DAYS}; using ${days}`
-    );
-  }
-
-  return { enabled, days };
-};
-
-/**
- * Same tolerance as the other two readers. Falling back to `enabled: true` also means this can
- * never manufacture the "policy off with rows still present" state the verify route defends
- * against.
- */
-export const readPasskeySettings = async (strapi: Core.Strapi): Promise<PasskeySettings> => {
-  const stored = (await adminStore(strapi).get({ key: SECURITY_SETTINGS_KEY })) as
-    StoredSecuritySettings | null | undefined;
-  const raw = stored?.passkeys ?? {};
-
-  const enabled = typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_PASSKEYS.enabled;
-
-  if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean') {
-    warnOnce(
-      strapi,
-      'passkeys.enabled',
-      `stored passkeys.enabled is not a boolean; using ${enabled}`
-    );
-  }
-
-  return { enabled };
-};
+// The policy readers live in `mfa/settings`, which the mfa service reads too; re-exported here for
+// the validation and the callers that know them from this module.
+export {
+  SECURITY_SETTINGS_KEY,
+  MFA_ENFORCEMENT_MODES,
+  DEFAULT_MFA_ENFORCEMENT,
+  MIN_GRACE_DAYS,
+  MAX_GRACE_DAYS,
+  DEFAULT_TRUSTED_DEVICES,
+  MIN_TRUST_DAYS,
+  MAX_TRUST_DAYS,
+  DEFAULT_PASSKEYS,
+  warnOnce,
+  resetSecuritySettingsWarnings,
+  readMfaEnforcement,
+  readTrustedDeviceSettings,
+  readPasskeySettings,
+  readSecurityPolicy,
+} from '../mfa/settings';
+export type { StoredSecuritySettings, SecurityPolicy } from '../mfa/settings';
 
 export const GUARD_MESSAGE = 'Enrol in two-factor authentication before requiring it for others';
 
@@ -257,15 +113,16 @@ export const createSecuritySettingsService = ({ strapi }: SecuritySettingsDeps) 
    * is left alone: enforcement reads it, and nothing it decides changes.
    */
   const getSettings = async (): Promise<SecuritySettings> => {
-    const enforcement = await readMfaEnforcement(strapi);
+    // The document once, the role requirements once
+    const policy = await readSecurityPolicy(strapi);
     const requiredRoles = await listRequiredRoleIds();
     const mode =
-      enforcement.mode === 'optional' && requiredRoles.length === 0 ? 'off' : enforcement.mode;
+      policy.mfa.mode === 'optional' && requiredRoles.length === 0 ? 'off' : policy.mfa.mode;
 
     return {
-      mfa: { ...enforcement, mode, requiredRoles },
-      trustedDevices: await readTrustedDeviceSettings(strapi),
-      passkeys: await readPasskeySettings(strapi),
+      mfa: { ...policy.mfa, mode, requiredRoles },
+      trustedDevices: policy.trustedDevices,
+      passkeys: policy.passkeys,
     };
   };
 
@@ -461,16 +318,13 @@ export const createSecuritySettingsService = ({ strapi }: SecuritySettingsDeps) 
 
       // The document is always written whole, so an absent object is re-written as it now stands
       // rather than dropped.
-      await adminStore(strapi).set({
-        key: SECURITY_SETTINGS_KEY,
-        value: {
-          mfa: { mode: write.mfa.mode, graceDays: write.mfa.graceDays },
-          trustedDevices: {
-            enabled: write.trustedDevices.enabled,
-            days: write.trustedDevices.days,
-          },
-          passkeys: { enabled: write.passkeys.enabled },
+      await writeSecuritySettings(strapi, {
+        mfa: { mode: write.mfa.mode, graceDays: write.mfa.graceDays },
+        trustedDevices: {
+          enabled: write.trustedDevices.enabled,
+          days: write.trustedDevices.days,
         },
+        passkeys: { enabled: write.passkeys.enabled },
       });
 
       // Left in place, these rows would let a later re-enable silently revive trusts granted under the

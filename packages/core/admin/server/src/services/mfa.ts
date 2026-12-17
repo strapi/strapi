@@ -23,7 +23,8 @@ import {
   readMfaEnforcement,
   readPasskeySettings,
   readTrustedDeviceSettings,
-} from './security-settings';
+} from '../mfa/settings';
+import { readAdminStoreValue, writeAdminStoreValue } from '../mfa/admin-store';
 import type {
   MfaEnforcement,
   MfaEnforcementMode,
@@ -56,7 +57,7 @@ const USER_UID = 'admin::user';
 const MAX_TOTP_CODE_LENGTH = 8;
 
 /** `core_store` key (admin scope) recording whether the feature was on at the last boot. */
-const FEATURE_STATE_KEY = 'mfa-feature-state';
+const FEATURE_STATE_KEY = 'mfa-feature-state' as const;
 
 const RECOVERY_CODE_LENGTH = 10;
 
@@ -359,8 +360,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
       return [];
     }
 
-    const adminStore = strapi.store({ type: 'core', name: 'admin' });
-    const auth = (await adminStore.get({ key: 'auth' })) as
+    const auth = (await readAdminStoreValue(strapi, 'auth')) as
       { providers?: { ssoLockedRoles?: Array<string | number> } } | null | undefined;
     return auth?.providers?.ssoLockedRoles ?? [];
   };
@@ -636,8 +636,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
    * No stored marker counts as "was off": that is the first boot of a version with the feature.
    */
   const syncFeatureState = async (): Promise<void> => {
-    const store = strapi.store({ type: 'core', name: 'admin' });
-    const stored = (await store.get({ key: FEATURE_STATE_KEY })) as
+    const stored = (await readAdminStoreValue(strapi, FEATURE_STATE_KEY)) as
       { enabled?: unknown } | null | undefined;
     const enabled = isEnabled();
 
@@ -654,7 +653,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
       });
     }
     if (stored?.enabled !== enabled) {
-      await store.set({ key: FEATURE_STATE_KEY, value: { enabled } });
+      await writeAdminStoreValue(strapi, FEATURE_STATE_KEY, { enabled });
     }
   };
 

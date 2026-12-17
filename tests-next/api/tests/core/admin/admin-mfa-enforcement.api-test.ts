@@ -84,6 +84,45 @@ describe('Admin MFA enforcement', { timeout: 180_000 }, () => {
     });
   });
 
+  test('a core_store row whose key only looks like the policy key is never read as the policy', async () => {
+    const read = async () => {
+      const res = await rq({ url: '/admin/security-settings', method: 'GET' });
+      expect(res.statusCode).toBe(200);
+      return res.body.data;
+    };
+    const before = await read();
+
+    // Other case, trailing space, accented, fullwidth: one collation or another matches each of
+    // them to the real key in SQL (MySQL's default does all four)
+    const lookalikes = [
+      'core_admin_Security-Settings',
+      'core_admin_security-settings ',
+      'core_admin_sécurity-settings',
+      'core_admin_ｓecurity-settings',
+    ];
+    const value = JSON.stringify({
+      mfa: { mode: 'required', graceDays: 3 },
+      trustedDevices: { enabled: false, days: 1 },
+      passkeys: { enabled: false },
+    });
+    const created: Array<{ id: number }> = [];
+    try {
+      for (const key of lookalikes) {
+        created.push(
+          await queryDb<{ id: number }>(ctx.server, 'strapi::core-store', 'create', {
+            data: { key, value, type: 'object', environment: null, tag: null },
+          })
+        );
+      }
+
+      expect(await read()).toEqual(before);
+    } finally {
+      await queryDb(ctx.server, 'strapi::core-store', 'deleteMany', {
+        where: { id: { $in: created.map((row) => row.id) } },
+      });
+    }
+  });
+
   test('the role API rejects mfaRequired', async () => {
     const res = await rq({
       url: `/admin/roles/${editorRole.id}`,

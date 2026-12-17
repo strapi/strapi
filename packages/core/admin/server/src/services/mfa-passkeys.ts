@@ -20,7 +20,7 @@ import { MAX_PASSKEYS_PER_USER, type Passkey } from '../../../shared/contracts/m
 import type { PasskeySettings } from '../../../shared/contracts/security-settings';
 import type { MfaConfig } from '../config/mfa';
 import type { AttemptReservation, MfaEventMetadata, MfaEventType } from './mfa';
-import { warnOnce } from './security-settings';
+import { warnOnce } from '../mfa/settings';
 import { hashTrustToken } from './mfa-trusted-devices';
 import { createMfaQuery } from '../mfa/query';
 import { CHALLENGE_UID, FACTOR_UID, USER_STATE_UID } from '../mfa/models';

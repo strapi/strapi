@@ -15,6 +15,7 @@ import {
 import { PASSKEY_CAP_MESSAGE, MAX_PASSKEYS_PER_USER } from '../mfa-passkeys';
 import { MFA_DEFAULTS } from '../../config/mfa';
 import { resetSecuritySettingsWarnings } from '../security-settings';
+import { coreStoreShim } from '../../mfa/__tests__/core-store-shim';
 
 /**
  * Mocks exactly the two passkey verification functions and nothing else. What is under test here
@@ -1102,6 +1103,9 @@ const buildMfaFixture = (options: FixtureOptions = {}) => {
           // only ever purged or swept, of an empty table
           case 'admin::mfa-step-up':
             return stepUpMocks;
+          // The admin scope of `core_store`, answered from the suite's `strapi.store` double
+          case 'strapi::core-store':
+            return coreStoreShim(strapi);
           default:
             throw new Error(`Unexpected query uid in mock: ${uid}`);
         }
@@ -4644,7 +4648,9 @@ describe('mfa service: stale grace stamps', () => {
 
     expect(set).not.toHaveBeenCalled();
     expect(users.get('1')!.mfaGraceUntil).toEqual(graced);
-    expect(strapi.db.query).not.toHaveBeenCalled();
+    // The marker read only: no two-factor model is touched
+    const uids = (strapi.db.query as Mock).mock.calls.map(([uid]) => uid);
+    expect(uids.every((uid) => uid === 'strapi::core-store')).toBe(true);
   });
 
   test('with the flag on, the kill switch off and no marker, the off state is recorded', async () => {

@@ -14,14 +14,17 @@ import {
   createSecuritySettingsService,
   warnOnce,
 } from '../security-settings';
+import { coreStoreShim } from '../../mfa/__tests__/core-store-shim';
 
 const buildStrapi = (stored: unknown) => {
   const get = vi.fn(async ({ key }: { key: string }) =>
     key === SECURITY_SETTINGS_KEY ? stored : null
   );
   const store = vi.fn(() => ({ get, set: vi.fn() }));
+  const strapi = { store, log: { warn: vi.fn(), error: vi.fn() } } as Record<string, unknown>;
+  strapi.db = { query: vi.fn(() => coreStoreShim(strapi)) };
   return {
-    strapi: { store, log: { warn: vi.fn(), error: vi.fn() } } as unknown as Core.Strapi,
+    strapi: strapi as unknown as Core.Strapi,
     store,
     get,
   };
@@ -372,6 +375,7 @@ describe('security-settings: service', () => {
           if (uid === 'admin::user') return userQuery;
           if (uid === 'admin::mfa-role-requirement') return requirementQuery;
           if (uid === 'admin::mfa-user-state') return stateQuery;
+          if (uid === 'strapi::core-store') return coreStoreShim(strapi);
           throw new Error(`unexpected uid ${uid}`);
         }),
       },

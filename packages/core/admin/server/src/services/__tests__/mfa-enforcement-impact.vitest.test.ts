@@ -1,6 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 
 import createMfaService from '../mfa';
+import { coreStoreShim } from '../../mfa/__tests__/core-store-shim';
 
 type Row = {
   id: number;
@@ -37,6 +38,7 @@ const build = (
     if (uid === 'admin::user') return { findMany };
     if (uid === 'admin::mfa-factor') return { findMany: factorFindMany };
     if (uid === 'admin::mfa-role-requirement') return { findMany: requirementFindMany };
+    if (uid === 'strapi::core-store') return coreStoreShim(strapi);
     throw new Error(`Unexpected query uid in mock: ${uid}`);
   };
   const storeGet = vi.fn(async ({ key }: { key: string }) =>
