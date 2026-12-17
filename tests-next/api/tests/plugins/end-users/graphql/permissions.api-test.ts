@@ -1,5 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { documents, scaffoldDependency, stopAllServers } from '@strapi/tests-shared';
+import {
+  documents,
+  scaffoldDependency,
+  scaffoldPlugin,
+  stopAllServers,
+} from '@strapi/tests-shared';
 
 import {
   createAdminClient,
@@ -79,6 +84,8 @@ describe('end-users: the content api permissions on GraphQL', () => {
       seed: { adminUsers: [SUPER_ADMIN] },
       scaffold(app) {
         scaffoldDependency(app, '@strapi/plugin-graphql');
+        // A field rule that hides a required field returns null only with this on
+        scaffoldPlugin(app, 'graphql', { config: { relaxRequiredOutput: true } });
         scaffoldEndUsersFixtures(app);
         scaffoldFixtureTypes(app);
       },
