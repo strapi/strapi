@@ -87,7 +87,7 @@ Submit your vulnerability via [this link](https://github.com/strapi/strapi/secur
 
 **Do not submit a CVE request yourself**, to GitHub or to any other CVE Numbering Authority (CNA). We request the CVE ourselves, at the end of the disclosure process. See [CVE Assignment](#cve-assignment) for when and why.
 
-A machine-readable copy of our security contact information is also published per [RFC 9116](https://www.rfc-editor.org/rfc/rfc9116) at [`.well-known/security.txt`](.well-known/security.txt) (also served at `https://strapi.io/.well-known/security.txt`).
+A machine-readable copy of our security contact information is also published per [RFC 9116](https://www.rfc-editor.org/rfc/rfc9116) at [`.well-known/security.txt`](https://github.com/strapi/strapi/blob/main/.well-known/security.txt) in this repository.
 
 <!-- prettier-ignore -->
 > [!IMPORTANT]
