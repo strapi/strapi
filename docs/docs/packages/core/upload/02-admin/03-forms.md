@@ -76,4 +76,5 @@ Plugins add fields to the drawer through the `upload-file` form of [admin form e
 
 - `handleSubmit` sends `plugins` only when a plugin set a value.
 - A refused save puts the errors at `plugins.<pluginId>` on the plugin fields with `setErrors`, and shows the other errors in the drawer's error message. A new value of the field clears its error.
-- After a save, `resetForm` takes the values without `plugins`, so the fields remount and load their saved values again.
+- After a save, `resetForm` takes the values without `plugins`, so the fields remount and load their saved values again. A save that sent no plugin value changes the `key` of the fields instead, so they remount too: a plugin can change its value in `afterSave`.
+- `onChange(undefined)` removes `plugins.<pluginId>`, and `plugins` once empty, so the form is no longer modified by that plugin.

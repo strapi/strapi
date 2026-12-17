@@ -172,13 +172,13 @@ The `upload-file` form is the asset details drawer of the Media Library, which a
 
 - `entityId` is the file. The component gets `parentFolderId` too: the folder picked in "Location", `null` for Home. It follows the select before save, so a plugin can show a value the file takes from its folder.
 - `disabled` is true when the drawer's fields are: without the update permission, for a read-only file, and while the request runs.
-- The save button turns on once a plugin value changes, also with no other change, and closing the drawer asks to confirm, as for the other fields. A component that sets a default value with `onChange` when it mounts therefore marks the drawer as changed: show the default and leave `value` undefined instead.
-- After a save, the field remounts with `value` `undefined`, and loads its saved values again from `entityId`.
+- The save button turns on once a plugin value changes, also with no other change, and closing the drawer asks to confirm, as for the other fields. A component that sets a default value with `onChange` when it mounts therefore marks the drawer as changed: show the default and leave `value` undefined instead. `onChange(undefined)` removes the plugin's value, so the drawer is no longer changed by it.
+- After every save, also one that sent no plugin value, the field remounts with `value` `undefined`, and loads its saved values again from `entityId`.
 - Errors at `plugins.<pluginId>` show on the plugin's field, not in the drawer's error message. The errors of a plugin without a field in the drawer, and other errors, show in the drawer's error message, as without plugins.
 
 The drawer sends `plugins` only once a plugin set a value, in the multipart body of `PUT /upload/files/:id`, as a JSON string next to `fileInfo`. Core parses both before the plugin steps, and also accepts a JSON body. `POST /upload?id=<id>` without files reaches the same update, and runs the steps too.
 
-The steps get `entityId` from the route, after core checked that the file exists (404) and that the user can update it (403). `beforeSave` gets `data` with `fileInfo` as an object: `folder` there is where the file is saved, so a plugin that ties its value to the folder checks it in `beforeSave`. `validate` gets no `data`. Core validates `fileInfo` after `beforeSave`, as without plugins: unknown keys are dropped, and a folder that does not exist answers 400. Core does not delete the file when an `afterSave` fails: the update stays.
+The steps get `entityId` from the route, after core checked that the file exists (404) and that the user can update it (403). `beforeSave` gets `data` with `fileInfo` as an object: `folder` there is where the file is saved, so a plugin that ties its value to the folder checks it in `beforeSave`. When `fileInfo` leaves `folder` out, the file stays in its folder, and core sets `folder` to that folder's id (`null` for Home) before the steps. A hand-written body can send `folder` as a string. `validate` gets no `data`. Core validates `fileInfo` after `beforeSave`, as without plugins: unknown keys are dropped, and a folder that does not exist answers 400. Core does not delete the file when an `afterSave` fails: the update stays.
 
 Without a plugin, `PUT /upload/files/:id` answers as before, except:
 

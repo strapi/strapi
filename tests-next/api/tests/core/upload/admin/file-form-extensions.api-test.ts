@@ -264,6 +264,30 @@ describe('Upload file form extensions (api)', () => {
       expect((await findFile(fileId))?.caption).toBe('Before');
     });
 
+    test.each(routes)(
+      'a %s update without a folder gives beforeSave the folder the file stays in',
+      async (_case, update) => {
+        await updateJson(fileId, { name: `${prefix}.jpg`, folder: folderId });
+        await resetPluginCalls();
+
+        const res = await update(
+          fileId,
+          { name: `${prefix}.jpg`, caption: 'Refused' },
+          { spaces: { space: 'not-in-folder' } }
+        );
+
+        expect(res.status).toBe(400);
+        expect(fieldErrors(res)).toEqual([[['plugins', 'spaces', 'space'], 'Set by the folder']]);
+        expect((await pluginCalls()).beforeSave).toEqual([
+          {
+            values: { space: 'not-in-folder' },
+            fileInfo: { name: `${prefix}.jpg`, caption: 'Refused', folder: folderId },
+          },
+        ]);
+        expect((await findFile(fileId))?.caption).toBe('Before');
+      }
+    );
+
     test('checks the core values a plugin returns as core does', async () => {
       const res = await updateMultipart(
         fileId,

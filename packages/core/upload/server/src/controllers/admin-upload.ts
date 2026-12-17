@@ -54,6 +54,21 @@ const parseJsonFields = (body: unknown, isMultipart: boolean) => {
   return parsed;
 };
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * A `fileInfo` without `folder` keeps the file in its folder. Set that folder, so the plugin steps
+ * always see where the file is saved.
+ */
+const withCurrentFolder = (body: unknown, file: { folder?: { id: number } | null }) => {
+  if (!isRecord(body) || !isRecord(body.fileInfo) || body.fileInfo.folder !== undefined) {
+    return body;
+  }
+
+  return { ...body, fileInfo: { ...body.fileInfo, folder: file.folder?.id ?? null } };
+};
+
 export default {
   async bulkUpdateFileInfo(ctx: Context) {
     const {
@@ -112,7 +127,7 @@ export default {
 
     const uploadService = getService('upload');
     // Before the plugin steps, which get the file's id
-    const { pm } = await findEntityAndCheckPermissions(
+    const { pm, file: storedFile } = await findEntityAndCheckPermissions(
       userAbility,
       ACTIONS.update,
       FILE_MODEL_UID,
@@ -122,7 +137,7 @@ export default {
     const { data: preparedBody, save } = await strapi
       .service('admin::form-extensions')
       .internal_prepare('upload-file', {
-        body: parseJsonFields(body, Boolean(ctx.is('multipart'))),
+        body: withCurrentFolder(parseJsonFields(body, Boolean(ctx.is('multipart'))), storedFile),
         user,
         ability: userAbility,
         entityId: Number(id),

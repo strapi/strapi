@@ -1429,7 +1429,10 @@ describe('AssetDetails | read-only', () => {
 describe('AssetDetails | plugin fields', () => {
   const spaceFieldMounted = jest.fn();
 
-  /** Sets `{ space: 'france' }` when clicked, and shows its props and its server error */
+  /**
+   * Sets `{ space: 'france' }` when clicked, clears it with its second button, and shows its props
+   * and its server error
+   */
   const SpaceField = ({
     value,
     error,
@@ -1446,6 +1449,9 @@ describe('AssetDetails | plugin fields', () => {
       <>
         <button type="button" disabled={disabled} onClick={() => onChange({ space: 'france' })}>
           {`Space of ${entityId} in ${parentFolderId ?? 'home'}: ${JSON.stringify(value ?? null)}`}
+        </button>
+        <button type="button" disabled={disabled} onClick={() => onChange(undefined)}>
+          Clear space
         </button>
         {error ? <p>{`Space error: ${JSON.stringify(error)}`}</p> : null}
       </>
@@ -1585,6 +1591,40 @@ describe('AssetDetails | plugin fields', () => {
     expect(await screen.findByRole('button', { name: 'Space of 1 in home: null' })).toBeEnabled();
     expect(spaceFieldMounted).toHaveBeenCalledTimes(2);
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  });
+
+  it('loads the saved value again after a save of core fields alone', async () => {
+    captureUpdateRequest();
+    const { user } = render(
+      <AssetDetails asset={baseAsset} closeDetails={jest.fn()} />,
+      withFields(spaces)
+    );
+
+    await findSpaceField();
+    expect(spaceFieldMounted).toHaveBeenCalledTimes(1);
+    const caption = screen.getByRole('textbox', { name: 'Caption' });
+    await user.clear(caption);
+    await user.type(caption, 'Edited');
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await screen.findByText('File updated');
+    // A plugin can change its value in afterSave, also when the save sent none
+    await waitFor(() => expect(spaceFieldMounted).toHaveBeenCalledTimes(2));
+  });
+
+  it('is no longer changed once the plugin clears the value it set', async () => {
+    render(<AssetDetails asset={baseAsset} closeDetails={jest.fn()} />, withFields(spaces));
+
+    const saveButton = await screen.findByRole('button', { name: 'Save changes' });
+    fireEvent.click(await findSpaceField());
+    await waitFor(() => expect(saveButton).toBeEnabled());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear space' }));
+
+    expect(
+      await screen.findByRole('button', { name: 'Space of 1 in home: null' })
+    ).toBeInTheDocument();
+    expect(saveButton).toBeDisabled();
   });
 
   it('shows the error of a plugin under its field, not in the toast, until the value changes', async () => {

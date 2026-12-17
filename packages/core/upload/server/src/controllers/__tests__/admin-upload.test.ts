@@ -138,6 +138,7 @@ describe('Admin Upload Controller - AI Service Connection', () => {
       pm: {
         sanitizeOutput: jest.fn((data) => Promise.resolve({ ...data, cleaned: true })),
       },
+      file: { id: 7, folder: null },
     } as any);
 
     mockContext = {
@@ -833,7 +834,10 @@ describe('Admin Upload Controller - AI Service Connection', () => {
       });
 
       it('runs them with the file id after the permission check, then checks and saves what they return', async () => {
-        const body = { fileInfo: { name: 'a.jpg' }, plugins: { spaces: { space: 'fr' } } };
+        const body = {
+          fileInfo: { name: 'a.jpg', folder: 2 },
+          plugins: { spaces: { space: 'fr' } },
+        };
         mockContext.request!.body = body;
 
         await adminUploadController.updateFileInfo(mockContext as Context);
@@ -904,6 +908,42 @@ describe('Admin Upload Controller - AI Service Connection', () => {
           expect.objectContaining({
             body: { fileInfo: { name: 'a.jpg', folder: 2 }, plugins: { spaces: { space: 'fr' } } },
           })
+        );
+      });
+
+      it.each([
+        ['Home', null, null],
+        ['a folder', { id: 3 }, 3],
+      ])(
+        'gives them the folder the file stays in, %s, when fileInfo has none',
+        async (_case, folder, expected) => {
+          mockFindEntityAndCheckPermissions.mockResolvedValue({
+            pm: { sanitizeOutput: jest.fn((data) => Promise.resolve(data)) },
+            file: { id: 7, folder },
+          } as any);
+          mockContext.request!.body = { fileInfo: { name: 'a.jpg' } };
+
+          await adminUploadController.updateFileInfo(mockContext as Context);
+
+          expect(internalPrepare).toHaveBeenCalledWith(
+            'upload-file',
+            expect.objectContaining({ body: { fileInfo: { name: 'a.jpg', folder: expected } } })
+          );
+        }
+      );
+
+      it('keeps the folder fileInfo sends, Home included', async () => {
+        mockFindEntityAndCheckPermissions.mockResolvedValue({
+          pm: { sanitizeOutput: jest.fn((data) => Promise.resolve(data)) },
+          file: { id: 7, folder: { id: 3 } },
+        } as any);
+        mockContext.request!.body = { fileInfo: { name: 'a.jpg', folder: null } };
+
+        await adminUploadController.updateFileInfo(mockContext as Context);
+
+        expect(internalPrepare).toHaveBeenCalledWith(
+          'upload-file',
+          expect.objectContaining({ body: { fileInfo: { name: 'a.jpg', folder: null } } })
         );
       });
 

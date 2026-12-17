@@ -795,15 +795,30 @@ const AssetPluginFields = ({ assetId, disabled }: AssetPluginFieldsProps) => {
   };
   const isSubmitting = useForm('AssetPluginFields', (state) => state.isSubmitting);
   const onChange = useForm('AssetPluginFields', (state) => state.onChange);
+  const setValues = useForm('AssetPluginFields', (state) => state.setValues);
   const setErrors = useForm('AssetPluginFields', (state) => state.setErrors);
 
   // Read when a value changes, so each plugin's onChange keeps one identity
+  const valuesRef = React.useRef(values);
+  valuesRef.current = values;
   const errorsRef = React.useRef(errors);
   errorsRef.current = errors;
 
   const handleChange = React.useCallback(
     (pluginId: string, value: unknown) => {
-      onChange(`plugins.${pluginId}`, value);
+      if (value === undefined) {
+        // No value, as before the plugin set one: the drawer is no longer changed by it
+        const { plugins, ...coreValues } = valuesRef.current;
+        const { [pluginId]: _removed, ...otherPlugins } = plugins ?? {};
+
+        setValues(
+          Object.keys(otherPlugins).length > 0
+            ? { ...coreValues, plugins: otherPlugins }
+            : coreValues
+        );
+      } else {
+        onChange(`plugins.${pluginId}`, value);
+      }
 
       // A new value clears the server error the field shows
       const { plugins: pluginErrors, ...otherErrors } = errorsRef.current;
@@ -818,7 +833,7 @@ const AssetPluginFields = ({ assetId, disabled }: AssetPluginFieldsProps) => {
         );
       }
     },
-    [onChange, setErrors]
+    [onChange, setValues, setErrors]
   );
 
   return (
@@ -863,6 +878,10 @@ export const AssetDetails = ({
   const [uploadCroppedCopy, { isLoading: isCropCopying }] = useUploadFileSilentlyMutation();
 
   const [isCropOpen, setIsCropOpen] = React.useState(false);
+  // Changes on a save that sent no plugin value, so the plugin fields mount again and load their
+  // saved values: a plugin can change its value in `afterSave`. After a save with plugin values,
+  // `resetForm` drops them, and that already mounts the fields again.
+  const [saveCount, setSaveCount] = React.useState(0);
 
   // In-drawer toast slot
   const [drawerToast, setDrawerToast] = React.useState<DrawerToast | null>(null);
@@ -941,9 +960,12 @@ export const AssetDetails = ({
 
     // What was saved is the new baseline. Otherwise the form stays "modified"
     // until the refetched asset resets it, and closing in that gap asks about
-    // edits that are already saved. Without `plugins`, the plugin fields load
-    // their saved values again.
+    // edits that are already saved.
     resetForm(coreValues);
+
+    if (!plugins) {
+      setSaveCount((count) => count + 1);
+    }
     onAssetChange?.(res.data);
 
     trackUsage('didEditMediaLibraryElements', {
@@ -1347,7 +1369,7 @@ export const AssetDetails = ({
                         })}
                         disabled={!canUpdate}
                       />
-                      <AssetPluginFields assetId={asset.id} disabled={!canUpdate} />
+                      <AssetPluginFields key={saveCount} assetId={asset.id} disabled={!canUpdate} />
                     </Flex>
                   </Drawer.ScrollableContent>
                   {/* Every footer action is permission-gated — when none survive,
