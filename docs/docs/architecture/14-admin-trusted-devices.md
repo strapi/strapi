@@ -45,9 +45,12 @@ What happens on a grant, all inside one transaction:
 1. A 256-bit random token is minted; only its **sha256** is stored. A plain hash, not bcrypt: the
    token is full-entropy random, so there is nothing to slow down a guesser about
 2. A row is written with `expiresAt = now + days`, a device name parsed from the user agent, and
-   the **password binding**: the sha256 of the user's stored password hash (`passwordBindingOf`),
-   so the row holds nothing a password could be checked against. A user that does not exist is
-   granted no trust
+   the **password binding**: an HMAC-SHA256 of the user's stored password hash keyed with
+   `admin.auth.secret` (`passwordBindingOf`), so the row holds nothing a password could be checked
+   against, even by someone who also holds the password hash. `admin.auth.secret` is the key
+   because every deployment that can sign an admin in has it (the admin session tokens are signed
+   with it), while the encryption key is optional. Rotating it ends every trust, as it ends every
+   session. A user that does not exist, or a deployment without the secret, is granted no trust
 3. The per-user cap is applied, evicting the oldest rows beyond `MAX_TRUSTED_DEVICES_PER_USER`
    (10)
 4. `device_trusted` is recorded
@@ -89,7 +92,10 @@ user who just proved the password**. A row owned by someone else is left alone a
 so presenting a stolen cookie neither works nor destroys the real owner's trust.
 
 The row must also carry the binding of the password the user has **now**. A row granted under
-another password, or with no binding, is deleted and refused. This is what revokes a trust on a
+another password, or with no binding, is deleted and refused. So is a row bound by the earlier
+unkeyed sha256: it never matches, is deleted the first time it is presented, and the user enters a
+code and may trust the device again. Such rows are not removed at boot; until presented they still
+appear in the device list. This is what revokes a trust on a
 password change made while the future flag was off, when no lifecycle ran to revoke it (see
 [Cascades](#cascades)); `tests-next/api/tests/core/admin/admin-mfa-flag-toggle.api-test.ts` covers it across
 three boots.

@@ -35,14 +35,27 @@ export interface TrustedDeviceRow {
 export const hashTrustToken = (token: string): string =>
   crypto.createHash('sha256').update(token, 'utf8').digest('hex');
 
+/** Domain separation: the binding key must never produce a value any other use of the secret does. */
+const PASSWORD_BINDING_LABEL = 'strapi:admin:mfa:trusted-device:password-binding';
+
 /**
- * Ties a trust to the password it was granted under: the sha256 of the stored password hash, so the
- * row holds nothing a password could be checked against. An account with no local password binds
- * to the empty string, which a later password then breaks.
+ * Ties a trust to the password it was granted under: an HMAC-SHA256 of the stored password hash,
+ * keyed with `admin.auth.secret`, so the row holds nothing a password could be checked against
+ * offline. That secret is the key because every deployment that can sign an admin in has it (the
+ * admin session tokens are signed with it); the encryption key is optional and a passkey-only
+ * account never needs it. Rotating the secret therefore ends every trust, as it ends every session.
+ * An account with no local password binds to the empty string, which a later password then breaks.
+ *
+ * A trust granted before this was keyed (a plain sha256) never matches, so it is deleted the first
+ * time it is presented and the user is asked for a code and may trust the device again.
  */
-export const passwordBindingOf = (passwordHash: string | null | undefined): string =>
+export const passwordBindingOf = (
+  secret: string,
+  passwordHash: string | null | undefined
+): string =>
   crypto
-    .createHash('sha256')
+    .createHmac('sha256', secret)
+    .update(`${PASSWORD_BINDING_LABEL}\0`, 'utf8')
     .update(passwordHash ?? '', 'utf8')
     .digest('hex');
 
@@ -98,11 +111,17 @@ export const createTrustedDevices = ({
 }: TrustedDeviceDeps) => {
   const query = () => createMfaQuery(strapi)(TRUSTED_DEVICE_UID);
 
+  /** Null when there is nothing to bind to: no such user, or no `admin.auth.secret` (no admin can
+   * sign in then anyway). A null binding grants no trust and honours none. */
   const currentBinding = async (userId: string): Promise<string | null> => {
+    const secret = strapi.config.get<string | undefined>('admin.auth.secret');
+    if (typeof secret !== 'string' || secret.length === 0) {
+      return null;
+    }
     const user = await strapi.db
       .query('admin::user')
       .findOne({ where: { id: userId }, select: ['id', 'password'] });
-    return user ? passwordBindingOf(user.password) : null;
+    return user ? passwordBindingOf(secret, user.password) : null;
   };
 
   const deleteRows = async (ids: Data.ID[]): Promise<void> => {

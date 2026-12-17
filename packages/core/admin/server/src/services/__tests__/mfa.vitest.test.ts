@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach, vi, type Mock } from 'vitest';
+import { createHash, createHmac } from 'node:crypto';
 import type { Core } from '@strapi/types';
 import { errors, getDeviceName } from '@strapi/utils';
 import { isoBase64URL } from '@simplewebauthn/server/helpers';
@@ -30,6 +31,7 @@ vi.mock('@simplewebauthn/server', async () => ({
 }));
 
 const USER_UID = 'admin::user';
+const AUTH_SECRET = 'test-admin-auth-secret';
 const RECOVERY_UID = 'admin::mfa-recovery-code';
 const CHALLENGE_UID = 'admin::mfa-challenge';
 const CHALLENGE_ATTEMPTS_COLUMN = 'attempts';
@@ -1046,6 +1048,8 @@ const buildMfaFixture = (options: FixtureOptions = {}) => {
     config: {
       get: vi.fn((path: string, defaultValue?: unknown) => {
         if (path === 'admin.auth.mfa') return { enabled: true, ...options.mfaConfig };
+        // Keys the trusted-device password binding
+        if (path === 'admin.auth.secret') return AUTH_SECRET;
         return defaultValue;
       }),
     },
@@ -5194,13 +5198,70 @@ describe('mfa service: trusted devices', () => {
   });
 
   describe('password binding', () => {
-    test('a trust records a digest of the password hash it was granted under, never the hash', async () => {
+    test('a trust records a keyed digest of the password hash it was granted under, never the hash', async () => {
       const { service, trustedRows } = setup();
 
       await service.trustDevice('1', {});
 
-      expect(trustedRows[0].passwordBinding).toBe(passwordBindingOf('hashed'));
+      expect(trustedRows[0].passwordBinding).toBe(passwordBindingOf(AUTH_SECRET, 'hashed'));
+      expect(trustedRows[0].passwordBinding).toBe(
+        createHmac('sha256', AUTH_SECRET)
+          .update('strapi:admin:mfa:trusted-device:password-binding\0')
+          .update('hashed')
+          .digest('hex')
+      );
       expect(trustedRows[0].passwordBinding).not.toContain('hashed');
+      // Not the plain digest anyone holding the password hash could compute without the secret
+      expect(trustedRows[0].passwordBinding).not.toBe(
+        createHash('sha256').update('hashed').digest('hex')
+      );
+    });
+
+    test('the binding depends on the secret', () => {
+      expect(passwordBindingOf('one-secret', 'hashed')).not.toBe(
+        passwordBindingOf('another-secret', 'hashed')
+      );
+    });
+
+    test('a trust bound by the earlier unkeyed digest stops matching: refused and deleted, no error', async () => {
+      const { service, trustedRows, strapi } = setup();
+      const { token } = (await service.trustDevice('1', {}))!;
+      trustedRows[0].passwordBinding = createHash('sha256').update('hashed').digest('hex');
+
+      await expect(service.consumeTrustedDevice('1', token)).resolves.toBe(false);
+      expect(trustedRows).toHaveLength(0);
+      expect(strapi.eventHub.emit).not.toHaveBeenCalledWith(
+        'admin.mfa.trusted.device.used',
+        expect.anything()
+      );
+
+      // The user may trust the device again, under the keyed binding
+      const again = await service.trustDevice('1', {});
+      expect(again).not.toBeNull();
+      await expect(service.consumeTrustedDevice('1', again!.token)).resolves.toBe(true);
+    });
+
+    test('a rotated admin.auth.secret ends every trust', async () => {
+      const { service, trustedRows, strapi } = setup();
+      const { token } = (await service.trustDevice('1', {}))!;
+      const original = strapi.config.get.getMockImplementation()!;
+      strapi.config.get.mockImplementation((path: string, defaultValue?: unknown) =>
+        path === 'admin.auth.secret' ? 'rotated-secret' : original(path, defaultValue)
+      );
+
+      await expect(service.consumeTrustedDevice('1', token)).resolves.toBe(false);
+      expect(trustedRows).toHaveLength(0);
+    });
+
+    test('without admin.auth.secret no trust is granted', async () => {
+      const { service, trustedRows, strapi } = setup();
+      const original = strapi.config.get.getMockImplementation()!;
+      strapi.config.get.mockImplementation((path: string, defaultValue?: unknown) =>
+        path === 'admin.auth.secret' ? undefined : original(path, defaultValue)
+      );
+
+      await expect(service.trustDevice('1', {})).resolves.toBeNull();
+      expect(trustedRows).toHaveLength(0);
     });
 
     test('a password change since the grant refuses the trust and deletes it', async () => {
