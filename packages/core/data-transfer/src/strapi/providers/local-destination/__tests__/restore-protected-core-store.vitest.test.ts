@@ -8,7 +8,7 @@ import {
   deleteRecords,
   restoreConfigs,
 } from '../strategies/restore';
-import { getProtectedCoreStoreKeys, isProtectedCoreStoreKey } from '../../../transfer-policy';
+import { checkCoreStoreKey, getProtectedCoreStoreKeys } from '../../../transfer-policy';
 import type { IConfiguration, Transaction } from '../../../../types';
 
 vi.mock('../../../utils/project-settings-logos', () => ({
@@ -17,22 +17,10 @@ vi.mock('../../../utils/project-settings-logos', () => ({
 
 const MFA_KEYS = ['core_admin_security-settings', 'core_admin_mfa-feature-state'];
 
-/**
- * `matches` stands in for the database's collation: the stored keys a lookup of the incoming key
- * returns (MySQL's default matches across case, accents, width and trailing spaces).
- */
-const createStrapi = ({
-  mfaFlag,
-  matches = () => [],
-}: {
-  mfaFlag: boolean;
-  matches?: (key: string) => string[];
-}) => {
+const createStrapi = ({ mfaFlag }: { mfaFlag: boolean }) => {
   const create = vi.fn(async ({ data }: { data: unknown }) => data);
   const deleteMany = vi.fn(async () => ({ count: 0 }));
-  const findMany = vi.fn(async ({ where }: { where: { key: string } }) =>
-    matches(where.key).map((key) => ({ key }))
-  );
+  const findMany = vi.fn(async () => []);
   const warn = vi.fn();
   const query = vi.fn(() => ({ create, deleteMany, findMany }));
 
@@ -48,6 +36,24 @@ const createStrapi = ({
 
   return { strapi, query, create, deleteMany, findMany, warn };
 };
+
+/** Keys from an export of a real app: each must still go through. */
+const REAL_KEYS = [
+  'model_def_plugin::users-permissions.user',
+  'model_def_strapi::core-store',
+  'plugin_content_manager_configuration_content_types::api::article.article',
+  'plugin_content_manager_configuration_components::shared.seo',
+  'plugin_upload_settings',
+  'plugin_upload_metrics',
+  'plugin_users-permissions_grant',
+  'plugin_users-permissions_advanced',
+  'plugin_i18n_default_locale',
+  'core_admin_project-settings',
+  'core_persisted_tables',
+  'strapi_content_types_schema',
+  'ee_disabled_users',
+  'homepage-layout:7',
+];
 
 const coreStoreRow = (key: string): IConfiguration =>
   ({
@@ -74,12 +80,18 @@ describe('admin security settings in core_store during a transfer', () => {
     });
   });
 
-  describe('isProtectedCoreStoreKey', () => {
-    it('ignores what is not a string', () => {
+  describe('checkCoreStoreKey', () => {
+    it('refuses what is not a string', () => {
       const { strapi } = createStrapi({ mfaFlag: true });
 
-      expect(isProtectedCoreStoreKey(strapi, undefined)).toBe(false);
-      expect(isProtectedCoreStoreKey(strapi, 42)).toBe(false);
+      expect(checkCoreStoreKey(strapi, undefined)).toBe('invalid');
+      expect(checkCoreStoreKey(strapi, 42)).toBe('invalid');
+    });
+
+    it.each(REAL_KEYS)('allows %s', (key) => {
+      const { strapi } = createStrapi({ mfaFlag: true });
+
+      expect(checkCoreStoreKey(strapi, key)).toBe('allowed');
     });
   });
 
@@ -88,7 +100,7 @@ describe('admin security settings in core_store during a transfer', () => {
       for (const mfaFlag of [false, true]) {
         const { strapi, create } = createStrapi({ mfaFlag });
 
-        await restoreConfigs(strapi, coreStoreRow(key));
+        await expect(restoreConfigs(strapi, coreStoreRow(key))).resolves.toEqual({ skipped: key });
 
         expect(create).not.toHaveBeenCalled();
       }
@@ -97,26 +109,61 @@ describe('admin security settings in core_store during a transfer', () => {
     it.each([
       'CORE_ADMIN_SECURITY-SETTINGS',
       'Core_Admin_Security-Settings',
-      'core_admin_security-settings ',
-      ' core_admin_security-settings',
-      'core_admin_mfa-feature-state  ',
+      'core_admin_MFA-feature-state',
       'CORE_ADMIN_AUTH',
-      'core_admin_auth ',
-    ])('skips %j, a key the database may match to a protected row', async (key) => {
+    ])('skips the mixed-case variant %j', async (key) => {
       const { strapi, create } = createStrapi({ mfaFlag: true });
 
-      await restoreConfigs(strapi, coreStoreRow(key));
+      await expect(restoreConfigs(strapi, coreStoreRow(key))).resolves.toEqual({ skipped: key });
 
       expect(create).not.toHaveBeenCalled();
     });
 
-    it('writes a case or padding variant of core_admin_auth with the flag off', async () => {
-      const { strapi, create } = createStrapi({ mfaFlag: false });
+    it.each([
+      ['padded', 'core_admin_security-settings '],
+      ['led by a space', ' core_admin_auth'],
+      ['with a tab', 'core_admin_auth\t'],
+      ['accented', 'core_admin_s\u00e9curity-settings'],
+      ['with a combining accent', 'core_admin_se\u0301curity-settings'],
+      ['with a dotless i', 'core_admin_secur\u0131ty-settings'],
+      ['fullwidth', '\uff43\uff4f\uff52\uff45_admin_security-settings'],
+      ['fullwidth and upper case', 'CORE_ADMIN_\uff21\uff35\uff34\uff28'],
+      ['with a zero-width space', 'core_admin_auth\u200b'],
+      ['empty', ''],
+      ['with a character Strapi keys never use', 'plugin_upload_settings?'],
+    ])('skips a key %s, whatever the flag', async (_label, key) => {
+      for (const mfaFlag of [false, true]) {
+        const { strapi, create, findMany } = createStrapi({ mfaFlag });
 
-      await restoreConfigs(strapi, coreStoreRow('CORE_ADMIN_AUTH '));
+        await expect(restoreConfigs(strapi, coreStoreRow(key))).resolves.toEqual({
+          skipped: key,
+        });
 
-      expect(create).toHaveBeenCalledTimes(1);
+        expect(create).not.toHaveBeenCalled();
+        // Decided from the key alone, not from what the destination holds
+        expect(findMany).not.toHaveBeenCalled();
+      }
     });
+
+    it('skips core_admin_auth with the flag on', async () => {
+      const { strapi, create } = createStrapi({ mfaFlag: true });
+
+      await restoreConfigs(strapi, coreStoreRow('core_admin_auth'));
+
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it.each(['core_admin_auth', 'CORE_ADMIN_AUTH'])(
+      'writes %s with the flag off, as before',
+      async (key) => {
+        const { strapi, create } = createStrapi({ mfaFlag: false });
+
+        await restoreConfigs(strapi, coreStoreRow(key));
+
+        expect(create).toHaveBeenCalledTimes(1);
+        expect(create.mock.calls[0][0].data).toMatchObject({ key });
+      }
+    );
 
     it('writes keys that only share a prefix with a protected one', async () => {
       const { strapi, create } = createStrapi({ mfaFlag: true });
@@ -127,43 +174,14 @@ describe('admin security settings in core_store during a transfer', () => {
       expect(create).toHaveBeenCalledTimes(2);
     });
 
-    it.each([
-      ['accented', 'core_admin_s\u00e9curity-settings'],
-      ['decomposed accent', 'core_admin_se\u0301curity-settings'],
-      ['fullwidth', '\uff43\uff4f\uff52\uff45_admin_security-settings'],
-      ['fullwidth and upper case', 'CORE_ADMIN_\uff21\uff35\uff34\uff28'],
-    ])('skips an %s variant before asking the database', async (_label, key) => {
-      const { strapi, create, findMany } = createStrapi({ mfaFlag: true });
+    it('writes every real key of a sample export', async () => {
+      const { strapi, create } = createStrapi({ mfaFlag: true });
 
-      await expect(restoreConfigs(strapi, coreStoreRow(key))).resolves.toEqual({ skipped: key });
+      for (const key of REAL_KEYS) {
+        await restoreConfigs(strapi, coreStoreRow(key));
+      }
 
-      expect(findMany).not.toHaveBeenCalled();
-      expect(create).not.toHaveBeenCalled();
-    });
-
-    it('skips a key the database matches to a protected row', async () => {
-      // A dotless i survives the JS fold; an accent-insensitive collation can still match it
-      const key = 'core_admin_secur\u0131ty-settings';
-      const { strapi, create, findMany } = createStrapi({
-        mfaFlag: false,
-        matches: (incoming) => (incoming === key ? ['core_admin_security-settings'] : []),
-      });
-
-      await expect(restoreConfigs(strapi, coreStoreRow(key))).resolves.toEqual({ skipped: key });
-
-      expect(findMany).toHaveBeenCalledWith({ select: ['key'], where: { key } });
-      expect(create).not.toHaveBeenCalled();
-    });
-
-    it('writes a key the database matches only to rows that are not protected', async () => {
-      const { strapi, create } = createStrapi({
-        mfaFlag: true,
-        matches: () => ['plugin_upload_settings', 'core_admin_security-settings-copy'],
-      });
-
-      await restoreConfigs(strapi, coreStoreRow('plugin_upload_settings'));
-
-      expect(create).toHaveBeenCalledTimes(1);
+      expect(create).toHaveBeenCalledTimes(REAL_KEYS.length);
     });
 
     it('logs one warning listing the skipped keys at the end of the stream', async () => {
@@ -175,11 +193,7 @@ describe('admin security settings in core_store during a transfer', () => {
         stream.on('finish', resolve);
       });
 
-      for (const key of [
-        'core_admin_auth',
-        'plugin_upload_settings',
-        'CORE_ADMIN_SECURITY-SETTINGS',
-      ]) {
+      for (const key of ['core_admin_auth', 'plugin_upload_settings', 'core_admin_auth ']) {
         stream.write(coreStoreRow(key));
       }
       stream.end();
@@ -187,33 +201,7 @@ describe('admin security settings in core_store during a transfer', () => {
 
       expect(create).toHaveBeenCalledTimes(1);
       expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn.mock.calls[0][0]).toContain('"core_admin_auth", "CORE_ADMIN_SECURITY-SETTINGS"');
-    });
-
-    it('skips core_admin_auth with the flag on', async () => {
-      const { strapi, create } = createStrapi({ mfaFlag: true });
-
-      await restoreConfigs(strapi, coreStoreRow('core_admin_auth'));
-
-      expect(create).not.toHaveBeenCalled();
-    });
-
-    it('writes core_admin_auth with the flag off, as before', async () => {
-      const { strapi, create } = createStrapi({ mfaFlag: false });
-
-      await restoreConfigs(strapi, coreStoreRow('core_admin_auth'));
-
-      expect(create).toHaveBeenCalledTimes(1);
-      expect(create.mock.calls[0][0].data).toMatchObject({ key: 'core_admin_auth' });
-    });
-
-    it('writes other core_store rows', async () => {
-      const { strapi, create } = createStrapi({ mfaFlag: true });
-
-      await restoreConfigs(strapi, coreStoreRow('core_admin_project-settings'));
-      await restoreConfigs(strapi, coreStoreRow('plugin_upload_settings'));
-
-      expect(create).toHaveBeenCalledTimes(2);
+      expect(warn.mock.calls[0][0]).toContain('"core_admin_auth", "core_admin_auth "');
     });
   });
 

@@ -128,7 +128,7 @@ describe('Project settings logos transfer', () => {
 
     const create = jest.fn((data) => data);
     const strapi = getStrapiFactory({
-      db: { query: jest.fn(() => ({ create, findMany: jest.fn(async () => []) })) },
+      db: { query: jest.fn(() => ({ create })) },
       plugin: () => ({
         provider: {
           uploadStream,
@@ -218,7 +218,7 @@ describe('Project settings logos transfer', () => {
     const create = jest.fn((data) => data);
 
     const strapi = getStrapiFactory({
-      db: { query: jest.fn(() => ({ create, findMany: jest.fn(async () => []) })) },
+      db: { query: jest.fn(() => ({ create })) },
       plugin: () => ({
         provider: {
           uploadStream,
@@ -389,7 +389,7 @@ describe('Project settings logos transfer', () => {
       const uploadStream = jest.fn();
       const create = jest.fn((data) => data);
       const strapi = getStrapiFactory({
-        db: { query: jest.fn(() => ({ create, findMany: jest.fn(async () => []) })) },
+        db: { query: jest.fn(() => ({ create })) },
         plugin: () => ({ provider: { uploadStream } }),
       })();
 

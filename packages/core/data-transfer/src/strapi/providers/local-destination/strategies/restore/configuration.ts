@@ -5,23 +5,9 @@ import type { Core } from '@strapi/types';
 import { ProviderTransferError } from '../../../../../errors/providers';
 import { IConfiguration, Transaction } from '../../../../../types';
 import { restoreProjectSettingsRow } from '../../../../utils/project-settings-logos';
-import { getProtectedCoreStoreKeys, isProtectedCoreStoreKey } from '../../../../transfer-policy';
+import { checkCoreStoreKey } from '../../../../transfer-policy';
 
 const omitInvalidCreationAttributes = <T extends object>(data: T) => omit(data, ['id']);
-
-/**
- * Whether the destination's database matches `key` to one of its protected rows. Asked of the
- * database because its collation decides what a later lookup of the protected key returns (MySQL's
- * default ignores case, accents, width and trailing spaces); no JS comparison reproduces every one.
- */
-const matchesProtectedRow = async (strapi: Core.Strapi, key: string): Promise<boolean> => {
-  const protectedKeys = getProtectedCoreStoreKeys(strapi);
-  const rows = (await strapi.db
-    .query('strapi::core-store')
-    .findMany({ select: ['key'], where: { key } })) as Array<{ key?: unknown }> | undefined;
-
-  return (rows ?? []).some((row) => typeof row.key === 'string' && protectedKeys.includes(row.key));
-};
 
 /** What `restoreCoreStore` did not write. */
 export type SkippedCoreStoreRow = { skipped: string };
@@ -29,15 +15,11 @@ export type SkippedCoreStoreRow = { skipped: string };
 const restoreCoreStore = async <T extends { value: unknown }>(strapi: Core.Strapi, values: T) => {
   const data = omitInvalidCreationAttributes(values);
 
-  // The destination's own security settings stay; see `getProtectedCoreStoreKeys`. A key the
-  // database would match to one of them is skipped too, so the row a later lookup of the protected
-  // key finds is always the destination's: first a cheap check here, then the database's own.
+  // The destination's own security settings stay; see `checkCoreStoreKey`. A key outside the
+  // allowed characters is skipped too: the database could match it to a protected row.
   const { key } = data as { key?: unknown };
-  if (
-    typeof key === 'string' &&
-    (isProtectedCoreStoreKey(strapi, key) || (await matchesProtectedRow(strapi, key)))
-  ) {
-    return { skipped: key } satisfies SkippedCoreStoreRow;
+  if (checkCoreStoreKey(strapi, key) !== 'allowed') {
+    return { skipped: String(key) } satisfies SkippedCoreStoreRow;
   }
 
   const row = await restoreProjectSettingsRow(
@@ -59,7 +41,7 @@ const isSkipped = (result: unknown): result is SkippedCoreStoreRow =>
 const warnSkippedKeys = (strapi: Core.Strapi, keys: string[]) => {
   if (keys.length > 0) {
     strapi.log?.warn(
-      `Data transfer kept the destination's admin security settings: core_store rows not written: ${keys
+      `Data transfer did not write these core_store rows (admin security settings, or a key with characters outside A-Z a-z 0-9 _ . : @ / -): ${keys
         .map((key) => JSON.stringify(key))
         .join(', ')}`
     );

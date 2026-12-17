@@ -86,42 +86,35 @@ export const getProtectedCoreStoreKeys = (strapi: Core.Strapi): string[] => [
 ];
 
 /**
- * A key as a case-insensitive, space-padding collation (MySQL's default) compares it: without case
- * and without surrounding spaces. A pushed `CORE_ADMIN_AUTH ` is a different string but the same
- * row to such a database, so a later read of the protected key could land on it.
+ * The characters a `core_store` key may have in a transfer: the ones Strapi's own keys use
+ * (`model_def_plugin::users-permissions.user`, `plugin_upload_settings`, `core_admin_auth`,
+ * `homepage-layout:7`). Plain ASCII, no whitespace.
  */
-const normalizeCoreStoreKey = (key: string): string => key.trim().toLowerCase();
+const CORE_STORE_KEY_PATTERN = /^[A-Za-z0-9_.:@/-]+$/;
+
+export type CoreStoreKeyCheck = 'allowed' | 'protected' | 'invalid';
 
 /**
- * A rough fold of the accent- and width-insensitive collations (`utf8mb4_0900_ai_ci`): compatibility
- * decomposition, combining marks dropped, then case and spaces as above. Only a cheap first gate:
- * the database's own lookup (`restoreCoreStore`) decides the rest.
+ * Whether a transfer may write a `core_store` row with this key. Decided from the key alone, never
+ * from what the destination holds:
+ *
+ * - `invalid`: not a string, or a character outside `CORE_STORE_KEY_PATTERN`. Databases compare
+ *   keys through their collation (MySQL's default ignores case, accents, width and trailing
+ *   spaces), so a key with any other character could be the row a later lookup of a protected key
+ *   finds. No such key is ever written.
+ * - `protected`: one of `getProtectedCoreStoreKeys`, in any case. Within the allowed characters,
+ *   comparing lowercased is the equality every supported database's collation gives.
  */
-const foldCoreStoreKey = (key: string): string =>
-  normalizeCoreStoreKey(key.normalize('NFKD').replace(/\p{M}/gu, ''));
-
-// eslint-disable-next-line no-control-regex
-const NON_ASCII = /[^\x00-\x7F]/;
-
-/**
- * Whether a streamed `core_store` key is, or could match on lookup, a protected one: equal once
- * trimmed and lowercased, or, for a key that is not plain ASCII, once folded as an accent- and
- * width-insensitive collation would.
- */
-export const isProtectedCoreStoreKey = (strapi: Core.Strapi, key: unknown): boolean => {
-  if (typeof key !== 'string') {
-    return false;
+export const checkCoreStoreKey = (strapi: Core.Strapi, key: unknown): CoreStoreKeyCheck => {
+  if (typeof key !== 'string' || !CORE_STORE_KEY_PATTERN.test(key)) {
+    return 'invalid';
   }
-  const protectedKeys = getProtectedCoreStoreKeys(strapi);
-  const normalized = normalizeCoreStoreKey(key);
-  if (protectedKeys.some((protectedKey) => normalizeCoreStoreKey(protectedKey) === normalized)) {
-    return true;
-  }
-  if (!NON_ASCII.test(key)) {
-    return false;
-  }
-  const folded = foldCoreStoreKey(key);
-  return protectedKeys.some((protectedKey) => foldCoreStoreKey(protectedKey) === folded);
+  const lowered = key.toLowerCase();
+  return getProtectedCoreStoreKeys(strapi).some(
+    (protectedKey) => protectedKey.toLowerCase() === lowered
+  )
+    ? 'protected'
+    : 'allowed';
 };
 
 export const normalizeRemoteRestoreOptions = (

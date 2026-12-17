@@ -13,7 +13,7 @@ jest.mock('../../../utils/project-settings-logos', () => ({
 const createStrapi = () =>
   ({
     db: {
-      query: jest.fn(() => ({ create, findMany: jest.fn(async () => []) })),
+      query: jest.fn(() => ({ create })),
     },
   }) as unknown as Core.Strapi;
 
