@@ -292,7 +292,7 @@ If you are a CNA, a coordinator, or a bug bounty or research platform and you re
 - **If the issue is valid**, we'll use the existing CVE ID in our advisory rather than create a duplicate. We'll ask the assigning CNA to add nothing to the record before our advisory is published, and then to update it with the correct affected range, fixed version and a link to our advisory.
 - **If the issue is not a vulnerability under this policy**, we'll ask the assigning CNA to reject the record. If it doesn't, we'll dispute it under the [CVE Record Dispute Policy](https://www.cve.org/Resources/General/Policies/CVE-Record-Dispute-Policy.pdf) and escalate to that CNA's Root where needed.
 
-**Reporters:** don't request a CVE from another CNA for a report you've filed with us. A CVE ID on its own isn't public, but CNAs usually publish the record soon after assigning it, often before a fix exists, and that is disclosure before the coordinated date. A request like that falls outside the [Safe Harbor](#safe-harbor), and we'll note it on the advisory.
+**Reporters:** don't request a CVE from another CNA for a report you've filed with us. A CVE ID on its own isn't public, but CNAs usually publish the record soon after assigning it, often before a fix exists. A published record is disclosure before the coordinated date, which the [Safe Harbor](#safe-harbor) doesn't cover, and we'll note it on the advisory.
 
 ## What Is Not a Vulnerability
 
@@ -365,7 +365,7 @@ the claim. Fix what the line says and submit a new report.
 Strapi supports good-faith security research conducted within the scope and rules described in this policy. We will not pursue legal action against researchers who:
 
 - Make a good-faith effort to comply with this policy
-- Report vulnerabilities exclusively through the GHSA process described above, and do not request a CVE for them from any CNA (see [CVE Assignment](#cve-assignment))
+- Report vulnerabilities exclusively through the GHSA process described above
 - Test only against installations they own or operate, or against environments explicitly authorized for security testing
 - Avoid privacy violations, destruction of data, and interruption or degradation of Strapi services
 - Do not exploit, exfiltrate, or retain data beyond what is strictly necessary to demonstrate the vulnerability
