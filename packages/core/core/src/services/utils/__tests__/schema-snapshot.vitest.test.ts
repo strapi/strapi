@@ -16,12 +16,21 @@ const component = (attributes: Record<string, unknown>) =>
 
 const localized = { pluginOptions: { i18n: { localized: true } } };
 
+const emptySnapshot = {
+  numberOfContentTypesWithDraftAndPublish: 0,
+  numberOfContentTypesWithoutDraftAndPublish: 0,
+  numberOfLocalizedFields: 0,
+  numberOfRichtextFields: 0,
+  numberOfBlocksFields: 0,
+  numberOfRichTextCustomFieldsByPlugin: {},
+};
+
 describe('getSchemaSnapshot', () => {
   it('counts content types with Draft & Publish on and off', () => {
     const contentTypes: Record<UID.ContentType, Schema.ContentType> = {
       'api::article.article': contentType({ options: { draftAndPublish: true } }),
-      'plugin::blog.post': contentType({ options: { draftAndPublish: false } }),
-      'api::page.page': contentType({}),
+      'api::page.page': contentType({ options: { draftAndPublish: false } }),
+      'api::tag.tag': contentType({}),
     };
 
     expect(getSchemaSnapshot(contentTypes, {})).toMatchObject({
@@ -30,18 +39,23 @@ describe('getSchemaSnapshot', () => {
     });
   });
 
-  it('leaves out the admin content types', () => {
+  it('leaves out the admin and plugin content types and the components only they use', () => {
     const contentTypes: Record<UID.ContentType, Schema.ContentType> = {
-      'admin::user': contentType({ attributes: { firstname: { type: 'string' } } }),
+      'admin::user': contentType({ attributes: { bio: { type: 'richtext' } } }),
+      'plugin::blog.post': contentType({
+        ...localized,
+        options: { draftAndPublish: true },
+        attributes: {
+          body: { type: 'blocks', ...localized },
+          seo: { type: 'component', component: 'shared.seo' },
+        },
+      }),
+    };
+    const components: Record<UID.Component, Schema.Component> = {
+      'shared.seo': component({ description: { type: 'richtext' } }),
     };
 
-    expect(getSchemaSnapshot(contentTypes, {})).toEqual({
-      numberOfContentTypesWithDraftAndPublish: 0,
-      numberOfContentTypesWithoutDraftAndPublish: 0,
-      numberOfLocalizedContentTypes: 0,
-      numberOfLocalizedFields: 0,
-      numberOfFieldsByType: {},
-    });
+    expect(getSchemaSnapshot(contentTypes, components)).toEqual(emptySnapshot);
   });
 
   it('counts localized fields the way i18n does, on localized content types only', () => {
@@ -64,34 +78,43 @@ describe('getSchemaSnapshot', () => {
       }),
     };
 
-    expect(getSchemaSnapshot(contentTypes, {})).toMatchObject({
-      numberOfLocalizedContentTypes: 1,
-      numberOfLocalizedFields: 3,
-    });
+    expect(getSchemaSnapshot(contentTypes, {}).numberOfLocalizedFields).toBe(3);
   });
 
-  it('counts fields per type in content types and components, without system fields', () => {
+  it('counts rich text fields per editor, in content types, components and dynamic zones', () => {
     const contentTypes: Record<UID.ContentType, Schema.ContentType> = {
       'api::article.article': contentType({
         attributes: {
           body: { type: 'richtext' },
           content: { type: 'blocks' },
-          createdAt: { type: 'datetime' },
-          updatedAt: { type: 'datetime' },
-          publishedAt: { type: 'datetime' },
-          createdBy: { type: 'relation' },
-          updatedBy: { type: 'relation' },
-          localizations: { type: 'relation' },
+          intro: { type: 'richtext', customField: 'plugin::ckeditor5.CKEditor' },
+          notes: { type: 'richtext', customField: 'global::my-editor' },
+          // A custom field that is not rich text is left out
+          colour: { type: 'string', customField: 'plugin::color-picker.color' },
+          title: { type: 'string' },
+          quote: { type: 'component', component: 'shared.quote' },
+          sections: { type: 'dynamiczone', components: ['shared.quote', 'shared.section'] },
         },
+      }),
+      'api::page.page': contentType({
+        attributes: { quote: { type: 'component', component: 'shared.quote' } },
       }),
     };
     const components: Record<UID.Component, Schema.Component> = {
+      // Used three times, counted once
       'shared.quote': component({ text: { type: 'richtext' } }),
+      'shared.section': component({
+        body: { type: 'richtext', customField: 'plugin::ckeditor5.CKEditor' },
+        nested: { type: 'component', component: 'shared.nested' },
+      }),
+      'shared.nested': component({ content: { type: 'blocks' } }),
+      'shared.unused': component({ text: { type: 'richtext' } }),
     };
 
-    expect(getSchemaSnapshot(contentTypes, components).numberOfFieldsByType).toEqual({
-      richtext: 2,
-      blocks: 1,
+    expect(getSchemaSnapshot(contentTypes, components)).toMatchObject({
+      numberOfRichtextFields: 2,
+      numberOfBlocksFields: 2,
+      numberOfRichTextCustomFieldsByPlugin: { ckeditor5: 2, global: 1 },
     });
   });
 });

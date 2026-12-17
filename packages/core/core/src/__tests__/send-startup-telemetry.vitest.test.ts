@@ -54,9 +54,10 @@ describe('Strapi.sendStartupTelemetry', () => {
       groupProperties: expect.objectContaining({
         numberOfContentTypesWithDraftAndPublish: 1,
         numberOfContentTypesWithoutDraftAndPublish: 0,
-        numberOfLocalizedContentTypes: 0,
         numberOfLocalizedFields: 0,
-        numberOfFieldsByType: { richtext: 1 },
+        numberOfRichtextFields: 1,
+        numberOfBlocksFields: 0,
+        numberOfRichTextCustomFieldsByPlugin: {},
       }),
     });
   });

@@ -20,6 +20,14 @@ const SYSTEM_ATTRIBUTES = new Set<string>([
   'localizations',
 ]);
 
+/** Field types that hold rich text. A custom field built on one of them is a rich text editor. */
+const RICH_TEXT_TYPES = new Set<string>(['richtext', 'blocks']);
+
+type Model = Schema.ContentType | Schema.Component;
+
+/** An attribute as it is after loading: a custom field keeps its uid in `customField`. */
+type LoadedAttribute = Schema.Attribute.AnyAttribute & { customField?: string };
+
 const isLocalized = (modelOrAttribute: unknown) => {
   const pluginOptions = (modelOrAttribute as { pluginOptions?: Record<string, unknown> })
     ?.pluginOptions;
@@ -36,26 +44,62 @@ const isLocalized = (modelOrAttribute: unknown) => {
 const isLocalizedAttribute = (attribute: Schema.Attribute.AnyAttribute) =>
   isLocalized(attribute) || attribute.type === 'relation' || attribute.type === 'uid';
 
-const getUserAttributes = (model: Schema.ContentType | Schema.Component) =>
+const getUserAttributes = (model: Model): LoadedAttribute[] =>
   Object.entries(model.attributes ?? {})
     .filter(([name]) => !SYSTEM_ATTRIBUTES.has(name))
-    .map(([, attribute]) => attribute);
+    .map(([, attribute]) => attribute as LoadedAttribute);
+
+/**
+ * Returns the plugin that registers a custom field, such as `ckeditor5` for
+ * `plugin::ckeditor5.CKEditor`. A custom field of the application itself
+ * (`global::…`) returns `global`, because the user chose its name.
+ */
+const getCustomFieldPlugin = (customField: string) => {
+  const [namespace, rest = ''] = customField.split('::');
+
+  if (namespace === 'plugin') {
+    return rest.split('.')[0] || 'unknown';
+  }
+
+  return 'global';
+};
+
+/** Returns the uids of the components that an attribute holds. */
+const getNestedComponents = (attribute: LoadedAttribute): UID.Component[] => {
+  if (attribute.type === 'component') {
+    return [attribute.component];
+  }
+
+  if (attribute.type === 'dynamiczone') {
+    return attribute.components ?? [];
+  }
+
+  return [];
+};
 
 export interface SchemaSnapshot {
   numberOfContentTypesWithDraftAndPublish: number;
   numberOfContentTypesWithoutDraftAndPublish: number;
-  numberOfLocalizedContentTypes: number;
+  /**
+   * Localized fields on localized content types. The i18n plugin already sends
+   * the number of localized content types and locales in didInitializeI18n.
+   */
   numberOfLocalizedFields: number;
-  /** Field count per attribute type, such as `richtext` (Markdown) or `blocks`. */
-  numberOfFieldsByType: Record<string, number>;
+  /** Fields of the built-in Markdown editor (`richtext`). */
+  numberOfRichtextFields: number;
+  /** Fields of the built-in Blocks editor. */
+  numberOfBlocksFields: number;
+  /** Rich text custom fields per plugin that registers them, such as `{ ckeditor5: 3 }`. */
+  numberOfRichTextCustomFieldsByPlugin: Record<string, number>;
 }
 
 /**
  * Counts what the live schema uses, for the didStartServer event. It sends
  * counts only, never a content type, component or field name.
  *
- * It counts the content types of the project and of its plugins. It leaves out
- * the admin's own content types (`admin::`), which are the same in every project.
+ * It counts only the project's own content types (`api::`) and the components
+ * they use, also inside other components and dynamic zones. It leaves out the
+ * admin and plugin content types, because the project did not create them.
  */
 export const getSchemaSnapshot = (
   contentTypes: Record<UID.ContentType, Schema.ContentType>,
@@ -64,21 +108,48 @@ export const getSchemaSnapshot = (
   const snapshot: SchemaSnapshot = {
     numberOfContentTypesWithDraftAndPublish: 0,
     numberOfContentTypesWithoutDraftAndPublish: 0,
-    numberOfLocalizedContentTypes: 0,
     numberOfLocalizedFields: 0,
-    numberOfFieldsByType: {},
+    numberOfRichtextFields: 0,
+    numberOfBlocksFields: 0,
+    numberOfRichTextCustomFieldsByPlugin: {},
   };
 
-  const countFieldTypes = (model: Schema.ContentType | Schema.Component) => {
+  const countRichTextFields = (model: Model) => {
     for (const attribute of getUserAttributes(model)) {
-      snapshot.numberOfFieldsByType[attribute.type] =
-        (snapshot.numberOfFieldsByType[attribute.type] ?? 0) + 1;
+      if (!RICH_TEXT_TYPES.has(attribute.type)) {
+        continue;
+      }
+
+      if (attribute.customField) {
+        const plugin = getCustomFieldPlugin(attribute.customField);
+        snapshot.numberOfRichTextCustomFieldsByPlugin[plugin] =
+          (snapshot.numberOfRichTextCustomFieldsByPlugin[plugin] ?? 0) + 1;
+      } else if (attribute.type === 'richtext') {
+        snapshot.numberOfRichtextFields += 1;
+      } else {
+        snapshot.numberOfBlocksFields += 1;
+      }
     }
   };
 
   const projectContentTypes = Object.entries(contentTypes ?? {})
-    .filter(([uid]) => !uid.startsWith('admin::'))
+    .filter(([uid]) => uid.startsWith('api::'))
     .map(([, contentType]) => contentType);
+
+  // Each component is counted once, however many models use it
+  const usedComponents = new Set<UID.Component>();
+  const componentsToVisit: UID.Component[] = [];
+
+  const collectComponents = (model: Model) => {
+    for (const attribute of getUserAttributes(model)) {
+      for (const uid of getNestedComponents(attribute)) {
+        if (!usedComponents.has(uid)) {
+          usedComponents.add(uid);
+          componentsToVisit.push(uid);
+        }
+      }
+    }
+  };
 
   for (const contentType of projectContentTypes) {
     if (hasDraftAndPublish(contentType)) {
@@ -89,15 +160,26 @@ export const getSchemaSnapshot = (
 
     // A field option takes effect only on a localized content type
     if (isLocalized(contentType)) {
-      snapshot.numberOfLocalizedContentTypes += 1;
       snapshot.numberOfLocalizedFields +=
         getUserAttributes(contentType).filter(isLocalizedAttribute).length;
     }
 
-    countFieldTypes(contentType);
+    countRichTextFields(contentType);
+    collectComponents(contentType);
   }
 
-  Object.values(components ?? {}).forEach(countFieldTypes);
+  let uid = componentsToVisit.pop();
+
+  while (uid !== undefined) {
+    const component = components?.[uid];
+
+    if (component) {
+      countRichTextFields(component);
+      collectComponents(component);
+    }
+
+    uid = componentsToVisit.pop();
+  }
 
   return snapshot;
 };
