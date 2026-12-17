@@ -1,9 +1,6 @@
 ---
 title: Introduction
 description: 'Introduction to Strapi core configuration system and options.'
-status: needs-review
-review_notes:
-  - Sections 'Base Strapi Configurations' (base config names and typings) have not been re-verified against the code.
 ---
 
 # Configuration
@@ -36,7 +33,7 @@ Strapi does not currently reject unrecognized keys in base configuration files. 
 
 #### admin
 
-Defines settings related to the Strapi admin panel, such as the 'autoopen' option for `yarn develop`
+Defines settings related to the Strapi admin panel, such as the `autoOpen` option for `yarn develop`
 
 #### server
 
