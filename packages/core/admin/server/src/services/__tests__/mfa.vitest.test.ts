@@ -1057,6 +1057,15 @@ const buildMfaFixture = (options: FixtureOptions = {}) => {
     // are actually about `notify`.
     // `emit` returns a promise in the real hub, and `notify` attaches a `.catch` to it.
     eventHub: { emit: vi.fn(async () => {}) },
+    // The admin session origin, for the removals that sign other devices out when the last factor
+    // goes: nothing to list, and every eviction succeeds. Suites asserting on it bring their own.
+    sessionManager: Object.assign(
+      vi.fn(() => ({
+        listSessions: vi.fn(async () => []),
+        invalidateRefreshToken: vi.fn(async () => {}),
+      })),
+      { hasOrigin: vi.fn(() => true) }
+    ),
     // Same reasoning for the fire-and-forget email half of `notify`: a resolving default means
     // every incidental notify (e.g. a challenge_failed-adjacent enrolment test) settles quietly
     // instead of logging a caught error nobody asked about. Tests about `notify` itself override
@@ -3626,6 +3635,164 @@ describe('mfa service: assertFactor and disable', () => {
     });
   });
 
+  describe('the last factor going signs the other devices out first', () => {
+    const session = (sessionId: string, deviceId: string) => ({
+      sessionId,
+      userId: '1',
+      deviceId,
+      origin: 'admin',
+      expiresAt: new Date(),
+    });
+
+    /** A session store holding the caller's device and one other; `failing` makes eviction throw. */
+    const withSessions = (strapi: Record<string, unknown>, { failing = false } = {}) => {
+      const order: string[] = [];
+      const invalidateRefreshToken = vi.fn(async (_userId: string, deviceId?: string) => {
+        if (failing) {
+          throw new Error('session store down');
+        }
+        order.push(`evict:${deviceId ?? 'all'}`);
+      });
+      strapi.sessionManager = Object.assign(
+        vi.fn(() => ({
+          listSessions: vi.fn(async () => [
+            session('s-current', 'device-current'),
+            session('s-other', 'device-other'),
+          ]),
+          invalidateRefreshToken,
+        })),
+        { hasOrigin: () => true }
+      );
+      return { invalidateRefreshToken, order };
+    };
+
+    test('disable keeps the caller device, evicts the others, then records and announces', async () => {
+      const { service, strapi, events, factorMocks } = setup();
+      const { invalidateRefreshToken, order } = withSessions(strapi as never);
+      const original = factorMocks.deleteMany.getMockImplementation()!;
+      factorMocks.deleteMany.mockImplementation(async (args: any) => {
+        order.push('remove');
+        return original(args);
+      });
+
+      await service.disable('1', {
+        keepSessionId: 's-current',
+        metadata: { deviceName: 'Firefox' },
+      });
+
+      expect(invalidateRefreshToken).toHaveBeenCalledTimes(1);
+      expect(invalidateRefreshToken).toHaveBeenCalledWith('1', 'device-other');
+      expect(order[0]).toBe('evict:device-other');
+      expect(order).toContain('remove');
+      expect(events).toEqual([
+        expect.objectContaining({ type: 'disabled', metadata: { deviceName: 'Firefox' } }),
+      ]);
+      expect(strapi.eventHub.emit).toHaveBeenCalledWith('admin.mfa.disabled', { userId: '1' });
+      await expect(service.isEnrolled('1')).resolves.toBe(false);
+    });
+
+    test('disable without a caller session signs every device out', async () => {
+      const { service, strapi } = setup();
+      const { invalidateRefreshToken } = withSessions(strapi as never);
+
+      await service.disable('1');
+
+      expect(invalidateRefreshToken).toHaveBeenCalledWith('1');
+    });
+
+    test('a failed eviction leaves the factor, codes and trust in place and records nothing', async () => {
+      const { service, strapi, events, recoveryRows, totpRows } = setup();
+      await service.issueRecoveryCodes('1');
+      events.splice(0, events.length);
+      const codes = recoveryRows.length;
+      withSessions(strapi as never, { failing: true });
+
+      await expect(service.disable('1', { keepSessionId: 's-current' })).rejects.toThrow(
+        'session store down'
+      );
+
+      await expect(service.isEnrolled('1')).resolves.toBe(true);
+      expect(totpRows.filter((row) => row.status === 'active')).toHaveLength(1);
+      expect(recoveryRows).toHaveLength(codes);
+      expect(events).toHaveLength(0);
+      expect(strapi.eventHub.emit).not.toHaveBeenCalledWith('admin.mfa.disabled', {
+        userId: '1',
+      });
+    });
+
+    test('a deployment without admin sessions cannot disable', async () => {
+      const { service, strapi, events } = setup();
+      (strapi as any).sessionManager = undefined;
+
+      await expect(service.disable('1')).rejects.toThrow(/could not be signed out/);
+      await expect(service.isEnrolled('1')).resolves.toBe(true);
+      expect(events).toHaveLength(0);
+    });
+
+    test('removing the last factor app with a failed eviction keeps the app', async () => {
+      const { service, strapi, events, totpRows } = setup();
+      withSessions(strapi as never, { failing: true });
+
+      await expect(
+        service.removeTotp('1', { required: false, keepSessionId: 's-current' })
+      ).rejects.toThrow('session store down');
+
+      expect(totpRows.filter((row) => row.status === 'active')).toHaveLength(1);
+      expect(events).toHaveLength(0);
+      expect(strapi.eventHub.emit).not.toHaveBeenCalled();
+    });
+
+    test('removing the last factor app signs the others out and records a disable', async () => {
+      const { service, strapi, events } = setup();
+      const { invalidateRefreshToken } = withSessions(strapi as never);
+
+      await expect(
+        service.removeTotp('1', { required: false, keepSessionId: 's-current' })
+      ).resolves.toEqual({ lastFactor: true });
+
+      expect(invalidateRefreshToken).toHaveBeenCalledWith('1', 'device-other');
+      expect(events.map((e) => e.type)).toEqual(['disabled']);
+      expect(strapi.eventHub.emit).toHaveBeenCalledWith('admin.mfa.disabled', { userId: '1' });
+    });
+
+    test('removing the only passkey with a failed eviction keeps the passkey', async () => {
+      const { service, strapi, events, users, passkeyRows } = setup();
+      users.get('1')!.mfaSecret = null;
+      users.get('1')!.mfaEnabledAt = null;
+      passkeyRows.push({
+        id: 1,
+        userId: '1',
+        credentialId: 'cred-1',
+        publicKey: 'AQID',
+        counter: 0,
+        transports: null,
+        name: 'Phone',
+        lastUsedAt: null,
+        createdAt: new Date(),
+      });
+      withSessions(strapi as never, { failing: true });
+
+      await expect(
+        service.deletePasskey('1', '1', { required: false, keepSessionId: 's-current' })
+      ).rejects.toThrow('session store down');
+
+      expect(passkeyRows).toHaveLength(1);
+      expect(events).toHaveLength(0);
+      expect(strapi.eventHub.emit).not.toHaveBeenCalled();
+    });
+
+    test('a reset whose eviction fails leaves the factor and records nothing', async () => {
+      const { service, strapi, events } = setup();
+      withSessions(strapi as never, { failing: true });
+
+      await expect(service.resetUser('1', { byUserId: '9' })).rejects.toThrow('session store down');
+
+      await expect(service.isEnrolled('1')).resolves.toBe(true);
+      expect(events).toHaveLength(0);
+      expect(strapi.eventHub.emit).not.toHaveBeenCalled();
+    });
+  });
+
   describe('removeTotp', () => {
     /** Passkeys on in the organisation settings. */
     const withPasskeysOn = (strapi: Record<string, unknown>) => {
@@ -5901,17 +6068,33 @@ describe('mfa service: passkey registration', () => {
     });
   });
 
-  test('clearPasskeys is silent and leaves the authenticator app and recovery codes', async () => {
-    const { service, passkeyRows, events, recoveryRows } = setup();
+  test("clearPasskeys records the administrator's removal and leaves the app and recovery codes", async () => {
+    const { service, passkeyRows, events, recoveryRows, strapi } = setup();
     seedPasskeys(passkeyRows, '1', 2);
     seedPasskeys(passkeyRows, '2', 2);
     recoveryRows.push({ id: 1, userId: 1, codeHash: 'h:x', usedAt: null });
 
-    await expect(service.clearPasskeys('1')).resolves.toEqual({ count: 2, lastFactor: false });
+    await expect(service.clearPasskeys('1', { byUserId: '9' })).resolves.toEqual({
+      count: 2,
+      lastFactor: false,
+    });
     expect(passkeyRows).toHaveLength(2);
     expect(recoveryRows).toHaveLength(1);
-    // The caller's own event (the administrator handler) covers it.
-    expect(events.filter((e) => e.type === 'passkey_removed')).toHaveLength(0);
+    expect(events.map((e) => [e.type, e.metadata])).toEqual([
+      ['passkey_removed', { byUserId: '9', count: 2 }],
+    ]);
+    // Not the last factor: nobody is signed out
+    expect((strapi as any).sessionManager).not.toHaveBeenCalled();
+  });
+
+  test('clearPasskeys on an account with none records nothing', async () => {
+    const { service, events } = setup();
+
+    await expect(service.clearPasskeys('1', { byUserId: '9' })).resolves.toEqual({
+      count: 0,
+      lastFactor: false,
+    });
+    expect(events).toHaveLength(0);
   });
 
   test('removing the last passkey of a passkey-only account leaves it as disable does', async () => {
@@ -5967,8 +6150,53 @@ describe('mfa service: passkey registration', () => {
     seedPasskeys(passkeyRows, '1', 2);
     recoveryRows.push({ id: 1, userId: 1, codeHash: 'h:x', usedAt: null });
 
-    await expect(service.clearPasskeys('1')).resolves.toEqual({ count: 2, lastFactor: true });
+    await expect(service.clearPasskeys('1', { byUserId: '9' })).resolves.toEqual({
+      count: 2,
+      lastFactor: true,
+    });
     expect(recoveryRows).toHaveLength(0);
+  });
+
+  test('an administrator clearing the only factor signs every session out, then records it', async () => {
+    const { service, passkeyRows, events, strapi } = setup({ enrolled: false });
+    seedPasskeys(passkeyRows, '1', 1);
+    const invalidateRefreshToken = vi.fn(async () => {});
+    (strapi as any).sessionManager = Object.assign(
+      vi.fn(() => ({ listSessions: vi.fn(async () => []), invalidateRefreshToken })),
+      { hasOrigin: () => true }
+    );
+
+    await service.clearPasskeys('1', { byUserId: '9' });
+
+    expect(invalidateRefreshToken).toHaveBeenCalledWith('1');
+    expect(events.map((e) => [e.type, e.metadata])).toEqual([
+      ['disabled', { byUserId: '9' }],
+      ['passkey_removed', { byUserId: '9', count: 1 }],
+    ]);
+  });
+
+  test('an administrator clearing the only factor keeps it when the sessions cannot be signed out', async () => {
+    const { service, passkeyRows, events, strapi } = setup({ enrolled: false });
+    seedPasskeys(passkeyRows, '1', 1);
+    (strapi as any).sessionManager = Object.assign(
+      vi.fn(() => ({
+        listSessions: vi.fn(async () => []),
+        invalidateRefreshToken: vi.fn(async () => {
+          throw new Error('session store down');
+        }),
+      })),
+      { hasOrigin: () => true }
+    );
+
+    await expect(service.clearPasskeys('1', { byUserId: '9' })).rejects.toThrow(
+      'session store down'
+    );
+
+    // Rolled back: the passkey is still the account's factor, and nothing was recorded or sent
+    expect(passkeyRows).toHaveLength(1);
+    await expect(service.isEnrolled('1')).resolves.toBe(true);
+    expect(events).toHaveLength(0);
+    expect(strapi.eventHub.emit).not.toHaveBeenCalled();
   });
 
   test('turning the policy off keeps the rows and only the usable view changes', async () => {

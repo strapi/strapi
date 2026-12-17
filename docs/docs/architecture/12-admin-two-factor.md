@@ -279,8 +279,8 @@ the other. Every verify issues a fresh set of recovery codes, an app added besid
 included.
 
 A successful `/mfa/enrol/verify`, for a first enrolment as for a replacement, then signs out every
-other device of the account and keeps the caller's (`evictOtherDevices` in
-`server/src/controllers/mfa.ts`, the eviction `/mfa/disable` uses: by device, so a superseded
+other device of the account and keeps the caller's (`signOutOtherDevices` in
+`server/src/services/mfa-sessions.ts`, the eviction `/mfa/disable` uses: by device, so a superseded
 refresh row goes too). A session that predates the second factor, or the authenticator it
 replaces, must not outlive it. A deployment without a session manager is refused before the code
 is checked. Adding a passkey signs nobody out.
@@ -358,7 +358,16 @@ with a second factor: the session may be the thing that was taken. In order:
   an account with no factor, also before any token is spent.
 - On success it removes every factor (the authenticator app and the passkeys), the recovery codes
   and every trusted device, evicts the user's sessions on other devices while keeping the
-  caller's, and answers 204.
+  caller's, records `disabled`, and answers 204.
+
+The service does all of it in one transaction (`disable` in `server/src/services/mfa.ts`), the
+eviction first: if the eviction or the event write fails, the factors, codes and trusted devices
+stay where they were and nothing is announced. The notice goes out after the commit. Every removal
+that can leave an account with no factor ends the same way inside its own transaction: the
+authenticator app or the only passkey removed by the account holder (other devices signed out, the
+caller's kept), and an administrator's removal of another user's passkeys or a reset (every session
+of that user signed out). A deployment without the admin session origin is refused there too, so a
+removal never commits without its eviction.
 
 ### Removing the authenticator app
 
@@ -371,7 +380,8 @@ app, active and pending, and nothing else: the passkeys and recovery codes stay,
   before the token is spent (`assertTotpRemovable`).
 - When the app is the account's **last** factor it is `/mfa/disable`: refused with
   `MFA_REQUIRED` while the policy requires the account, and on success the recovery codes and
-  trusted devices go, other devices are signed out and `disabled` is recorded.
+  trusted devices go, other devices are signed out and `disabled` is recorded, all inside the
+  removal's transaction.
 
 The same last-factor rule applies to the account's own passkey removal. The controller checks it
 before anything is spent; the service decides again inside the removal's transaction

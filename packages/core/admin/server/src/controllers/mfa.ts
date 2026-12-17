@@ -18,6 +18,7 @@ import {
 import { hasSuperAdminRole } from '../domain/user';
 import { MFA_ERROR_CODES } from '../../../shared/utils/mfa-error-codes';
 import { PASSKEYS_DISABLED, PASSKEY_NEEDS_ENROLMENT } from '../services/mfa-passkeys';
+import { signOutOtherDevices } from '../services/mfa-sessions';
 
 import type { AdminUser } from '../../../shared/contracts/shared';
 import type {
@@ -80,61 +81,12 @@ const assertMayRemoveLastFactor = async (mfa: MfaService, user: AdminUser): Prom
   }
 };
 
-type SessionManager = NonNullable<ReturnType<typeof getSessionManager>>;
-
-/**
- * Signs out every device of `userId` but the caller's, for when the account's last factor goes and
- * when an authenticator is set up or replaced.
- *
- * By *device*, not by session row. `listSessions` returns only active rows, but a rotation leaves
- * the superseded row behind with its original `expiresAt`, and the auth strategy's
- * `isSessionActive` does not consult status -- so evicting only the active row would leave another
- * device's pre-rotation access token working until it expired on its own.
- * `invalidateRefreshToken(userId, deviceId)` deletes every row for the device instead.
- *
- * If `ctx.state.session` is absent or no longer in `listSessions`, fail closed and evict every
- * device rather than guess which is the caller's.
- */
-const evictOtherDevices = async (
-  ctx: Context,
-  sessionManager: SessionManager,
-  userId: string
-): Promise<void> => {
-  const currentSessionId = currentSessionIdOf(ctx);
-  const sessions = currentSessionId ? await sessionManager('admin').listSessions(userId) : [];
-  const currentSession = sessions.find((session) => session.sessionId === currentSessionId);
-
-  if (currentSession?.deviceId) {
-    const otherDeviceIds = new Set(
-      sessions
-        .filter((session) => session.deviceId !== currentSession.deviceId)
-        .map((session) => session.deviceId)
-    );
-
-    await Promise.all(
-      Array.from(otherDeviceIds)
-        .filter((deviceId): deviceId is string => Boolean(deviceId))
-        .map((deviceId) => sessionManager('admin').invalidateRefreshToken(userId, deviceId))
-    );
-  } else {
-    await sessionManager('admin').invalidateRefreshToken(userId);
-  }
-};
-
-/** What a request that removed the account's last factor records: exactly what `/mfa/disable`
- * records, after the same eviction. */
-const finishLastFactorRemoval = async (
-  ctx: Context,
-  mfa: MfaService,
-  sessionManager: SessionManager,
-  userId: string
-): Promise<void> => {
-  await evictOtherDevices(ctx, sessionManager, userId);
-  // After the eviction, as `resetUser` does: a failed event write must not leave the factor off
-  // with the other devices still signed in.
-  await mfa.recordEvent(userId, 'disabled', buildSessionMetadataFromContext(ctx));
-  mfa.notify(userId, 'disabled');
-};
+/** What the service needs to end a removal of the caller's own factor: their session stays signed
+ * in, and the request context goes on the `disabled` event. */
+const ownRemoval = (ctx: Context) => ({
+  keepSessionId: currentSessionIdOf(ctx),
+  metadata: buildSessionMetadataFromContext(ctx),
+});
 
 /** The body checks of a step-up request, then the token spent: in that order, so a malformed
  * request does not burn the token. */
@@ -296,7 +248,7 @@ export default {
     const userId = String(ctx.state.user.id);
 
     const { recoveryCodes, replaced } = await mfa.completeEnrolment(userId, code);
-    await evictOtherDevices(ctx, sessionManager, userId);
+    await signOutOtherDevices(sessionManager('admin'), userId, currentSessionIdOf(ctx));
     const event = replaced ? 'authenticator_replaced' : 'enabled';
     // A first enrolment is recorded already seen: the user just did it, and every other login
     // learns of it anyway, by the email and by being asked for a code at its next login. Raising
@@ -340,8 +292,7 @@ export default {
 
     // Before the step-up: eviction is not optional for a disable, so a deployment that cannot evict
     // must not spend a token, let alone disable, and then fail on the step that matters.
-    const sessionManager = getSessionManager();
-    if (!sessionManager) {
+    if (!getSessionManager()) {
       return ctx.internalServerError();
     }
 
@@ -353,8 +304,9 @@ export default {
 
     // Session authority alone is not enough: the session may be the thing that was taken.
     await spendStepUp(ctx, mfa, 'mfa.disable');
-    await mfa.disable(userId);
-    await finishLastFactorRemoval(ctx, mfa, sessionManager, userId);
+    // The service signs the other devices out inside the removal's transaction, so a failed
+    // eviction leaves the factor in place
+    await mfa.disable(userId, ownRemoval(ctx));
 
     ctx.status = 204;
   },
@@ -366,8 +318,7 @@ export default {
   async removeTotp(ctx: Context) {
     const mfa = mfaService();
 
-    const sessionManager = getSessionManager();
-    if (!sessionManager) {
+    if (!getSessionManager()) {
       return ctx.internalServerError();
     }
 
@@ -383,14 +334,8 @@ export default {
     await mfa.assertTotpRemovable(userId);
 
     await spendStepUp(ctx, mfa, 'mfa.totp.remove');
-    const { lastFactor } = await mfa.removeTotp(userId, { required });
-
-    if (lastFactor) {
-      await finishLastFactorRemoval(ctx, mfa, sessionManager, userId);
-    } else {
-      await mfa.recordEvent(userId, 'authenticator_removed', buildSessionMetadataFromContext(ctx));
-      mfa.notify(userId, 'authenticator_removed');
-    }
+    // Records and announces the removal itself, as a disable when the app was the last factor
+    await mfa.removeTotp(userId, { required, ...ownRemoval(ctx) });
 
     ctx.status = 204;
   },
@@ -635,13 +580,9 @@ export default {
     // to hand.
     await mfa.consumeStepUp(ctx, 'mfa.passkeys.remove');
 
-    const { deleted, lastFactor } = await mfa.deletePasskey(userId, id, { required });
+    const { deleted } = await mfa.deletePasskey(userId, id, { required, ...ownRemoval(ctx) });
     if (!deleted) {
       return ctx.notFound('Passkey not found');
-    }
-    const sessionManager = getSessionManager();
-    if (lastFactor && sessionManager) {
-      await finishLastFactorRemoval(ctx, mfa, sessionManager, userId);
     }
 
     ctx.status = 204;
@@ -685,8 +626,7 @@ export default {
 
     // Removing the last factor signs the user out everywhere, so a deployment that cannot must
     // refuse before anything is removed, as `disable` does
-    const sessionManager = getSessionManager();
-    if (!sessionManager) {
+    if (!getSessionManager()) {
       return ctx.internalServerError();
     }
 
@@ -700,23 +640,9 @@ export default {
 
     await authorizeActionOnUser(ctx, mfa, target, 'mfa.users.passkeys.remove');
 
-    const targetId = String(target.id);
-    const byUserId = String(ctx.state.user.id);
-    // When the passkeys were the user's last factor, their recovery codes and trusted devices go too
-    const { count, lastFactor } = await mfa.clearPasskeys(targetId);
-
-    if (lastFactor) {
-      // The user is left with no factor, as by a reset, so it ends as `resetUser` does: every
-      // session signed out, then the `disabled` event and its notice.
-      await sessionManager('admin').invalidateRefreshToken(targetId);
-      await mfa.recordEvent(targetId, 'disabled', { byUserId });
-      mfa.notify(targetId, 'disabled', { byUserId });
-    }
-
-    if (count > 0) {
-      await mfa.recordEvent(targetId, 'passkey_removed', { byUserId, count });
-      mfa.notify(targetId, 'passkey_removed', { byUserId, count });
-    }
+    // When the passkeys were the user's last factor, their recovery codes and trusted devices go
+    // too and every session of theirs is signed out, as by a reset. The service records the events.
+    await mfa.clearPasskeys(String(target.id), { byUserId: String(ctx.state.user.id) });
 
     ctx.status = 204;
   },

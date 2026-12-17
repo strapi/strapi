@@ -190,9 +190,10 @@ must end up with no second factor", which an unenrolled account already satisfie
 
 This is the way back for a user who still knows their password but has lost their authenticator
 and spent their recovery codes. There is no lock to clear in that situation, so unlocking does
-not help. Sessions are evicted before the audit event is written, so a failing event write cannot
-leave an attacker's session alive past a reset done because the account was suspected
-compromised.
+not help. The reset is one transaction: the sessions are evicted first, then the factors removed
+and the audit event written. A failing eviction or event write leaves the factor in place, so a
+reset done because the account was suspected compromised never removes the factor while an
+attacker's session stays alive.
 
 `admin:reset-user-mfa` on the CLI calls the same service method, for when nobody can sign in at
 all.

@@ -31,6 +31,7 @@ import type {
 import { createTrustedDevices, hashTrustToken } from './mfa-trusted-devices';
 import { createPasskeys, PASSKEYS_DISABLED, PASSKEY_NEEDS_ENROLMENT } from './mfa-passkeys';
 import { createStepUp } from './mfa-step-up';
+import { signOutOtherDevices } from './mfa-sessions';
 import { MFA_ERROR_CODES } from '../../../shared/utils/mfa-error-codes';
 import { sessionFamilyOf, type AdminSessionFamily } from '../../../shared/utils/session-auth';
 import { FUTURE_FLAG, isMfaFlagOn } from '../mfa/flag';
@@ -143,6 +144,13 @@ export type ChallengeFactors = { totp: boolean; passkey: boolean; recoveryCode: 
 
 /** What removing the authenticator app did: `lastFactor` when the account has no factor left. */
 export type RemoveTotpResult = { lastFactor: boolean };
+
+/**
+ * How an account holder's own removal ends when it leaves the account with no factor. The caller's
+ * session (`keepSessionId`) stays signed in and every other device is signed out; without one,
+ * every device is. `metadata` is the request context recorded on the `disabled` event.
+ */
+export type OwnFactorRemoval = { keepSessionId?: string; metadata?: MfaEventMetadata };
 
 type TotpFactorRow = {
   id: Data.ID;
@@ -800,20 +808,23 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     });
   };
 
-  /** The only operation that lowers someone's protection without their consent, hence the session
-   * eviction: a reset prompted by a suspected compromise must not leave the attacker signed in. */
+  /**
+   * The only operation that lowers someone's protection without their consent, hence the session
+   * eviction: a reset prompted by a suspected compromise must not leave the attacker signed in.
+   * One transaction: the sessions go before the factors, and a failure anywhere (the eviction or
+   * the event write) leaves the factors where they were.
+   */
   const resetUser = async (
     userId: string,
     actor: { byUserId?: string; via?: 'cli' } = {}
   ): Promise<void> => {
-    await disable(userId);
-
-    // Before the event write, which must never leave an attacker holding a live session.
-    await invalidateAllSessions(userId);
-
-    await recordEvent(userId, 'reset', {
-      ...(actor.byUserId ? { byUserId: actor.byUserId } : {}),
-      ...(actor.via ? { via: actor.via } : {}),
+    await strapi.db.transaction(async () => {
+      await invalidateAllSessions(userId);
+      await removeEveryFactor(userId);
+      await recordEvent(userId, 'reset', {
+        ...(actor.byUserId ? { byUserId: actor.byUserId } : {}),
+        ...(actor.via ? { via: actor.via } : {}),
+      });
     });
 
     // Not awaited, so the HTTP response never waits on the mail provider. The CLI waits for it
@@ -2118,16 +2129,47 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
   };
 
   /**
-   * One transaction, all of it: a failure part way through leaves no account with its factors gone
-   * but its recovery codes kept, or the reverse.
+   * The removals that leave an account with no factor sign its other devices out inside their own
+   * transaction, before the change is recorded: if the eviction fails, the removal rolls back and
+   * the factor stays. Refuses rather than skip the eviction on a deployment without admin sessions.
    */
-  const disable = async (userId: string): Promise<void> => {
+  const signOutForLastFactor = async (userId: string, keepSessionId?: string): Promise<void> => {
+    if (!strapi.sessionManager?.hasOrigin('admin')) {
+      throw new ApplicationError('Admin sessions could not be signed out');
+    }
+    await signOutOtherDevices(strapi.sessionManager('admin'), userId, keepSessionId);
+  };
+
+  /** Every factor, the passkeys included: a passkey that still satisfied challenges would be a
+   * second factor on an account that has none. Called inside the caller's transaction. */
+  const removeEveryFactor = async (userId: string): Promise<void> => {
+    await factorQuery().deleteMany({ where: { userId: userIdOf(userId) } });
+    await clearFactorlessCredentials(userId);
+  };
+
+  /** Inside the removal's transaction, once the last factor is gone: the other devices signed out,
+   * then the `disabled` event. */
+  const endLastFactor = async (
+    userId: string,
+    { keepSessionId, metadata = {} }: OwnFactorRemoval
+  ): Promise<void> => {
+    await signOutForLastFactor(userId, keepSessionId);
+    await recordEvent(userId, 'disabled', metadata);
+  };
+
+  /**
+   * The account holder turning two-factor authentication off. One transaction, all of it: the other
+   * devices are signed out first, and a failure part way through (the eviction included) leaves
+   * the factors, recovery codes and sessions as they were.
+   */
+  const disable = async (userId: string, removal: OwnFactorRemoval = {}): Promise<void> => {
     await strapi.db.transaction(async () => {
-      // Every factor, the passkeys included: a passkey that still satisfied challenges would be a
-      // second factor on an account that has none.
-      await factorQuery().deleteMany({ where: { userId: userIdOf(userId) } });
-      await clearFactorlessCredentials(userId);
+      await signOutForLastFactor(userId, removal.keepSessionId);
+      await removeEveryFactor(userId);
+      await recordEvent(userId, 'disabled', removal.metadata ?? {});
     });
+    // After the commit, so a removal that was rolled back announces nothing
+    notify(userId, 'disabled');
   };
 
   /**
@@ -2218,17 +2260,25 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
    */
   const removeTotp = async (
     userId: string,
-    { required }: { required: boolean }
+    { required, ...removal }: { required: boolean } & OwnFactorRemoval
   ): Promise<RemoveTotpResult> => {
     await assertTotpRemovable(userId);
     // Outside the transaction: a racing first insert fails on the unique index, which would abort
     // a Postgres transaction
     await ensureState(userId);
-    return strapi.db.transaction(async () => {
+    const lastFactor = await strapi.db.transaction(async () => {
       await lockFactors(userId);
       await factorQuery().deleteMany({ where: { userId: userIdOf(userId), type: 'totp' } });
-      return { lastFactor: await settleAfterFactorRemoval(userId, required) };
+      if (await settleAfterFactorRemoval(userId, required)) {
+        await endLastFactor(userId, removal);
+        return true;
+      }
+      await recordEvent(userId, 'authenticator_removed', removal.metadata ?? {});
+      return false;
     });
+
+    notify(userId, lastFactor ? 'disabled' : 'authenticator_removed');
+    return { lastFactor };
   };
 
   /** The account's own passkey removal: as `removeTotp`, the last factor is refused when
@@ -2236,7 +2286,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
   const deletePasskey = async (
     userId: string,
     id: string,
-    { required }: { required: boolean }
+    { required, ...removal }: { required: boolean } & OwnFactorRemoval
   ): Promise<{ deleted: boolean; lastFactor: boolean }> => {
     await ensureState(userId);
     let lastFactor = false;
@@ -2244,8 +2294,14 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
       lock: () => lockFactors(userId),
       async afterDelete() {
         lastFactor = await settleAfterFactorRemoval(userId, required);
+        if (lastFactor) {
+          await endLastFactor(userId, removal);
+        }
       },
     });
+    if (deleted && lastFactor) {
+      notify(userId, 'disabled');
+    }
     return { deleted, lastFactor };
   };
 
@@ -2254,16 +2310,38 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
   const isPasskeyLastFactor = async (userId: string): Promise<boolean> =>
     !(await hasActiveTotp(userId)) && (await passkeys.countStoredPasskeys(userId)) <= 1;
 
-  /** An administrator removing another user's passkeys. Silent (the caller records the event);
-   * when they were the user's last factor, the account is left as `disable` leaves it. */
-  const clearPasskeys = async (userId: string): Promise<{ count: number; lastFactor: boolean }> => {
+  /**
+   * An administrator removing another user's passkeys. When they were the user's last factor the
+   * account is left as a reset leaves it: every session signed out, inside the transaction, so a
+   * failed eviction puts the passkeys back. The events are recorded only when something was
+   * removed, so an administrator acting on an empty list leaves no notice behind.
+   */
+  const clearPasskeys = async (
+    userId: string,
+    { byUserId }: { byUserId: string }
+  ): Promise<{ count: number; lastFactor: boolean }> => {
     await ensureState(userId);
-    return strapi.db.transaction(async () => {
+    const result = await strapi.db.transaction(async () => {
       await lockFactors(userId);
       const count = await passkeys.clearPasskeys(userId);
       const lastFactor = count > 0 ? await settleAfterFactorRemoval(userId, false) : false;
+      if (lastFactor) {
+        await signOutForLastFactor(userId);
+        await recordEvent(userId, 'disabled', { byUserId });
+      }
+      if (count > 0) {
+        await recordEvent(userId, 'passkey_removed', { byUserId, count });
+      }
       return { count, lastFactor };
     });
+
+    if (result.lastFactor) {
+      notify(userId, 'disabled', { byUserId });
+    }
+    if (result.count > 0) {
+      notify(userId, 'passkey_removed', { byUserId, count: result.count });
+    }
+    return result;
   };
 
   /**

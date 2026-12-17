@@ -69,14 +69,11 @@ const buildCtx = (
 };
 
 /**
- * A working strapi double for the paths that reach the session manager (disable): `listSessions`
- * defaults to empty (nothing to invalidate) and `invalidateRefreshToken` resolves, matching
- * `OriginSessionManagerService`'s real shape (`shared/utils/session-auth.ts`'s
- * `getSessionManager` reads `strapi.sessionManager`). `disable` revokes by device
- * (`invalidateRefreshToken(userId, deviceId)`), not by session row: a session row
- * disappearing from `listSessions` (because its refresh token rotated) does not mean the
- * device is gone, only that its *active* row changed shape, and only invalidating by device
- * reaches the rotated row too.
+ * A working strapi double for the paths that check for or reach the session manager: `listSessions`
+ * defaults to empty and `invalidateRefreshToken` resolves, matching `OriginSessionManagerService`'s
+ * real shape (`shared/utils/session-auth.ts`'s `getSessionManager` reads `strapi.sessionManager`).
+ * Only `/mfa/enrol/verify` signs devices out from the controller; the removals hand that to the
+ * service, which does it inside their transaction (`services/__tests__/mfa-sessions`).
  */
 interface FakeSessionEntry {
   sessionId: string;
@@ -678,15 +675,6 @@ describe('mfa controller', () => {
     expect(ctx.status).not.toBe(204);
   });
 
-  /** A `SessionEntry` fixture row, sharing the shape `listSessions` really returns. */
-  const sessionRow = (sessionId: string, deviceId: string) => ({
-    sessionId,
-    userId: '7',
-    deviceId,
-    origin: 'admin',
-    expiresAt: new Date(),
-  });
-
   describe('removeTotp', () => {
     const setup = (overrides: Record<string, unknown> = {}) => {
       const consumeStepUp = vi.fn(() => Promise.resolve());
@@ -706,18 +694,22 @@ describe('mfa controller', () => {
       return { ...doubles, consumeStepUp, removeTotp, recordEvent, isMfaRequiredFor };
     };
 
-    test('keeps the passkeys, even on a required account, and records the removal', async () => {
+    test('keeps the passkeys, even on a required account, and hands the request to the service', async () => {
       const { consumeStepUp, removeTotp, recordEvent, notify, invalidateRefreshToken } = setup();
-      const { ctx } = buildCtx({});
+      const { ctx } = buildCtx({}, {}, { session: { id: 's-current' } });
 
       await mfaController.removeTotp(ctx);
 
       expect(consumeStepUp).toHaveBeenCalledWith(ctx, 'mfa.totp.remove', {});
-      // The service decides the last factor again inside its transaction, told the account is required
-      expect(removeTotp).toHaveBeenCalledWith('7', { required: true });
-      expect(recordEvent).toHaveBeenCalledWith('7', 'authenticator_removed', expect.any(Object));
-      expect(notify).toHaveBeenCalledWith('7', 'authenticator_removed');
-      // Not a disable: nobody is signed out
+      // The service decides the last factor again inside its transaction, told the account is
+      // required, and records and announces the removal itself
+      expect(removeTotp).toHaveBeenCalledWith('7', {
+        required: true,
+        keepSessionId: 's-current',
+        metadata: expect.any(Object),
+      });
+      expect(recordEvent).not.toHaveBeenCalled();
+      expect(notify).not.toHaveBeenCalled();
       expect(invalidateRefreshToken).not.toHaveBeenCalled();
       expect(ctx.status).toBe(204);
     });
@@ -735,19 +727,16 @@ describe('mfa controller', () => {
       expect(removeTotp).not.toHaveBeenCalled();
     });
 
-    test('as the last factor it is a disable: other devices signed out, disabled recorded', async () => {
-      const { recordEvent, notify, invalidateRefreshToken } = setup({
+    test('as the last factor a failed removal is not reported as a success', async () => {
+      setup({
         isTotpLastFactor: vi.fn(() => Promise.resolve(true)),
         isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
-        removeTotp: vi.fn(() => Promise.resolve({ lastFactor: true })),
+        removeTotp: vi.fn(() => Promise.reject(new Error('session store down'))),
       });
       const { ctx } = buildCtx({});
 
-      await mfaController.removeTotp(ctx);
-
-      expect(invalidateRefreshToken).toHaveBeenCalledWith('7');
-      expect(recordEvent).toHaveBeenCalledWith('7', 'disabled', expect.any(Object));
-      expect(notify).toHaveBeenCalledWith('7', 'disabled');
+      await expect(mfaController.removeTotp(ctx)).rejects.toThrow('session store down');
+      expect(ctx.status).not.toBe(204);
     });
 
     test('passkeys that cannot be used are refused before the step-up is spent', async () => {
@@ -781,25 +770,17 @@ describe('mfa controller', () => {
     });
   });
 
-  test("disable invalidates the user's other devices, but not the one making this request", async () => {
+  test('disable hands the caller session and the request context to the service', async () => {
     const consumeStepUp = vi.fn(() => Promise.resolve());
     const disableFn = vi.fn(() => Promise.resolve());
     const recordEvent = vi.fn(() => Promise.resolve());
-    const { invalidateRefreshToken, listSessions, sessionManagerFn, notify } =
-      buildStrapiWithSessionManager({
-        isEnabled: vi.fn(() => true),
-        isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
-        consumeStepUp,
-        disable: disableFn,
-        recordEvent,
-      });
-    listSessions.mockImplementation(() =>
-      Promise.resolve([
-        sessionRow('current-session', 'device-current'),
-        sessionRow('other-session-1', 'device-1'),
-        sessionRow('other-session-2', 'device-2'),
-      ])
-    );
+    const { invalidateRefreshToken, notify } = buildStrapiWithSessionManager({
+      isEnabled: vi.fn(() => true),
+      isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
+      consumeStepUp,
+      disable: disableFn,
+      recordEvent,
+    });
 
     // `ctx.state.session` mirrors what the admin auth strategy sets from the access token
     // backing this very request (`strategies/admin.ts`).
@@ -808,126 +789,29 @@ describe('mfa controller', () => {
     await mfaController.disable(ctx);
 
     expect(consumeStepUp).toHaveBeenCalledWith(ctx, 'mfa.disable', {});
-    expect(disableFn).toHaveBeenCalledWith('7');
-    expect(recordEvent).toHaveBeenCalledWith('7', 'disabled', expect.any(Object));
-    expect(notify).toHaveBeenCalledWith('7', 'disabled');
-    expect(sessionManagerFn).toHaveBeenCalledWith('admin');
-    expect(listSessions).toHaveBeenCalledWith('7');
-    // One call per other device -- not per session row, and each one carries a deviceId.
-    expect(invalidateRefreshToken).toHaveBeenCalledTimes(2);
-    expect(invalidateRefreshToken).toHaveBeenCalledWith('7', 'device-1');
-    expect(invalidateRefreshToken).toHaveBeenCalledWith('7', 'device-2');
-    // The property that matters: the device making this very request must survive, and eviction
-    // is never done "for everyone" (a call with no deviceId), which would take the caller's own
-    // device down too.
-    expect(invalidateRefreshToken).not.toHaveBeenCalledWith('7', 'device-current');
-    expect(invalidateRefreshToken).not.toHaveBeenCalledWith('7');
+    // The service signs the other devices out, removes the factors and records the change in one
+    // transaction: the controller does none of it after the fact
+    expect(disableFn).toHaveBeenCalledWith('7', {
+      keepSessionId: 'current-session',
+      metadata: expect.any(Object),
+    });
+    expect(recordEvent).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+    expect(invalidateRefreshToken).not.toHaveBeenCalled();
     expect(ctx.status).toBe(204);
   });
 
-  test('disable evicts the other devices before recording the event, so a failed write leaves no stale session', async () => {
-    const recordEvent = vi.fn(() => Promise.reject(new Error('event write failed')));
-    const { invalidateRefreshToken, listSessions, notify } = buildStrapiWithSessionManager({
+  test('a disable that fails (its eviction included) is not reported as a success', async () => {
+    buildStrapiWithSessionManager({
       isEnabled: vi.fn(() => true),
       isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
       consumeStepUp: vi.fn(() => Promise.resolve()),
-      disable: vi.fn(() => Promise.resolve()),
-      recordEvent,
+      disable: vi.fn(() => Promise.reject(new Error('session store down'))),
     });
-    listSessions.mockImplementation(() =>
-      Promise.resolve([
-        sessionRow('current-session', 'device-current'),
-        sessionRow('other-session', 'device-other'),
-      ])
-    );
     const { ctx } = buildCtx({}, {}, { session: { id: 'current-session' } });
 
-    await expect(mfaController.disable(ctx)).rejects.toThrow('event write failed');
-
-    expect(invalidateRefreshToken).toHaveBeenCalledWith('7', 'device-other');
-    expect(invalidateRefreshToken.mock.invocationCallOrder[0]).toBeLessThan(
-      recordEvent.mock.invocationCallOrder[0]
-    );
-    expect(notify).not.toHaveBeenCalled();
-  });
-
-  test('two other sessions sharing one device are invalidated with a single call', async () => {
-    const consumeStepUp = vi.fn(() => Promise.resolve());
-    const disableFn = vi.fn(() => Promise.resolve());
-    const recordEvent = vi.fn(() => Promise.resolve());
-    const { invalidateRefreshToken, listSessions } = buildStrapiWithSessionManager({
-      isEnabled: vi.fn(() => true),
-      isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
-      consumeStepUp,
-      disable: disableFn,
-      recordEvent,
-    });
-    listSessions.mockImplementation(() =>
-      Promise.resolve([
-        sessionRow('current-session', 'device-current'),
-        // Two distinct session rows, the same device -- exactly the shape a rotated-then-active
-        // pair would never produce (`listSessions` only ever returns the active one), but this
-        // proves the de-duplication holds regardless of how two rows for one device arise.
-        sessionRow('other-session-1', 'device-shared'),
-        sessionRow('other-session-2', 'device-shared'),
-      ])
-    );
-
-    const { ctx } = buildCtx({}, {}, { session: { id: 'current-session' } });
-
-    await mfaController.disable(ctx);
-
-    expect(invalidateRefreshToken).toHaveBeenCalledTimes(1);
-    expect(invalidateRefreshToken).toHaveBeenCalledWith('7', 'device-shared');
-    expect(ctx.status).toBe(204);
-  });
-
-  test('disable falls back to evicting every device when the current session cannot be identified', async () => {
-    const consumeStepUp = vi.fn(() => Promise.resolve());
-    const disableFn = vi.fn(() => Promise.resolve());
-    const recordEvent = vi.fn(() => Promise.resolve());
-    const { invalidateRefreshToken, listSessions } = buildStrapiWithSessionManager({
-      isEnabled: vi.fn(() => true),
-      isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
-      consumeStepUp,
-      disable: disableFn,
-      recordEvent,
-    });
-
-    // No `session` on `ctx.state` -- fails closed rather than guessing which device is current.
-    const { ctx } = buildCtx({});
-
-    await mfaController.disable(ctx);
-
-    expect(listSessions).not.toHaveBeenCalled();
-    expect(invalidateRefreshToken).toHaveBeenCalledWith('7');
-    expect(ctx.status).toBe(204);
-  });
-
-  test('disable falls back to evicting every device when the caller session is not in the list', async () => {
-    const consumeStepUp = vi.fn(() => Promise.resolve());
-    const disableFn = vi.fn(() => Promise.resolve());
-    const recordEvent = vi.fn(() => Promise.resolve());
-    const { invalidateRefreshToken, listSessions } = buildStrapiWithSessionManager({
-      isEnabled: vi.fn(() => true),
-      isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
-      consumeStepUp,
-      disable: disableFn,
-      recordEvent,
-    });
-    listSessions.mockImplementation(() =>
-      Promise.resolve([sessionRow('some-other-session', 'device-1')])
-    );
-
-    // `ctx.state.session.id` names a session that `listSessions` no longer returns -- e.g. it was
-    // revoked between the access-token check and this call. Fails closed rather than guessing.
-    const { ctx } = buildCtx({}, {}, { session: { id: 'stale-session' } });
-
-    await mfaController.disable(ctx);
-
-    expect(listSessions).toHaveBeenCalledWith('7');
-    expect(invalidateRefreshToken).toHaveBeenCalledWith('7');
-    expect(ctx.status).toBe(204);
+    await expect(mfaController.disable(ctx)).rejects.toThrow('session store down');
+    expect(ctx.status).not.toBe(204);
   });
 
   test('disable is refused with MFA_REQUIRED while the caller is required, before any attempt is spent', async () => {
@@ -1689,7 +1573,11 @@ describe('mfa controller', () => {
       const first = buildCtx(removalBody('9'));
       await mfaController.deletePasskey(first.ctx);
       expect(first.notFound).toHaveBeenCalled();
-      expect(missing.deletePasskey).toHaveBeenCalledWith('7', '9', { required: false });
+      expect(missing.deletePasskey).toHaveBeenCalledWith('7', '9', {
+        required: false,
+        keepSessionId: undefined,
+        metadata: expect.any(Object),
+      });
 
       // A body that tries to supply its own owner is refused outright by the schema,
       // which allows no unspecified keys -- and the handler would ignore it anyway, since it
@@ -1751,25 +1639,37 @@ describe('mfa controller', () => {
       expect(doubles.deletePasskey).not.toHaveBeenCalled();
     });
 
-    test('delete: removing the last factor is a disable, other devices signed out', async () => {
-      const invalidateRefreshToken = vi.fn(() => Promise.resolve());
+    test('delete: the last factor going is ended by the service, keeping the caller session', async () => {
       const doubles = buildStrapiWithPasskeys({
         isPasskeyLastFactor: vi.fn(() => Promise.resolve(true)),
         isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
         deletePasskey: vi.fn(() => Promise.resolve({ deleted: true, lastFactor: true })),
       });
-      (globalThis as any).strapi.sessionManager = () => ({
-        listSessions: vi.fn(() => Promise.resolve([])),
-        invalidateRefreshToken,
-      });
-      const { ctx } = buildCtx(removalBody('9'));
+      const { ctx } = buildCtx(removalBody('9'), {}, { session: { id: 's-current' } });
 
       await mfaController.deletePasskey(ctx);
 
       expect(ctx.status).toBe(204);
-      expect(invalidateRefreshToken).toHaveBeenCalledWith('7');
-      expect(doubles.recordEvent).toHaveBeenCalledWith('7', 'disabled', expect.anything());
-      expect(doubles.notify).toHaveBeenCalledWith('7', 'disabled');
+      // The eviction and the `disabled` event happen inside the service's transaction
+      expect(doubles.deletePasskey).toHaveBeenCalledWith('7', '9', {
+        required: false,
+        keepSessionId: 's-current',
+        metadata: expect.any(Object),
+      });
+      expect(doubles.invalidateRefreshToken).not.toHaveBeenCalled();
+      expect(doubles.recordEvent).not.toHaveBeenCalled();
+      expect(doubles.notify).not.toHaveBeenCalled();
+    });
+
+    test('delete: a failed removal is not reported as a success', async () => {
+      buildStrapiWithPasskeys({
+        isPasskeyLastFactor: vi.fn(() => Promise.resolve(true)),
+        deletePasskey: vi.fn(() => Promise.reject(new Error('session store down'))),
+      });
+      const { ctx } = buildCtx(removalBody('9'));
+
+      await expect(mfaController.deletePasskey(ctx)).rejects.toThrow('session store down');
+      expect(ctx.status).not.toBe(204);
     });
 
     test('the administrator count: 404 for an unknown user, a bare number for a known one', async () => {
@@ -1786,36 +1686,18 @@ describe('mfa controller', () => {
       expect(known.ctx.body).toEqual({ data: { count: 2 } });
     });
 
-    test('the administrator delete names the acting administrator and how many it covered', async () => {
+    test('the administrator delete names the acting administrator to the service', async () => {
       const doubles = buildStrapiWithPasskeys();
       const { ctx } = buildCtx({}, {}, {}, { params: { id: '12' } });
 
       await mfaController.deleteUserPasskeys(ctx);
 
-      expect(doubles.clearPasskeys).toHaveBeenCalledWith('12');
-      expect(doubles.recordEvent).toHaveBeenCalledWith('12', 'passkey_removed', {
-        byUserId: '7',
-        count: 2,
-      });
-      expect(doubles.notify).toHaveBeenCalledWith('12', 'passkey_removed', {
-        byUserId: '7',
-        count: 2,
-      });
-      expect(ctx.status).toBe(204);
-      expect(ctx.body).toBeUndefined();
-    });
-
-    test('the administrator delete on an empty list leaves no notice behind', async () => {
-      const doubles = buildStrapiWithPasskeys({
-        clearPasskeys: vi.fn(() => Promise.resolve({ count: 0, lastFactor: false })),
-      });
-      const { ctx } = buildCtx({}, {}, {}, { params: { id: '12' } });
-
-      await mfaController.deleteUserPasskeys(ctx);
-
+      // The service records and announces the removal (and a last factor's disable) itself
+      expect(doubles.clearPasskeys).toHaveBeenCalledWith('12', { byUserId: '7' });
       expect(doubles.recordEvent).not.toHaveBeenCalled();
       expect(doubles.notify).not.toHaveBeenCalled();
       expect(ctx.status).toBe(204);
+      expect(ctx.body).toBeUndefined();
     });
 
     test('the administrator delete refuses the acting administrator as its target', async () => {
@@ -1827,23 +1709,6 @@ describe('mfa controller', () => {
       );
       expect(doubles.consumeStepUp).not.toHaveBeenCalled();
       expect(doubles.clearPasskeys).not.toHaveBeenCalled();
-    });
-
-    test("removing a user's last factor ends as a reset does: signed out, disabled recorded", async () => {
-      const doubles = buildStrapiWithPasskeys({
-        clearPasskeys: vi.fn(() => Promise.resolve({ count: 1, lastFactor: true })),
-      });
-      const { ctx } = buildCtx({}, {}, {}, { params: { id: '12' } });
-
-      await mfaController.deleteUserPasskeys(ctx);
-
-      expect(doubles.invalidateRefreshToken).toHaveBeenCalledWith('12');
-      expect(doubles.recordEvent).toHaveBeenCalledWith('12', 'disabled', { byUserId: '7' });
-      expect(doubles.notify).toHaveBeenCalledWith('12', 'disabled', { byUserId: '7' });
-      expect(doubles.recordEvent).toHaveBeenCalledWith('12', 'passkey_removed', {
-        byUserId: '7',
-        count: 1,
-      });
     });
 
     test('the administrator delete refuses, removing nothing, where sessions cannot be signed out', async () => {

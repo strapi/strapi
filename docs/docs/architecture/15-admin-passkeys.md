@@ -279,7 +279,8 @@ An administrator's view of another user:
 The administrator removal refuses the acting administrator's own account, as a reset does: the
 profile is the way. When the passkeys were the user's last factor, the user is left as a reset
 leaves them: recovery codes and trusted devices removed, every session signed out, `disabled`
-recorded and announced.
+recorded and announced. The service (`clearPasskeys`) does this and records `passkey_removed` inside
+the removal's transaction, so a failed eviction puts the passkeys back.
 
 A count, not an inventory of somebody's hardware.
 
