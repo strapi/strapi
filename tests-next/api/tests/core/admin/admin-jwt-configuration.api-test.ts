@@ -288,8 +288,8 @@ describe('Admin JWT Configuration API Tests', () => {
       const expiresMatch = refreshCookie!.match(/expires=([^;]+)/i);
       expect(expiresMatch).not.toBeNull();
       const cookieExpiresAt = new Date(expiresMatch![1].trim()).getTime();
-      // Built-in maxRefreshTokenLifespan (30 days), not the 2 minutes of the old key.
-      const expectedLifespanMs = 30 * 24 * 60 * 60 * 1000;
+      // Built-in idleRefreshTokenLifespan (14 days, min of 14d idle and 30d max), not the 2 minutes of the old key.
+      const expectedLifespanMs = 14 * 24 * 60 * 60 * 1000;
       const toleranceMs = 10 * 1000;
       expect(cookieExpiresAt).toBeGreaterThanOrEqual(
         beforeLogin + expectedLifespanMs - toleranceMs
