@@ -431,6 +431,15 @@ describe('FolderFormDialog', () => {
 
     const spaces = [{ pluginId: 'spaces', Component: SpaceField }];
 
+    it('widens the dialog when a plugin adds fields, and keeps a name-only dialog narrow', () => {
+      const { unmount } = renderWithFields(<FolderFormDialog {...createProps} />, []);
+      expect(getComputedStyle(screen.getByRole('dialog')).maxWidth).toBe('51.6rem');
+      unmount();
+
+      renderWithFields(<FolderFormDialog {...createProps} />, spaces);
+      expect(getComputedStyle(screen.getByRole('dialog')).maxWidth).toBe('64rem');
+    });
+
     it('shows the field below the name, with the parent folder and no folder on create', () => {
       renderWithFields(<FolderFormDialog {...createProps} parentFolderId={4} />, spaces);
 
