@@ -5,7 +5,7 @@ import createSchemaDiff from './diff';
 import createSchemaStorage from './storage';
 import { metadataToSchema } from './schema';
 import { createRenameHelpers } from './rename-helpers';
-import { runWithSyncMigrationLock } from '../dialects/migration-lock';
+import { assertMigrationLockHeld, runWithSyncMigrationLock } from '../dialects/migration-lock';
 
 import type { Schema, SchemaDiff } from './types';
 import type { RenameHelpers } from './rename-helpers';
@@ -102,9 +102,11 @@ export const createSchemaProvider = (db: Database): SchemaProvider => {
       });
 
       if (status === 'CHANGED') {
+        assertMigrationLockHeld(db, 'strapi_migrations');
         await this.builder.updateSchema(diff);
       }
 
+      assertMigrationLockHeld(db, 'strapi_migrations');
       await this.schemaStorage.add(this.schema);
 
       return status;
@@ -132,6 +134,7 @@ export const createSchemaProvider = (db: Database): SchemaProvider => {
             debug('Found migrations to run');
             await db.migrations.up();
 
+            assertMigrationLockHeld(db, 'strapi_migrations');
             return this.syncSchema();
           }
 

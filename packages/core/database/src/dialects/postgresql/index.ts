@@ -6,7 +6,6 @@ import Dialect from '../dialect';
 import {
   DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS,
   DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS,
-  DEFAULT_POSTGRES_LOCK_IDLE_TIMEOUT_SECONDS,
   DEFAULT_POSTGRES_LOCK_KEEPALIVE_INTERVAL_MS,
   MigrationLockConnectionLostError,
   MigrationLockTimeoutError,
@@ -74,7 +73,7 @@ export default class PostgresDialect extends Dialect {
   private async applyOptionalLockSettings(conn: unknown): Promise<void> {
     const savepoint = 'strapi_migration_lock_settings';
     const settings = [
-      `SET LOCAL idle_in_transaction_session_timeout = '${DEFAULT_POSTGRES_LOCK_IDLE_TIMEOUT_SECONDS}s'`,
+      "SET LOCAL idle_in_transaction_session_timeout = '0'",
       "SELECT set_config('transaction_timeout', '0', true) WHERE current_setting('transaction_timeout', true) IS NOT NULL",
       'SET LOCAL tcp_keepalives_idle = 60',
       'SET LOCAL tcp_keepalives_interval = 10',

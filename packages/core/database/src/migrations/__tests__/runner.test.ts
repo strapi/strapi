@@ -560,5 +560,42 @@ describe('createMigrationRunner', () => {
       expect(calls).toEqual(['A:001', 'A:002', 'B:002']);
       expect(executed).toEqual(['001-ok.js', '002-flaky.js']);
     });
+
+    it('aborts before logging or starting the next migration when assertLockHeld throws', async () => {
+      let lockLost = false;
+      const storage = {
+        executed: jest.fn().mockResolvedValue([]),
+        logMigration: jest.fn().mockResolvedValue(undefined),
+        unlogMigration: jest.fn().mockResolvedValue(undefined),
+      };
+      const secondUp = jest.fn().mockResolvedValue(undefined);
+      const runner = createMigrationRunner({
+        storage,
+        logger: { info: jest.fn() },
+        assertLockHeld() {
+          if (lockLost) {
+            throw new Error('Lost migration lock');
+          }
+        },
+        getMigrations: async () => [
+          {
+            name: '001-first.js',
+            async up() {
+              lockLost = true;
+            },
+            down: jest.fn(),
+          },
+          {
+            name: '002-second.js',
+            up: secondUp,
+            down: jest.fn(),
+          },
+        ],
+      });
+
+      await expect(runner.up()).rejects.toThrow('Lost migration lock');
+      expect(storage.logMigration).not.toHaveBeenCalled();
+      expect(secondUp).not.toHaveBeenCalled();
+    });
   });
 });
