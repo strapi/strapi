@@ -168,6 +168,32 @@ See [tests/api/README.md](./tests/api/README.md) for databases, ports and how a 
 
 ---
 
+## Running the CLI tests
+
+The CLI tests live in `tests/cli`. They run the `strapi` and `create-strapi-app` commands in a child process. Build the packages first (`yarn build`), then run them with Vitest:
+
+```bash
+$ yarn workspace @strapi/tests-cli test
+$ TESTS_DATABASE=postgres yarn workspace @strapi/tests-cli test
+$ TESTS_DATABASE=mysql yarn workspace @strapi/tests-cli test
+```
+
+See [tests/cli/README.md](./tests/cli/README.md) for how a test file works and how to debug one.
+
+---
+
+## Running the migration tests
+
+The migration tests live in `tests/migration`. They upgrade a Strapi v4 app ([`examples/complex`](./examples/complex/README.md)) to the code of this repository, then check its data. CI runs them in the `migration_v5` job. A quick local run:
+
+```bash
+$ yarn test:migrations:smoke
+```
+
+See [tests/migration/README.md](./tests/migration/README.md) for the full run and the CI setup.
+
+---
+
 ## Git Conventions
 
 ### Commit messages
