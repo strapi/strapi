@@ -13,6 +13,7 @@ import {
 import { describeIfFeature } from '@strapi/tests-shared/vitest';
 
 import {
+  ERRORS,
   STAGE_MODEL_UID,
   WORKFLOW_MODEL_UID,
   ENTITY_STAGE_ATTRIBUTE,
@@ -706,13 +707,20 @@ describeIfFeature(
         test('It should throw an error if trying to create more than 200 stages', async () => {
           const stagesRes = await requests.admin.put(
             `/review-workflows/workflows/${testWorkflow.id}?populate=*`,
-            { body: { data: { stages: Array(201).fill({ name: 'new stage' }) } } }
+            {
+              // Distinct names, so the request passes the unique-name rule and reaches the stage limit
+              body: {
+                data: {
+                  stages: Array.from({ length: 201 }, (_, index) => ({ name: `stage ${index}` })),
+                },
+              },
+            }
           );
 
           expect(stagesRes.status).toBe(400);
           expect(stagesRes.body.error).toBeDefined();
           expect(stagesRes.body.error.name).toEqual('ValidationError');
-          expect(stagesRes.body.error.message).toBeDefined();
+          expect(stagesRes.body.error.message).toBe(ERRORS.STAGES_LIMIT);
         });
       });
 
