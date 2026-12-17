@@ -18,6 +18,16 @@ export interface IRestoreOptions {
   };
 }
 
+/**
+ * What a restore clears of a model. `strapi::core-store` is an internal model too, so both the
+ * entities and the configuration paths can clear it: either way the admin's security settings
+ * stay (see `getProtectedCoreStoreKeys`), since the transfer will not write them back.
+ */
+const clearParams = (strapi: Core.Strapi, uid: string) =>
+  uid === 'strapi::core-store'
+    ? { where: { key: { $notIn: getProtectedCoreStoreKeys(strapi) } } }
+    : {};
+
 interface IDeleteResults {
   count: number;
   aggregate: { [uid: string]: { count: number } };
@@ -101,7 +111,7 @@ const deleteEntitiesRecords = async (
   });
 
   const modelsPromises = modelsToClear.map(async (uid) => {
-    const result = await strapi.db.query(uid).deleteMany({});
+    const result = await strapi.db.query(uid).deleteMany(clearParams(strapi, uid));
 
     if (result) {
       updateResults(result.count || 0, uid);
@@ -132,12 +142,7 @@ const deleteConfigurationRecords = async (
   const [results, updateResults] = useResults(models);
 
   const deletePromises = models.map(async (uid) => {
-    // The admin's security settings are not replaced by a transfer, so they are not cleared first
-    const params =
-      uid === 'strapi::core-store'
-        ? { where: { key: { $notIn: getProtectedCoreStoreKeys(strapi) } } }
-        : {};
-    const result = await strapi.db.query(uid).deleteMany(params);
+    const result = await strapi.db.query(uid).deleteMany(clearParams(strapi, uid));
 
     if (result) {
       updateResults(result.count, uid);

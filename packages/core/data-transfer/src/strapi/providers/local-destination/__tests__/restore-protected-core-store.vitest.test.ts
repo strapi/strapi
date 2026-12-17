@@ -222,5 +222,24 @@ describe('admin security settings in core_store during a transfer', () => {
       expect(deleteMany).toHaveBeenCalledWith({ where: { key: { $notIn: kept } } });
       expect(deleteMany).toHaveBeenCalledWith({});
     });
+
+    it('keeps the protected keys when the entities path clears strapi::core-store', async () => {
+      // core_store is an internal model: a full restore clears it with the other models
+      const { strapi, query, deleteMany } = createStrapi({ mfaFlag: true });
+      (strapi.get as ReturnType<typeof vi.fn>).mockReturnValue({
+        get: () => [{ uid: 'strapi::core-store' }, { uid: 'strapi::webhook' }],
+      });
+
+      await deleteRecords(strapi, { configuration: { coreStore: false, webhook: false } });
+
+      expect(query.mock.calls.map(([uid]) => uid)).toEqual([
+        'strapi::core-store',
+        'strapi::webhook',
+      ]);
+      expect(deleteMany).toHaveBeenCalledWith({
+        where: { key: { $notIn: [...MFA_KEYS, 'core_admin_auth'] } },
+      });
+      expect(deleteMany).toHaveBeenCalledWith({});
+    });
   });
 });
