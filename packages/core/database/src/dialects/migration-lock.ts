@@ -337,7 +337,7 @@ export const runWithPinnedConnectionLock = async <T>(
         continue;
       }
 
-      if (allowUnlocked === false) {
+      if (wasWaiting || allowUnlocked === false) {
         throw error;
       }
 
