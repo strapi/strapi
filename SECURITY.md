@@ -70,6 +70,15 @@ In your GHSA report, you can ask for:
 
 If you do not state a preference, we credit the GitHub account that filed the report. You may change your preference at any point before the advisory is published. We do not publish email addresses, phone numbers, or any other contact details.
 
+### Duplicate Reports
+
+When more than one report covers the same vulnerability, we keep one advisory as the parent and close the others as duplicates.
+
+- **The parent is the most complete report, not the first one submitted.** We pick the report with the clearest root cause, a working Proof of Concept and the most accurate impact and affected versions. The CNA Operational Rules don't require a first-come order, and who an advisory credits is the advisory author's decision (CNA Operational Rule 5.2.4).
+- **Reporters of duplicates are credited on the parent advisory**, with the GitHub account that filed the duplicate, for the part of the vulnerability their report demonstrates. Ask for **no credit** if you don't want it.
+- **If your duplicate adds something the parent lacks**, such as another code path or a wider affected range, we add it to the parent.
+- **A duplicate's reporter can't see the parent advisory until it is published.** GitHub only shows a draft advisory to its collaborators, and a credit doesn't make you one.
+
 ### Required Report Contents
 
 Your initial report MUST contain all of the following:
