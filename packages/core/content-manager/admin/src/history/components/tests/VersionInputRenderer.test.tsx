@@ -45,23 +45,50 @@ jest.mock('../../../hooks/useDocumentLayout', () => ({
 }));
 
 /**
- * Simulates a custom field that only reads `value` from props (TinyMCE / CKEditor
+ * The user can edit every field, so a field is only disabled when its form is. Without
+ * this, the default context denies every action and fields are always disabled.
+ */
+jest.mock('../../../features/DocumentRBAC', () => ({
+  ...jest.requireActual('../../../features/DocumentRBAC'),
+  useDocumentRBAC: (_consumerName: string, selector: (state: unknown) => unknown) =>
+    selector({
+      canCreateFields: [],
+      canReadFields: [],
+      canUpdateFields: [],
+      canUserAction: () => true,
+    }),
+}));
+
+/**
+ * Simulates a custom field that only reads `value`/`onChange` from props (TinyMCE / CKEditor
  * style) — the contract restored for Edit View in #21163 and missing in History.
  */
-jest.mock('../../../hooks/useLazyComponents', () => ({
-  useLazyComponents: () => ({
-    isLazyLoading: false,
-    lazyComponentStore: {
-      'plugin::test.prop-based': ({ value }: { value?: unknown }) =>
-        React.createElement(
-          'div',
-          { 'data-testid': 'prop-based-custom-field' },
-          value == null || value === '' ? 'MISSING_VALUE' : String(value)
-        ),
-    },
-    cleanup: jest.fn(),
-  }),
-}));
+jest.mock('../../../hooks/useLazyComponents', () => {
+  // Defined once, so that re-renders don't remount the input.
+  const lazyComponentStore = {
+    'plugin::test.prop-based': ({
+      name,
+      label,
+      value,
+      onChange,
+      disabled,
+    }: Pick<React.ComponentProps<'input'>, 'name' | 'value' | 'onChange' | 'disabled'> & {
+      label?: string;
+    }) => (
+      <input
+        aria-label={label}
+        name={name}
+        value={value ?? ''}
+        onChange={onChange}
+        disabled={disabled}
+      />
+    ),
+  };
+
+  return {
+    useLazyComponents: () => ({ isLazyLoading: false, lazyComponentStore, cleanup: jest.fn() }),
+  };
+});
 
 const baseAttribute = {
   type: 'relation' as const,
@@ -278,13 +305,18 @@ describe('VersionInputRenderer custom fields (#27137)', () => {
   const historyContext = {
     selectedVersion,
     configuration: { contentType: { metadatas: {} }, components: {} },
-  } as Partial<HistoryContextValue>;
+  } as unknown as Partial<HistoryContextValue>;
 
-  it('passes the form field value to custom fields that read value from props', async () => {
+  const renderCustomField = ({ disabled }: { disabled: boolean }) =>
     renderRTL(
       // @ts-expect-error — partial HistoryContext is enough for this path
       <HistoryProvider {...historyContext}>
-        <Form method="POST" initialValues={{ custom_body: HISTORY_VALUE }} onSubmit={jest.fn()}>
+        <Form
+          method="PUT"
+          disabled={disabled}
+          initialValues={{ custom_body: HISTORY_VALUE }}
+          onSubmit={jest.fn()}
+        >
           <VersionInputRenderer
             visible
             shouldIgnoreRBAC
@@ -298,7 +330,21 @@ describe('VersionInputRenderer custom fields (#27137)', () => {
       </HistoryProvider>
     );
 
-    expect(await screen.findByTestId('prop-based-custom-field')).toHaveTextContent(HISTORY_VALUE);
-    expect(screen.queryByText('MISSING_VALUE')).not.toBeInTheDocument();
+  it('shows the historical value in a disabled custom field, like on the history page', async () => {
+    renderCustomField({ disabled: true });
+
+    const input = await screen.findByRole('textbox', { name: 'Custom body' });
+    expect(input).toHaveValue(HISTORY_VALUE);
+    expect(input).toBeDisabled();
+  });
+
+  it('passes an onChange bound to the form field', async () => {
+    // The form is enabled here only so that the input can be typed in.
+    const { user } = renderCustomField({ disabled: false });
+
+    const input = await screen.findByRole('textbox', { name: 'Custom body' });
+    await user.clear(input);
+    await user.type(input, 'edited');
+    expect(input).toHaveValue('edited');
   });
 });
