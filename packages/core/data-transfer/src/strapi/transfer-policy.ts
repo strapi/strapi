@@ -93,23 +93,25 @@ export const getProtectedCoreStoreKeys = (strapi: Core.Strapi): string[] => [
 const CORE_STORE_KEY_PATTERN = /^[A-Za-z0-9_.:@/-]+$/;
 
 /**
- * A rough stand-in for a lenient database collation: compatibility-normalised (fullwidth to ASCII),
- * accents and invisible characters removed, whitespace dropped, lowercased. Only used to refuse
- * keys, never to accept one.
+ * The letters and digits of a key, after a lenient fold (compatibility forms such as fullwidth to
+ * ASCII, accents removed, lowercased, `ß` as `ss`, dotless `ı` as `i`), with everything else
+ * dropped. Deliberately coarser than any database collation: it is only used to refuse keys that
+ * are already outside `CORE_STORE_KEY_PATTERN`, never to accept one.
  */
-const foldCoreStoreKey = (key: string): string =>
+const coreStoreKeySkeleton = (key: string): string =>
   key
     .normalize('NFKD')
-    .replace(/[\p{M}\p{Cf}\s]/gu, '')
+    .toLowerCase()
+    .replace(/\u00df/g, 'ss')
     .replace(/\u0131/g, 'i')
-    .toLowerCase();
+    .replace(/[^a-z0-9]/g, '');
 
-const FOLDED_TWO_FACTOR_POLICY_KEYS: ReadonlySet<string> = new Set(
-  ADMIN_MFA_CORE_STORE_KEYS.map((key) => foldCoreStoreKey(key))
+const TWO_FACTOR_POLICY_KEY_SKELETONS: ReadonlySet<string> = new Set(
+  ADMIN_MFA_CORE_STORE_KEYS.map((key) => coreStoreKeySkeleton(key))
 );
 
 const foldsToTwoFactorPolicyKey = (key: string): boolean =>
-  FOLDED_TWO_FACTOR_POLICY_KEYS.has(foldCoreStoreKey(key));
+  TWO_FACTOR_POLICY_KEY_SKELETONS.has(coreStoreKeySkeleton(key));
 
 export type CoreStoreKeyCheck = 'allowed' | 'protected' | 'invalid';
 

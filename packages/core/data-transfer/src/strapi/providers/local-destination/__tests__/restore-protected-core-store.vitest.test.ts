@@ -150,6 +150,9 @@ describe('admin security settings in core_store during a transfer', () => {
       ['with a dotless i', 'core_admin_secur\u0131ty-settings'],
       ['fullwidth', '\uff43\uff4f\uff52\uff45_admin_security-settings'],
       ['with a zero-width space', 'core_admin_mfa-feature-state\u200b'],
+      ['with a control character', 'core_admin_security-settings\u0001'],
+      ['with a soft hyphen', 'core_admin_secu\u00adrity-settings'],
+      ['with other separators', 'core admin security settings'],
     ])('skips a two-factor policy key %s with the flag off too', async (_label, key) => {
       const { strapi, create } = createStrapi({ mfaFlag: false });
 
