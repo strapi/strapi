@@ -1,6 +1,9 @@
 import type { errors } from '@strapi/utils';
 import type { AdminUser, SanitizedAdminUser } from './shared';
 
+/**
+ * /login - Log in as an admin user
+ */
 export declare namespace Login {
   export interface Request {
     query: {
@@ -18,7 +21,7 @@ export declare namespace Login {
       token: string;
       accessToken?: string;
       user: Omit<SanitizedAdminUser, 'permissions'>;
-    } & MfaEnrolmentRequiredFields;
+    };
     errors?: errors.ApplicationError | errors.NotImplementedError;
   }
 }
@@ -57,7 +60,8 @@ export interface MfaChallengeFactors {
  *
  * @experimental Behind the `unstableAdminMfa` future flag.
  */
-export type LoginOrMfaChallenge = Login.Response['data'] | MfaChallengeResponse['data'];
+export type LoginOrMfaChallenge =
+  (Login.Response['data'] & MfaEnrolmentRequiredFields) | MfaChallengeResponse['data'];
 
 /** The session is real; `mfaGraceUntil` is when the account locks if it stays unenrolled. */
 export interface MfaEnrolmentRequiredFields {

@@ -10,7 +10,7 @@ import { MFA_ERROR_CODES } from '../../../../../shared/utils/mfa-error-codes';
 import { Form, type FormHelpers } from '../../../components/Form';
 import { InputRenderer } from '../../../components/FormInputs/Renderer';
 import { Logo } from '../../../components/UnauthenticatedLogo';
-import { useAuth } from '../../../features/Auth';
+import { useMfaLogin } from '../../../features/Auth';
 import {
   UnauthenticatedLayout,
   Column,
@@ -50,7 +50,8 @@ const Login = ({ children }: LoginProps) => {
   const { search: searchString } = useLocation();
   const navigate = useNavigate();
 
-  const { login } = useAuth('Login', (auth) => auth);
+  // `login` with the challenge in its type: an enrolled account gets one instead of a session
+  const login = useMfaLogin('Login', (auth) => auth.loginOrMfaChallenge);
 
   const handleLogin = async (
     body: Parameters<typeof login>[0],

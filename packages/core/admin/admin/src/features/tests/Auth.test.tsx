@@ -22,7 +22,7 @@ import {
   clearUnsavedChangesChecks,
   registerUnsavedChangesCheck,
 } from '../../utils/unsavedChangesRegistry';
-import { useAuth } from '../Auth';
+import { useAuth, useMfaLogin } from '../Auth';
 
 jest.mock('../../hooks/useSessionKeepalive');
 
@@ -1149,7 +1149,7 @@ describe('AuthProvider', () => {
     };
 
     const LoginMfaProbe = () => {
-      const loginMfa = useAuth('LoginMfaProbe', (state) => state.loginMfa);
+      const loginMfa = useMfaLogin('LoginMfaProbe', (state) => state.loginMfa);
       const token = useAuth('LoginMfaProbeToken', (state) => state.token);
 
       return (
@@ -1186,6 +1186,77 @@ describe('AuthProvider', () => {
         triggerSessionExpired();
       });
       await waitFor(() => expect(screen.getByTestId('token')).toHaveTextContent('logged-out'));
+    });
+  });
+
+  describe('the published context', () => {
+    const KeysProbe = () => {
+      const keys = useAuth('KeysProbe', (state) => Object.keys(state).sort().join(','));
+      // @ts-expect-error the second-factor login is not part of the published `AuthContextValue`
+      useAuth('KeysProbe', (state) => state.loginMfa);
+
+      return <span data-testid="keys">{keys}</span>;
+    };
+
+    it('carries no second-factor members: they live in their own internal context', () => {
+      render(<KeysProbe />);
+
+      const keys = screen.getByTestId('keys').textContent!.split(',');
+      expect(keys).toContain('login');
+      expect(keys).not.toContain('loginMfa');
+      expect(keys).not.toContain('loginMfaWebauthn');
+      expect(keys).not.toContain('loginOrMfaChallenge');
+    });
+
+    it('persists no session when `login` is answered with a second-factor challenge', async () => {
+      server.use(
+        http.post('/admin/login', () =>
+          HttpResponse.json({
+            data: {
+              mfaRequired: true,
+              challengeToken: 'challenge',
+              expiresIn: 300,
+              trustedDeviceDays: null,
+              factors: { totp: true, passkey: false, recoveryCode: true },
+            },
+          })
+        )
+      );
+      let result: unknown;
+      const LoginProbe = () => {
+        const login = useAuth('LoginProbe', (state) => state.login);
+        const token = useAuth('LoginProbe', (state) => state.token);
+
+        return (
+          <>
+            <button
+              type="button"
+              onClick={async () => {
+                result = await login({
+                  email: 'a@b.c',
+                  password: 'Testing123!',
+                  rememberMe: false,
+                });
+              }}
+            >
+              log in
+            </button>
+            <span data-testid="token">{token ?? 'logged-out'}</span>
+          </>
+        );
+      };
+
+      const { user } = render(<LoginProbe />);
+      act(() => {
+        triggerSessionExpired();
+      });
+      await waitFor(() => expect(screen.getByTestId('token')).toHaveTextContent('logged-out'));
+
+      await user.click(screen.getByRole('button', { name: /log in/i }));
+
+      await waitFor(() => expect(result).toBeDefined());
+      expect(result).toMatchObject({ data: { mfaRequired: true } });
+      expect(screen.getByTestId('token')).toHaveTextContent('logged-out');
     });
   });
 });

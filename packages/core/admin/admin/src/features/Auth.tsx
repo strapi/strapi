@@ -4,7 +4,11 @@ import { Dialog } from '@strapi/design-system';
 import { useIntl, type MessageDescriptor } from 'react-intl';
 import { useLocation, useNavigate } from 'react-router-dom';
 
-import { Login, type LoginMfa } from '../../../shared/contracts/authentication';
+import {
+  Login,
+  type LoginMfa,
+  type MfaChallengeResponse,
+} from '../../../shared/contracts/authentication';
 import { type MfaWebauthnLogin } from '../../../shared/contracts/mfa';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { createContext } from '../components/Context';
@@ -22,6 +26,7 @@ import {
   useLoginMfaMutation,
   useLoginMfaWebauthnMutation,
   useLoginMutation,
+  useLoginOrMfaChallengeMutation,
   useLogoutMutation,
 } from '../services/auth';
 import { normalizeAdminLocale } from '../translations/normalizeAdminLocale';
@@ -65,27 +70,14 @@ type AdminUserId = string | number | undefined;
  */
 const getAdminUserId = (user?: AdminUserRef): AdminUserId => user?.id ?? user?.email;
 
+/** A `/login` answer that is a second-factor challenge rather than a session. */
+const isMfaChallenge = (data: object): data is MfaChallengeResponse['data'] =>
+  'mfaRequired' in data && (data as { mfaRequired?: unknown }).mfaRequired === true;
+
 interface AuthContextValue {
-  /**
-   * With the `unstableAdminMfa` future flag on, `data` can be an `MfaChallengeResponse` instead of
-   * a session (narrow on `'mfaRequired' in data`); that shape is experimental.
-   */
   login: (
     body: Login.Request['body'] & { rememberMe: boolean }
   ) => Promise<Awaited<ReturnType<ReturnType<typeof useLoginMutation>[0]>>>;
-  /** Persists the session token exactly as `login` does. The trust `trustDevice` asks for arrives
-   * as an httpOnly cookie the panel never sees. */
-  loginMfa: (
-    body: Pick<LoginMfa.Request['body'], 'challengeToken' | 'code' | 'trustDevice'> & {
-      rememberMe: boolean;
-    }
-  ) => Promise<Awaited<ReturnType<ReturnType<typeof useLoginMfaMutation>[0]>>>;
-  /** Satisfies the same challenge with a passkey assertion instead of a code. */
-  loginMfaWebauthn: (
-    body: Pick<MfaWebauthnLogin.Request['body'], 'challengeToken' | 'assertion' | 'trustDevice'> & {
-      rememberMe: boolean;
-    }
-  ) => Promise<Awaited<ReturnType<ReturnType<typeof useLoginMfaWebauthnMutation>[0]>>>;
   logout: () => Promise<void>;
   /**
    * @alpha
@@ -130,6 +122,33 @@ interface AuthContextValue {
 const NOOP_CHECK_USER_HAS_PERMISSIONS: AuthContextValue['checkUserHasPermissions'] = async () => [];
 
 const [Provider, useAuth] = createContext<AuthContextValue>('Auth');
+
+/**
+ * @internal The second-factor login (future flag `unstableAdminMfa`), for the login and
+ * challenge pages. A context of its own, so the published `AuthContextValue` is unchanged.
+ */
+interface MfaLoginContextValue {
+  /** `login`, with what `/login` answers with the feature on: a session, or an
+   * `MfaChallengeResponse` (narrow on `'mfaRequired' in data`). */
+  loginOrMfaChallenge: (
+    body: Login.Request['body'] & { rememberMe: boolean }
+  ) => Promise<Awaited<ReturnType<ReturnType<typeof useLoginOrMfaChallengeMutation>[0]>>>;
+  /** Persists the session token exactly as `login` does. The trust `trustDevice` asks for arrives
+   * as an httpOnly cookie the panel never sees. */
+  loginMfa: (
+    body: Pick<LoginMfa.Request['body'], 'challengeToken' | 'code' | 'trustDevice'> & {
+      rememberMe: boolean;
+    }
+  ) => Promise<Awaited<ReturnType<ReturnType<typeof useLoginMfaMutation>[0]>>>;
+  /** Satisfies the same challenge with a passkey assertion instead of a code. */
+  loginMfaWebauthn: (
+    body: Pick<MfaWebauthnLogin.Request['body'], 'challengeToken' | 'assertion' | 'trustDevice'> & {
+      rememberMe: boolean;
+    }
+  ) => Promise<Awaited<ReturnType<ReturnType<typeof useLoginMfaWebauthnMutation>[0]>>>;
+}
+
+const [MfaLoginProvider, useMfaLogin] = createContext<MfaLoginContextValue>('MfaLogin');
 
 interface AuthProviderProps {
   children: React.ReactNode;
@@ -250,6 +269,7 @@ const AuthProvider = ({
   const navigate = useNavigate();
 
   const [loginMutation] = useLoginMutation();
+  const [loginOrMfaChallengeMutation] = useLoginOrMfaChallengeMutation();
   const [loginMfaMutation] = useLoginMfaMutation();
   const [loginMfaWebauthnMutation] = useLoginMfaWebauthnMutation();
   const [logoutMutation] = useLogoutMutation();
@@ -566,9 +586,10 @@ const AuthProvider = ({
        * There will always be a `data` key in the response
        * because if something fails, it will throw an error.
        *
-       * An enrolled account gets the challenge shape instead: nothing to persist until `/login/mfa`.
+       * With `unstableAdminMfa` on, an enrolled account gets a challenge instead, whatever the type
+       * says: no token, so nothing is persisted. `loginOrMfaChallenge` is the typed way in.
        */
-      if ('data' in res && !('mfaRequired' in res.data)) {
+      if ('data' in res && !isMfaChallenge(res.data)) {
         const { token } = res.data;
 
         resetSessionExpiredNotification();
@@ -583,7 +604,26 @@ const AuthProvider = ({
     [dispatch, loginMutation]
   );
 
-  const loginMfa = React.useCallback<AuthContextValue['loginMfa']>(
+  const loginOrMfaChallenge = React.useCallback<MfaLoginContextValue['loginOrMfaChallenge']>(
+    async ({ rememberMe, ...body }) => {
+      const res = await loginOrMfaChallengeMutation({
+        ...body,
+        deviceId: getOrCreateDeviceId(),
+        rememberMe,
+      });
+
+      // See `login`. An enrolled account has nothing to persist until `/login/mfa`.
+      if ('data' in res && !isMfaChallenge(res.data)) {
+        resetSessionExpiredNotification();
+        establishAdminSession(dispatch, { token: res.data.token, persist: rememberMe });
+      }
+
+      return res;
+    },
+    [dispatch, loginOrMfaChallengeMutation]
+  );
+
+  const loginMfa = React.useCallback<MfaLoginContextValue['loginMfa']>(
     async ({ rememberMe, ...body }) => {
       const res = await loginMfaMutation({ ...body, deviceId: getOrCreateDeviceId(), rememberMe });
 
@@ -599,7 +639,7 @@ const AuthProvider = ({
     [dispatch, loginMfaMutation]
   );
 
-  const loginMfaWebauthn = React.useCallback<AuthContextValue['loginMfaWebauthn']>(
+  const loginMfaWebauthn = React.useCallback<MfaLoginContextValue['loginMfaWebauthn']>(
     async ({ rememberMe, ...body }) => {
       const res = await loginMfaWebauthnMutation({
         ...body,
@@ -749,8 +789,6 @@ const AuthProvider = ({
         token={token}
         user={user}
         login={login}
-        loginMfa={loginMfa}
-        loginMfaWebauthn={loginMfaWebauthn}
         logout={logout}
         permissions={userPermissions}
         checkUserHasPermissions={checkUserHasPermissions ?? NOOP_CHECK_USER_HAS_PERMISSIONS}
@@ -758,7 +796,13 @@ const AuthProvider = ({
         isLoading={isLoading}
         isFetchingPermissions={isFetchingPermissions}
       >
-        {children}
+        <MfaLoginProvider
+          loginOrMfaChallenge={loginOrMfaChallenge}
+          loginMfa={loginMfa}
+          loginMfaWebauthn={loginMfaWebauthn}
+        >
+          {children}
+        </MfaLoginProvider>
       </Provider>
       <Dialog.Root
         open={isSessionLogoutDialogOpen}
@@ -782,5 +826,5 @@ const AuthProvider = ({
   );
 };
 
-export { AuthProvider, getAdminUserId, useAuth, STORAGE_KEYS };
-export type { AuthContextValue, Permission, User };
+export { AuthProvider, getAdminUserId, useAuth, useMfaLogin, STORAGE_KEYS };
+export type { AuthContextValue, MfaLoginContextValue, Permission, User };

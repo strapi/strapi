@@ -119,7 +119,22 @@ const authService = adminApi
       /**
        * Auth methods
        */
-      login: builder.mutation<LoginOrMfaChallenge, Login.Request['body']>({
+      login: builder.mutation<Login.Response['data'], Login.Request['body']>({
+        query: (body) => ({
+          method: 'POST',
+          url: '/admin/login',
+          data: body,
+        }),
+        transformResponse(res: Login.Response) {
+          return res.data;
+        },
+        invalidatesTags: ['Me'],
+      }),
+      /**
+       * `login` typed for what `/login` answers with the `unstableAdminMfa` future flag on: a
+       * session, or a second-factor challenge. Kept apart so `login` keeps its published type.
+       */
+      loginOrMfaChallenge: builder.mutation<LoginOrMfaChallenge, Login.Request['body']>({
         query: (body) => ({
           method: 'POST',
           url: '/admin/login',
@@ -304,6 +319,7 @@ const {
   useRevokeSessionMutation,
   useRevokeAllSessionsMutation,
   useLoginMutation,
+  useLoginOrMfaChallengeMutation,
   useLoginMfaMutation,
   useLoginMfaWebauthnOptionsMutation,
   useLoginMfaWebauthnMutation,
@@ -331,6 +347,7 @@ export {
   useRevokeSessionMutation,
   useRevokeAllSessionsMutation,
   useLoginMutation,
+  useLoginOrMfaChallengeMutation,
   useLoginMfaMutation,
   useLoginMfaWebauthnOptionsMutation,
   useLoginMfaWebauthnMutation,

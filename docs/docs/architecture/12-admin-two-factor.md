@@ -780,7 +780,10 @@ Admin panel:
 - Data layer: `packages/core/admin/admin/src/services/mfa.ts`
 - Step-up: `packages/core/admin/admin/src/components/StepUp/{useStepUp.ts,StepUpFields.tsx,StepUpDialog.tsx}`
 - Profile: `packages/core/admin/admin/src/pages/Profile/TwoFactorSection.tsx`
-- Login: `packages/core/admin/admin/src/pages/Auth/components/MfaChallenge.tsx`
+- Login: `packages/core/admin/admin/src/pages/Auth/components/MfaChallenge.tsx`. The login and
+  challenge pages reach the second-factor login through `useMfaLogin` (`features/Auth.tsx`), an
+  internal context beside `useAuth`, so the published `AuthContextValue` keeps its earlier shape:
+  its `login` is not typed for a challenge, and persists no session when it gets one.
 - Notices: `packages/core/admin/admin/src/features/MfaNotices.tsx`
 
 ## Tests

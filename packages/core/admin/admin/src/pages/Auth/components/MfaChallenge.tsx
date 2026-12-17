@@ -9,7 +9,7 @@ import * as yup from 'yup';
 import { Form, type FormHelpers, useForm } from '../../../components/Form';
 import { InputRenderer } from '../../../components/FormInputs/Renderer';
 import { Logo } from '../../../components/UnauthenticatedLogo';
-import { useAuth } from '../../../features/Auth';
+import { useMfaLogin } from '../../../features/Auth';
 import { useMfaErrorMessage } from '../../../hooks/useMfaErrorMessage';
 import {
   UnauthenticatedLayout,
@@ -90,7 +90,7 @@ const MfaChallenge = () => {
   const { formatMessage } = useIntl();
   const location = useLocation();
   const navigate = useNavigate();
-  const { loginMfa, loginMfaWebauthn } = useAuth('MfaChallenge', (auth) => auth);
+  const { loginMfa, loginMfaWebauthn } = useMfaLogin('MfaChallenge', (auth) => auth);
   const [webauthnOptions] = useLoginMfaWebauthnOptionsMutation();
 
   // Captured once on mount, because the effect below clears `location.state` right after: reading
