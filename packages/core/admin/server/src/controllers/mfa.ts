@@ -18,7 +18,6 @@ import {
 import { hasSuperAdminRole } from '../domain/user';
 import { MFA_ERROR_CODES } from '../../../shared/utils/mfa-error-codes';
 import { PASSKEYS_DISABLED, PASSKEY_NEEDS_ENROLMENT } from '../services/mfa-passkeys';
-import { signOutOtherLogins } from '../services/mfa-sessions';
 
 import type { AdminUser } from '../../../shared/contracts/shared';
 import type {
@@ -145,41 +144,9 @@ export default {
   async me(ctx: Context) {
     const mfa = mfaService();
 
-    const user = ctx.state.user as AdminUser;
-    const userId = String(user.id);
-    const enrolled = await mfa.isEnrolled(userId);
-    const summary = await mfa.summariseUser(user.id);
-    const passkeysUsable = await mfa.passkeysUsable();
-    const totp = enrolled && (await mfa.hasActiveTotp(userId));
-    const { reauthMethods, recentLoginUntil } = await mfa.describeStepUp(ctx);
-
-    // The secret and otpauth URI are returned only by /mfa/enrol, once, and never again.
+    // `ctx.state.user` is the raw row, so `password` is present whenever the account has one
     ctx.body = {
-      data: {
-        enabled: enrolled,
-        // When the earliest active factor was activated
-        enabledAt: enrolled && summary.enabledAt ? summary.enabledAt.toISOString() : null,
-        recoveryCodesRemaining: enrolled ? await mfa.countUnusedRecoveryCodes(userId) : 0,
-        codesAcknowledged: enrolled ? await mfa.areCodesAcknowledged(userId) : false,
-        required: await mfa.isMfaRequiredFor(user),
-        graceUntil: summary.graceUntil ? summary.graceUntil.toISOString() : null,
-        trustedDevicesEnabled: (await mfa.trustedDeviceSettings()).enabled,
-        // Not the org policy alone: an IP-literal `admin.absoluteUrl` (the default production shape)
-        // would otherwise advertise a section whose "Add a passkey" button cannot work.
-        passkeysEnabled: passkeysUsable,
-        // `ctx.state.user` is the raw row, so `password` is present whenever the account has one
-        hasLocalPassword: Boolean(user.password),
-        reauthMethods,
-        recentLoginUntil,
-        factors: {
-          // `enabledAt` is the account's, which a replacement keeps: the app's own row has it too
-          totp: totp
-            ? { enabledAt: summary.enabledAt ? summary.enabledAt.toISOString() : null }
-            : null,
-          passkeys: summary.factors.passkeys,
-          passkeysUsable,
-        },
-      },
+      data: await mfa.describeAccount(ctx, ctx.state.user as AdminUser),
     } satisfies Me.Response;
   },
 
@@ -229,9 +196,8 @@ export default {
   },
 
   /**
-   * Activates the pending authenticator, then signs out every other device of the account: a
-   * session that predates the account's second factor (or its replacement) must not outlive it.
-   * The caller's own device stays signed in. Adding a passkey does not do this.
+   * Activates the pending authenticator, then signs out every other login of the account (see
+   * `confirmEnrolment`). The caller's own login stays signed in.
    */
   async verifyEnrolment(ctx: Context) {
     const mfa = mfaService();
@@ -247,17 +213,8 @@ export default {
     const { code } = ctx.request.body as VerifyEnrolment.Request['body'];
     const userId = String(ctx.state.user.id);
 
-    const { recoveryCodes, replaced } = await mfa.completeEnrolment(userId, code);
-    await signOutOtherLogins(sessionManager('admin'), userId, currentSessionIdOf(ctx));
-    const event = replaced ? 'authenticator_replaced' : 'enabled';
-    // A first enrolment is recorded already seen: the user just did it, and every other login
-    // learns of it anyway, by the email and by being asked for a code at its next login. Raising
-    // it as a security notice after every login only taught people to ignore the notice. A
-    // replaced authenticator stays a notice: it is the step an attacker holding the session takes.
-    await mfa.recordEvent(userId, event, buildSessionMetadataFromContext(ctx), {
-      seen: event === 'enabled',
-    });
-    mfa.notify(userId, event);
+    // Activates the app, signs the other logins out, then records and announces the change
+    const { recoveryCodes, replaced } = await mfa.confirmEnrolment(userId, code, ownRemoval(ctx));
 
     ctx.body = { data: { recoveryCodes, replaced } } satisfies VerifyEnrolment.Response;
   },
@@ -269,13 +226,8 @@ export default {
 
     await assertEnrolled(mfa, userId);
     await spendStepUp(ctx, mfa, 'mfa.recovery-codes.regenerate');
-    const recoveryCodes = await mfa.issueRecoveryCodes(userId);
-    // Its own row rather than the `recovery_codes_issued` marker that `issueRecoveryCodes` writes:
-    // the marker's `seenAt` is the acknowledgement, so it can never double as a notice. Enrolment
-    // issues codes too, but records `enabled`/`authenticator_replaced` instead of this.
-    await mfa.recordEvent(userId, 'recovery_codes_regenerated');
-    // Announced on the hub so the EE audit log records it. Not emailed: see `EMAILED_NOTICES`.
-    mfa.notify(userId, 'recovery_codes_regenerated');
+    // A new set, recorded and announced as regenerated
+    const recoveryCodes = await mfa.regenerateRecoveryCodes(userId);
 
     ctx.body = { data: { recoveryCodes } } satisfies RegenerateRecoveryCodes.Response;
   },

@@ -19,7 +19,7 @@ import type { Core, Data } from '@strapi/types';
 import { MAX_PASSKEYS_PER_USER, type Passkey } from '../../../shared/contracts/mfa';
 import type { PasskeySettings } from '../../../shared/contracts/security-settings';
 import type { MfaConfig } from '../config/mfa';
-import type { AttemptReservation, MfaEventMetadata, MfaEventType } from './mfa';
+import type { AttemptReservation, MfaEventMetadata, MfaEventType } from './mfa-types';
 import { warnOnce } from '../mfa/settings';
 import { sha256Hex } from '../utils/hash';
 import { createMfaQuery } from '../mfa/query';

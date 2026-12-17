@@ -32,15 +32,6 @@ const DEFAULT_USER = {
   roles: [],
 };
 
-/** What `summariseUser` reports for an account with no two-factor state. */
-const NO_SUMMARY = () =>
-  Promise.resolve({
-    enabledAt: null,
-    graceUntil: null,
-    lockedAt: null,
-    factors: { totp: false, passkeys: 0 },
-  });
-
 /**
  * Mirrors `buildCtx` in `authentication.vitest.test.ts` / `session-issuing-paths.vitest.test.ts`: a
  * real `admin::user` row is placed on `ctx.state.user` the way the admin auth strategy does it.
@@ -138,254 +129,19 @@ describe('mfa controller', () => {
   // pinned in `routes/__tests__/mfa.vitest.test.ts`, the policy's own behaviour in
   // `policies/__tests__/isMfaEnabled.vitest.test.ts`.
 
-  test('GET /mfa/me never returns the secret', async () => {
-    const enabledAt = '2026-01-01T00:00:00.000Z';
-    const isEnrolled = vi.fn(() => Promise.resolve(true));
-    const countUnusedRecoveryCodes = vi.fn(() => Promise.resolve(3));
-    const areCodesAcknowledged = vi.fn(() => Promise.resolve(true));
-    const isMfaRequiredFor = vi.fn(() => Promise.resolve(false));
-
-    setStrapi({
-      admin: {
-        services: {
-          mfa: {
-            isEnabled: vi.fn(() => true),
-            isEnrolled,
-            countUnusedRecoveryCodes,
-            areCodesAcknowledged,
-            isMfaRequiredFor,
-            summariseUser: vi.fn(() =>
-              Promise.resolve({
-                enabledAt: new Date(enabledAt),
-                graceUntil: null,
-                lockedAt: null,
-                factors: { totp: true, passkeys: 1 },
-              })
-            ),
-            trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: true, days: 30 })),
-            passkeysUsable: vi.fn(() => Promise.resolve(true)),
-            hasActiveTotp: vi.fn(() => Promise.resolve(true)),
-          },
-        },
-      },
-    });
-
-    // A row carrying a field the response must never echo, whatever it is called
-    const { ctx } = buildCtx({}, { secret: 'enc:top-secret-ciphertext' });
+  // What the account looks like is the service's (`mfa-profile`), tested there with one read of
+  // each source. The handler only hands it the request and the caller's raw row.
+  test('GET /mfa/me answers what the service describes for the caller row', async () => {
+    const data = { enabled: false, factors: { totp: null, passkeys: 0, passkeysUsable: true } };
+    const describeAccount = vi.fn(() => Promise.resolve(data));
+    setStrapi({ admin: { services: { mfa: { isEnabled: () => true, describeAccount } } } });
+    const { ctx } = buildCtx({}, { password: 'hashed' });
 
     await mfaController.me(ctx);
 
-    // An exact match, not a subset match: a mutant that leaks `secret`/`mfaSecret` onto the body
-    // alongside these fields would fail `toEqual` even though it would still pass a
-    // `toMatchObject` check on the same four keys.
-    expect(ctx.body).toEqual({
-      data: {
-        enabled: true,
-        enabledAt,
-        recoveryCodesRemaining: 3,
-        codesAcknowledged: true,
-        required: false,
-        graceUntil: null,
-        trustedDevicesEnabled: true,
-        passkeysEnabled: true,
-        hasLocalPassword: false,
-        reauthMethods: [],
-        recentLoginUntil: null,
-        factors: { totp: { enabledAt }, passkeys: 1, passkeysUsable: true },
-      },
-    });
-    expect(JSON.stringify(ctx.body)).not.toContain('top-secret-ciphertext');
-  });
-
-  describe('me (enforcement fields)', () => {
-    test('reports required and the grace deadline for a required, unenrolled user', async () => {
-      const graceUntil = new Date('2026-09-11T10:00:00.000Z');
-      const isMfaRequiredFor = vi.fn(() => Promise.resolve(true));
-      setStrapi({
-        admin: {
-          services: {
-            mfa: {
-              isEnabled: () => true,
-              isEnrolled: vi.fn(() => Promise.resolve(false)),
-              isMfaRequiredFor,
-              summariseUser: vi.fn(() =>
-                Promise.resolve({
-                  enabledAt: null,
-                  graceUntil,
-                  lockedAt: null,
-                  factors: { totp: false, passkeys: 0 },
-                })
-              ),
-              trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: true, days: 30 })),
-              passkeysUsable: vi.fn(() => Promise.resolve(true)),
-              hasActiveTotp: vi.fn(() => Promise.resolve(true)),
-            },
-          },
-        },
-      });
-      const { ctx } = buildCtx();
-
-      await mfaController.me(ctx);
-
-      expect(isMfaRequiredFor).toHaveBeenCalledWith(expect.objectContaining({ id: 7 }));
-      expect(ctx.body).toEqual({
-        data: {
-          enabled: false,
-          enabledAt: null,
-          recoveryCodesRemaining: 0,
-          codesAcknowledged: false,
-          required: true,
-          graceUntil: '2026-09-11T10:00:00.000Z',
-          trustedDevicesEnabled: true,
-          passkeysEnabled: true,
-          hasLocalPassword: false,
-          reauthMethods: [],
-          recentLoginUntil: null,
-          factors: { totp: null, passkeys: 0, passkeysUsable: true },
-        },
-      });
-    });
-
-    test('reports required: false and graceUntil: null when nothing applies', async () => {
-      setStrapi({
-        admin: {
-          services: {
-            mfa: {
-              isEnabled: () => true,
-              isEnrolled: vi.fn(() => Promise.resolve(false)),
-              isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
-              summariseUser: vi.fn(NO_SUMMARY),
-              trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: true, days: 30 })),
-              passkeysUsable: vi.fn(() => Promise.resolve(true)),
-              hasActiveTotp: vi.fn(() => Promise.resolve(true)),
-            },
-          },
-        },
-      });
-      const { ctx } = buildCtx();
-
-      await mfaController.me(ctx);
-
-      expect(ctx.body.data).toEqual(expect.objectContaining({ required: false, graceUntil: null }));
-    });
-
-    test('reports trustedDevicesEnabled: false when the organisation does not offer trust', async () => {
-      setStrapi({
-        admin: {
-          services: {
-            mfa: {
-              isEnabled: () => true,
-              isEnrolled: vi.fn(() => Promise.resolve(false)),
-              isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
-              summariseUser: vi.fn(NO_SUMMARY),
-              trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: false, days: 30 })),
-              passkeysUsable: vi.fn(() => Promise.resolve(true)),
-              hasActiveTotp: vi.fn(() => Promise.resolve(true)),
-            },
-          },
-        },
-      });
-      const { ctx } = buildCtx();
-
-      await mfaController.me(ctx);
-
-      expect((ctx.body as any).data.trustedDevicesEnabled).toBe(false);
-    });
-
-    test('reports passkeysEnabled: false when the organisation has turned passkeys off', async () => {
-      setStrapi({
-        admin: {
-          services: {
-            mfa: {
-              isEnabled: () => true,
-              isEnrolled: vi.fn(() => Promise.resolve(false)),
-              isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
-              summariseUser: vi.fn(NO_SUMMARY),
-              trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: true, days: 30 })),
-              passkeysUsable: vi.fn(() => Promise.resolve(false)),
-            },
-          },
-        },
-      });
-      const { ctx } = buildCtx();
-
-      await mfaController.me(ctx);
-
-      expect(ctx.body.data.passkeysEnabled).toBe(false);
-    });
-
-    // The RP half of `passkeysUsable` is pinned in the service tests. This pins what an account
-    // whose only factor is a passkey sees once the organisation turns passkeys off: still
-    // enrolled, its passkey counted, and nothing saying the passkey works.
-    test('reports a passkey-only account as enrolled, with its kept passkeys not usable', async () => {
-      const hasActiveTotp = vi.fn(() => Promise.resolve(false));
-      setStrapi({
-        admin: {
-          services: {
-            mfa: {
-              isEnabled: () => true,
-              isEnrolled: vi.fn(() => Promise.resolve(true)),
-              isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
-              countUnusedRecoveryCodes: vi.fn(() => Promise.resolve(10)),
-              areCodesAcknowledged: vi.fn(() => Promise.resolve(true)),
-              summariseUser: vi.fn(() =>
-                Promise.resolve({
-                  enabledAt: new Date('2026-01-01T00:00:00.000Z'),
-                  graceUntil: null,
-                  lockedAt: null,
-                  factors: { totp: false, passkeys: 2 },
-                })
-              ),
-              trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: true, days: 30 })),
-              passkeysUsable: vi.fn(() => Promise.resolve(false)),
-              hasActiveTotp,
-            },
-          },
-        },
-      });
-      const { ctx } = buildCtx();
-
-      await mfaController.me(ctx);
-
-      expect(hasActiveTotp).toHaveBeenCalledWith('7');
-      expect(ctx.body.data).toEqual(
-        expect.objectContaining({
-          enabled: true,
-          passkeysEnabled: false,
-          factors: { totp: null, passkeys: 2, passkeysUsable: false },
-        })
-      );
-    });
-
-    // `PasskeysCard` reads this to know whether the server's
-    // password-less exemption in `updateSettings` could ever apply to the caller. `ctx.state.user`
-    // is the raw `admin::user` row (see `strategies/admin.ts`), so a hashed password on the row
-    // must be reported as `true`, and its absence (the SSO-only shape) as `false`.
-    test('reports hasLocalPassword from the actor row, not just its presence in the default fixture', async () => {
-      setStrapi({
-        admin: {
-          services: {
-            mfa: {
-              isEnabled: () => true,
-              isEnrolled: vi.fn(() => Promise.resolve(false)),
-              isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
-              summariseUser: vi.fn(NO_SUMMARY),
-              trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: true, days: 30 })),
-              passkeysUsable: vi.fn(() => Promise.resolve(true)),
-              hasActiveTotp: vi.fn(() => Promise.resolve(true)),
-            },
-          },
-        },
-      });
-
-      const { ctx: withPassword } = buildCtx({}, { password: 'hashed' });
-      await mfaController.me(withPassword);
-      expect(withPassword.body.data.hasLocalPassword).toBe(true);
-
-      const { ctx: withoutPassword } = buildCtx({}, { password: null });
-      await mfaController.me(withoutPassword);
-      expect(withoutPassword.body.data.hasLocalPassword).toBe(false);
-    });
+    expect(describeAccount).toHaveBeenCalledWith(ctx, ctx.state.user);
+    expect(ctx.state.user).toMatchObject({ id: 7, password: 'hashed' });
+    expect(ctx.body).toEqual({ data });
   });
 
   test('enrol spends a step-up for mfa.enrol, and nothing is stored without one', async () => {
@@ -439,66 +195,40 @@ describe('mfa controller', () => {
     expect(consumeStepUp).not.toHaveBeenCalled();
   });
 
-  test('enrol/verify returns recovery codes exactly once, and notifies of the change', async () => {
-    const completeEnrolment = vi.fn(() =>
-      Promise.resolve({ recoveryCodes: ['AAAAA-BBBBB', 'CCCCC-DDDDD'], replaced: false })
-    );
-    const recordEvent = vi.fn(() => Promise.resolve());
-    const notify = vi.fn();
-
-    buildStrapiWithSessionManager({
-      isEnabled: vi.fn(() => true),
-      completeEnrolment,
-      recordEvent,
-      notify,
-    });
-
-    const { ctx } = buildCtx({ code: '123456' });
-
-    await mfaController.verifyEnrolment(ctx);
-
-    expect(completeEnrolment).toHaveBeenCalledWith('7', '123456');
-    expect(ctx.body).toEqual({
-      data: { recoveryCodes: ['AAAAA-BBBBB', 'CCCCC-DDDDD'], replaced: false },
-    });
-    expect(recordEvent).toHaveBeenCalledWith('7', 'enabled', expect.any(Object), { seen: true });
-    // Notified after being recorded: `notify` is the eventHub/best-effort-email half,
-    // `recordEvent` is the in-app notice feed -- both run, in that order.
-    expect(notify).toHaveBeenCalledWith('7', 'enabled');
-    expect(recordEvent.mock.invocationCallOrder[0]).toBeLessThan(
-      notify.mock.invocationCallOrder[0]
-    );
-  });
-
-  test('a second call to enrol/verify does not return codes again', async () => {
-    // A real second call fails: the account is already enrolled and the TOTP step was already
-    // consumed on the first call, so `completeEnrolment` rejects exactly as it does at the
-    // service layer. The controller must not paper over that with a second set of codes.
-    const completeEnrolment = vi
+  // The activation, the eviction of the other logins, the event and the notice are the service's
+  // `confirmEnrolment` (tested there); the handler hands it the caller's login and context.
+  test('enrol/verify confirms the enrolment for the caller login and returns the codes once', async () => {
+    const confirmEnrolment = vi
       .fn()
       .mockResolvedValueOnce({ recoveryCodes: ['AAAAA-BBBBB'], replaced: false })
       .mockRejectedValueOnce(new errors.ValidationError('Invalid code'));
-    const recordEvent = vi.fn(() => Promise.resolve());
-    const notify = vi.fn();
+    buildStrapiWithSessionManager({ isEnabled: vi.fn(() => true), confirmEnrolment });
 
-    buildStrapiWithSessionManager({
-      isEnabled: vi.fn(() => true),
-      completeEnrolment,
-      recordEvent,
-      notify,
-    });
-
-    const { ctx: firstCtx } = buildCtx({ code: '123456' });
+    const { ctx: firstCtx } = buildCtx({ code: '123456' }, {}, { session: { id: 's-current' } });
     await mfaController.verifyEnrolment(firstCtx);
+
+    expect(confirmEnrolment).toHaveBeenCalledWith('7', '123456', {
+      keepSessionId: 's-current',
+      metadata: expect.any(Object),
+    });
     expect(firstCtx.body).toEqual({ data: { recoveryCodes: ['AAAAA-BBBBB'], replaced: false } });
 
+    // A second call fails in the service (the step is spent); no second set of codes
     const { ctx: secondCtx } = buildCtx({ code: '123456' });
     await expect(mfaController.verifyEnrolment(secondCtx)).rejects.toMatchObject({
       name: 'ValidationError',
     });
     expect(secondCtx.body).toBeUndefined();
-    expect(recordEvent).toHaveBeenCalledTimes(1);
-    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  test('enrol/verify refuses a malformed code before the service is asked', async () => {
+    const confirmEnrolment = vi.fn();
+    buildStrapiWithSessionManager({ isEnabled: vi.fn(() => true), confirmEnrolment });
+
+    await expect(
+      mfaController.verifyEnrolment(buildCtx({ code: '123456', extra: 1 }).ctx)
+    ).rejects.toMatchObject({ name: 'ValidationError' });
+    expect(confirmEnrolment).not.toHaveBeenCalled();
   });
 
   test('enrol starts the enrolment once the step-up is spent', async () => {
@@ -515,109 +245,15 @@ describe('mfa controller', () => {
     expect(ctx.body).toEqual({ data: { secret: 's', otpauthUri: 'otpauth://x' } });
   });
 
-  test('verifyEnrolment records authenticator_replaced when the service reports a replacement', async () => {
-    const recordEvent = vi.fn(() => Promise.resolve());
-    const notify = vi.fn();
-    const completeEnrolment = vi.fn(() =>
-      Promise.resolve({ recoveryCodes: ['A'], replaced: true })
-    );
-    buildStrapiWithSessionManager({
-      isEnabled: () => true,
-      completeEnrolment,
-      recordEvent,
-      notify,
-    });
-    const { ctx } = buildCtx({ code: '123456' });
+  test('enrol/verify without a session manager activates nothing', async () => {
+    const confirmEnrolment = vi.fn();
+    setStrapi({ admin: { services: { mfa: { isEnabled: () => true, confirmEnrolment } } } });
+    const { ctx, internalServerError } = buildCtx({ code: '123456' });
 
     await mfaController.verifyEnrolment(ctx);
 
-    expect(recordEvent).toHaveBeenCalledWith('7', 'authenticator_replaced', expect.any(Object), {
-      seen: false,
-    });
-    expect(notify).toHaveBeenCalledWith('7', 'authenticator_replaced');
-    expect(ctx.body).toEqual({ data: { recoveryCodes: ['A'], replaced: true } });
-  });
-
-  // The user just set it up themselves; a notice about it at every later login was noise.
-  test('verifyEnrolment records a first enrolment as already seen', async () => {
-    const recordEvent = vi.fn(() => Promise.resolve());
-    const notify = vi.fn();
-    const completeEnrolment = vi.fn(() =>
-      Promise.resolve({ recoveryCodes: ['A'], replaced: false })
-    );
-    buildStrapiWithSessionManager({
-      isEnabled: () => true,
-      completeEnrolment,
-      recordEvent,
-      notify,
-    });
-    const { ctx } = buildCtx({ code: '123456' });
-
-    await mfaController.verifyEnrolment(ctx);
-
-    expect(recordEvent).toHaveBeenCalledWith('7', 'enabled', expect.any(Object), { seen: true });
-    // Still emailed and audited.
-    expect(notify).toHaveBeenCalledWith('7', 'enabled');
-  });
-
-  describe('enrol/verify signs out the other devices', () => {
-    test.each([
-      ['a first enrolment', false],
-      ['an authenticator replacement', true],
-    ])('%s keeps the caller login family and evicts every other one', async (_label, replaced) => {
-      const completeEnrolment = vi.fn(() => Promise.resolve({ recoveryCodes: ['A'], replaced }));
-      const recordEvent = vi.fn(() => Promise.resolve());
-      const { invalidateOtherFamilies, invalidateRefreshToken, findSession } =
-        buildStrapiWithSessionManager({
-          isEnabled: () => true,
-          completeEnrolment,
-          recordEvent,
-        });
-      const { ctx } = buildCtx({ code: '123456' }, {}, { session: { id: 's-current' } });
-
-      await mfaController.verifyEnrolment(ctx);
-
-      // The family comes from the caller's session row
-      expect(findSession).toHaveBeenCalledWith('s-current');
-      expect(invalidateOtherFamilies).toHaveBeenCalledTimes(1);
-      expect(invalidateOtherFamilies).toHaveBeenCalledWith('7', 'family-current');
-      expect(invalidateRefreshToken).not.toHaveBeenCalled();
-      // After the authenticator is active, before the change is recorded
-      expect(completeEnrolment.mock.invocationCallOrder[0]).toBeLessThan(
-        invalidateOtherFamilies.mock.invocationCallOrder[0]
-      );
-      expect(invalidateOtherFamilies.mock.invocationCallOrder[0]).toBeLessThan(
-        recordEvent.mock.invocationCallOrder[0]
-      );
-    });
-
-    test('a wrong code evicts nobody', async () => {
-      const completeEnrolment = vi.fn(() =>
-        Promise.reject(new errors.ValidationError('Invalid code'))
-      );
-      const { invalidateRefreshToken, listSessions } = buildStrapiWithSessionManager({
-        isEnabled: () => true,
-        completeEnrolment,
-      });
-      const { ctx } = buildCtx({ code: '123456' }, {}, { session: { id: 's-current' } });
-
-      await expect(mfaController.verifyEnrolment(ctx)).rejects.toMatchObject({
-        name: 'ValidationError',
-      });
-      expect(listSessions).not.toHaveBeenCalled();
-      expect(invalidateRefreshToken).not.toHaveBeenCalled();
-    });
-
-    test('without a session manager nothing is activated', async () => {
-      const completeEnrolment = vi.fn();
-      setStrapi({ admin: { services: { mfa: { isEnabled: () => true, completeEnrolment } } } });
-      const { ctx, internalServerError } = buildCtx({ code: '123456' });
-
-      await mfaController.verifyEnrolment(ctx);
-
-      expect(internalServerError).toHaveBeenCalled();
-      expect(completeEnrolment).not.toHaveBeenCalled();
-    });
+    expect(internalServerError).toHaveBeenCalled();
+    expect(confirmEnrolment).not.toHaveBeenCalled();
   });
 
   test('disable spends a step-up for mfa.disable before anything is changed', async () => {
@@ -844,12 +480,12 @@ describe('mfa controller', () => {
 
   test('regenerating codes spends a step-up, and issues nothing without one', async () => {
     const consumeStepUp = vi.fn(() => Promise.reject(new errors.ForbiddenError('Invalid step-up')));
-    const issueRecoveryCodes = vi.fn();
+    const regenerateRecoveryCodes = vi.fn();
 
     setStrapi({
       admin: {
         services: {
-          mfa: { isEnabled: vi.fn(() => true), consumeStepUp, issueRecoveryCodes },
+          mfa: { isEnabled: vi.fn(() => true), consumeStepUp, regenerateRecoveryCodes },
         },
       },
     });
@@ -867,12 +503,12 @@ describe('mfa controller', () => {
       name: 'ForbiddenError',
     });
     expect(consumeStepUp).toHaveBeenCalledWith(ctx, 'mfa.recovery-codes.regenerate', {});
-    expect(issueRecoveryCodes).not.toHaveBeenCalled();
+    expect(regenerateRecoveryCodes).not.toHaveBeenCalled();
   });
 
   test('regenerating codes on an account with no factor is refused before the step-up', async () => {
     const consumeStepUp = vi.fn(() => Promise.resolve());
-    const issueRecoveryCodes = vi.fn();
+    const regenerateRecoveryCodes = vi.fn();
     setStrapi({
       admin: {
         services: {
@@ -880,7 +516,7 @@ describe('mfa controller', () => {
             isEnabled: () => true,
             isEnrolled: vi.fn(() => Promise.resolve(false)),
             consumeStepUp,
-            issueRecoveryCodes,
+            regenerateRecoveryCodes,
           },
         },
       },
@@ -890,24 +526,16 @@ describe('mfa controller', () => {
       name: 'ValidationError',
     });
     expect(consumeStepUp).not.toHaveBeenCalled();
-    expect(issueRecoveryCodes).not.toHaveBeenCalled();
+    expect(regenerateRecoveryCodes).not.toHaveBeenCalled();
   });
 
-  test('regenerating codes records a recovery_codes_regenerated event, not the acknowledgement marker', async () => {
+  test('regenerating codes returns the set the service regenerated', async () => {
     const consumeStepUp = vi.fn(() => Promise.resolve());
-    const issueRecoveryCodes = vi.fn(() => Promise.resolve(['aaaa-bbbb']));
-    const recordEvent = vi.fn(() => Promise.resolve(1));
-    const notify = vi.fn();
+    const regenerateRecoveryCodes = vi.fn(() => Promise.resolve(['aaaa-bbbb']));
     setStrapi({
       admin: {
         services: {
-          mfa: {
-            isEnabled: vi.fn(() => true),
-            consumeStepUp,
-            issueRecoveryCodes,
-            recordEvent,
-            notify,
-          },
+          mfa: { isEnabled: vi.fn(() => true), consumeStepUp, regenerateRecoveryCodes },
         },
       },
     });
@@ -915,8 +543,10 @@ describe('mfa controller', () => {
 
     await mfaController.regenerateRecoveryCodes(ctx);
 
-    expect(recordEvent).toHaveBeenCalledWith('7', 'recovery_codes_regenerated');
-    expect(notify).toHaveBeenCalledWith('7', 'recovery_codes_regenerated');
+    expect(consumeStepUp.mock.invocationCallOrder[0]).toBeLessThan(
+      regenerateRecoveryCodes.mock.invocationCallOrder[0]
+    );
+    expect(regenerateRecoveryCodes).toHaveBeenCalledWith('7');
     expect(ctx.body).toEqual({ data: { recoveryCodes: ['aaaa-bbbb'] } });
   });
 
@@ -1815,39 +1445,6 @@ describe('mfa controller', () => {
         name: 'ForbiddenError',
       });
       expect(reauthenticationOptions).not.toHaveBeenCalled();
-    });
-
-    test('/mfa/me reports the step-up methods and the recent-login deadline', async () => {
-      setStrapi({
-        admin: {
-          services: {
-            mfa: {
-              isEnabled: () => true,
-              isEnrolled: vi.fn(() => Promise.resolve(false)),
-              isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
-              summariseUser: NO_SUMMARY,
-              trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: true, days: 30 })),
-              passkeysUsable: vi.fn(() => Promise.resolve(false)),
-              hasActiveTotp: vi.fn(() => Promise.resolve(false)),
-              describeStepUp: vi.fn(() =>
-                Promise.resolve({
-                  reauthMethods: ['recent-login'],
-                  recentLoginUntil: '2026-12-10T10:05:00.000Z',
-                })
-              ),
-            },
-          },
-        },
-      });
-      const { ctx } = buildCtx();
-
-      await mfaController.me(ctx);
-
-      expect(ctx.body.data).toMatchObject({
-        reauthMethods: ['recent-login'],
-        recentLoginUntil: '2026-12-10T10:05:00.000Z',
-      });
-      expect(mfaDouble().describeStepUp).toHaveBeenCalledWith(ctx);
     });
   });
 });

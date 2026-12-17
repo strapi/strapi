@@ -6930,3 +6930,143 @@ describe('mfa service: passkey login', () => {
     expect(challenges[0].attempts).toBe(0);
   });
 });
+
+describe('mfa service: confirming an enrolment', () => {
+  /** A session store holding the caller's login; `failing` makes the eviction throw. */
+  const withSessions = (strapi: Record<string, unknown>, { failing = false } = {}) => {
+    const order: string[] = [];
+    const invalidateOtherFamilies = vi.fn(async (_userId: string, keep: string) => {
+      if (failing) {
+        throw new Error('session store down');
+      }
+      order.push(`evict:all-but:${keep}`);
+    });
+    const invalidateRefreshToken = vi.fn(async () => {
+      order.push('evict:all');
+    });
+    strapi.sessionManager = Object.assign(
+      vi.fn(() => ({
+        findSession: vi.fn(async (id: string) =>
+          id === 's-current'
+            ? { sessionId: id, familyId: 'family-current', userId: '1', origin: 'admin' }
+            : null
+        ),
+        invalidateOtherFamilies,
+        invalidateRefreshToken,
+      })),
+      { hasOrigin: () => true }
+    );
+    return { invalidateOtherFamilies, invalidateRefreshToken, order };
+  };
+
+  const setup = () => {
+    const fixture = buildStrapi();
+    const service = createMfaService(defaultDeps(fixture.strapi));
+    const confirm = async (keepSessionId?: string) => {
+      const { secret } = await service.beginEnrolment('1');
+      return service.confirmEnrolment(
+        '1',
+        generateTotp({ secret: base32Decode(secret), step: 30, digits: 6 }),
+        { keepSessionId, metadata: { deviceName: 'Firefox' } }
+      );
+    };
+    return { ...fixture, service, confirm };
+  };
+
+  test('a first enrolment returns the codes, keeps the caller login, then records it as seen', async () => {
+    const { strapi, events, confirm } = setup();
+    const { invalidateOtherFamilies, order } = withSessions(strapi as never);
+
+    const result = await confirm('s-current');
+
+    expect(result).toEqual({
+      recoveryCodes: expect.arrayContaining([expect.any(String)]),
+      replaced: false,
+    });
+    expect(invalidateOtherFamilies).toHaveBeenCalledWith('1', 'family-current');
+    expect(order).toEqual(['evict:all-but:family-current']);
+    const enabled = events.filter((event) => event.type === 'enabled');
+    expect(enabled).toEqual([
+      expect.objectContaining({ metadata: { deviceName: 'Firefox' }, seenAt: expect.any(Date) }),
+    ]);
+    expect(strapi.eventHub.emit).toHaveBeenCalledWith('admin.mfa.enabled', { userId: '1' });
+  });
+
+  test('a replacement is recorded as a notice the other logins see', async () => {
+    const { strapi, events, confirm } = setup();
+    withSessions(strapi as never);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    let second;
+    try {
+      await confirm('s-current');
+      // The next code: the one just spent cannot confirm the replacement
+      vi.advanceTimersByTime(30_000);
+      second = await confirm('s-current');
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(second.replaced).toBe(true);
+    expect(events.filter((event) => event.type === 'authenticator_replaced')).toEqual([
+      expect.objectContaining({ seenAt: null }),
+    ]);
+    expect(strapi.eventHub.emit).toHaveBeenCalledWith('admin.mfa.authenticator.replaced', {
+      userId: '1',
+    });
+  });
+
+  test('without a caller session every login is signed out', async () => {
+    const { strapi, confirm } = setup();
+    const { invalidateRefreshToken, invalidateOtherFamilies } = withSessions(strapi as never);
+
+    await confirm();
+
+    expect(invalidateRefreshToken).toHaveBeenCalledWith('1');
+    expect(invalidateOtherFamilies).not.toHaveBeenCalled();
+  });
+
+  test('a wrong code evicts nobody and records nothing', async () => {
+    const { strapi, service, events } = setup();
+    const { invalidateOtherFamilies, invalidateRefreshToken } = withSessions(strapi as never);
+    await service.beginEnrolment('1');
+
+    await expect(
+      service.confirmEnrolment('1', '000000', { keepSessionId: 's-current' })
+    ).rejects.toMatchObject({ name: 'ValidationError' });
+
+    expect(invalidateOtherFamilies).not.toHaveBeenCalled();
+    expect(invalidateRefreshToken).not.toHaveBeenCalled();
+    expect(events.filter((event) => event.type === 'enabled')).toHaveLength(0);
+    expect(strapi.eventHub.emit).not.toHaveBeenCalledWith('admin.mfa.enabled', { userId: '1' });
+  });
+
+  test('a failed eviction is reported and nothing is recorded or announced', async () => {
+    const { strapi, events, confirm } = setup();
+    withSessions(strapi as never, { failing: true });
+
+    await expect(confirm('s-current')).rejects.toThrow('session store down');
+
+    expect(events.filter((event) => event.type === 'enabled')).toHaveLength(0);
+    expect(strapi.eventHub.emit).not.toHaveBeenCalledWith('admin.mfa.enabled', { userId: '1' });
+  });
+});
+
+describe('mfa service: regenerating recovery codes', () => {
+  test('issues a new set, records it as regenerated and announces it', async () => {
+    const { strapi, events, recoveryRows } = buildStrapi();
+    const service = createMfaService(defaultDeps(strapi));
+
+    const codes = await service.regenerateRecoveryCodes('1');
+
+    expect(codes).toHaveLength(MFA_DEFAULTS.recoveryCodeCount);
+    expect(recoveryRows).toHaveLength(MFA_DEFAULTS.recoveryCodeCount);
+    // The acknowledgement marker and the notice are separate rows
+    expect(events.map((event) => event.type)).toEqual([
+      'recovery_codes_issued',
+      'recovery_codes_regenerated',
+    ]);
+    expect(strapi.eventHub.emit).toHaveBeenCalledWith('admin.mfa.recovery.codes.regenerated', {
+      userId: '1',
+    });
+  });
+});

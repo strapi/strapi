@@ -3,7 +3,7 @@ import { getDeviceName } from '@strapi/utils';
 import type { Core, Data } from '@strapi/types';
 import type { TrustedDevice } from '../../../shared/contracts/mfa';
 import type { TrustedDeviceSettings } from '../../../shared/contracts/security-settings';
-import type { MfaEventMetadata, MfaEventType } from './mfa';
+import type { MfaEventMetadata, MfaEventType } from './mfa-types';
 import { createMfaQuery } from '../mfa/query';
 import { isMfaFlagOn } from '../mfa/flag';
 import { TRUSTED_DEVICE_UID } from '../mfa/models';

@@ -36,9 +36,19 @@ const TOKEN_BYTES = 32;
 
 export type StepUpCredential = Reauth.Request['body'];
 
-interface StepUpUser {
+export interface StepUpUser {
   id: Data.ID;
   password?: string | null;
+}
+
+/** What decides an enrolled account's step-up methods, when the caller has read it already. */
+export interface StepUpFacts {
+  enrolled: boolean;
+  totp: boolean;
+  recoveryCodes: number;
+  /** Zero while the passkey policy is off, as `countUsablePasskeys` counts. */
+  usablePasskeys: number;
+  passkeysUsable: boolean;
 }
 
 export interface StepUpDeps {
@@ -110,21 +120,27 @@ export const createStepUp = (deps: StepUpDeps) => {
     return user as StepUpUser;
   };
 
-  /** The methods an account can step up with now, in the order the UI offers them. */
+  /** The methods an account can step up with now, in the order the UI offers them. `facts`, when
+   * the caller already read them, saves reading the account's factors again. */
   const reauthMethods = async (
     user: StepUpUser,
-    family: AdminSessionFamily | null
+    family: AdminSessionFamily | null,
+    facts?: StepUpFacts
   ): Promise<ReauthMethod[]> => {
     const userId = String(user.id);
 
-    if (await deps.isEnrolled(userId)) {
-      const [totp, codes, passkeys] = await Promise.all([
-        deps.hasActiveTotp(userId),
-        deps.countUnusedRecoveryCodes(userId),
-        deps.countUsablePasskeys(userId),
-      ]);
+    if (facts ? facts.enrolled : await deps.isEnrolled(userId)) {
+      const [totp, codes, passkeys] = facts
+        ? [facts.totp, facts.recoveryCodes, facts.usablePasskeys]
+        : await Promise.all([
+            deps.hasActiveTotp(userId),
+            deps.countUnusedRecoveryCodes(userId),
+            deps.countUsablePasskeys(userId),
+          ]);
       const methods: ReauthMethod[] = [];
-      if (passkeys > 0 && (await deps.passkeysUsable())) methods.push('passkey');
+      if (passkeys > 0 && (facts ? facts.passkeysUsable : await deps.passkeysUsable())) {
+        methods.push('passkey');
+      }
       if (totp) methods.push('totp');
       if (codes > 0) methods.push('recovery');
       return methods;
@@ -156,18 +172,22 @@ export const createStepUp = (deps: StepUpDeps) => {
     return deps.sessionFamily(sessionId);
   };
 
-  /** What `/mfa/me` reports, for the account behind `ctx`. */
+  /**
+   * What `/mfa/me` reports, for the account behind `ctx`. `known` carries what the caller already
+   * read: the account row (its password decides the method) and its factors.
+   */
   const describe = async (
-    ctx: Context
+    ctx: Context,
+    known: { user?: StepUpUser; facts?: StepUpFacts } = {}
   ): Promise<{ reauthMethods: ReauthMethod[]; recentLoginUntil: string | null }> => {
-    const user = await loadUser((ctx.state.user as StepUpUser).id);
+    const user = known.user ?? (await loadUser((ctx.state.user as StepUpUser).id));
     const family = await familyOf(ctx);
     if (!family) {
       return { reauthMethods: [], recentLoginUntil: null };
     }
     const until = recentLoginUntil(user, family);
     return {
-      reauthMethods: await reauthMethods(user, family),
+      reauthMethods: await reauthMethods(user, family, known.facts),
       recentLoginUntil: until ? until.toISOString() : null,
     };
   };

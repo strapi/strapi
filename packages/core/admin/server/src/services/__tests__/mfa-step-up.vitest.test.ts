@@ -211,6 +211,39 @@ describe('step-up: the method matrix', () => {
     expect((await policyOff.stepUp.describe(ctxOf('1'))).reauthMethods).toEqual(['totp']);
   });
 
+  test('describe uses the facts and the row it is handed instead of reading them again', async () => {
+    const { stepUp, deps } = buildStepUp();
+    const user = { id: 1, password: 'hash' };
+    const facts = {
+      enrolled: true,
+      totp: true,
+      recoveryCodes: 2,
+      usablePasskeys: 1,
+      passkeysUsable: true,
+    };
+
+    expect(await stepUp.describe(ctxOf('1'), { user, facts })).toEqual({
+      reauthMethods: ['passkey', 'totp', 'recovery'],
+      recentLoginUntil: null,
+    });
+    expect(deps.isEnrolled).not.toHaveBeenCalled();
+    expect(deps.hasActiveTotp).not.toHaveBeenCalled();
+    expect(deps.countUnusedRecoveryCodes).not.toHaveBeenCalled();
+    expect(deps.countUsablePasskeys).not.toHaveBeenCalled();
+    expect(deps.passkeysUsable).not.toHaveBeenCalled();
+    expect(deps.strapi.db.query).not.toHaveBeenCalledWith('admin::user');
+
+    // A policy that makes the passkeys unusable leaves them out, as a read would
+    expect(
+      (
+        await stepUp.describe(ctxOf('1'), {
+          user,
+          facts: { ...facts, passkeysUsable: false },
+        })
+      ).reauthMethods
+    ).toEqual(['totp', 'recovery']);
+  });
+
   test('an account with no factor and a local password steps up with its password', async () => {
     const { stepUp, deps } = buildStepUp();
 
