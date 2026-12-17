@@ -131,18 +131,27 @@ describe('admin security settings in core_store during a transfer', () => {
       ['with a zero-width space', 'core_admin_auth\u200b'],
       ['empty', ''],
       ['with a character Strapi keys never use', 'plugin_upload_settings?'],
-    ])('skips a key %s, whatever the flag', async (_label, key) => {
-      for (const mfaFlag of [false, true]) {
-        const { strapi, create, findMany } = createStrapi({ mfaFlag });
+    ])('skips a key %s with the flag on', async (_label, key) => {
+      const { strapi, create, findMany } = createStrapi({ mfaFlag: true });
 
-        await expect(restoreConfigs(strapi, coreStoreRow(key))).resolves.toEqual({
-          skipped: key,
-        });
+      await expect(restoreConfigs(strapi, coreStoreRow(key))).resolves.toEqual({
+        skipped: key,
+      });
 
-        expect(create).not.toHaveBeenCalled();
-        // Decided from the key alone, not from what the destination holds
-        expect(findMany).not.toHaveBeenCalled();
-      }
+      expect(create).not.toHaveBeenCalled();
+      // Decided from the key alone, not from what the destination holds
+      expect(findMany).not.toHaveBeenCalled();
+    });
+
+    // With the flag off the admin never reads the protected keys, so transfers keep every other
+    // key exactly as before.
+    it('writes a key with characters Strapi keys never use when the flag is off', async () => {
+      const key = 'plugin_custom settings?';
+      const { strapi, create } = createStrapi({ mfaFlag: false });
+
+      await restoreConfigs(strapi, coreStoreRow(key));
+
+      expect(create).toHaveBeenCalled();
     });
 
     it('skips core_admin_auth with the flag on', async () => {

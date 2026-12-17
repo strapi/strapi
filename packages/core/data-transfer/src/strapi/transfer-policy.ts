@@ -98,7 +98,8 @@ export type CoreStoreKeyCheck = 'allowed' | 'protected' | 'invalid';
  * Whether a transfer may write a `core_store` row with this key. Decided from the key alone, never
  * from what the destination holds:
  *
- * - `invalid`: not a string, or a character outside `CORE_STORE_KEY_PATTERN`. Databases compare
+ * - `invalid`: not a string, or, with the two-factor flag on, a character outside
+ *   `CORE_STORE_KEY_PATTERN`. Databases compare
  *   keys through their collation (MySQL's default ignores case, accents, width and trailing
  *   spaces), so a key with any other character could be the row a later lookup of a protected key
  *   finds. No such key is ever written.
@@ -106,7 +107,12 @@ export type CoreStoreKeyCheck = 'allowed' | 'protected' | 'invalid';
  *   comparing lowercased is the equality every supported database's collation gives.
  */
 export const checkCoreStoreKey = (strapi: Core.Strapi, key: unknown): CoreStoreKeyCheck => {
-  if (typeof key !== 'string' || !CORE_STORE_KEY_PATTERN.test(key)) {
+  if (typeof key !== 'string') {
+    return 'invalid';
+  }
+  // The character check only matters while the admin reads the protected keys, so with the flag
+  // off a transfer keeps every key it kept before.
+  if (isAdminMfaFlagOn(strapi) && !CORE_STORE_KEY_PATTERN.test(key)) {
     return 'invalid';
   }
   const lowered = key.toLowerCase();
