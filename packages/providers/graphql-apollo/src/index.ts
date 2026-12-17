@@ -74,12 +74,17 @@ const init = async (options: ApolloInitOptions): Promise<Providers.GraphQL.Provi
     ? apolloOptions.validationRules
     : [];
 
+  const userFormatError = apolloOptions.formatError;
+  const chainedFormatError: typeof formatError = userFormatError
+    ? (formatted, error) => formatError(userFormatError(formatted, error), error)
+    : formatError;
+
   const server = new ApolloServer<Providers.GraphQL.Context>({
     cache: 'bounded',
     status400ForVariableCoercionErrors: true,
     ...apolloOptions,
     schema,
-    formatError: apolloOptions.formatError ?? formatError,
+    formatError: chainedFormatError,
     validationRules: [...validationRules, ...userValidationRules],
     plugins: [landingPagePlugin, ...userPlugins],
   });
