@@ -19,7 +19,6 @@ import { command as listRoutes } from './routes/list';
 import { command as listServices } from './services/list';
 import { command as disableTelemetry } from './telemetry/disable';
 import { command as enableTelemetry } from './telemetry/enable';
-import { command as generateTemplates } from './templates/generate';
 import { command as generateTsTypes } from './ts/generate-types';
 import { command as buildCommand } from './build';
 import { command as consoleCommand } from './console';
@@ -60,7 +59,6 @@ export const commands: StrapiCommand[] = [
   startCommand,
   disableTelemetry,
   enableTelemetry,
-  generateTemplates,
   generateTsTypes,
   versionCommand,
   buildCommand,
