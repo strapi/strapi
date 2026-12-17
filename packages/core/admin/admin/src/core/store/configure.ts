@@ -112,7 +112,7 @@ const rtkQueryUnauthorizedMiddleware: Middleware =
     // isRejectedWithValue Or isRejected
     if (isRejected(action) && action.payload?.status === 401 && !triggerSessionExpired()) {
       dispatch(logout());
-      const basename = getBasename();
+      const basename = getBasename().replace(/\/+$/, '');
       // Come back to this page after logging in again, as `PrivateRoute` does.
       const pathname = window.location.pathname ?? '';
       const here = pathname.startsWith(basename) ? pathname.slice(basename.length) : '';
