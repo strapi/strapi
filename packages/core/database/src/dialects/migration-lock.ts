@@ -7,6 +7,8 @@ export const DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS = 250;
 export const DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS = 30_000;
 export const DEFAULT_MYSQL_LOCK_WAIT_TIMEOUT_SECONDS = 90;
 export const DEFAULT_MYSQL_LOCK_KEEPALIVE_INTERVAL_MS = 30_000;
+export const DEFAULT_MIGRATION_LOCK_MAX_RECONNECTS = 5;
+export const DEFAULT_MIGRATION_LOCK_RECONNECT_DELAY_MS = 1000;
 
 export class MigrationLockTimeoutError extends Error {
   constructor(message: string) {
@@ -47,6 +49,12 @@ export interface AdvisoryLockHandlers {
    * falling back to unlocked execution. Defaults to `true`.
    */
   allowUnlocked?: boolean;
+  /**
+   * How many times to open a new lock connection after the connection is lost
+   * while this instance is waiting for another instance to release the lock.
+   */
+  maxReconnects?: number;
+  reconnectDelayMs?: number;
 }
 
 const syncLockStorage = new AsyncLocalStorage<Map<Database, Set<string>>>();
@@ -113,6 +121,24 @@ const formatErrorMessage = (error: unknown): string => {
 };
 
 /**
+ * Raised by a dialect `acquire` when the lock connection fails after this instance
+ * has started waiting for another holder. This instance holds nothing at that point,
+ * so it is safe to open a new connection and keep waiting. The original error is kept
+ * in `causeError`.
+ */
+export class MigrationLockConnectionLostError extends Error {
+  readonly causeError: unknown;
+
+  constructor(lockName: string, causeError: unknown) {
+    super(
+      `Lost the connection while waiting for migration lock "${lockName}": ${formatErrorMessage(causeError)}`
+    );
+    this.name = 'MigrationLockConnectionLostError';
+    this.causeError = causeError;
+  }
+}
+
+/**
  * Derives a deterministic pair of signed 32-bit integers for PostgreSQL's
  * `pg_advisory_xact_lock(int4, int4)` / `pg_try_advisory_xact_lock(int4, int4)`.
  */
@@ -167,7 +193,15 @@ export const parseMysqlLockResult = (rawValue: unknown): 0 | 1 | null => {
  */
 export const runWithPinnedConnectionLock = async <T>(
   db: Database,
-  { lockName, acquire, release, keepAlive, allowUnlocked = true }: AdvisoryLockHandlers,
+  {
+    lockName,
+    acquire,
+    release,
+    keepAlive,
+    allowUnlocked = true,
+    maxReconnects = DEFAULT_MIGRATION_LOCK_MAX_RECONNECTS,
+    reconnectDelayMs = DEFAULT_MIGRATION_LOCK_RECONNECT_DELAY_MS,
+  }: AdvisoryLockHandlers,
   fn: () => Promise<T>
 ): Promise<T> => {
   const client = db.connection.client as KnexLockClient;
@@ -223,26 +257,39 @@ export const runWithPinnedConnectionLock = async <T>(
     }
   };
 
-  try {
-    conn = useRawConnection
-      ? await client.acquireRawConnection!()
-      : await client.acquireConnection();
-    hasConnection = true;
+  for (let reconnects = 0; ; reconnects += 1) {
+    try {
+      conn = useRawConnection
+        ? await client.acquireRawConnection!()
+        : await client.acquireConnection();
+      hasConnection = true;
 
-    const acquired = await acquire(conn);
-    lockAcquired = acquired !== false;
-  } catch (error) {
-    await disposeAndReleaseConnection(true, error);
+      const acquired = await acquire(conn);
+      lockAcquired = acquired !== false;
+      break;
+    } catch (error) {
+      await disposeAndReleaseConnection(true, error);
 
-    if (error instanceof MigrationLockTimeoutError || allowUnlocked === false) {
-      throw error;
+      if (error instanceof MigrationLockTimeoutError || allowUnlocked === false) {
+        throw error;
+      }
+
+      // The connection dropped while waiting for another instance. Open a new one and
+      // keep waiting, so the wait does not turn into an unlocked run.
+      if (error instanceof MigrationLockConnectionLostError && reconnects < maxReconnects) {
+        db.logger?.warn(
+          `${formatErrorMessage(error)}; reconnecting (${reconnects + 1}/${maxReconnects}).`
+        );
+        await sleep(reconnectDelayMs);
+        continue;
+      }
+
+      db.logger?.warn(
+        `Could not acquire migration lock "${lockName}" (${formatErrorMessage(error)}); continuing without a distributed lock.`
+      );
+
+      return fn();
     }
-
-    db.logger?.warn(
-      `Could not acquire migration lock "${lockName}" (${formatErrorMessage(error)}); continuing without a distributed lock.`
-    );
-
-    return fn();
   }
 
   let keepAliveTimer: ReturnType<typeof setInterval> | undefined;
