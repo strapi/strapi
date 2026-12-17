@@ -4,7 +4,7 @@ import { Button, type ButtonProps, Dialog, Flex } from '@strapi/design-system';
 import { useIntl } from 'react-intl';
 import { styled } from 'styled-components';
 
-import { ConfirmDialogIcon } from './ConfirmDialog';
+import { ConfirmDialogIcon } from './ConfirmDialogIcon';
 
 const Form = styled.form`
   display: flex;
