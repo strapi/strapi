@@ -9476,7 +9476,7 @@ __metadata:
     react-select: "npm:5.8.0"
     react-window: "npm:1.8.10"
     rimraf: "npm:6.1.3"
-    semver: "npm:7.7.4"
+    semver: "npm:7.8.6"
     sift: "npm:16.0.1"
     sonner: "npm:2.0.7"
     styled-components: "npm:6.4.1"
@@ -9819,7 +9819,7 @@ __metadata:
     pkg-up: "npm:3.1.0"
     qs: "npm:6.17.0"
     resolve.exports: "npm:2.0.2"
-    semver: "npm:7.7.4"
+    semver: "npm:7.8.6"
     supertest: "npm:7.2.2"
     tsconfig: "npm:5.67.0"
     typescript: "npm:5.9.3"
@@ -9862,7 +9862,7 @@ __metadata:
     ora: "npm:5.4.1"
     resolve-cwd: "npm:3.0.0"
     rimraf: "npm:6.1.3"
-    semver: "npm:7.7.4"
+    semver: "npm:7.8.6"
     stream-chain: "npm:4.2.6"
     tar: "npm:8.1.5"
     tar-stream: "npm:2.2.0"
@@ -9891,7 +9891,7 @@ __metadata:
     jest: "npm:29.6.0"
     knex: "npm:3.3.0"
     lodash: "npm:4.18.1"
-    semver: "npm:7.7.4"
+    semver: "npm:7.8.6"
     tsconfig: "npm:5.67.0"
     vitest: "catalog:"
     vitest-config: "npm:5.67.0"
@@ -10562,7 +10562,7 @@ __metadata:
     react-intl: "npm:6.6.2"
     react-redux: "npm:8.1.3"
     react-router-dom: "npm:6.30.6"
-    semver: "npm:7.7.4"
+    semver: "npm:7.8.6"
     styled-components: "npm:6.4.1"
     vitest: "catalog:"
     vitest-config: "npm:5.67.0"
@@ -10656,7 +10656,7 @@ __metadata:
     read-pkg-up: "npm:7.0.1"
     resolve-from: "npm:5.0.0"
     resolve.exports: "npm:2.0.2"
-    semver: "npm:7.7.4"
+    semver: "npm:7.8.6"
     style-loader: "npm:3.3.4"
     tailwindcss: "npm:4.3.3"
     tsconfig: "npm:5.67.0"
@@ -10782,7 +10782,7 @@ __metadata:
     koa: "npm:2.16.4"
     koa-body: "npm:6.0.1"
     lodash: "npm:4.18.1"
-    semver: "npm:7.7.4"
+    semver: "npm:7.8.6"
     tsconfig: "npm:5.67.0"
     typedoc: "npm:0.28.19"
     typedoc-github-wiki-theme: "npm:2.1.0"
@@ -10881,7 +10881,7 @@ __metadata:
     ora: "npm:5.4.1"
     prompts: "npm:2.4.2"
     rimraf: "npm:6.1.3"
-    semver: "npm:7.7.4"
+    semver: "npm:7.8.6"
     simple-git: "npm:4.0.2"
     undici: "npm:8.13.0"
   bin:
@@ -15881,7 +15881,7 @@ __metadata:
     node-machine-id: "npm:^1.1.10"
     ora: "npm:^5.4.1"
     rollup: "npm:4.64.12"
-    semver: "npm:7.7.4"
+    semver: "npm:7.8.6"
     sort-package-json: "npm:2.10.0"
     tar: "npm:8.1.5"
     tsconfig: "npm:5.67.0"
@@ -27418,15 +27418,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"semver@npm:7.7.4":
-  version: 7.7.4
-  resolution: "semver@npm:7.7.4"
-  bin:
-    semver: bin/semver.js
-  checksum: 10c0/5215ad0234e2845d4ea5bb9d836d42b03499546ddafb12075566899fc617f68794bb6f146076b6881d755de17d6c6cc73372555879ec7dce2c2feee947866ad2
-  languageName: node
-  linkType: hard
-
 "semver@npm:7.8.5, semver@npm:^7.3.5, semver@npm:^7.3.7, semver@npm:^7.5.3, semver@npm:^7.5.4, semver@npm:^7.6.0, semver@npm:^7.7.1, semver@npm:^7.8.5":
   version: 7.8.5
   resolution: "semver@npm:7.8.5"
@@ -27436,21 +27427,21 @@ __metadata:
   languageName: node
   linkType: hard
 
+"semver@npm:7.8.6, semver@npm:^7.6.2, semver@npm:^7.6.3":
+  version: 7.8.6
+  resolution: "semver@npm:7.8.6"
+  bin:
+    semver: bin/semver.js
+  checksum: 10c0/bf0a4d16eb067e5391323649e46b4a268644d7f8ee88e37c7668d35e861ec145b6e7df576d898007fc0d9a2cedcbc33f71460aa3bbea18eedfa5af58c064d7fe
+  languageName: node
+  linkType: hard
+
 "semver@npm:^6.0.0, semver@npm:^6.1.0, semver@npm:^6.3.0, semver@npm:^6.3.1":
   version: 6.3.1
   resolution: "semver@npm:6.3.1"
   bin:
     semver: bin/semver.js
   checksum: 10c0/e3d79b609071caa78bcb6ce2ad81c7966a46a7431d9d58b8800cfa9cb6a63699b3899a0e4bcce36167a284578212d9ae6942b6929ba4aa5015c079a67751d42d
-  languageName: node
-  linkType: hard
-
-"semver@npm:^7.6.2, semver@npm:^7.6.3":
-  version: 7.8.6
-  resolution: "semver@npm:7.8.6"
-  bin:
-    semver: bin/semver.js
-  checksum: 10c0/bf0a4d16eb067e5391323649e46b4a268644d7f8ee88e37c7668d35e861ec145b6e7df576d898007fc0d9a2cedcbc33f71460aa3bbea18eedfa5af58c064d7fe
   languageName: node
   linkType: hard
 
@@ -28291,7 +28282,7 @@ __metadata:
     rimraf: "npm:6.1.3"
     rollup: "npm:4.64.12"
     rollup-plugin-html: "npm:0.2.1"
-    semver: "npm:7.7.4"
+    semver: "npm:7.8.6"
     syncpack: "npm:13.0.4"
     tar: "npm:8.1.5"
     tsx: "npm:4.22.4"
