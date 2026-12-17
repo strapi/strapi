@@ -2044,8 +2044,10 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
       .execute<number>();
 
     if (accepted !== 1) {
-      // Destroyed rather than left as a dead row a later path could revive by resetting the counter.
-      await challengeQuery().deleteMany({ where: { id: challenge.id } });
+      // Refused, and the row left alone: a concurrent request may have won the last attempt and
+      // already spent its TOTP step or single-use recovery code, and deleting the row here would
+      // make its consume fail and burn that code. An exhausted row stays exhausted (nothing resets
+      // `attempts`) and can only be removed, by the winner's consume or by the expiry sweep.
       return { ok: false as const, reason: 'exhausted' as const };
     }
 

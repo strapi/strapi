@@ -693,9 +693,8 @@ export const createPasskeys = ({
       .execute<number>();
 
     if (accepted !== 1) {
-      // The cap was already reached. Destroy the challenge rather than leave a dead row, exactly
-      // as `verifyChallenge` does for `exhausted`.
-      await challengeQuery().deleteMany({ where: { id: challenge.id } });
+      // The cap was already reached. Refused without deleting the row, as `verifyChallenge` does
+      // for `exhausted`: a concurrent request that won the last attempt may still consume it.
       throw new ValidationError(PASSKEY_VERIFY_FAILED);
     }
 

@@ -2554,7 +2554,7 @@ describe('mfa service: challenge lifecycle', () => {
     expect(challenges.some((c) => c.token === hashTrustToken(token))).toBe(false);
   });
 
-  test('the challenge is destroyed once its attempt cap is exhausted', async () => {
+  test('a challenge whose attempt cap is exhausted is refused for good', async () => {
     const { service, challenges, validCode } = setup();
     const cap = MFA_DEFAULTS.maxChallengeAttempts;
 
@@ -2575,13 +2575,66 @@ describe('mfa service: challenge lifecycle', () => {
       ok: false,
       reason: 'exhausted',
     });
-    // Destroyed, not merely refused: leaving the row behind would make the cap depend on a
-    // counter that some other path might reset.
-    expect(challenges.some((c) => c.token === hashTrustToken(token))).toBe(false);
+    // Left for the expiry sweep, not deleted by the refused request: a concurrent request that
+    // won the last attempt may still be finishing with it. Nothing resets the counter.
+    expect(challenges.find((c) => c.token === hashTrustToken(token))!.attempts).toBe(cap);
 
     // And a correct code cannot rescue an exhausted challenge — the user must start again from
     // their password, which is the point of the per-challenge tier.
     await expect(service.verifyChallenge(token, validCode())).resolves.toEqual({
+      ok: false,
+      reason: 'exhausted',
+    });
+    expect(challenges.find((c) => c.token === hashTrustToken(token))!.attempts).toBe(cap);
+
+    // The sweep removes it once expired
+    challenges.find((c) => c.token === hashTrustToken(token))!.expiresAt = new Date(0);
+    await service.sweepExpiredChallenges();
+    expect(challenges.some((c) => c.token === hashTrustToken(token))).toBe(false);
+  });
+
+  test('the request that wins the last attempt keeps its recovery code while a parallel one is refused', async () => {
+    const { service, challenges, recoveryRows, validatePassword } = setup();
+    const cap = MFA_DEFAULTS.maxChallengeAttempts;
+    const [recoveryCode] = await service.issueRecoveryCodes('1');
+    const { token } = await service.createChallenge('1');
+    const row = challenges.find((c) => c.token === hashTrustToken(token))!;
+    // Every attempt but one is already spent
+    row.attempts = cap - 1;
+
+    // The winner takes the last attempt and is held inside its recovery-code check, after the
+    // increment and before its consume, until the loser has been refused
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reachedCheck!: () => void;
+    const atCheck = new Promise<void>((resolve) => {
+      reachedCheck = resolve;
+    });
+    const original = validatePassword.getMockImplementation()!;
+    validatePassword.mockImplementation(async (plain: string, hash: string) => {
+      reachedCheck();
+      await held;
+      return original(plain, hash);
+    });
+
+    const winner = service.verifyChallenge(token, recoveryCode);
+    await atCheck;
+    expect(row.attempts).toBe(cap);
+
+    // The loser finds the cap reached and is refused, without touching the row
+    const loser = await service.verifyChallenge(token, '000000');
+    expect(loser).toEqual({ ok: false, reason: 'exhausted' });
+    expect(challenges.some((c) => c.token === hashTrustToken(token))).toBe(true);
+
+    release();
+    await expect(winner).resolves.toEqual({ ok: true, userId: '1' });
+    // The winner's consume removed the row, and its recovery code is spent exactly once
+    expect(challenges.some((c) => c.token === hashTrustToken(token))).toBe(false);
+    expect(recoveryRows.filter((r) => r.usedAt !== null)).toHaveLength(1);
+    // And the exhausted, consumed challenge signs nobody else in
+    await expect(service.verifyChallenge(token, '000000')).resolves.toEqual({
       ok: false,
       reason: 'unusable',
     });
@@ -6648,7 +6701,7 @@ describe('mfa service: passkey login', () => {
     expect(passkeyRows[0].lastUsedAt).toBeNull();
   });
 
-  test('running the per-challenge cap out destroys the challenge', async () => {
+  test('running the per-challenge cap out refuses every later assertion, verified or not', async () => {
     const { service, passkeyRows, challenges } = setup({ mfaConfig: { maxChallengeAttempts: 1 } });
     const row = seedCredential(passkeyRows, '1');
     const { token } = await service.createChallenge('1');
@@ -6658,11 +6711,20 @@ describe('mfa service: passkey login', () => {
     await expect(
       service.verifyAssertion(token, assertionFor(row.credentialId) as never)
     ).rejects.toThrow('Could not verify that passkey.');
+
+    // A genuine assertion cannot rescue the exhausted challenge. The refused request leaves the
+    // row to the expiry sweep: a concurrent request that won the last attempt may still use it.
+    vi.mocked(verifyAuthenticationResponse).mockClear();
+    vi.mocked(verifyAuthenticationResponse).mockResolvedValue({
+      verified: true,
+      authenticationInfo: { newCounter: 1 },
+    } as never);
     await expect(
       service.verifyAssertion(token, assertionFor(row.credentialId) as never)
     ).rejects.toThrow('Could not verify that passkey.');
-
-    expect(challenges).toHaveLength(0);
+    expect(verifyAuthenticationResponse).not.toHaveBeenCalled();
+    expect(challenges).toHaveLength(1);
+    expect(challenges[0].attempts).toBe(1);
   });
 
   // Nothing pinned that the per-challenge attempt budget is SHARED across the TOTP/recovery
@@ -6705,13 +6767,13 @@ describe('mfa service: passkey login', () => {
     ).rejects.toThrow('Could not verify that passkey.');
     expect(challenges[0].attempts).toBe(4);
 
-    // A fifth guess, on EITHER path, finds the budget already spent and destroys the row -- proof
-    // there is one counter shared by both paths, not two independent ones.
+    // A fifth guess, on EITHER path, finds the budget already spent and is refused -- proof there
+    // is one counter shared by both paths, not two independent ones.
     await expect(service.verifyChallenge(token, '000000')).resolves.toEqual({
       ok: false,
       reason: 'exhausted',
     });
-    expect(challenges).toHaveLength(0);
+    expect(challenges[0].attempts).toBe(4);
   });
 
   test('verify without options: no stored WebAuthn challenge is a charged failure', async () => {

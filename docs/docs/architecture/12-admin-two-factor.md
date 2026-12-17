@@ -417,6 +417,14 @@ after a few guesses, which is why the account tier exists (NIST SP 800-63B).
 | Per challenge | `maxChallengeAttempts`                     | 5           | The challenge reports `exhausted`              |
 | Per account   | `maxUserAttempts` over `userAttemptWindow` | 10 per 900s | 429 on challenge create, `throttled` on verify |
 
+The per-challenge tier is one conditional increment on the challenge row, `attempts = attempts + 1
+WHERE id = ? AND attempts < maxChallengeAttempts`, run before the code is checked, on the login
+code path and the passkey path alike (they share the counter). A request whose increment affects no
+row is refused as `exhausted` and leaves the row alone: another request may have won the last
+attempt and already spent its TOTP step or single-use recovery code, and must still be able to
+consume the challenge. Nothing resets `attempts`, so an exhausted challenge never signs anyone in;
+the winner's consume or the expiry sweep removes it.
+
 The account tier is a counter on the account's `admin::mfa-user-state` row: `failedAttempts` and
 `failedAttemptsWindowStartedAt`. It is durable across process restarts and shared by every
 replica. A wrong **password** never charges it: a password step-up checks no factor, so a
