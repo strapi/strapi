@@ -3,7 +3,7 @@
 ## Summary
 
 - **Report through GitHub Security Advisories only:** <https://github.com/strapi/strapi/security/advisories/new>. See [Reporting a Vulnerability](#reporting-a-vulnerability).
-- **Reproduce on a production configuration** of a supported version first. See [Testing Requirements](#testing-requirements).
+- **Reproduce on a production configuration** of the latest 5.x release first. See [Testing Requirements](#testing-requirements).
 - **We review every report within 5 business days.** We don't commit to a fix date. See [After You Report](#after-you-report).
 - **Fixes ship first; details follow 2 to 8 weeks later.** See [Disclosure](#disclosure).
 - **CVEs are requested by us, through GitHub, at the end of that period.** Don't request one yourself. See [CVE Assignment](#cve-assignment).
@@ -13,6 +13,8 @@
 ## Supported Versions
 
 v5.x.x _GA_ or _STABLE_ releases of Strapi are supported for updates and bug fixes. Any previous versions are not supported and users are advised to use them "at their own risk".
+
+**Security fixes ship in the latest 5.x minor release only.** We don't backport them to older minors; to get a fix, upgrade to the latest 5.x release. A vulnerability that also affects older minors is still one advisory, and its affected range lists every affected version.
 
 | Version | Support Starts | Support Ends  | Security Updates Until | Notes       |
 | ------- | -------------- | ------------- | ---------------------- | ----------- |
@@ -30,7 +32,7 @@ This security policy applies to the packages published from the [`strapi/strapi`
 
 **In Scope:**
 
-- Latest GA / Stable releases of v5.x.x
+- The latest GA / Stable 5.x release. Reproduce your finding on it, and tell us the earliest affected version if you know it
 - Vulnerabilities in `@strapi/*` packages published from this repository
 
 **Out of Scope:**
@@ -62,7 +64,7 @@ Consequences, so they don't need a report:
 
 ### Testing Requirements
 
-Reproduce every finding against a **production configuration** of a **supported version** before you report it. Strapi ships defaults that favour developer ergonomics during local development, and hardening an application for production is the developer's or operator's job, as documented in the Strapi [deployment guide](https://docs.strapi.io/cms/deployment).
+Reproduce every finding against a **production configuration** of the **latest 5.x release** before you report it. Strapi ships defaults that favour developer ergonomics during local development, and hardening an application for production is the developer's or operator's job, as documented in the Strapi [deployment guide](https://docs.strapi.io/cms/deployment).
 
 A production configuration means:
 
