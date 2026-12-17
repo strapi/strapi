@@ -34,8 +34,9 @@ export type FormattedError = {
 export type Context = {
   state: Record<string, unknown>;
   signal?: AbortSignal;
-  http?: Request;
-  /** @deprecated Transitional only until @strapi/core migrates REST controllers off Koa. */
+  /** Incoming Web Fetch `Request` (distinct from `http`, reserved for Strapi's `HttpContext`). */
+  request?: Request;
+  /** @deprecated Transitional only until `@strapi/core` adopts `HttpContext` and `users-permissions` migrates off Koa controllers. */
   koaContext?: unknown;
   [key: PropertyKey]: unknown;
 };
