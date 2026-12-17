@@ -1,24 +1,7 @@
 import { contentTypes as contentTypesUtils } from '@strapi/utils';
 import type { Schema, UID } from '@strapi/types';
 
-const { constants, hasDraftAndPublish } = contentTypesUtils;
-
-/**
- * Attributes that Strapi or the i18n plugin add to a model. The user did not
- * create them, so the snapshot leaves them out of the field counts.
- */
-const SYSTEM_ATTRIBUTES = new Set<string>([
-  constants.ID_ATTRIBUTE,
-  constants.DOC_ID_ATTRIBUTE,
-  constants.CREATED_AT_ATTRIBUTE,
-  constants.UPDATED_AT_ATTRIBUTE,
-  constants.PUBLISHED_AT_ATTRIBUTE,
-  constants.FIRST_PUBLISHED_AT_ATTRIBUTE,
-  constants.CREATED_BY_ATTRIBUTE,
-  constants.UPDATED_BY_ATTRIBUTE,
-  'locale',
-  'localizations',
-]);
+const { getVisibleAttributes, hasDraftAndPublish } = contentTypesUtils;
 
 /** Field types that hold rich text. A custom field built on one of them is a rich text editor. */
 const RICH_TEXT_TYPES = new Set<string>(['richtext', 'blocks']);
@@ -28,9 +11,8 @@ type Model = Schema.ContentType | Schema.Component;
 /** An attribute as it is after loading: a custom field keeps its uid in `customField`. */
 type LoadedAttribute = Schema.Attribute.AnyAttribute & { customField?: string };
 
-const isLocalized = (modelOrAttribute: unknown) => {
-  const pluginOptions = (modelOrAttribute as { pluginOptions?: Record<string, unknown> })
-    ?.pluginOptions;
+const isLocalized = (attribute: Schema.Attribute.AnyAttribute) => {
+  const pluginOptions = (attribute as { pluginOptions?: Record<string, unknown> }).pluginOptions;
   const i18n = pluginOptions?.i18n as { localized?: unknown } | undefined;
 
   return i18n?.localized === true;
@@ -44,10 +26,13 @@ const isLocalized = (modelOrAttribute: unknown) => {
 const isLocalizedAttribute = (attribute: Schema.Attribute.AnyAttribute) =>
   isLocalized(attribute) || attribute.type === 'relation' || attribute.type === 'uid';
 
+/**
+ * Returns the attributes the user created. Strapi, i18n and Review Workflows
+ * add theirs as hidden attributes (`visible: false`), such as `locale` or
+ * `strapi_stage`, so they are left out.
+ */
 const getUserAttributes = (model: Model): LoadedAttribute[] =>
-  Object.entries(model.attributes ?? {})
-    .filter(([name]) => !SYSTEM_ATTRIBUTES.has(name))
-    .map(([, attribute]) => attribute as LoadedAttribute);
+  getVisibleAttributes(model).map((name) => model.attributes[name] as LoadedAttribute);
 
 /**
  * Returns the plugin that registers a custom field, such as `ckeditor5` for
@@ -100,10 +85,15 @@ export interface SchemaSnapshot {
  * It counts only the project's own content types (`api::`) and the components
  * they use, also inside other components and dynamic zones. It leaves out the
  * admin and plugin content types, because the project did not create them.
+ *
+ * `isLocalizedContentType` comes from `strapi.localization`. It returns false
+ * for every content type when no localization plugin is enabled, so the
+ * snapshot then counts no localized fields.
  */
 export const getSchemaSnapshot = (
   contentTypes: Record<UID.ContentType, Schema.ContentType>,
-  components: Record<UID.Component, Schema.Component>
+  components: Record<UID.Component, Schema.Component>,
+  isLocalizedContentType: (contentType: Schema.ContentType) => boolean
 ): SchemaSnapshot => {
   const snapshot: SchemaSnapshot = {
     numberOfContentTypesWithDraftAndPublish: 0,
@@ -122,8 +112,9 @@ export const getSchemaSnapshot = (
 
       if (attribute.customField) {
         const plugin = getCustomFieldPlugin(attribute.customField);
-        snapshot.numberOfRichTextCustomFieldsByPlugin[plugin] =
-          (snapshot.numberOfRichTextCustomFieldsByPlugin[plugin] ?? 0) + 1;
+        const byPlugin = snapshot.numberOfRichTextCustomFieldsByPlugin;
+        // A plugin named like an Object.prototype key, such as `constructor`, must start at 0
+        byPlugin[plugin] = (Object.hasOwn(byPlugin, plugin) ? byPlugin[plugin] : 0) + 1;
       } else if (attribute.type === 'richtext') {
         snapshot.numberOfRichtextFields += 1;
       } else {
@@ -159,7 +150,7 @@ export const getSchemaSnapshot = (
     }
 
     // A field option takes effect only on a localized content type
-    if (isLocalized(contentType)) {
+    if (isLocalizedContentType(contentType)) {
       snapshot.numberOfLocalizedFields +=
         getUserAttributes(contentType).filter(isLocalizedAttribute).length;
     }

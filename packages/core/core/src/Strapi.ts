@@ -357,7 +357,9 @@ class Strapi extends Container implements Core.Strapi {
           numberOfComponents: _.size(this.components),
           numberOfDynamicZones: getNumberOfDynamicZones(),
           numberOfConditionalFields: getNumberOfConditionalFields(),
-          ...getSchemaSnapshot(this.contentTypes, this.components),
+          ...getSchemaSnapshot(this.contentTypes, this.components, (contentType) =>
+            this.localization.isLocalizedContentType(contentType)
+          ),
           numberOfCustomControllers: Object.values<Core.Controller>(this.controllers).filter(
             // TODO: Fix this at the content API loader level to prevent future types issues
             (controller) => controller !== undefined && factories.isCustomController(controller)

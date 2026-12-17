@@ -16,6 +16,13 @@ const component = (attributes: Record<string, unknown>) =>
 
 const localized = { pluginOptions: { i18n: { localized: true } } };
 
+/** Matches `isLocalizedContentType` of the i18n plugin. */
+const i18nEnabled = (model: Schema.ContentType) =>
+  (model.pluginOptions?.i18n as { localized?: boolean } | undefined)?.localized === true;
+
+/** What `strapi.localization` returns when no localization plugin is enabled. */
+const i18nDisabled = () => false;
+
 const emptySnapshot = {
   numberOfContentTypesWithDraftAndPublish: 0,
   numberOfContentTypesWithoutDraftAndPublish: 0,
@@ -33,7 +40,7 @@ describe('getSchemaSnapshot', () => {
       'api::tag.tag': contentType({}),
     };
 
-    expect(getSchemaSnapshot(contentTypes, {})).toMatchObject({
+    expect(getSchemaSnapshot(contentTypes, {}, i18nEnabled)).toMatchObject({
       numberOfContentTypesWithDraftAndPublish: 1,
       numberOfContentTypesWithoutDraftAndPublish: 2,
     });
@@ -55,7 +62,7 @@ describe('getSchemaSnapshot', () => {
       'shared.seo': component({ description: { type: 'richtext' } }),
     };
 
-    expect(getSchemaSnapshot(contentTypes, components)).toEqual(emptySnapshot);
+    expect(getSchemaSnapshot(contentTypes, components, i18nEnabled)).toEqual(emptySnapshot);
   });
 
   it('counts localized fields the way i18n does, on localized content types only', () => {
@@ -68,8 +75,12 @@ describe('getSchemaSnapshot', () => {
           // i18n always localizes relation and UID fields
           slug: { type: 'uid' },
           author: { type: 'relation' },
-          locale: { type: 'string' },
-          localizations: { type: 'relation' },
+          // i18n and Review Workflows add hidden attributes, which the user did not create
+          locale: { type: 'string', visible: false },
+          localizations: { type: 'relation', visible: false },
+          strapi_stage: { type: 'relation', visible: false },
+          strapi_assignee: { type: 'relation', visible: false },
+          createdBy: { type: 'relation', visible: false },
         },
       }),
       // A field option has no effect when its content type is not localized
@@ -78,7 +89,33 @@ describe('getSchemaSnapshot', () => {
       }),
     };
 
-    expect(getSchemaSnapshot(contentTypes, {}).numberOfLocalizedFields).toBe(3);
+    expect(getSchemaSnapshot(contentTypes, {}, i18nEnabled).numberOfLocalizedFields).toBe(3);
+  });
+
+  it('counts no localized fields when no localization plugin is enabled', () => {
+    const contentTypes: Record<UID.ContentType, Schema.ContentType> = {
+      'api::article.article': contentType({
+        ...localized,
+        attributes: { title: { type: 'string', ...localized }, slug: { type: 'uid' } },
+      }),
+    };
+
+    expect(getSchemaSnapshot(contentTypes, {}, i18nDisabled).numberOfLocalizedFields).toBe(0);
+  });
+
+  it('counts a custom field plugin named like an Object.prototype key', () => {
+    const contentTypes: Record<UID.ContentType, Schema.ContentType> = {
+      'api::article.article': contentType({
+        attributes: {
+          body: { type: 'richtext', customField: 'plugin::constructor.editor' },
+          intro: { type: 'richtext', customField: 'plugin::constructor.editor' },
+        },
+      }),
+    };
+
+    expect(
+      getSchemaSnapshot(contentTypes, {}, i18nEnabled).numberOfRichTextCustomFieldsByPlugin
+    ).toEqual({ constructor: 2 });
   });
 
   it('counts rich text fields per editor, in content types, components and dynamic zones', () => {
@@ -111,7 +148,7 @@ describe('getSchemaSnapshot', () => {
       'shared.unused': component({ text: { type: 'richtext' } }),
     };
 
-    expect(getSchemaSnapshot(contentTypes, components)).toMatchObject({
+    expect(getSchemaSnapshot(contentTypes, components, i18nEnabled)).toMatchObject({
       numberOfRichtextFields: 2,
       numberOfBlocksFields: 2,
       numberOfRichTextCustomFieldsByPlugin: { ckeditor5: 2, global: 1 },
