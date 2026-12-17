@@ -25,7 +25,7 @@ export const appProvider = {
         request satisfies Request;
         context.state satisfies Record<string, unknown>;
         context.signal satisfies AbortSignal | undefined;
-        context.http satisfies Request | undefined;
+        context.request satisfies Request | undefined;
         return new Response(JSON.stringify({ data: null }));
       },
       isPlaygroundEnabled: () => Boolean(options.landingPage && options.providerOptions.graphiql),
@@ -161,6 +161,7 @@ export const sampleFormattedError: Providers.GraphQL.FormattedError = {
 const customKey = Symbol('custom');
 export const sampleContext: Providers.GraphQL.Context = {
   state: { user: { id: 1 } },
+  request: new Request('http://localhost/graphql'),
   [customKey]: true,
   extraProp: 'allowed',
 };
