@@ -593,21 +593,8 @@ export const applyCondition = (
  * project or builder condition fails at boot instead of denying at request time.
  */
 export function assertConditionDefinition(
-  definition: unknown,
-  options?: { partial?: false }
-): asserts definition is ContentApiConditionDefinition;
-/**
- * With `partial`, a definition that holds only a name is valid: `displayName` and `query` are
- * checked when present, not required. For the registry, which accepts the former `{ name, ... }` shape.
- */
-export function assertConditionDefinition(
-  definition: unknown,
-  options: { partial: true }
-): asserts definition is { name: string };
-export function assertConditionDefinition(
-  definition: unknown,
-  { partial = false }: { partial?: boolean } = {}
-): void {
+  definition: unknown
+): asserts definition is ContentApiConditionDefinition {
   const { name } = (isPlainObject(definition) ? definition : {}) as { name?: unknown };
 
   if (typeof name !== 'string' || name === '') {
@@ -621,14 +608,11 @@ export function assertConditionDefinition(
   const { displayName, subjects, params, query, stamp, lockedFields, source } =
     definition as Record<string, unknown>;
 
-  if (
-    !(partial && displayName === undefined) &&
-    (typeof displayName !== 'string' || displayName === '')
-  ) {
+  if (typeof displayName !== 'string' || displayName === '') {
     fail('displayName must be a non-empty string');
   }
 
-  if (!(partial && query === undefined) && typeof query !== 'function' && !isPlainObject(query)) {
+  if (typeof query !== 'function' && !isPlainObject(query)) {
     fail('query must be a filter object or a function');
   }
 

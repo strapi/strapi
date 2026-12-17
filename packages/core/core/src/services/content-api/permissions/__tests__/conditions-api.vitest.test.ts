@@ -209,16 +209,17 @@ describe('Content API conditions: the utilities an editor calls', () => {
       expect(p.providers.condition.has('plugin::partial')).toBe(false);
     });
 
-    it('checks the new fields of a definition that has them, and still needs a name', async () => {
-      await expect(
-        p.providers.condition.register({ name: 'plugin::legacy.bad', displayName: 3 } as never)
-      ).rejects.toThrow('Condition "plugin::legacy.bad": displayName must be a non-empty string');
+    it('takes odd values under keys a former definition may use, and still needs a name', async () => {
       await expect(
         p.providers.condition.register({
-          name: 'plugin::legacy.bad',
+          name: 'plugin::legacy.odd',
+          displayName: 3,
           source: 'elsewhere',
         } as never)
-      ).rejects.toThrow('source must be one of');
+      ).resolves.toBeDefined();
+      await expect(p.providers.condition.register({ name: 4 } as never)).rejects.toThrow(
+        'A Content API condition needs a name'
+      );
       await expect(p.providers.condition.register({} as never)).rejects.toThrow(
         'A Content API condition needs a name'
       );

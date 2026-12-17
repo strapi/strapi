@@ -2,11 +2,7 @@ import { isPlainObject } from 'lodash';
 import { providerFactory } from '@strapi/utils';
 import type { Modules } from '@strapi/types';
 
-import {
-  applyCondition,
-  assertConditionDefinition,
-  freezeConditionDefinition,
-} from '../conditions';
+import { applyCondition, freezeConditionDefinition } from '../conditions';
 import type { BoundCondition, ConditionRef, ContentApiConditionDefinition } from '../conditions';
 
 type LegacyCondition = Modules.ContentAPI.Condition;
@@ -99,10 +95,13 @@ export default (options = {}) => {
         );
       }
 
-      // Without a `query` it is not the Content API's shape: only the name is required, and the
-      // fields it does have are checked
+      // Without a `query` it is not the Content API's shape: only the name is required
       if (!isContentApiDefinition(definition)) {
-        assertConditionDefinition(definition, { partial: true });
+        const { name } = definition as { name?: unknown };
+
+        if (typeof name !== 'string' || name === '') {
+          throw new Error('A Content API condition needs a name');
+        }
 
         // These only mean something next to a `query`: without one the definition would look like
         // a Content API condition and be ignored
