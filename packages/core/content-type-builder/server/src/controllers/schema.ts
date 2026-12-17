@@ -6,6 +6,7 @@ import { getService } from '../utils';
 import { scheduleReloadAfterOutboundTelemetry } from '../utils/reload-after-telemetry';
 import {
   getUpdateSchemaEventProperties,
+  getUpdateSchemaEvents,
   type UpdateSchemaEventProperties,
 } from '../utils/update-schema-telemetry';
 import { validateUpdateSchema } from './validation/schema';
@@ -53,17 +54,24 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
           return;
         }
 
+        eventProperties = getUpdateSchemaEventProperties(data);
         // Read the current content types before the write changes them
-        eventProperties = getUpdateSchemaEventProperties(data, strapi.contentTypes);
+        const events = getUpdateSchemaEvents(data, strapi.contentTypes);
 
         internals.isUpdating = true;
         strapi.reload.isWatching = false;
 
         await getService('schema').updateSchema(data);
 
-        const telemetryPromise = strapi.telemetry.send('didUpdateCTBSchemaBatch', {
-          eventProperties: { ...eventProperties, success: true },
-        });
+        // Sent from the server because ad blockers drop events sent from the browser
+        const telemetryPromise = Promise.allSettled([
+          strapi.telemetry.send('didUpdateCTBSchemaBatch', {
+            eventProperties: { ...eventProperties, success: true },
+          }),
+          ...events.map(({ name, eventProperties: properties }) =>
+            strapi.telemetry.send(name, { eventProperties: properties })
+          ),
+        ]);
 
         // NOTE: we do not set isUpdating to false here.
         // We want to wait for the server to restart to get the isUpdate = false only

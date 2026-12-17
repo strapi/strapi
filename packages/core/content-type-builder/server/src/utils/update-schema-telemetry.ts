@@ -1,4 +1,4 @@
-import type { Schema as StrapiSchema, UID } from '@strapi/types';
+import type { Schema as StrapiSchema, Struct, UID } from '@strapi/types';
 
 import type { Schema } from '../controllers/validation/schema';
 
@@ -9,27 +9,41 @@ export interface UpdateSchemaEventProperties {
   newComponents: number;
   editedComponents: number;
   deletedComponents: number;
-  newContentTypesWithDraftAndPublish: number;
-  newContentTypesWithoutDraftAndPublish: number;
-  editedContentTypesWithDraftAndPublish: number;
-  editedContentTypesWithoutDraftAndPublish: number;
-  /** Edited content types whose Draft & Publish setting went from off to on. */
-  enabledDraftAndPublish: number;
-  /** Edited content types whose Draft & Publish setting went from on to off. */
-  disabledDraftAndPublish: number;
 }
+
+/** A content type setting that the didChangeContentTypeSetting event reports. */
+export type ContentTypeSetting = 'draftAndPublish' | 'i18n';
+
+export type UpdateSchemaEvent =
+  | {
+      name: 'didCreateContentType';
+      eventProperties: {
+        kind: Struct.ContentTypeKind;
+        hasDraftAndPublish: boolean;
+        localized: boolean;
+      };
+    }
+  | {
+      name: 'didChangeContentTypeSetting';
+      eventProperties: {
+        kind: Struct.ContentTypeKind;
+        setting: ContentTypeSetting;
+        oldValue: boolean;
+        newValue: boolean;
+      };
+    };
+
+const isLocalized = (pluginOptions: unknown) => {
+  const i18n = (pluginOptions as { i18n?: { localized?: unknown } } | undefined)?.i18n;
+
+  return i18n?.localized === true;
+};
 
 /**
  * Counts what one update-schema request changes, for the didUpdateCTBSchemaBatch
  * event. It sends counts only, never a content type, component or field name.
- *
- * Call it before the write: it reads the current content types to tell when an
- * edit turns Draft & Publish on or off.
  */
-export const getUpdateSchemaEventProperties = (
-  data: Schema,
-  currentContentTypes: Record<UID.ContentType, StrapiSchema.ContentType>
-): UpdateSchemaEventProperties => {
+export const getUpdateSchemaEventProperties = (data: Schema): UpdateSchemaEventProperties => {
   const properties: UpdateSchemaEventProperties = {
     newContentTypes: 0,
     editedContentTypes: 0,
@@ -37,12 +51,6 @@ export const getUpdateSchemaEventProperties = (
     newComponents: 0,
     editedComponents: 0,
     deletedComponents: 0,
-    newContentTypesWithDraftAndPublish: 0,
-    newContentTypesWithoutDraftAndPublish: 0,
-    editedContentTypesWithDraftAndPublish: 0,
-    editedContentTypesWithoutDraftAndPublish: 0,
-    enabledDraftAndPublish: 0,
-    disabledDraftAndPublish: 0,
   };
 
   for (const contentType of data.contentTypes ?? []) {
@@ -50,32 +58,8 @@ export const getUpdateSchemaEventProperties = (
       properties.deletedContentTypes += 1;
     } else if (contentType.action === 'create') {
       properties.newContentTypes += 1;
-
-      if (contentType.draftAndPublish) {
-        properties.newContentTypesWithDraftAndPublish += 1;
-      } else {
-        properties.newContentTypesWithoutDraftAndPublish += 1;
-      }
     } else {
       properties.editedContentTypes += 1;
-
-      if (contentType.draftAndPublish) {
-        properties.editedContentTypesWithDraftAndPublish += 1;
-      } else {
-        properties.editedContentTypesWithoutDraftAndPublish += 1;
-      }
-
-      const current = currentContentTypes[contentType.uid];
-
-      if (current !== undefined) {
-        const hadDraftAndPublish = current.options?.draftAndPublish === true;
-
-        if (!hadDraftAndPublish && contentType.draftAndPublish) {
-          properties.enabledDraftAndPublish += 1;
-        } else if (hadDraftAndPublish && !contentType.draftAndPublish) {
-          properties.disabledDraftAndPublish += 1;
-        }
-      }
     }
   }
 
@@ -90,4 +74,63 @@ export const getUpdateSchemaEventProperties = (
   }
 
   return properties;
+};
+
+/**
+ * Lists the events of one update-schema request, one per content type change:
+ * - didCreateContentType for each content type it creates, with the Draft &
+ *   Publish and i18n settings. It keeps the name of the v4 event.
+ * - didChangeContentTypeSetting for each existing content type whose Draft &
+ *   Publish or i18n setting it switches on or off, with the old and new value.
+ *
+ * Call it before the write: it reads the current content types to find the old
+ * values. The save replaces `pluginOptions` with the payload's value, so the
+ * payload holds the new i18n setting.
+ */
+export const getUpdateSchemaEvents = (
+  data: Schema,
+  currentContentTypes: Record<UID.ContentType, StrapiSchema.ContentType>
+): UpdateSchemaEvent[] => {
+  const events: UpdateSchemaEvent[] = [];
+
+  for (const contentType of data.contentTypes ?? []) {
+    if (contentType.action === 'create') {
+      events.push({
+        name: 'didCreateContentType',
+        eventProperties: {
+          kind: contentType.kind,
+          hasDraftAndPublish: contentType.draftAndPublish === true,
+          localized: isLocalized(contentType.pluginOptions),
+        },
+      });
+    }
+
+    const current =
+      contentType.action === 'update' ? currentContentTypes[contentType.uid] : undefined;
+
+    if (contentType.action !== 'update' || current === undefined) {
+      continue;
+    }
+
+    const kind = contentType.kind ?? current.kind;
+    const settings: Array<[ContentTypeSetting, boolean, boolean]> = [
+      [
+        'draftAndPublish',
+        current.options?.draftAndPublish === true,
+        contentType.draftAndPublish === true,
+      ],
+      ['i18n', isLocalized(current.pluginOptions), isLocalized(contentType.pluginOptions)],
+    ];
+
+    for (const [setting, oldValue, newValue] of settings) {
+      if (oldValue !== newValue) {
+        events.push({
+          name: 'didChangeContentTypeSetting',
+          eventProperties: { kind, setting, oldValue, newValue },
+        });
+      }
+    }
+  }
+
+  return events;
 };

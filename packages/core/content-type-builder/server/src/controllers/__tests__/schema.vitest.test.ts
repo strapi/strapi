@@ -38,7 +38,11 @@ describe('schema controller', () => {
       reload: reloader.reload,
       config: { get: vi.fn((key: string) => config[key]) },
       contentTypes: {
-        'api::article.article': { options: { draftAndPublish: false }, attributes: {} },
+        'api::article.article': {
+          kind: 'collectionType',
+          options: { draftAndPublish: false },
+          attributes: {},
+        },
       },
       telemetry,
     }) as unknown as Core.Strapi;
@@ -147,20 +151,62 @@ describe('schema controller', () => {
 
       await controller.updateSchema(createContext());
 
-      expect(telemetry.send).toHaveBeenCalledTimes(1);
+      expect(telemetry.send).toHaveBeenCalledTimes(2);
       expect(telemetry.send).toHaveBeenCalledWith('didUpdateCTBSchemaBatch', {
-        eventProperties: expect.objectContaining({
-          success: true,
-          editedContentTypes: 1,
-          editedContentTypesWithDraftAndPublish: 1,
-          enabledDraftAndPublish: 1,
-        }),
+        eventProperties: expect.objectContaining({ success: true, editedContentTypes: 1 }),
+      });
+      expect(telemetry.send).toHaveBeenCalledWith('didChangeContentTypeSetting', {
+        eventProperties: {
+          kind: 'collectionType',
+          setting: 'draftAndPublish',
+          oldValue: false,
+          newValue: true,
+        },
       });
     });
 
-    it('restarts the server only once the telemetry event settles', async () => {
+    it('sends didCreateContentType for each content type the update creates', async () => {
+      validateUpdateSchema.mockResolvedValueOnce({
+        data: {
+          components: [],
+          contentTypes: [
+            {
+              action: 'create',
+              uid: 'api::post.post',
+              kind: 'collectionType',
+              draftAndPublish: true,
+              pluginOptions: { i18n: { localized: true } },
+              attributes: [],
+            },
+          ],
+        },
+      });
+      const controller = createSchemaController({ strapi: createStrapi() });
+
+      await controller.updateSchema(createContext());
+
+      expect(telemetry.send).toHaveBeenCalledWith('didCreateContentType', {
+        eventProperties: { kind: 'collectionType', hasDraftAndPublish: true, localized: true },
+      });
+    });
+
+    it('restarts the server only once every telemetry event settles', async () => {
+      validateUpdateSchema.mockResolvedValueOnce({
+        data: {
+          components: [],
+          contentTypes: [
+            {
+              action: 'update',
+              uid: 'api::article.article',
+              draftAndPublish: true,
+              attributes: [],
+            },
+          ],
+        },
+      });
       let settle: (value: boolean) => void = () => {};
-      telemetry.send.mockReturnValueOnce(
+      // The batch event settles at once, the setting event waits
+      telemetry.send.mockResolvedValueOnce(true).mockReturnValueOnce(
         new Promise<boolean>((resolve) => {
           settle = resolve;
         })
