@@ -28,6 +28,14 @@ const isLocalized = (modelOrAttribute: unknown) => {
   return i18n?.localized === true;
 };
 
+/**
+ * Matches `isLocalizedAttribute` of the i18n plugin: on a localized content
+ * type, relation and UID fields are always localized, other fields only with
+ * the option.
+ */
+const isLocalizedAttribute = (attribute: Schema.Attribute.AnyAttribute) =>
+  isLocalized(attribute) || attribute.type === 'relation' || attribute.type === 'uid';
+
 const getUserAttributes = (model: Schema.ContentType | Schema.Component) =>
   Object.entries(model.attributes ?? {})
     .filter(([name]) => !SYSTEM_ATTRIBUTES.has(name))
@@ -82,7 +90,8 @@ export const getSchemaSnapshot = (
     // A field option takes effect only on a localized content type
     if (isLocalized(contentType)) {
       snapshot.numberOfLocalizedContentTypes += 1;
-      snapshot.numberOfLocalizedFields += getUserAttributes(contentType).filter(isLocalized).length;
+      snapshot.numberOfLocalizedFields +=
+        getUserAttributes(contentType).filter(isLocalizedAttribute).length;
     }
 
     countFieldTypes(contentType);

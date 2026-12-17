@@ -134,7 +134,7 @@ Some events are explicitly anonymous (empty `userId`), e.g. `didStartServer`, `d
 Project/install-level state, often counts or configuration:
 
 - `numberOfAllContentTypes`, `numberOfComponents`, `database`, `plugins` — startup
-- `numberOfContentTypesWithDraftAndPublish`, `numberOfContentTypesWithoutDraftAndPublish`, `numberOfLocalizedContentTypes`, `numberOfLocalizedFields`, `numberOfFieldsByType` — startup schema snapshot (`services/utils/schema-snapshot.ts`). It counts the content types of the project and its plugins, not the `admin::` ones. Field counts cover content types and components and leave out the fields that Strapi or i18n add (`createdAt`, `locale`, …). `numberOfFieldsByType` is keyed by attribute type, so Markdown is `richtext`. It sends counts only, never a name.
+- `numberOfContentTypesWithDraftAndPublish`, `numberOfContentTypesWithoutDraftAndPublish`, `numberOfLocalizedContentTypes`, `numberOfLocalizedFields`, `numberOfFieldsByType`: startup schema snapshot (`services/utils/schema-snapshot.ts`). It counts the content types of the project and its plugins, not the `admin::` ones. Field counts cover content types and components and leave out the fields that Strapi or i18n add (`createdAt`, `locale`, …). `numberOfFieldsByType` is keyed by attribute type, so Markdown is `richtext`. Localized fields follow the i18n rule: on a localized content type, relation and UID fields always count. It sends counts only, never a name.
 - `numberOfLocales` — i18n
 - `uploadProvider`, `privateProvider` — upload init
 - `numberOfActiveAdminUsers` — admin cron

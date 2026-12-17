@@ -44,14 +44,18 @@ describe('getSchemaSnapshot', () => {
     });
   });
 
-  it('counts localized content types and their localized fields only', () => {
+  it('counts localized fields the way i18n does, on localized content types only', () => {
     const contentTypes: Record<UID.ContentType, Schema.ContentType> = {
       'api::article.article': contentType({
         ...localized,
         attributes: {
           title: { type: 'string', ...localized },
+          summary: { type: 'text' },
+          // i18n always localizes relation and UID fields
           slug: { type: 'uid' },
+          author: { type: 'relation' },
           locale: { type: 'string' },
+          localizations: { type: 'relation' },
         },
       }),
       // A field option has no effect when its content type is not localized
@@ -62,7 +66,7 @@ describe('getSchemaSnapshot', () => {
 
     expect(getSchemaSnapshot(contentTypes, {})).toMatchObject({
       numberOfLocalizedContentTypes: 1,
-      numberOfLocalizedFields: 1,
+      numberOfLocalizedFields: 3,
     });
   });
 
