@@ -1,5 +1,6 @@
 import * as React from 'react';
 
+import { adminApi } from '@strapi/admin/strapi-admin';
 import {
   defaultTestStoreConfig,
   render,
@@ -16,6 +17,17 @@ import { reducer } from '../reducer';
 import { useDataManager } from '../useDataManager';
 
 const mockTrackUsage = jest.fn();
+
+// In the app, @strapi/content-manager adds these tags, which a successful save invalidates
+adminApi.enhanceEndpoints({
+  addTagTypes: [
+    'InitialData',
+    'ContentTypesConfiguration',
+    'ContentTypeSettings',
+    'ComponentConfiguration',
+    'Document',
+  ],
+});
 
 jest.mock('../../CTBSession/ctbSession', () => ({
   ...jest.requireActual('../../CTBSession/ctbSession'),
@@ -155,12 +167,16 @@ describe('CTB | DataManagerProvider | didUpdateCTBSchema', () => {
   };
 
   it('sends one event with success false when the save fails', async () => {
-    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
 
-    await save(400);
+    try {
+      await save(400);
 
-    await waitFor(() => expect(didUpdateCalls()).toHaveLength(1));
-    expect(didUpdateCalls()[0][1]).toMatchObject({ success: false });
+      await waitFor(() => expect(didUpdateCalls()).toHaveLength(1));
+      expect(didUpdateCalls()[0][1]).toMatchObject({ success: false });
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 
   it('sends one event with success true when the save succeeds', async () => {

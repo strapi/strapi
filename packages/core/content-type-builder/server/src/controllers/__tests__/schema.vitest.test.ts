@@ -269,5 +269,18 @@ describe('schema controller', () => {
       expect(schemaService.updateSchema).not.toHaveBeenCalled();
       expect(reloader.reload.isWatching).toBe(false);
     });
+
+    it('sends didUpdateCTBSchemaBatch with success false and no counts when the payload is invalid', async () => {
+      validateUpdateSchema.mockRejectedValueOnce(new Error('invalid'));
+      const controller = createSchemaController({ strapi: createStrapi() });
+
+      await controller.updateSchema(createContext());
+
+      expect(telemetry.send).toHaveBeenCalledTimes(1);
+      // The counts come from a valid payload, so an invalid one sends none
+      expect(telemetry.send).toHaveBeenCalledWith('didUpdateCTBSchemaBatch', {
+        eventProperties: { success: false },
+      });
+    });
   });
 });

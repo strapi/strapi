@@ -106,7 +106,9 @@ export const getUpdateSchemaEvents = (
     }
 
     const current =
-      contentType.action === 'update' ? currentContentTypes[contentType.uid] : undefined;
+      contentType.action === 'update' && Object.hasOwn(currentContentTypes, contentType.uid)
+        ? currentContentTypes[contentType.uid]
+        : undefined;
 
     if (contentType.action !== 'update' || current === undefined) {
       continue;

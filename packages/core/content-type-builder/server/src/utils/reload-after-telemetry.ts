@@ -14,9 +14,11 @@ export const scheduleReloadAfterOutboundTelemetry = (
   strapi: Core.Strapi,
   sendPromise: Promise<unknown>
 ): void => {
+  // Attach the handler now: a rejection before the setImmediate callback runs is otherwise unhandled
+  const settled = sendPromise.catch(() => {});
+
   setImmediate(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const settled = sendPromise.catch(() => {});
     Promise.race([
       settled,
       new Promise<void>((resolve) => {
