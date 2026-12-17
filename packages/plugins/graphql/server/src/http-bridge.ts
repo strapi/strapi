@@ -9,8 +9,10 @@ export const DEFAULT_MAX_BODY_SIZE = 1024 * 1024; // 1 MB
  * Minimal structural shape of Strapi's current HTTP route context.
  * Uses only Node's built-in http/stream types and Web Fetch APIs — zero Koa package imports.
  *
- * Once @strapi/core migrates its HTTP server to native Web Fetch Request/Response,
- * this bridge can be removed and provider.fetch() mounted directly.
+ * Transitional bridge: once @strapi/core adopts Strapi's framework-agnostic `HttpContext` /
+ * Fetch-native HTTP server and `users-permissions` GraphQL mutations call services directly,
+ * this file can be deleted and `provider.fetch()` mounted on `strapi.server.route()` without
+ * changing the provider contract.
  */
 export interface StrapiHttpRouteContext {
   request: {
@@ -177,7 +179,7 @@ export const createFetchBridgeHandler = (
       const graphqlContext: StrapiGraphQLContext = {
         state: ctx.state,
         signal: abortController.signal,
-        http: request,
+        request,
         // Transitional Koa context for legacy users-permissions mutations & registered middlewares
         koaContext: ctx,
       };

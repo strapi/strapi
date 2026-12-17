@@ -68,7 +68,7 @@ describe('http-bridge', () => {
         expect(request.url).toBe('https://example.com/graphql');
         expect(await request.text()).toBe('{"query":"{ hello }"}');
         expect(gqlCtx.state).toEqual({ auth: { strategy: 'content-api' } });
-        expect(gqlCtx.http).toBe(request);
+        expect(gqlCtx.request).toBe(request);
         expect(gqlCtx.koaContext).toBeDefined();
 
         const headers = new Headers({ 'content-type': 'application/json' });
