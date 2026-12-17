@@ -500,9 +500,9 @@ describe('buildDataSchema | components and dynamic zones', () => {
     }
   });
 
-  it('an admin::user relation in a dynamic-zone entry accepts the user object get_* returns', () => {
-    // `get_*` leaves admin::user relations unshaped: the user object, with an `id` and no
-    // `documentId`. The server links an entry given by `id`, so the schema keeps only the `id`.
+  it('an admin::user relation in a dynamic-zone entry keeps the strict documentId shapes', () => {
+    // `get_*` returns admin users unshaped, and how an admin::user relation should be read and
+    // written is not settled, so a zone accepts no more for them than the rest of the schema.
     const strapi = {
       ...mockStrapi,
       components: {
@@ -515,51 +515,23 @@ describe('buildDataSchema | components and dynamic zones', () => {
         },
       },
     } as unknown as typeof mockStrapi;
-    const attrs = {
-      sections: { type: 'dynamiczone', components: ['shared.owned'] },
-      single: { type: 'component', component: 'shared.owned' },
-    } as TestAttrs;
-    const user = {
-      id: 3,
-      firstname: 'Ada',
-      lastname: 'Lovelace',
-      username: null,
-      email: 'ada@example.com',
-      isActive: true,
-    };
+    const attrs = { sections: { type: 'dynamiczone', components: ['shared.owned'] } } as TestAttrs;
+    const user = { id: 3, documentId: 'u1', firstname: 'Ada', email: 'ada@example.com' };
 
     for (const operation of ['create', 'update'] as const) {
       const schema = buildDataSchema(strapi, makeDpModel(attrs), attrs, null, { operation });
-      const parsed = schema.safeParse({
-        sections: [{ __component: 'shared.owned', reviewer: user, reviewers: [user] }],
-      });
-      expect(parsed.success).toBe(true);
-      // The other keys are stripped, so the server receives `{ id }`.
-      const [entry] = (parsed.data as { sections: Array<Record<string, unknown>> }).sections;
-      expect(entry.reviewer).toEqual({ id: 3 });
-      expect(entry.reviewers).toEqual([{ id: 3 }]);
+      const parseEntry = (fields: Record<string, unknown>) =>
+        schema.safeParse({ sections: [{ __component: 'shared.owned', ...fields }] });
 
-      // connect and disconnect take the user by id too, since get_* shows nothing else.
-      const delta = schema.safeParse({
-        sections: [
-          {
-            __component: 'shared.owned',
-            reviewers: { connect: [user], disconnect: [{ id: 4 }] },
-          },
-        ],
-      });
-      expect(delta.success).toBe(true);
-      const [deltaEntry] = (delta.data as { sections: Array<Record<string, unknown>> }).sections;
-      expect(deltaEntry.reviewers).toEqual({ connect: [{ id: 3 }], disconnect: [{ id: 4 }] });
-
-      // An entry still needs a usable id.
-      expect(
-        schema.safeParse({
-          sections: [{ __component: 'shared.owned', reviewer: { email: 'ada@example.com' } }],
-        }).success
-      ).toBe(false);
-      // Outside a dynamic zone the relation keeps its documentId shapes, as on develop.
-      expect(schema.safeParse({ single: { reviewer: user } }).success).toBe(false);
+      for (const fields of [
+        { reviewer: user },
+        { reviewer: { id: 3 } },
+        { reviewers: [user] },
+        { reviewers: { connect: [{ id: 3 }] } },
+      ]) {
+        expect(parseEntry(fields).success).toBe(false);
+      }
+      expect(parseEntry({ reviewer: { documentId: 'u1' }, reviewers: ['u1'] }).success).toBe(true);
     }
   });
 
@@ -625,8 +597,6 @@ describe('buildDataSchema | components and dynamic zones', () => {
           attributes: {
             author: { type: 'relation', relation: 'manyToOne', target: 'api::author.author' },
             tags: { type: 'relation', relation: 'oneToMany', target: 'api::tag.tag' },
-            subject: { type: 'relation', relation: 'morphToOne' },
-            subjects: { type: 'relation', relation: 'morphToMany' },
           },
         },
       },
@@ -637,31 +607,19 @@ describe('buildDataSchema | components and dynamic zones', () => {
     } as TestAttrs;
     const populated = { id: 3, documentId: 'a', locale: 'en', name: 'Ada', avatar: { id: 1 } };
     const identity = { documentId: 'a', locale: 'en' };
-    const morph = { ...populated, __type: 'api::author.author' };
-    const morphIdentity = { ...identity, __type: 'api::author.author' };
 
     for (const operation of ['create', 'update'] as const) {
       const schema = buildDataSchema(strapi, makeDpModel(attrs), attrs, null, { operation });
       const parseEntry = (fields: Record<string, unknown>) =>
         schema.safeParse({ sections: [{ __component: 'shared.linked', ...fields }] });
 
-      const parsed = parseEntry({
-        author: populated,
-        tags: [populated],
-        subject: morph,
-        subjects: [morph],
-      });
+      const parsed = parseEntry({ author: populated, tags: [populated] });
       expect(parsed.success).toBe(true);
       const [entry] = (parsed.data as { sections: Array<Record<string, unknown>> }).sections;
-      // The server needs `__type` to resolve a polymorphic target, so it is kept.
-      expect(entry).toEqual({
-        __component: 'shared.linked',
-        author: identity,
-        tags: [identity],
-        subject: morphIdentity,
-        subjects: [morphIdentity],
-      });
+      expect(entry).toEqual({ __component: 'shared.linked', author: identity, tags: [identity] });
 
+      // A non-localized entry may carry `locale: null`, which the server treats as absent.
+      expect(parseEntry({ author: { ...populated, locale: null } }).success).toBe(true);
       // A related type without draft & publish can have its own `status` field.
       for (const status of ['paid', 'modified', true, null]) {
         expect(parseEntry({ author: { ...populated, status } }).success).toBe(true);
@@ -676,6 +634,101 @@ describe('buildDataSchema | components and dynamic zones', () => {
       }
       // Outside a dynamic zone nothing changes.
       expect(schema.safeParse({ single: { author: populated } }).success).toBe(false);
+    }
+  });
+
+  it('a morphMany relation is a list, as get_* returns it, in and out of a dynamic zone', () => {
+    // The input side counts lists with the same rule as the output shaping
+    // (`isManyRelationForMcp`), which a bare `endsWith('ToMany')` did not: `morphMany` was
+    // taken for a single value.
+    const strapi = {
+      ...mockStrapi,
+      components: {
+        ...mockStrapi.components,
+        'shared.listed': {
+          attributes: {
+            owned: { type: 'relation', relation: 'morphMany', target: 'api::tag.tag' },
+          },
+        },
+      },
+    } as unknown as typeof mockStrapi;
+    const attrs = {
+      sections: { type: 'dynamiczone', components: ['shared.listed'] },
+      owned: { type: 'relation', relation: 'morphMany', target: 'api::tag.tag' },
+    } as TestAttrs;
+
+    for (const operation of ['create', 'update'] as const) {
+      const schema = buildDataSchema(strapi, makeDpModel(attrs), attrs, null, { operation });
+      const entry = (owned: unknown) => ({ sections: [{ __component: 'shared.listed', owned }] });
+
+      expect(schema.safeParse(entry([{ documentId: 'a' }, 'b'])).success).toBe(true);
+      expect(schema.safeParse(entry({ connect: ['a'], disconnect: ['b'] })).success).toBe(true);
+      expect(schema.safeParse(entry({ set: ['a'] })).success).toBe(true);
+      expect(schema.safeParse({ owned: { connect: ['a'] } }).success).toBe(true);
+
+      // A single value is not a list.
+      expect(schema.safeParse(entry('a')).success).toBe(false);
+      expect(schema.safeParse({ owned: 'a' }).success).toBe(false);
+    }
+  });
+
+  it('morphTo relation entries name a content type in "__type"', () => {
+    // A morphTo relation has no fixed target, so the server resolves each entry by its `__type`.
+    const strapi = {
+      ...mockStrapi,
+      contentTypes: {
+        'api::article.article': { attributes: {} },
+        'admin::user': { attributes: {} },
+      },
+      components: {
+        ...mockStrapi.components,
+        'shared.morph': {
+          attributes: {
+            subject: { type: 'relation', relation: 'morphToOne' },
+            subjects: { type: 'relation', relation: 'morphToMany' },
+          },
+        },
+      },
+    } as unknown as typeof mockStrapi;
+    const attrs = {
+      sections: { type: 'dynamiczone', components: ['shared.morph'] },
+      subjects: { type: 'relation', relation: 'morphToMany' },
+    } as TestAttrs;
+    const article = { documentId: 'a', __type: 'api::article.article' };
+
+    for (const operation of ['create', 'update'] as const) {
+      const schema = buildDataSchema(strapi, makeDpModel(attrs), attrs, null, { operation });
+      const parseEntry = (fields: Record<string, unknown>) =>
+        schema.safeParse({ sections: [{ __component: 'shared.morph', ...fields }] });
+
+      // `connect`, `disconnect` and `set` take `__type`, at the top level and in a zone.
+      for (const key of ['connect', 'disconnect', 'set']) {
+        expect(schema.safeParse({ subjects: { [key]: [article] } }).success).toBe(true);
+        expect(parseEntry({ subjects: { [key]: [article] } }).success).toBe(true);
+      }
+
+      // A populated entry keeps its `__type`, which the server needs, and drops the rest.
+      const parsed = parseEntry({
+        subject: { ...article, id: 1, title: 'T' },
+        subjects: [{ ...article, id: 1, title: 'T' }],
+      });
+      expect(parsed.success).toBe(true);
+      const [entry] = (parsed.data as { sections: Array<Record<string, unknown>> }).sections;
+      expect(entry.subject).toEqual(article);
+      expect(entry.subjects).toEqual([article]);
+
+      // Without `__type` the server cannot resolve the target, so the shorthand is refused too.
+      for (const value of [{ documentId: 'a' }, 'a']) {
+        expect(parseEntry({ subject: value }).success).toBe(false);
+        expect(schema.safeParse({ subjects: { connect: [value] } }).success).toBe(false);
+      }
+      // `__type` must be a registered content type outside the admin.
+      for (const __type of ['admin::user', 'api::missing.missing', 'constructor']) {
+        expect(parseEntry({ subject: { documentId: 'a', __type } }).success).toBe(false);
+        expect(schema.safeParse({ subjects: { set: [{ documentId: 'a', __type }] } }).success).toBe(
+          false
+        );
+      }
     }
   });
 
@@ -779,6 +832,27 @@ describe('buildDataSchema | components and dynamic zones', () => {
     // Should not throw and should produce a parseable schema
     const schema = buildDataSchema(mockStrapi, makeModel(attrs), attrs);
     expect(schema.safeParse({ circular: { name: 'root' } }).success).toBe(true);
+  });
+
+  it('a dynamic-zone entry of an unknown component uid accepts any object with that uid', () => {
+    // A zone may list a component that is not registered. There is nothing to type it with, so
+    // the entry is any object naming that component; the server rejects what it cannot resolve.
+    const attrs = {
+      sections: { type: 'dynamiczone', components: ['shared.hero', 'shared.missing'] },
+    } as TestAttrs;
+
+    for (const options of [{}, { operation: 'update' as const }]) {
+      const schema = buildDataSchema(mockStrapi, makeModel(attrs), attrs, null, options);
+      expect(
+        schema.safeParse({ sections: [{ __component: 'shared.missing', anything: 'goes' }] })
+          .success
+      ).toBe(true);
+      // The other component stays typed, and `__component` still selects the branch.
+      expect(
+        schema.safeParse({ sections: [{ __component: 'shared.hero', anything: 'x' }] }).success
+      ).toBe(false);
+      expect(schema.safeParse({ sections: [{ anything: 'goes' }] }).success).toBe(false);
+    }
   });
 
   it('unknown component UID falls back to z.record()', () => {

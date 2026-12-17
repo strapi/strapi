@@ -3,6 +3,7 @@ import type { Core, Schema, Struct } from '@strapi/types';
 
 import { buildBlocksInputSchema } from './blocks-schema';
 import { getComponentSchema } from '../component-registry';
+import { isManyRelationForMcp } from '../sanitizers/shape-relations';
 import type { ContentManagerModelForMcp } from '../types';
 
 type CustomFieldAttribute = {
@@ -408,16 +409,38 @@ const omitId = (value: Record<string, unknown>): Record<string, unknown> =>
 /**
  * Wraps a create object so its ignored `id` is dropped, when the mode accepts one.
  *
- * The transform is piped into the same object without `id`, so both sides stay representable in
- * JSON Schema: the advertised input schema is the object with the optional `id`, and the output
- * side is the object without it. A bare `.transform()` has no JSON Schema output side.
+ * The advertised input schema is the object with the optional `id`. The transform is piped into
+ * a plain record, so the JSON Schema output side stays representable (a bare `.transform()` has
+ * none) without validating the object again: piping into the same object without `id`
+ * re-validated its nested components, and the ones nested in those, so a zone nested `d` levels
+ * deep was validated about `2^d` times.
  */
 const stripIgnoredId = (schema: z.ZodObject<z.ZodRawShape>, mode: InputSchemaMode): z.ZodTypeAny =>
   acceptsIgnoredId(mode)
     ? schema
         .transform((value) => omitId(value as Record<string, unknown>))
-        .pipe(schema.omit({ id: true }))
+        .pipe(z.record(z.string(), z.unknown()))
     : schema;
+
+/** A union of `options`, or the option itself when there is only one. */
+const unionOf = (options: z.ZodTypeAny[]): z.ZodTypeAny =>
+  options.length === 1
+    ? options[0]
+    : z.union(options as unknown as [z.ZodTypeAny, z.ZodTypeAny, ...z.ZodTypeAny[]]);
+
+/**
+ * Whether `uid` may be the `__type` of a morphTo relation entry: a registered content type,
+ * outside the admin. An unknown or admin uid would otherwise reach the server's id lookup.
+ */
+const isMorphTargetUid = (strapi: Core.Strapi, uid: string): boolean => {
+  const contentTypes = strapi.contentTypes as unknown as Record<string, unknown> | undefined;
+  return (
+    contentTypes !== undefined &&
+    contentTypes !== null &&
+    Object.hasOwn(contentTypes, uid) &&
+    !uid.startsWith('admin::')
+  );
+};
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -848,16 +871,34 @@ export const attributeToInputSchema = (
     }
     case 'relation': {
       const relAttr = attr as Schema.Attribute.Relation;
-      const isToMany = relAttr.relation?.endsWith('ToMany') === true;
+      // The same "is this relation a list" rule as the output shaping, so what `get_*` returns as
+      // an array is written as one: a bare `endsWith('ToMany')` misses `morphMany`.
+      const isToMany = isManyRelationForMcp(relAttr);
+      // A morphTo relation has no fixed target: each entry names its content type in `__type`
+      // (`document-service/transform/relations/utils/target-uid.ts`), so it has no documentId
+      // shorthand, and every object form requires `__type`.
+      const isMorphTo = relAttr.relation === 'morphToOne' || relAttr.relation === 'morphToMany';
+      const isAdminUser = (relAttr as { target?: string }).target === 'admin::user';
 
       const relDocumentId = z
         .string()
         .min(1)
         .describe('Strapi document ID (e.g. "z7v8zma53x01r6oceimv922b").');
 
+      const morphType = z
+        .string()
+        .refine((uid) => isMorphTargetUid(strapi, uid), {
+          message: 'expected the uid of a content type',
+        })
+        .describe('Content type of the related entry (e.g. "api::article.article").');
+      const morphShape = isMorphTo === true ? { __type: morphType } : {};
+      const relShorthand: z.ZodTypeAny[] = isMorphTo === true ? [] : [relDocumentId];
+      const entryForm = isMorphTo === true ? '{ documentId, __type, ' : '{ documentId, ';
+
       const relLongHand = z
         .object({
           documentId: relDocumentId,
+          ...morphShape,
           locale: z
             .string()
             .optional()
@@ -869,51 +910,46 @@ export const attributeToInputSchema = (
         })
         .strict();
 
-      // `get_*` returns an `admin::user` relation unshaped (`shape-relations.ts`): the user
-      // object, with an `id` and no `documentId`. Inside a dynamic-zone entry, which used to be
-      // `z.any()`, that object must still be writable back, so it is accepted there with its
-      // other keys stripped. The Document Service keeps an entry given by `id` as is and links
-      // that row (`transform/relations/transform/data-ids.ts`).
-      const adminUserById =
-        mode.inDynamicZone === true && (relAttr as { target?: string }).target === 'admin::user'
-          ? z
-              .object({ id: z.number().int().positive() })
-              .describe('An admin user given by "id", as get_* returns it; other keys are ignored.')
-          : undefined;
-
-      // A read may return a relation with more than its identity: the fields of the related
-      // entry, or the `__type` of a polymorphic one. Inside a dynamic-zone entry, which used to be
-      // `z.any()`, that object must still be writable back, so the positions `get_*` fills (a
-      // to-one value, an item of a to-many array) drop the extra keys instead of rejecting them.
-      // `connect`, `disconnect` and `set` are only ever written by hand, so they stay strict.
-      // `status` is not limited to the two versions: a related type without draft & publish can have
-      // a field of that name, which the server ignores (`getRelationTargetStatus`).
-      // `__type` is kept where the server needs it to resolve the target (`target-uid.ts`). Admin
-      // users are linked by `id` instead (`adminUserById`).
-      const isMorphTo = relAttr.relation === 'morphToOne' || relAttr.relation === 'morphToMany';
+      // A read may return a relation with more than its identity: the fields of the related entry
+      // when it is populated. Inside a dynamic-zone entry, which used to be `z.any()`, that object
+      // must still be writable back, so the positions `get_*` fills (a to-one value, an item of a
+      // to-many array) drop the extra keys instead of rejecting them. `connect`, `disconnect` and
+      // `set` are only ever written by hand, so they stay strict.
+      //
+      // - `locale` may be `null` (a non-localized entry): the server treats it as absent
+      //   (`getRelationTargetLocale`).
+      // - `status` is not limited to the two versions: a related type without draft & publish can
+      //   have a field of that name, which the server ignores (`getRelationTargetStatus`).
+      // - Admin users keep the strict shape: `get_*` returns them unshaped (`shape-relations.ts`),
+      //   and how an `admin::user` relation is read and written is not settled yet, so this does
+      //   not widen what a write accepts for them.
       const relReadBack =
-        mode.inDynamicZone === true && adminUserById === undefined
+        mode.inDynamicZone === true && isAdminUser === false
           ? z
               .object({
                 ...relLongHand.shape,
+                locale: z
+                  .string()
+                  .nullable()
+                  .optional()
+                  .describe('Target locale. Defaults to source document locale.'),
                 status: z
                   .unknown()
                   .optional()
                   .describe(
                     'Target version status, "draft" or "published". Ignored when the target has no draft & publish.'
                   ),
-                ...(isMorphTo === true ? { __type: z.string().optional() } : {}),
               })
               .describe('A related entry given by "documentId"; its other fields are ignored.')
           : relLongHand;
 
+      const relEntryOf = (longHand: z.ZodTypeAny): z.ZodTypeAny =>
+        unionOf([...relShorthand, longHand]);
+
       let s: z.ZodTypeAny;
 
       if (isToMany === true) {
-        const relEntry =
-          adminUserById === undefined
-            ? z.union([relDocumentId, relLongHand])
-            : z.union([relDocumentId, relLongHand, adminUserById]);
+        const relEntry = relEntryOf(relLongHand);
 
         const relConnectPosition = z
           .object({
@@ -927,6 +963,7 @@ export const attributeToInputSchema = (
         const relConnectEntry = z
           .object({
             documentId: relDocumentId,
+            ...morphShape,
             locale: z.string().optional(),
             status: z.enum(['draft', 'published']).optional(),
             position: relConnectPosition
@@ -938,20 +975,16 @@ export const attributeToInputSchema = (
         const relationObject = z
           .object({
             connect: z
-              .array(
-                adminUserById === undefined
-                  ? z.union([relDocumentId, relConnectEntry])
-                  : z.union([relDocumentId, relConnectEntry, adminUserById])
-              )
+              .array(relEntryOf(relConnectEntry))
               .optional()
               .describe(
-                'Add relations. Each entry: documentId string, or { documentId, locale?, status?, position? }.'
+                `Add relations. Each entry: ${isMorphTo === true ? '' : 'documentId string, or '}${entryForm}locale?, status?, position? }.`
               ),
             disconnect: z
               .array(relEntry)
               .optional()
               .describe(
-                'Remove relations. Each entry: documentId string, or { documentId, locale?, status? }.'
+                `Remove relations. Each entry: ${isMorphTo === true ? '' : 'documentId string, or '}${entryForm}locale?, status? }.`
               ),
             set: z
               .union([z.array(relEntry), z.null()])
@@ -981,21 +1014,16 @@ export const attributeToInputSchema = (
             ? z.union([
                 relationObject,
                 z
-                  .array(
-                    adminUserById === undefined
-                      ? z.union([relDocumentId, relReadBack])
-                      : z.union([relDocumentId, relReadBack, adminUserById])
-                  )
+                  .array(relEntryOf(relReadBack))
                   .describe(
-                    'Replace all relations, like "set": each entry is a documentId string, or { documentId, locale?, status? }.'
+                    `Replace all relations, like "set": each entry is ${isMorphTo === true ? '' : 'a documentId string, or '}${entryForm}locale?, status? }.`
                   ),
               ])
             : relationObject;
       } else {
-        s = z.union([
-          relDocumentId,
+        s = unionOf([
+          ...relShorthand,
           relReadBack,
-          ...(adminUserById === undefined ? [] : [adminUserById]),
           z.null().describe('Set to null to clear the relation.'),
         ]);
       }

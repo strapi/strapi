@@ -34,8 +34,8 @@ import {
  *  - a D&P create accepts a draft that omits a required scalar and a required single
  *    component, and the row persists; an explicit `null` is accepted on create and clears
  *    them on an update;
- *  - a non-D&P create keeps the hard gate, and an id-less component on a non-D&P update is
- *    validated as a create, with the failing field named in the error;
+ *  - a non-D&P create keeps the hard gate, and an id-less component or dynamic-zone entry on a
+ *    non-D&P update is validated as a create, with the failing field named in the error;
  *  - a component `{ id }` patch keeps the fields it omits, on a component and on a
  *    dynamic-zone entry, and a dynamic-zone entry of an unknown component names the allowed
  *    ones;
@@ -44,7 +44,8 @@ import {
  *    inside a component it sends, and copies the shared component from the existing locale;
  *  - on a localized model without D&P, that update copies a shared required field, so only the
  *    localized ones are required, and only those are named;
- *  - a dynamic zone read with `get_*`, to-many relations included, can be written back as is;
+ *  - a dynamic zone read with `get_*`, to-many relations included, can be written back as is,
+ *    except for admin::user relations, which are not written back by id;
  *  - the first `write_*` of a D&P single type requires its required dynamic zone and refuses
  *    component ids;
  *  - `tools/list` names those late checks in the per-token `data` description, never a field
@@ -95,7 +96,7 @@ const DP_FIELDS = [
   'sharedRows',
   'guarded',
 ];
-const NO_DP_FIELDS = ['title', 'seo'];
+const NO_DP_FIELDS = ['title', 'seo', 'sections'];
 const SINGLE_FIELDS = ['headline', 'seo', 'blocks'];
 const I18N_FIELDS = ['name', 'code'];
 
@@ -278,6 +279,7 @@ describe('MCP content-manager write contracts (api)', () => {
           attributes: {
             title: { type: 'string', required: true },
             seo: { type: 'component', component: SEO_COMPONENT, repeatable: false },
+            sections: { type: 'dynamiczone', components: [HERO_COMPONENT, CTA_COMPONENT] },
           },
         });
 
@@ -482,6 +484,53 @@ describe('MCP content-manager write contracts (api)', () => {
       });
       expect(rows).toHaveLength(1);
       expect(rows[0].seo.label).toBe('original');
+    });
+
+    test('non-D&P update: an id-less dynamic-zone entry is validated as a create', async () => {
+      const seeded = await documents<{
+        documentId: Data.DocumentID;
+        sections: SectionRow[];
+      }>(ctx.server, NO_DP_UID, 'create', {
+        data: { title: 'seeded', sections: [{ __component: HERO_COMPONENT, title: 'Hero' }] },
+        populate: ['sections'],
+      });
+      const readSections = async () =>
+        (
+          await documents<{ sections: SectionRow[] }>(ctx.server, NO_DP_UID, 'findOne', {
+            documentId: seeded.documentId,
+            populate: ['sections'],
+          })
+        ).sections;
+      const unchanged = [
+        expect.objectContaining({ id: seeded.sections[0].id, title: 'Hero', subtitle: null }),
+      ];
+
+      // The entry has no id, so the server would create a new row, published, and check it as a
+      // creation: the schema rejects the missing required `title` first, naming it.
+      const text = expectInputValidationError(
+        await call(`update_${NO_DP_SLUG}`, {
+          documentId: seeded.documentId,
+          data: { sections: [{ __component: HERO_COMPONENT, subtitle: 'no title' }] },
+        })
+      );
+      expect(text).toContain('data.sections.0');
+      expect(text).toContain('title');
+      await expect(readSections()).resolves.toEqual(unchanged);
+
+      // With its id the entry is a patch, so it may leave `title` out.
+      expectToolOk(
+        await call(`update_${NO_DP_SLUG}`, {
+          documentId: seeded.documentId,
+          data: {
+            sections: [
+              { __component: HERO_COMPONENT, id: seeded.sections[0].id, subtitle: 'patched' },
+            ],
+          },
+        })
+      );
+      await expect(readSections()).resolves.toEqual([
+        expect.objectContaining({ id: seeded.sections[0].id, title: 'Hero', subtitle: 'patched' }),
+      ]);
     });
 
     test('a component { id } patch keeps the fields it omits', async () => {
@@ -810,55 +859,24 @@ describe('MCP content-manager write contracts (api)', () => {
       expect(stored.blocks[0].targets.map((row) => row.documentId)).toEqual([other.documentId]);
     });
 
-    test('an admin::user relation in a zone read with get_* is written back as is', async () => {
+    test('an admin::user relation in a zone read with get_* is not written back by id', async () => {
+      // How an admin::user relation is read and written is not settled: `get_*` returns the user
+      // object unshaped, and a zone accepts no more for it than the rest of the schema does.
       const admin = await queryDb<{ id: Data.ID } | null>(ctx.server, 'admin::user', 'findOne', {
         where: { email: SUPER_ADMIN.email },
       });
       expect(admin).not.toBeNull();
-
-      const storedReviewers = async () => {
-        const stored = await documents<{
-          blocks: Array<{ id: Data.ID; reviewers: Array<{ id: Data.ID }> }>;
-        }>(ctx.server, SINGLE_UID, 'findFirst', {
-          locale: 'en',
-          populate: { blocks: { on: { [RELATED_COMPONENT]: { populate: ['reviewers'] } } } },
-        });
-        expect(stored.blocks).toHaveLength(1);
-        return { entryId: stored.blocks[0].id, ids: stored.blocks[0].reviewers.map((r) => r.id) };
-      };
-
-      // An entry without reviewers, then one added with `connect`, by id: `get_*` shows admin
-      // users only by their numeric id.
-      expectToolOk(
-        await call(`write_${SINGLE_SLUG}`, {
-          locale: 'en',
-          data: { blocks: [{ __component: RELATED_COMPONENT, reviewers: [] }] },
-        })
-      );
-      const empty = await storedReviewers();
-      expect(empty.ids).toEqual([]);
-
-      expectToolOk(
-        await call(`write_${SINGLE_SLUG}`, {
-          locale: 'en',
-          data: {
-            blocks: [
-              {
-                __component: RELATED_COMPONENT,
-                id: empty.entryId,
-                reviewers: { connect: [{ id: admin!.id }] },
-              },
-            ],
-          },
-        })
-      );
-      await expect(storedReviewers()).resolves.toMatchObject({ ids: [admin!.id] });
+      await documents(ctx.server, SINGLE_UID, 'create', {
+        locale: 'en',
+        data: {
+          blocks: [{ __component: RELATED_COMPONENT, reviewers: [{ id: admin!.id }] }],
+        },
+      });
 
       const read = await call(`get_${SINGLE_SLUG}`, { locale: 'en' });
       expectToolOk(read);
       const blocks = (read.result?.structuredContent?.data as { blocks?: unknown[] } | undefined)
         ?.blocks;
-      // The user object, unshaped: an `id`, no documentId.
       expect(blocks).toEqual([
         expect.objectContaining({
           __component: RELATED_COMPONENT,
@@ -866,9 +884,21 @@ describe('MCP content-manager write contracts (api)', () => {
         }),
       ]);
 
-      // Written back unchanged: the schema keeps the `id`, and the server links that user.
-      expectToolOk(await call(`write_${SINGLE_SLUG}`, { locale: 'en', data: { blocks } }));
-      await expect(storedReviewers()).resolves.toMatchObject({ ids: [admin!.id] });
+      expectInputValidationError(
+        await call(`write_${SINGLE_SLUG}`, { locale: 'en', data: { blocks } }),
+        'data.blocks.0'
+      );
+      expectInputValidationError(
+        await call(`write_${SINGLE_SLUG}`, {
+          locale: 'en',
+          data: {
+            blocks: [
+              { __component: RELATED_COMPONENT, reviewers: { connect: [{ id: admin!.id }] } },
+            ],
+          },
+        }),
+        'data.blocks.0'
+      );
     });
 
     test('a zone read with get_* is copied into create_*, its row ids dropped', async () => {
