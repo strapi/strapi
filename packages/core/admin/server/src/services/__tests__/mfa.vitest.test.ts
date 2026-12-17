@@ -1066,6 +1066,8 @@ const buildMfaFixture = (options: FixtureOptions = {}) => {
     sessionManager: Object.assign(
       vi.fn(() => ({
         listSessions: vi.fn(async () => []),
+        findSession: vi.fn(async () => null),
+        invalidateOtherFamilies: vi.fn(async () => {}),
         invalidateRefreshToken: vi.fn(async () => {}),
       })),
       { hasOrigin: vi.fn(() => true) }
@@ -2939,28 +2941,23 @@ describe('mfa service: challenge lifecycle', () => {
 describe('mfa service: events from the current login', () => {
   /**
    * `recordEvent` reads the session from the request context, as `strapi.requestContext` gives it,
-   * and resolves its login family from the `admin::session` row. `login` adds a family; `rotate`
-   * gives it a new session id the way a refresh does, carrying the metadata over.
+   * and resolves its login family with the session manager's `findSession`. `login` adds a family;
+   * `rotate` gives it a new session id the way a refresh does, carrying the family over.
    */
   const setup = () => {
     const fixture = buildMfaFixture();
     const request: { state: Record<string, unknown> } = { state: {} };
     const sessions = new Map<string, Record<string, unknown>>();
-    const baseQuery = fixture.strapi.db.query;
-    (fixture.strapi as any).db.query = (uid: string) =>
-      uid === 'admin::session'
-        ? {
-            findOne: vi.fn(async ({ where }: any) => {
-              const row = sessions.get(where.sessionId);
-              return row ? { ...row } : null;
-            }),
-          }
-        : baseQuery(uid);
     const live = new Set<string>();
     (fixture.strapi as any).requestContext = { get: () => request };
     (fixture.strapi as any).sessionManager = Object.assign(
       () => ({
         listSessions: vi.fn(async () => [...live].map((id) => ({ ...sessions.get(id) }))),
+        // What the session manager's `findSession` gives: any status, the family resolved
+        findSession: vi.fn(async (sessionId: string) => {
+          const row = sessions.get(sessionId);
+          return row ? { ...row } : null;
+        }),
       }),
       { hasOrigin: () => true }
     );
@@ -2972,7 +2969,8 @@ describe('mfa service: events from the current login', () => {
         origin: 'admin',
         userId: '1',
         createdAt: loginAt,
-        metadata: { familyId, loginAt: loginAt.toISOString() },
+        familyId,
+        metadata: { loginAt: loginAt.toISOString() },
       });
       live.add(sessionId);
     };
@@ -3118,21 +3116,16 @@ describe('mfa service: recentEvents (the profile history)', () => {
     const fixture = buildMfaFixture();
     const request: { state: Record<string, unknown> } = { state: {} };
     const sessions = new Map<string, Record<string, unknown>>();
-    const baseQuery = fixture.strapi.db.query;
-    (fixture.strapi as any).db.query = (uid: string) =>
-      uid === 'admin::session'
-        ? {
-            findOne: vi.fn(async ({ where }: any) => {
-              const row = sessions.get(where.sessionId);
-              return row ? { ...row } : null;
-            }),
-          }
-        : baseQuery(uid);
     (fixture.strapi as any).requestContext = { get: () => request };
     const live = new Set<string>();
     (fixture.strapi as any).sessionManager = Object.assign(
       () => ({
         listSessions: vi.fn(async () => [...live].map((id) => ({ ...sessions.get(id) }))),
+        // What the session manager's `findSession` gives: any status, the family resolved
+        findSession: vi.fn(async (sessionId: string) => {
+          const row = sessions.get(sessionId);
+          return row ? { ...row } : null;
+        }),
       }),
       { hasOrigin: () => true }
     );
@@ -3143,7 +3136,8 @@ describe('mfa service: recentEvents (the profile history)', () => {
         origin: 'admin',
         userId: '1',
         createdAt: loginAt,
-        metadata: { familyId, loginAt: loginAt.toISOString() },
+        familyId,
+        metadata: { loginAt: loginAt.toISOString() },
       });
       live.add(sessionId);
     };
@@ -3693,39 +3687,47 @@ describe('mfa service: assertFactor and disable', () => {
   });
 
   describe('the last factor going signs the other devices out first', () => {
-    const session = (sessionId: string, deviceId: string) => ({
+    const session = (sessionId: string, familyId: string) => ({
       sessionId,
+      familyId,
       userId: '1',
-      deviceId,
+      deviceId: 'client-chosen-device',
       origin: 'admin',
       expiresAt: new Date(),
     });
 
-    /** A session store holding the caller's device and one other; `failing` makes eviction throw. */
+    /** A session store holding the caller's login; `failing` makes eviction throw. */
     const withSessions = (strapi: Record<string, unknown>, { failing = false } = {}) => {
       const order: string[] = [];
-      const invalidateRefreshToken = vi.fn(async (_userId: string, deviceId?: string) => {
+      const fail = () => {
         if (failing) {
           throw new Error('session store down');
         }
-        order.push(`evict:${deviceId ?? 'all'}`);
+      };
+      const invalidateRefreshToken = vi.fn(async () => {
+        fail();
+        order.push('evict:all');
+      });
+      const invalidateOtherFamilies = vi.fn(async (_userId: string, keep: string) => {
+        fail();
+        order.push(`evict:all-but:${keep}`);
       });
       strapi.sessionManager = Object.assign(
         vi.fn(() => ({
-          listSessions: vi.fn(async () => [
-            session('s-current', 'device-current'),
-            session('s-other', 'device-other'),
-          ]),
+          findSession: vi.fn(async (id: string) =>
+            id === 's-current' ? session('s-current', 'family-current') : null
+          ),
+          invalidateOtherFamilies,
           invalidateRefreshToken,
         })),
         { hasOrigin: () => true }
       );
-      return { invalidateRefreshToken, order };
+      return { invalidateRefreshToken, invalidateOtherFamilies, order };
     };
 
     test('disable keeps the caller device, evicts the others, then records and announces', async () => {
       const { service, strapi, events, factorMocks } = setup();
-      const { invalidateRefreshToken, order } = withSessions(strapi as never);
+      const { invalidateOtherFamilies, order } = withSessions(strapi as never);
       const original = factorMocks.deleteMany.getMockImplementation()!;
       factorMocks.deleteMany.mockImplementation(async (args: any) => {
         order.push('remove');
@@ -3737,9 +3739,9 @@ describe('mfa service: assertFactor and disable', () => {
         metadata: { deviceName: 'Firefox' },
       });
 
-      expect(invalidateRefreshToken).toHaveBeenCalledTimes(1);
-      expect(invalidateRefreshToken).toHaveBeenCalledWith('1', 'device-other');
-      expect(order[0]).toBe('evict:device-other');
+      expect(invalidateOtherFamilies).toHaveBeenCalledTimes(1);
+      expect(invalidateOtherFamilies).toHaveBeenCalledWith('1', 'family-current');
+      expect(order[0]).toBe('evict:all-but:family-current');
       expect(order).toContain('remove');
       expect(events).toEqual([
         expect.objectContaining({ type: 'disabled', metadata: { deviceName: 'Firefox' } }),
@@ -3801,13 +3803,13 @@ describe('mfa service: assertFactor and disable', () => {
 
     test('removing the last factor app signs the others out and records a disable', async () => {
       const { service, strapi, events } = setup();
-      const { invalidateRefreshToken } = withSessions(strapi as never);
+      const { invalidateOtherFamilies } = withSessions(strapi as never);
 
       await expect(
         service.removeTotp('1', { required: false, keepSessionId: 's-current' })
       ).resolves.toEqual({ lastFactor: true });
 
-      expect(invalidateRefreshToken).toHaveBeenCalledWith('1', 'device-other');
+      expect(invalidateOtherFamilies).toHaveBeenCalledWith('1', 'family-current');
       expect(events.map((e) => e.type)).toEqual(['disabled']);
       expect(strapi.eventHub.emit).toHaveBeenCalledWith('admin.mfa.disabled', { userId: '1' });
     });

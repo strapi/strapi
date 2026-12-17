@@ -388,6 +388,7 @@ describe('issueSession', () => {
         Promise.resolve({
           token: 'refresh-token',
           sessionId: 'session-1',
+          familyId: 'family-1',
           absoluteExpiresAt: undefined,
         })
       );
@@ -437,16 +438,16 @@ describe('issueSession', () => {
       data: { token: 'access-token', accessToken: 'access-token', user: sanitizedUser },
     });
     expect(sanitizeUser).toHaveBeenCalledWith(user);
-    // The events this login recorded go to the login family it just started: a random id in the
-    // session metadata, which every rotation copies, rather than the session id a refresh replaces.
     const { metadata } = generateRefreshToken.mock.calls[0][2] as {
-      metadata: { familyId: string; loginAt: string; authMethod?: string };
+      metadata: { familyId?: string; loginAt: string; authMethod?: string };
     };
-    expect(metadata.familyId).toMatch(/^[0-9a-f-]{36}$/);
+    // The family is the session manager's, not something the metadata carries
+    expect(metadata.familyId).toBeUndefined();
     expect(metadata.loginAt).toEqual(expect.any(String));
     expect(metadata.authMethod).toBeUndefined();
-    // The family id goes back to the caller, which claims the login's events with it.
-    expect(issued).toEqual({ familyId: metadata.familyId });
+    // The events this login recorded go to the login family the session manager started, which
+    // every rotation keeps, rather than the session id a refresh replaces.
+    expect(issued).toEqual({ familyId: 'family-1' });
   });
 
   test('honours rememberMe from the request body by minting a refresh-type session', async () => {
@@ -601,14 +602,22 @@ describe('trust cookie helpers', () => {
 });
 
 describe('sessionFamilyOf', () => {
-  test('reads the family from the metadata a rotation carries over', () => {
+  test('reads the family from the row and the login facts from the metadata', () => {
     expect(
       sessionFamilyOf({
         sessionId: 'child',
+        familyId: 'fam',
         createdAt: new Date('2026-11-04T10:00:00.000Z'),
-        metadata: { familyId: 'fam', loginAt: '2026-11-04T09:00:00.000Z', authMethod: 'sso' },
+        metadata: { loginAt: '2026-11-04T09:00:00.000Z', authMethod: 'sso' },
       })
     ).toEqual({ familyId: 'fam', startedAt: new Date('2026-11-04T09:00:00.000Z'), sso: true });
+  });
+
+  test('never takes the family from the metadata', () => {
+    expect(
+      sessionFamilyOf({ sessionId: 'row', familyId: null, metadata: { familyId: 'chosen' } })
+        .familyId
+    ).toBe('row');
   });
 
   test('a session from before families existed is its own family', () => {

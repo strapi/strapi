@@ -75,7 +75,11 @@ const buildResetStrapi = ({
     Promise.resolve({ token: 'reset-challenge-token', expiresIn: 300 })
   );
   const generateRefreshToken = vi.fn(() =>
-    Promise.resolve({ token: 'refresh-token', absoluteExpiresAt: undefined })
+    Promise.resolve({
+      token: 'refresh-token',
+      familyId: 'family-new',
+      absoluteExpiresAt: undefined,
+    })
   );
   const generateAccessToken = vi.fn(() => Promise.resolve({ token: 'access-token' }));
   const sanitizeUser = vi.fn(realSanitizeUser);
@@ -153,7 +157,11 @@ const buildPath = (
   const user = { id: 31, email: 'session-path-user@example.com', isActive: true };
 
   const generateRefreshToken = vi.fn(() =>
-    Promise.resolve({ token: 'refresh-token', absoluteExpiresAt: undefined })
+    Promise.resolve({
+      token: 'refresh-token',
+      familyId: 'family-new',
+      absoluteExpiresAt: undefined,
+    })
   );
   const generateAccessToken = vi.fn(() => Promise.resolve({ token: 'access-token' }));
   const invalidateRefreshToken = vi.fn(() => Promise.resolve());
@@ -256,15 +264,13 @@ describe('session issuing paths', () => {
   test.each(['register', 'registerAdmin'] as const)(
     '%s hands the new login family to the mfa service to claim its events',
     async (sessionPath) => {
-      const { ctx, generateRefreshToken } = buildPath(sessionPath);
+      const { ctx } = buildPath(sessionPath);
 
       await invokePath(sessionPath, ctx);
 
-      const { metadata } = (generateRefreshToken.mock.calls[0] as unknown[])[2] as {
-        metadata: { familyId: string };
-      };
+      // The family the session manager started for this login
       const { claimRequestEvents } = (global.strapi as any).admin.services.mfa;
-      expect(claimRequestEvents).toHaveBeenCalledWith(metadata.familyId);
+      expect(claimRequestEvents).toHaveBeenCalledWith('family-new');
     }
   );
 

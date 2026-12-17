@@ -31,7 +31,7 @@ import type {
 import { createTrustedDevices, hashTrustToken } from './mfa-trusted-devices';
 import { createPasskeys, PASSKEYS_DISABLED, PASSKEY_NEEDS_ENROLMENT } from './mfa-passkeys';
 import { createStepUp } from './mfa-step-up';
-import { signOutOtherDevices } from './mfa-sessions';
+import { signOutOtherLogins } from './mfa-sessions';
 import { MFA_ERROR_CODES } from '../../../shared/utils/mfa-error-codes';
 import { sessionFamilyOf, type AdminSessionFamily } from '../../../shared/utils/session-auth';
 import { FUTURE_FLAG, isMfaFlagOn } from '../mfa/flag';
@@ -52,7 +52,6 @@ const { ApplicationError, PolicyError, RateLimitError, ValidationError } = error
 export { FUTURE_FLAG };
 
 const USER_UID = 'admin::user';
-const SESSION_UID = 'admin::session';
 
 const MAX_TOTP_CODE_LENGTH = 8;
 
@@ -1214,8 +1213,11 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     if (!sessionId) {
       return null;
     }
-    const row = await strapi.db.query(SESSION_UID).findOne({ where: { sessionId } });
-    return row && row.origin === 'admin' ? sessionFamilyOf(row) : null;
+    if (!strapi.sessionManager?.hasOrigin('admin')) {
+      return null;
+    }
+    const row = await strapi.sessionManager('admin').findSession(sessionId);
+    return row ? sessionFamilyOf(row) : null;
   };
 
   /** Read once per request: `recordEvent` can run several times in one. */
@@ -2139,7 +2141,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     if (!strapi.sessionManager?.hasOrigin('admin')) {
       throw new ApplicationError('Admin sessions could not be signed out');
     }
-    await signOutOtherDevices(strapi.sessionManager('admin'), userId, keepSessionId);
+    await signOutOtherLogins(strapi.sessionManager('admin'), userId, keepSessionId);
   };
 
   /** Every factor, the passkeys included: a passkey that still satisfied challenges would be a

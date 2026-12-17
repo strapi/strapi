@@ -86,8 +86,26 @@ interface FakeSessionEntry {
 const buildStrapiWithSessionManager = (mfaOverrides: Record<string, unknown>) => {
   const invalidateRefreshToken = vi.fn(() => Promise.resolve());
   const listSessions = vi.fn((): Promise<FakeSessionEntry[]> => Promise.resolve([]));
+  const findSession = vi.fn(
+    (sessionId: string): Promise<(FakeSessionEntry & { familyId: string }) | null> =>
+      Promise.resolve(
+        sessionId === 's-current'
+          ? {
+              sessionId,
+              familyId: 'family-current',
+              userId: '7',
+              deviceId: 'device-current',
+              origin: 'admin',
+              expiresAt: new Date(),
+            }
+          : null
+      )
+  );
+  const invalidateOtherFamilies = vi.fn(() => Promise.resolve());
   const sessionManagerFn = vi.fn(() => ({
     invalidateRefreshToken,
+    invalidateOtherFamilies,
+    findSession,
     listSessions,
   }));
   // A default so every test reaching a successful `disable` doesn't have to supply its own --
@@ -100,7 +118,14 @@ const buildStrapiWithSessionManager = (mfaOverrides: Record<string, unknown>) =>
     admin: { services: { mfa: { notify, ...mfaOverrides } } },
   });
 
-  return { invalidateRefreshToken, listSessions, sessionManagerFn, notify };
+  return {
+    invalidateRefreshToken,
+    invalidateOtherFamilies,
+    findSession,
+    listSessions,
+    sessionManagerFn,
+    notify,
+  };
 };
 
 describe('mfa controller', () => {
@@ -536,45 +561,32 @@ describe('mfa controller', () => {
   });
 
   describe('enrol/verify signs out the other devices', () => {
-    const enrolmentRow = (sessionId: string, deviceId: string) => ({
-      sessionId,
-      userId: '7',
-      deviceId,
-      origin: 'admin',
-      expiresAt: new Date(),
-    });
-
     test.each([
       ['a first enrolment', false],
       ['an authenticator replacement', true],
-    ])('%s keeps the caller device and evicts every other one', async (_label, replaced) => {
+    ])('%s keeps the caller login family and evicts every other one', async (_label, replaced) => {
       const completeEnrolment = vi.fn(() => Promise.resolve({ recoveryCodes: ['A'], replaced }));
       const recordEvent = vi.fn(() => Promise.resolve());
-      const { invalidateRefreshToken, listSessions } = buildStrapiWithSessionManager({
-        isEnabled: () => true,
-        completeEnrolment,
-        recordEvent,
-      });
-      listSessions.mockResolvedValue([
-        enrolmentRow('s-current', 'device-current'),
-        enrolmentRow('s-current-older', 'device-current'),
-        enrolmentRow('s-other', 'device-other'),
-        enrolmentRow('s-third', 'device-third'),
-      ]);
+      const { invalidateOtherFamilies, invalidateRefreshToken, findSession } =
+        buildStrapiWithSessionManager({
+          isEnabled: () => true,
+          completeEnrolment,
+          recordEvent,
+        });
       const { ctx } = buildCtx({ code: '123456' }, {}, { session: { id: 's-current' } });
 
       await mfaController.verifyEnrolment(ctx);
 
-      expect(listSessions).toHaveBeenCalledWith('7');
-      expect(invalidateRefreshToken).toHaveBeenCalledTimes(2);
-      expect(invalidateRefreshToken).toHaveBeenCalledWith('7', 'device-other');
-      expect(invalidateRefreshToken).toHaveBeenCalledWith('7', 'device-third');
-      expect(invalidateRefreshToken).not.toHaveBeenCalledWith('7', 'device-current');
+      // The family comes from the caller's session row
+      expect(findSession).toHaveBeenCalledWith('s-current');
+      expect(invalidateOtherFamilies).toHaveBeenCalledTimes(1);
+      expect(invalidateOtherFamilies).toHaveBeenCalledWith('7', 'family-current');
+      expect(invalidateRefreshToken).not.toHaveBeenCalled();
       // After the authenticator is active, before the change is recorded
       expect(completeEnrolment.mock.invocationCallOrder[0]).toBeLessThan(
-        invalidateRefreshToken.mock.invocationCallOrder[0]
+        invalidateOtherFamilies.mock.invocationCallOrder[0]
       );
-      expect(invalidateRefreshToken.mock.invocationCallOrder[1]).toBeLessThan(
+      expect(invalidateOtherFamilies.mock.invocationCallOrder[0]).toBeLessThan(
         recordEvent.mock.invocationCallOrder[0]
       );
     });

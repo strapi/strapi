@@ -273,18 +273,15 @@ export const buildSessionMetadataFromContext = (ctx: Context) =>
 
 /**
  * Server-generated facts about a login, stored in the session's `metadata`. The session manager
- * copies `metadata` onto every rotated child, so these hold for the whole login family:
+ * copies `metadata` onto every rotated child, so these hold for the whole login family (the
+ * family itself is the session row's `familyId`, which the session manager sets):
  *
- * - `familyId` names the family. Every refresh mints a new `sessionId`, so anything that must
- *   recognise "the same login" across rotations (two-factor notices) keys on this instead. It is
- *   random and never taken from the client, unlike `deviceId`.
  * - `loginAt` (from `buildSessionMetadata`) is when the family began.
  * - `authMethod: 'sso'` marks a login an identity provider authenticated. Two-factor enforcement
  *   does not apply to those: the provider owns the second factor.
  */
 export const buildAdminSessionMetadata = (ctx: Context, options: { sso?: boolean } = {}) => ({
   ...buildSessionMetadataFromContext(ctx),
-  familyId: crypto.randomUUID(),
   ...(options.sso ? { authMethod: 'sso' } : {}),
 });
 
@@ -295,10 +292,15 @@ export interface AdminSessionFamily {
   sso: boolean;
 }
 
-/** Sessions issued before `familyId` existed are their own family: the fallback is the row's own
- * id and creation time, which is conservative (a rotation then starts a new family). */
+/**
+ * The login family of a session row. Every refresh mints a new `sessionId`, so anything that must
+ * recognise "the same login" across rotations (two-factor notices, step-ups) keys on `familyId`,
+ * which the session manager sets at login, copies on rotation and never takes from the client.
+ * A row from before families existed is its own family, as the session manager decides it.
+ */
 export const sessionFamilyOf = (session: {
   sessionId: string;
+  familyId?: string | null;
   metadata?: Record<string, unknown> | null;
   createdAt?: Date | string | null;
 }): AdminSessionFamily => {
@@ -306,7 +308,7 @@ export const sessionFamilyOf = (session: {
   const loginAt = typeof metadata.loginAt === 'string' ? new Date(metadata.loginAt) : null;
   const created = session.createdAt ? new Date(session.createdAt) : new Date();
   return {
-    familyId: typeof metadata.familyId === 'string' ? metadata.familyId : session.sessionId,
+    familyId: session.familyId || session.sessionId,
     startedAt: loginAt && !Number.isNaN(loginAt.getTime()) ? loginAt : created,
     sso: metadata.authMethod === 'sso',
   };
@@ -350,12 +352,13 @@ export const issueSession = async (
     const deviceId = options.deviceId ?? bodyParams.deviceId;
     const rememberMe = options.rememberMe ?? bodyParams.rememberMe;
 
-    const metadata = buildAdminSessionMetadata(ctx);
-    const { token: refreshToken, absoluteExpiresAt } = await sessionManager(
-      'admin'
-    ).generateRefreshToken(userId, deviceId, {
+    const {
+      token: refreshToken,
+      familyId,
+      absoluteExpiresAt,
+    } = await sessionManager('admin').generateRefreshToken(userId, deviceId, {
       type: rememberMe ? 'refresh' : 'session',
-      metadata,
+      metadata: buildAdminSessionMetadata(ctx),
     });
 
     const cookieOptions = buildCookieOptionsWithExpiry(
@@ -387,7 +390,7 @@ export const issueSession = async (
       },
     };
 
-    return { familyId: metadata.familyId };
+    return { familyId };
   } catch (error) {
     strapi.log.error('Failed to create admin refresh session', error);
     ctx.internalServerError();

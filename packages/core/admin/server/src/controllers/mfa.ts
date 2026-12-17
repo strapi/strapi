@@ -18,7 +18,7 @@ import {
 import { hasSuperAdminRole } from '../domain/user';
 import { MFA_ERROR_CODES } from '../../../shared/utils/mfa-error-codes';
 import { PASSKEYS_DISABLED, PASSKEY_NEEDS_ENROLMENT } from '../services/mfa-passkeys';
-import { signOutOtherDevices } from '../services/mfa-sessions';
+import { signOutOtherLogins } from '../services/mfa-sessions';
 
 import type { AdminUser } from '../../../shared/contracts/shared';
 import type {
@@ -248,7 +248,7 @@ export default {
     const userId = String(ctx.state.user.id);
 
     const { recoveryCodes, replaced } = await mfa.completeEnrolment(userId, code);
-    await signOutOtherDevices(sessionManager('admin'), userId, currentSessionIdOf(ctx));
+    await signOutOtherLogins(sessionManager('admin'), userId, currentSessionIdOf(ctx));
     const event = replaced ? 'authenticator_replaced' : 'enabled';
     // A first enrolment is recorded already seen: the user just did it, and every other login
     // learns of it anyway, by the email and by being asked for a code at its next login. Raising
