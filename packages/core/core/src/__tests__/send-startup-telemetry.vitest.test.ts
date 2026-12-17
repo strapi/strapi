@@ -6,14 +6,17 @@ import { createConfigProvider } from '../services/config';
 vi.mock('../services/utils/dynamic-zones', () => ({ default: () => 0 }));
 vi.mock('../services/utils/conditional-fields', () => ({ default: () => 0 }));
 
-const sendStartupTelemetry = (config: ReturnType<typeof createConfigProvider>) => {
+const sendStartupTelemetry = (
+  config: ReturnType<typeof createConfigProvider>,
+  schema: { contentTypes?: Record<string, unknown>; components?: Record<string, unknown> } = {}
+) => {
   const send = vi.fn().mockResolvedValue(true);
   const fake = {
     config,
     telemetry: { send },
     plugins: {},
-    contentTypes: {},
-    components: {},
+    contentTypes: schema.contentTypes ?? {},
+    components: schema.components ?? {},
     controllers: {},
     log: { error: vi.fn() },
   };
@@ -34,6 +37,27 @@ describe('Strapi.sendStartupTelemetry', () => {
 
     expect(send).toHaveBeenCalledWith('didStartServer', {
       groupProperties: expect.objectContaining({ environment: 'staging', database: 'sqlite' }),
+    });
+  });
+
+  it('sends the schema snapshot counts', () => {
+    const send = sendStartupTelemetry(createConfigProvider({}), {
+      contentTypes: {
+        'api::article.article': {
+          options: { draftAndPublish: true },
+          attributes: { body: { type: 'richtext' } },
+        },
+      },
+    });
+
+    expect(send).toHaveBeenCalledWith('didStartServer', {
+      groupProperties: expect.objectContaining({
+        numberOfContentTypesWithDraftAndPublish: 1,
+        numberOfContentTypesWithoutDraftAndPublish: 0,
+        numberOfLocalizedContentTypes: 0,
+        numberOfLocalizedFields: 0,
+        numberOfFieldsByType: { richtext: 1 },
+      }),
     });
   });
 

@@ -30,6 +30,7 @@ import createCustomFields from './services/custom-fields';
 import createContentAPI from './services/content-api';
 import getNumberOfDynamicZones from './services/utils/dynamic-zones';
 import getNumberOfConditionalFields from './services/utils/conditional-fields';
+import { getSchemaSnapshot } from './services/utils/schema-snapshot';
 import { FeaturesService, createFeaturesService } from './services/features';
 import { createDocumentService } from './services/document-service';
 import { createLocalizationService } from './services/localization';
@@ -356,6 +357,7 @@ class Strapi extends Container implements Core.Strapi {
           numberOfComponents: _.size(this.components),
           numberOfDynamicZones: getNumberOfDynamicZones(),
           numberOfConditionalFields: getNumberOfConditionalFields(),
+          ...getSchemaSnapshot(this.contentTypes, this.components),
           numberOfCustomControllers: Object.values<Core.Controller>(this.controllers).filter(
             // TODO: Fix this at the content API loader level to prevent future types issues
             (controller) => controller !== undefined && factories.isCustomController(controller)
