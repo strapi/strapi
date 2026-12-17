@@ -50,13 +50,6 @@ export interface ServerTransfer {
     | undefined;
 }
 
-export interface ServerAdmin {
-  /**
-   * @deprecated Use `admin.autoOpen` in `config/admin.ts` instead. Ignored at runtime; a startup warning is logged if set.
-   */
-  autoOpen?: boolean;
-}
-
 export interface Proxy {
   global?: string;
   http?: string;
@@ -111,18 +104,10 @@ export interface Server {
   url?: string;
   absoluteUrl?: string;
   proxy?: boolean | Proxy;
-  /**
-   * @deprecated Use `server.proxy.global` instead. Ignored at runtime; a startup warning is logged if set.
-   */
-  globalProxy?: string;
   cron?: Cron;
   dirs?: Dirs;
   logger?: Logger;
   transfer?: ServerTransfer;
-  /**
-   * @deprecated Use `admin.autoOpen` in `config/admin.ts` instead.
-   */
-  admin?: ServerAdmin;
   openapi?: OpenAPI;
   webhooks?: Webhooks;
   http?: Http;
