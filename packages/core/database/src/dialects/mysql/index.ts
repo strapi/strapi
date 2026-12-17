@@ -5,7 +5,6 @@ import {
   DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS,
   DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS,
   DEFAULT_MYSQL_LOCK_KEEPALIVE_INTERVAL_MS,
-  DEFAULT_MYSQL_LOCK_WAIT_TIMEOUT_SECONDS,
   MigrationLockConnectionLostError,
   MigrationLockTimeoutError,
   getMysqlLockName,
@@ -167,14 +166,32 @@ export default class MysqlDialect extends Dialect {
                 : fallbackDatabase;
             mysqlLockName = getMysqlLockName(activeDatabase, lockName);
 
-            // Bound dead-host lock retention on MySQL/MariaDB; the keepAlive ping
-            // keeps the lock session alive while migrations run.
+            // Galera / PXC clusters do not replicate GET_LOCK across nodes: even when the
+            // server accepts GET_LOCK instead of rejecting it (for example MariaDB Galera
+            // or PXC with pxc_strict_mode != ENFORCING), the lock is only node-local.
+            // Detect multi-node wsrep clusters so Strapi fails open honestly (or fails
+            // closed when allowUnlocked is false) instead of silently overlapping.
+            let galeraClusterSize = 0;
             try {
-              await this.db.connection
-                .raw(`SET SESSION wait_timeout = ${DEFAULT_MYSQL_LOCK_WAIT_TIMEOUT_SECONDS}`)
-                .connection(conn);
+              const [wsrepRows] = (await this.db.connection
+                .raw("SHOW STATUS LIKE 'wsrep_cluster_size'")
+                .connection(conn)) as [Array<{ Value?: unknown }> | undefined];
+              const rawClusterSize = wsrepRows?.[0]?.Value;
+              const parsedClusterSize =
+                typeof rawClusterSize === 'number'
+                  ? rawClusterSize
+                  : Number.parseInt(String(rawClusterSize ?? ''), 10);
+              if (Number.isFinite(parsedClusterSize) && parsedClusterSize > 1) {
+                galeraClusterSize = parsedClusterSize;
+              }
             } catch {
-              // Ignore when restricted by the server or proxy.
+              // Ignore permission errors or servers that do not expose wsrep status variables.
+            }
+
+            if (galeraClusterSize > 1) {
+              throw new Error(
+                `MySQL GET_LOCK is not cluster-wide on multi-node Galera/PXC clusters (wsrep_cluster_size=${galeraClusterSize})`
+              );
             }
 
             let lockAcquired = false;

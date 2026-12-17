@@ -23,6 +23,8 @@ export interface MigrationRunnerOptions {
   withPhase?: <T>(phase: string, fn: () => Promise<T>) => Promise<T>;
   /** Serializes concurrent migration runs across instances (wait-then-recheck). */
   withLock?: <T>(fn: () => Promise<T>) => Promise<T>;
+  /** Throws if the held migration lock was lost mid-run. */
+  assertLockHeld?: () => void;
 }
 
 const logEvent = (
@@ -47,6 +49,7 @@ export const createMigrationRunner = (opts: MigrationRunnerOptions) => {
   const withPhase =
     opts.withPhase ?? (<T>(_phase: string, fn: () => Promise<T>): Promise<T> => fn());
   const withLock = opts.withLock ?? (<T>(fn: () => Promise<T>): Promise<T> => fn());
+  const assertLockHeld = opts.assertLockHeld ?? (() => undefined);
 
   const getPendingMigrations = async (): Promise<RunnableMigration[]> => {
     const [migrations, executedNames] = await Promise.all([
@@ -79,6 +82,7 @@ export const createMigrationRunner = (opts: MigrationRunnerOptions) => {
         const toBeApplied = await getPendingMigrations();
 
         for (const migration of toBeApplied) {
+          assertLockHeld();
           const start = Date.now();
 
           logEvent(opts.logger, 'migrating', migration.name);
@@ -91,6 +95,7 @@ export const createMigrationRunner = (opts: MigrationRunnerOptions) => {
             throw wrapMigrationError(migration.name, 'up', error);
           }
 
+          assertLockHeld();
           await opts.storage.logMigration({ name: migration.name });
 
           const durationSeconds = (Date.now() - start) / 1000;
@@ -107,6 +112,7 @@ export const createMigrationRunner = (opts: MigrationRunnerOptions) => {
         const toBeReverted = executedReversed.slice(0, 1);
 
         for (const migration of toBeReverted) {
+          assertLockHeld();
           const start = Date.now();
 
           logEvent(opts.logger, 'reverting', migration.name);
@@ -119,6 +125,7 @@ export const createMigrationRunner = (opts: MigrationRunnerOptions) => {
             throw wrapMigrationError(migration.name, 'down', error);
           }
 
+          assertLockHeld();
           await opts.storage.unlogMigration({ name: migration.name });
 
           const durationSeconds = Number.parseFloat(((Date.now() - start) / 1000).toFixed(3));
