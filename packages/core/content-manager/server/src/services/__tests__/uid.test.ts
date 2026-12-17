@@ -462,4 +462,67 @@ describe('Test uid service', () => {
       expect(isAvailable).toBe(true);
     });
   });
+
+  describe('With Draft & Publish', () => {
+    const createStrapi = (entries: { documentId: string; slug: string; status: string }[]) => {
+      const model = {
+        modelName: 'myTestModel',
+        options: { draftAndPublish: true },
+        attributes: { title: { type: 'string' }, slug: { type: 'uid', targetField: 'title' } },
+      };
+
+      const find = async ({ filters, status }: any) =>
+        entries.filter(
+          (entry) =>
+            entry.status === status &&
+            entry.documentId !== filters.documentId?.$ne &&
+            (typeof filters.slug === 'string'
+              ? entry.slug === filters.slug
+              : entry.slug.startsWith(filters.slug.$startsWith))
+        );
+
+      return {
+        contentTypes: { 'my-model': model },
+        getModel: () => model,
+        documents: () => ({
+          findMany: find,
+          count: async (params: any) => (await find(params)).length,
+        }),
+      } as any;
+    };
+
+    const strapi = createStrapi([
+      { documentId: 'doc-1', slug: 'first-post-1', status: 'draft' },
+      { documentId: 'doc-1', slug: 'first-post', status: 'published' },
+    ]);
+    const params = { contentTypeUID: 'my-model', field: 'slug' } as any;
+
+    test('A value used only by the published version of another document is taken', async () => {
+      const uidService = uidServiceLoader({ strapi });
+
+      expect(await uidService.checkUIDAvailability({ ...params, value: 'first-post' })).toBe(false);
+      expect(
+        await uidService.checkUIDAvailability({
+          ...params,
+          value: 'first-post',
+          documentId: 'doc-2',
+        })
+      ).toBe(false);
+      expect(await uidService.generateUIDField({ ...params, data: { title: 'First post' } })).toBe(
+        'first-post-2'
+      );
+    });
+
+    test('A value used only by the published version of the same document is available', async () => {
+      const uidService = uidServiceLoader({ strapi });
+      const documentId = 'doc-1';
+
+      expect(
+        await uidService.checkUIDAvailability({ ...params, value: 'first-post', documentId })
+      ).toBe(true);
+      expect(
+        await uidService.generateUIDField({ ...params, data: { title: 'First post' }, documentId })
+      ).toBe('first-post');
+    });
+  });
 });
