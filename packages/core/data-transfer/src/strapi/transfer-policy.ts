@@ -85,6 +85,24 @@ export const getProtectedCoreStoreKeys = (strapi: Core.Strapi): string[] => [
   ...(isAdminMfaFlagOn(strapi) ? [ADMIN_AUTH_CORE_STORE_KEY] : []),
 ];
 
+/**
+ * A key as a case-insensitive, space-padding collation (MySQL's default) compares it: without case
+ * and without surrounding spaces. A pushed `CORE_ADMIN_AUTH ` is a different string but the same
+ * row to such a database, so a later read of the protected key could land on it.
+ */
+const normalizeCoreStoreKey = (key: string): string => key.trim().toLowerCase();
+
+/** Whether a streamed `core_store` key is, or would match on lookup, a protected one. */
+export const isProtectedCoreStoreKey = (strapi: Core.Strapi, key: unknown): boolean => {
+  if (typeof key !== 'string') {
+    return false;
+  }
+  const normalized = normalizeCoreStoreKey(key);
+  return getProtectedCoreStoreKeys(strapi).some(
+    (protectedKey) => normalizeCoreStoreKey(protectedKey) === normalized
+  );
+};
+
 export const normalizeRemoteRestoreOptions = (
   strapi: Core.Strapi,
   restore: IRestoreOptions = {}

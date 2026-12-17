@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Core } from '@strapi/types';
 
 import { deleteRecords, restoreConfigs } from '../strategies/restore';
-import { getProtectedCoreStoreKeys } from '../../../transfer-policy';
+import { getProtectedCoreStoreKeys, isProtectedCoreStoreKey } from '../../../transfer-policy';
 import type { IConfiguration } from '../../../../types';
 
 vi.mock('../../../utils/project-settings-logos', () => ({
@@ -53,6 +53,15 @@ describe('admin security settings in core_store during a transfer', () => {
     });
   });
 
+  describe('isProtectedCoreStoreKey', () => {
+    it('ignores what is not a string', () => {
+      const { strapi } = createStrapi({ mfaFlag: true });
+
+      expect(isProtectedCoreStoreKey(strapi, undefined)).toBe(false);
+      expect(isProtectedCoreStoreKey(strapi, 42)).toBe(false);
+    });
+  });
+
   describe('writing configuration', () => {
     it.each(MFA_KEYS)('skips %s whatever the flag', async (key) => {
       for (const mfaFlag of [false, true]) {
@@ -62,6 +71,39 @@ describe('admin security settings in core_store during a transfer', () => {
 
         expect(create).not.toHaveBeenCalled();
       }
+    });
+
+    it.each([
+      'CORE_ADMIN_SECURITY-SETTINGS',
+      'Core_Admin_Security-Settings',
+      'core_admin_security-settings ',
+      ' core_admin_security-settings',
+      'core_admin_mfa-feature-state  ',
+      'CORE_ADMIN_AUTH',
+      'core_admin_auth ',
+    ])('skips %j, a key the database may match to a protected row', async (key) => {
+      const { strapi, create } = createStrapi({ mfaFlag: true });
+
+      await restoreConfigs(strapi, coreStoreRow(key));
+
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('writes a case or padding variant of core_admin_auth with the flag off', async () => {
+      const { strapi, create } = createStrapi({ mfaFlag: false });
+
+      await restoreConfigs(strapi, coreStoreRow('CORE_ADMIN_AUTH '));
+
+      expect(create).toHaveBeenCalledTimes(1);
+    });
+
+    it('writes keys that only share a prefix with a protected one', async () => {
+      const { strapi, create } = createStrapi({ mfaFlag: true });
+
+      await restoreConfigs(strapi, coreStoreRow('core_admin_auth_extra'));
+      await restoreConfigs(strapi, coreStoreRow('core_admin_security-settings-copy'));
+
+      expect(create).toHaveBeenCalledTimes(2);
     });
 
     it('skips core_admin_auth with the flag on', async () => {

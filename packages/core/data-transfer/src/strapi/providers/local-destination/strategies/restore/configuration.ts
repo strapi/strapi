@@ -5,16 +5,17 @@ import type { Core } from '@strapi/types';
 import { ProviderTransferError } from '../../../../../errors/providers';
 import { IConfiguration, Transaction } from '../../../../../types';
 import { restoreProjectSettingsRow } from '../../../../utils/project-settings-logos';
-import { getProtectedCoreStoreKeys } from '../../../../transfer-policy';
+import { isProtectedCoreStoreKey } from '../../../../transfer-policy';
 
 const omitInvalidCreationAttributes = <T extends object>(data: T) => omit(data, ['id']);
 
 const restoreCoreStore = async <T extends { value: unknown }>(strapi: Core.Strapi, values: T) => {
   const data = omitInvalidCreationAttributes(values);
 
-  // The destination's own row stays; see `getProtectedCoreStoreKeys`
+  // The destination's own row stays; see `getProtectedCoreStoreKeys`. Rows are only ever created
+  // here, never looked up by key, and a key that differs only in case or padding is skipped too.
   const { key } = data as { key?: unknown };
-  if (typeof key === 'string' && getProtectedCoreStoreKeys(strapi).includes(key)) {
+  if (isProtectedCoreStoreKey(strapi, key)) {
     return undefined;
   }
 
