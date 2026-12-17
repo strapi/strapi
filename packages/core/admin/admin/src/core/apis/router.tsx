@@ -19,6 +19,7 @@ import {
 } from '../../utils/retryDynamicImport';
 
 import type { StrapiApp } from '../../StrapiApp';
+import type { getFetchClient } from '../../utils/getFetchClient';
 
 type IRouter = ReturnType<typeof createBrowserRouter> | ReturnType<typeof createMemoryRouter>;
 
@@ -40,6 +41,13 @@ interface MenuItem {
    * trial grants the feature, absent once a paid license includes it, and grey otherwise.
    */
   licenseFeature?: string;
+  /**
+   * For a settings link: asked after the user is known to hold `permissions`, to hide the link
+   * for data only the server has (a page with nothing to show). A rejection shows the link.
+   */
+  shouldDisplay?: (
+    client: Pick<ReturnType<typeof getFetchClient>, 'get'>
+  ) => boolean | Promise<boolean>;
 }
 
 interface StrapiAppSettingLink extends Omit<MenuItem, 'icon' | 'notificationCount'> {

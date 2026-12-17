@@ -68,10 +68,8 @@ export const bootstrap = async ({ strapi }: { strapi: Core.Strapi }) => {
 
   subscribeTemplateLifecycles(strapi);
 
-  const { actionProvider } = strapi.service('admin::permission');
-
   // Add permissions
-  await actionProvider.registerMany([
+  const actions = [
     {
       section: 'settings',
       category: 'email',
@@ -79,37 +77,21 @@ export const bootstrap = async ({ strapi }: { strapi: Core.Strapi }) => {
       uid: 'settings.read',
       pluginName: 'email',
     },
-  ]);
+    {
+      section: 'plugins',
+      displayName: 'Read email templates',
+      uid: 'templates.read',
+      subCategory: 'templates',
+      pluginName: 'email',
+    },
+    {
+      section: 'plugins',
+      displayName: 'Edit, reset and test email templates',
+      uid: 'templates.update',
+      subCategory: 'templates',
+      pluginName: 'email',
+    },
+  ];
 
-  // The Templates settings link shows for whoever holds the read permission, so the permissions
-  // exist only once a template is registered: with none, there is nothing to list and no link
-  const templates = strapi.plugin('email').service('templates');
-  const registerTemplateActions = () =>
-    actionProvider.registerMany([
-      {
-        section: 'plugins',
-        displayName: 'Read email templates',
-        uid: 'templates.read',
-        subCategory: 'templates',
-        pluginName: 'email',
-      },
-      {
-        section: 'plugins',
-        displayName: 'Edit, reset and test email templates',
-        uid: 'templates.update',
-        subCategory: 'templates',
-        pluginName: 'email',
-      },
-    ]);
-
-  if (templates.has()) {
-    await registerTemplateActions();
-  } else {
-    // A plugin that registers its templates in its own bootstrap, after this one
-    templates.whenRegistered(() => {
-      registerTemplateActions().catch((error: unknown) => {
-        strapi.log.error(`[email]: Could not register the email template permissions: ${error}`);
-      });
-    });
-  }
+  await strapi.service('admin::permission').actionProvider.registerMany(actions);
 };

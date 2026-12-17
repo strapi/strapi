@@ -39,6 +39,13 @@ const admin: Plugin.Config.AdminInput = {
           default: mod.ProtectedTemplatesPage,
         })),
       permissions: PERMISSIONS.templatesRead,
+      // The permission exists whether or not a template is registered; with none there is nothing
+      // to list, so the link is left out
+      shouldDisplay: async ({ get }) => {
+        const { data } = await get<{ data: unknown[] }>('/email/templates');
+
+        return data.data.length > 0;
+      },
     });
     app.registerPlugin({
       id: 'email',

@@ -9,27 +9,10 @@ vi.mock('@strapi/provider-email-sendmail', () => ({
   },
 }));
 
-const createStrapiMock = (provider = 'sendmail', hasTemplate = false) => {
-  let registered = hasTemplate;
+const createStrapiMock = (provider = 'sendmail') => {
   const warn = vi.fn();
   const registerMany = vi.fn().mockResolvedValue(undefined);
-  // The templates service: `whenRegistered` keeps its callback until a template is registered
-  let pending: (() => void) | undefined;
-  const templates = {
-    has: () => registered,
-    whenRegistered(callback: () => void) {
-      if (registered) {
-        callback();
-      } else {
-        pending = callback;
-      }
-    },
-  };
-  const registerTemplate = () => {
-    registered = true;
-    pending?.();
-  };
-  const emailPlugin = { provider: undefined as unknown, service: () => templates };
+  const emailPlugin = { provider: undefined as unknown };
 
   const strapi = {
     config: {
@@ -52,7 +35,7 @@ const createStrapiMock = (provider = 'sendmail', hasTemplate = false) => {
     })),
   } as unknown as Core.Strapi;
 
-  return { strapi, warn, registerMany, emailPlugin, registerTemplate };
+  return { strapi, warn, registerMany, emailPlugin };
 };
 
 describe('Email plugin bootstrap', () => {
@@ -90,35 +73,17 @@ describe('Email plugin bootstrap', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  describe('permissions', () => {
-    const uidsOf = (registerMany: ReturnType<typeof vi.fn>) =>
-      registerMany.mock.calls.flatMap(([actions]) =>
-        actions.map(({ uid }: { uid: string }) => uid)
-      );
+  it('always registers the template permissions, so roles keep the grants they hold', async () => {
+    // No template is registered: the permissions still exist, or the admin would delete the stored
+    // grants of every role on this boot
+    const { strapi, registerMany } = createStrapiMock();
 
-    it('registers no template permissions, so no Templates link, when no template is registered', async () => {
-      const { strapi, registerMany } = createStrapiMock();
+    await bootstrap({ strapi });
 
-      await bootstrap({ strapi });
+    const uids = registerMany.mock.calls.flatMap(([actions]) =>
+      actions.map(({ uid }: { uid: string }) => uid)
+    );
 
-      expect(uidsOf(registerMany)).toEqual(['settings.read']);
-    });
-
-    it('registers the template permissions when a template is registered', async () => {
-      const { strapi, registerMany } = createStrapiMock('sendmail', true);
-
-      await bootstrap({ strapi });
-
-      expect(uidsOf(registerMany)).toEqual(['settings.read', 'templates.read', 'templates.update']);
-    });
-
-    it('registers them when a plugin registers its first template after this bootstrap', async () => {
-      const { strapi, registerMany, registerTemplate } = createStrapiMock();
-
-      await bootstrap({ strapi });
-      registerTemplate();
-
-      expect(uidsOf(registerMany)).toEqual(['settings.read', 'templates.read', 'templates.update']);
-    });
+    expect(uids).toEqual(['settings.read', 'templates.read', 'templates.update']);
   });
 });
