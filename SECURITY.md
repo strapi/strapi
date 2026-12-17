@@ -49,7 +49,7 @@ If a report only reproduces in development mode or with default development conf
 
 Submit your vulnerability via [this link](https://github.com/strapi/strapi/security/advisories/new).
 
-CVEs (Common Vulnerabilities and Exposures) are issued by GitHub on our behalf as part of the GHSA process. **Do not submit a CVE request yourself** — we will request one through GitHub as part of the advisory workflow.
+CVEs (Common Vulnerabilities and Exposures) are issued by GitHub on our behalf as part of the GHSA process. **Do not submit a CVE request yourself**, to GitHub or to any other CVE Numbering Authority (CNA). We request the CVE ourselves, at the end of the disclosure process. See [CVE Assignment](#cve-assignment) for when and why, and for what we ask of other CNAs.
 
 A machine-readable copy of our security contact information is also published per [RFC 9116](https://www.rfc-editor.org/rfc/rfc9116) at [`.well-known/security.txt`](.well-known/security.txt) (also served at `https://strapi.io/.well-known/security.txt`).
 
@@ -61,13 +61,13 @@ You can review past advisories and CVEs published by Strapi on our [GitHub Secur
 
 ### Credit and Acknowledgment
 
-Crediting reporters in the public advisory is **opt-in**. In your GHSA report, please indicate one of:
+We credit reporters in the public advisory **by default**, using the GitHub account that filed the report. In your GHSA report, you can instead ask for one of:
 
 - **Credit me, with:** the exact display name, handle, organization (optional), and any one personal URL you would like linked (blog post, personal site, GitHub profile, or social account)
 - **Credit me anonymously** (e.g. "an independent security researcher")
-- **No credit** — do not mention me in the advisory
+- **No credit**: do not mention me in the advisory
 
-If you do not state a preference, we will default to **no credit**. You may change your preference at any point before the advisory is published. We do not publish email addresses, phone numbers, or any other contact details.
+If you do not state a preference, we credit the GitHub account that filed the report. You may change your preference at any point before the advisory is published. We do not publish email addresses, phone numbers, or any other contact details.
 
 ### Required Report Contents
 
@@ -207,7 +207,7 @@ If any of these cases apply to a vulnerability report then the report will be im
 Strapi supports good-faith security research conducted within the scope and rules described in this policy. We will not pursue legal action against researchers who:
 
 - Make a good-faith effort to comply with this policy
-- Report vulnerabilities exclusively through the GHSA process described above
+- Report vulnerabilities exclusively through the GHSA process described above, and do not request a CVE for them from any CNA (see [CVE Assignment](#cve-assignment))
 - Test only against installations they own or operate, or against environments explicitly authorized for security testing
 - Avoid privacy violations, destruction of data, and interruption or degradation of Strapi services
 - Do not exploit, exfiltrate, or retain data beyond what is strictly necessary to demonstrate the vulnerability
@@ -216,6 +216,37 @@ Strapi supports good-faith security research conducted within the scope and rule
 Activity that falls outside this safe harbor — including testing against Strapi Cloud production tenants, third-party Strapi instances you do not own, Strapi-operated infrastructure that has not been explicitly opened for testing, or any of the conduct described under "Specific Exclusions" — is not authorized under this policy and may be referred to the appropriate authorities.
 
 This Safe Harbor language does not grant permission to violate any applicable law, nor does it bind any third party.
+
+## CVE Assignment
+
+Strapi's CVEs are assigned by GitHub's CNA through our GitHub Security Advisories. Every vulnerability in the packages this policy covers (see [Scope](#scope)) gets its CVE that way, and the CVE is published together with our advisory.
+
+### When we request a CVE, and why
+
+We request the CVE at the end of the disclosure process, not when we accept a report and not when the fix ships. The fixed release goes out first, paying customers and partners are warned, and the waiting period runs (see [Security Process Summary](#security-process-summary)). We request the CVE in the last days of the waiting period, so it is assigned in time, and publish it together with the advisory.
+
+We do this on purpose. AI-assisted vulnerability research has changed how quickly a public record turns into an exploit: a CVE ID with a product and component attached is often enough for someone to point a model at our source code and reconstruct the bug within hours. Holding the CVE until the end gives attackers as little to work with as possible before disclosure, and gives the people running Strapi time to upgrade before the details are public.
+
+A CVE published while a report is still open with us, or before the waiting period has ended, removes that window for every Strapi user.
+
+### For other CNAs and coordinators
+
+The CNA with the most appropriate scope for the packages this policy covers is GitHub's CNA, through this repository's GHSA process (CNA Operational Rules 3.1 and 4.2.1).
+
+If you are a CNA, a coordinator, or a bug bounty or research platform and you receive a report about these packages:
+
+- **Contact `security@strapi.io` before you assign or publish anything.** This is the first-refusal contact the CNA Operational Rules require (4.2.1.1), and the check for requests already made elsewhere (4.2.16.7 to 4.2.16.9). Many reports you receive will already be open with us through GHSA.
+- **Send the reporter to our GHSA intake:** <https://github.com/strapi/strapi/security/advisories/new>. A report that is filed with us stays with us until it is disclosed.
+- **Do not reserve, assign or publish a CVE for a report that is open with us.** We'll request one through GitHub when the advisory is ready to publish.
+
+We're glad to work with CNAs and coordinators that contact us first. Please don't treat a period of silence as a reason to assign: our response times are described in [Response Times and Disclosure Process](#response-times-and-disclosure-process), and `security@strapi.io` reaches the security team.
+
+### If a CVE is assigned without contacting us
+
+- **If the issue is valid**, we'll use the existing CVE ID in our advisory rather than create a duplicate. We'll ask the assigning CNA to add nothing to the record before our advisory is published, and then to update it with the correct affected range, fixed version and a link to our advisory.
+- **If the issue is not a vulnerability under this policy**, we'll ask the assigning CNA to reject the record. If it doesn't, we'll dispute it under the [CVE Record Dispute Policy](https://www.cve.org/Resources/General/Policies/CVE-Record-Dispute-Policy.pdf) and escalate to that CNA's Root where needed.
+
+**Reporters:** requesting a CVE from another CNA for a report you've filed with us, or while you're asking us about one, is public disclosure before the coordinated date. It falls outside the [Safe Harbor](#safe-harbor), and we'll note it on the advisory.
 
 ## Pre-Disclosure Notifications
 
@@ -243,11 +274,11 @@ Below is a breakdown of our security process in order to set expectations:
 - Begin development of patch
 - Validation of patch (Internal and with the reporter)
 - GitHub advisory cleanup
-- Requesting of CVE via GitHub
 - Disclosure and communication draft
 - Patch released with initial warning via patch notes
 - Pre-disclosure notifications sent to paid customers and partners (see [Pre-Disclosure Notifications](#pre-disclosure-notifications))
 - Mandatory waiting period (between 2 to 8 weeks)
+- Requesting of CVE via GitHub (see [CVE Assignment](#cve-assignment))
 - Publishing GitHub Advisory & CVE
 - Public disclosure (via blog post)
 - Follow-up communication to paid customers and partners with public-disclosure details
@@ -265,5 +296,6 @@ Strapi does not support other reporting platforms — **all security vulnerabili
 List of some (though not all) platforms **we do not support**:
 
 - <https://huntr.dev>
+- CVE requests to any CNA other than through our GHSA process (see [CVE Assignment](#cve-assignment))
 - Direct email or communication to Strapi employees (Discord, Slack, or Email)
 - Stack Overflow
