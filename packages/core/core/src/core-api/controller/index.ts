@@ -43,7 +43,6 @@ function createController({
       const ctx = requestCtx.get();
       return transformResponse(data, meta, {
         contentType,
-        useJsonAPIFormat: ctx?.headers?.['strapi-response-format'] === 'v4',
         encodeSourceMaps: ctx?.headers?.['strapi-encode-source-maps'] === 'true',
       });
     },
