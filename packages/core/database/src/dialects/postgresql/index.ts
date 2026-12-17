@@ -62,6 +62,39 @@ export default class PostgresDialect extends Dialect {
     return true;
   }
 
+  /**
+   * Applies session settings that protect the lock transaction on long migrations.
+   * They are optional: a server or proxy that rejects one of them must not abort the
+   * transaction (which would drop the advisory lock), so they run inside a savepoint
+   * and are skipped with a warning on failure.
+   */
+  private async applyOptionalLockSettings(conn: unknown): Promise<void> {
+    const savepoint = 'strapi_migration_lock_settings';
+    const settings = [
+      "SET LOCAL idle_in_transaction_session_timeout = '0'",
+      "SELECT set_config('transaction_timeout', '0', true) WHERE current_setting('transaction_timeout', true) IS NOT NULL",
+      'SET LOCAL tcp_keepalives_idle = 60',
+      'SET LOCAL tcp_keepalives_interval = 10',
+      'SET LOCAL tcp_keepalives_count = 6',
+    ];
+
+    await this.db.connection.raw(`SAVEPOINT ${savepoint}`).connection(conn);
+
+    try {
+      for (const sql of settings) {
+        await this.db.connection.raw(sql).connection(conn);
+      }
+      await this.db.connection.raw(`RELEASE SAVEPOINT ${savepoint}`).connection(conn);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.db.logger?.warn(
+        `Could not apply optional PostgreSQL migration lock settings (${message}); continuing with server defaults.`
+      );
+      await this.db.connection.raw(`ROLLBACK TO SAVEPOINT ${savepoint}`).connection(conn);
+      await this.db.connection.raw(`RELEASE SAVEPOINT ${savepoint}`).connection(conn);
+    }
+  }
+
   async withMigrationLock<T>(
     lockName: string,
     fn: () => Promise<T>,
@@ -113,17 +146,7 @@ export default class PostgresDialect extends Dialect {
           await this.db.connection.raw('BEGIN ISOLATION LEVEL READ COMMITTED').connection(conn);
 
           try {
-            await this.db.connection
-              .raw("SET LOCAL idle_in_transaction_session_timeout = '0'")
-              .connection(conn);
-            await this.db.connection
-              .raw(
-                "SELECT set_config('transaction_timeout', '0', true) WHERE current_setting('transaction_timeout', true) IS NOT NULL"
-              )
-              .connection(conn);
-            await this.db.connection.raw('SET LOCAL tcp_keepalives_idle = 60').connection(conn);
-            await this.db.connection.raw('SET LOCAL tcp_keepalives_interval = 10').connection(conn);
-            await this.db.connection.raw('SET LOCAL tcp_keepalives_count = 6').connection(conn);
+            await this.applyOptionalLockSettings(conn);
 
             const startedAt = Date.now();
             let deadline = Number.POSITIVE_INFINITY;
@@ -137,9 +160,18 @@ export default class PostgresDialect extends Dialect {
               const tryResult = await this.db.connection.raw(tryLockSql).connection(conn);
               const acquired = tryResult?.rows?.[0]?.acquired;
 
-              if (acquired === true || acquired === 't' || acquired === 1) {
+              if (acquired === true) {
                 lockAcquired = true;
                 break;
+              }
+
+              // Anything other than an explicit `false` (NULL, a string, a missing row)
+              // is unexpected. Throw so the fail-open path handles it instead of
+              // silently treating it as "held by someone else" and polling forever.
+              if (acquired !== false) {
+                throw new Error(
+                  `Unexpected result from pg_try_advisory_xact_lock for "${lockName}": ${String(acquired)}`
+                );
               }
 
               const now = Date.now();
