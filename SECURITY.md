@@ -61,10 +61,11 @@ You can review past advisories and CVEs published by Strapi on our [GitHub Secur
 
 ### Credit and Acknowledgment
 
-We credit reporters in the public advisory **by default**, using the GitHub account that filed the report. In your GHSA report, you can instead ask for one of:
+We credit reporters in the public advisory **by default**, using the GitHub account that filed the report. Credits are GitHub's advisory credits, so they can only name **individual GitHub user accounts**: not organization or company accounts, display names, handles on other sites, or links.
 
-- **Credit me, with:** the exact display name, handle, organization (optional), and any one personal URL you would like linked (blog post, personal site, GitHub profile, or social account)
-- **Credit me anonymously** (e.g. "an independent security researcher")
+In your GHSA report, you can ask for:
+
+- **Additional credits:** the GitHub usernames of anyone else who found or reported the issue with you
 - **No credit**: do not mention me in the advisory
 
 If you do not state a preference, we credit the GitHub account that filed the report. You may change your preference at any point before the advisory is published. We do not publish email addresses, phone numbers, or any other contact details.
