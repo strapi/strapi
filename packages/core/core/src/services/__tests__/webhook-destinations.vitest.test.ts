@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 import {
   createDestinationChecker,
-  DEFAULT_DESTINATION_CHECKS,
+  getDefaultDestinationChecks,
   DestinationBlockedError,
   findDestinationBlockedError,
   parseDestinationChecks,
@@ -31,15 +31,18 @@ const lookup = vi.fn<Lookup>(async (hostname) => {
 });
 
 const createChecker = (checks: Partial<DestinationChecks> = {}) =>
-  createDestinationChecker({ ...DEFAULT_DESTINATION_CHECKS, ...checks }, { lookup });
+  createDestinationChecker(
+    { ...getDefaultDestinationChecks('development'), ...checks },
+    { lookup }
+  );
 
 beforeEach(() => {
   lookup.mockClear();
 });
 
 describe('parseDestinationChecks', () => {
-  test('turns every check off by default and follows redirects', () => {
-    expect(parseDestinationChecks()).toEqual({
+  test('turns every check off by default outside production and follows redirects', () => {
+    expect(parseDestinationChecks({}, getDefaultDestinationChecks('development'))).toEqual({
       blockLoopback: false,
       blockPrivateNetworks: false,
       blockLinkLocal: false,
@@ -48,9 +51,44 @@ describe('parseDestinationChecks', () => {
     });
   });
 
+  // As the URL check Strapi ran when a webhook was saved in production
+  test('turns the block options on by default in production', () => {
+    expect(parseDestinationChecks({}, getDefaultDestinationChecks('production'))).toEqual({
+      blockLoopback: true,
+      blockPrivateNetworks: true,
+      blockLinkLocal: true,
+      checkOnSend: false,
+      redirects: 'follow',
+    });
+  });
+
+  test('reads NODE_ENV for the defaults', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+
+    try {
+      expect(parseDestinationChecks()).toEqual(getDefaultDestinationChecks('production'));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  test('lets each block option be turned off in production', () => {
+    expect(
+      parseDestinationChecks(
+        { blockLoopback: false, blockPrivateNetworks: false, blockLinkLocal: false },
+        getDefaultDestinationChecks('production')
+      )
+    ).toEqual(getDefaultDestinationChecks('development'));
+  });
+
   test('keeps the options that are set', () => {
-    expect(parseDestinationChecks({ blockPrivateNetworks: true, redirects: 'check' })).toEqual({
-      ...DEFAULT_DESTINATION_CHECKS,
+    expect(
+      parseDestinationChecks(
+        { blockPrivateNetworks: true, redirects: 'check' },
+        getDefaultDestinationChecks('development')
+      )
+    ).toEqual({
+      ...getDefaultDestinationChecks('development'),
       blockPrivateNetworks: true,
       redirects: 'check',
     });
@@ -58,12 +96,11 @@ describe('parseDestinationChecks', () => {
 
   test('keeps the default of an option set to undefined, as env.bool() gives when unset', () => {
     expect(
-      parseDestinationChecks({
-        blockLoopback: undefined,
-        checkOnSend: undefined,
-        redirects: undefined,
-      })
-    ).toEqual(DEFAULT_DESTINATION_CHECKS);
+      parseDestinationChecks(
+        { blockLoopback: undefined, checkOnSend: undefined, redirects: undefined },
+        getDefaultDestinationChecks('production')
+      )
+    ).toEqual(getDefaultDestinationChecks('production'));
   });
 
   test('rejects unknown options, so that a typo does not leave a check off', () => {

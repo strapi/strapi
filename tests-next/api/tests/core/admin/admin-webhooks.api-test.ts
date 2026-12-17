@@ -1,14 +1,6 @@
-import path from 'node:path';
-
 import type { Modules, UID } from '@strapi/types';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
-import {
-  documents,
-  runInServer,
-  scaffoldContentType,
-  scaffoldServerScript,
-  stopAllServers,
-} from '@strapi/tests-shared';
+import { documents, scaffoldContentType, stopAllServers } from '@strapi/tests-shared';
 
 import {
   createAdminClient,
@@ -75,10 +67,6 @@ const deleteWebhook = async (id: Webhook['id']) => {
   };
 };
 
-/** Sets NODE_ENV in the server, where the url validation reads it. Returns the previous value. */
-const setServerNodeEnv = (value: string | undefined) =>
-  runInServer<string | undefined>(ctx.server, 'admin-webhooks', 'setNodeEnv', { value });
-
 describe('Admin API Webhooks', () => {
   // Initialization Actions
   beforeAll(async () => {
@@ -99,7 +87,6 @@ describe('Admin API Webhooks', () => {
             },
           });
         }
-        scaffoldServerScript(app, path.join(__dirname, 'server/admin-webhooks.js'));
       },
     });
     rq = await createAdminClient(ctx.server, SUPER_ADMIN);
@@ -121,41 +108,14 @@ describe('Admin API Webhooks', () => {
     });
   });
 
-  // No destination check is on by default, in any environment
-  test('Can create a webhook with a local or private url on production', async () => {
-    const originalNodeEnv = await setServerNodeEnv('production');
+  // Outside production no destination check is on by default (production is in
+  // admin-webhook-destinations.api-test.ts, since the defaults are read when the server starts)
+  test('Can create a webhook with a local or private url outside production', async () => {
+    const { status } = await createWebhook({ url: 'http://localhost:1337' });
+    const { status: statusPrivate } = await createWebhook({ url: 'http://10.0.0.5/hook' });
 
-    try {
-      const { status } = await createWebhook({ url: 'http://localhost:1337' });
-      const { status: statusPrivate } = await createWebhook({ url: 'http://10.0.0.5/hook' });
-
-      expect(status).toBe(201);
-      expect(statusPrivate).toBe(201);
-    } finally {
-      await setServerNodeEnv(originalNodeEnv);
-    }
-  });
-
-  // https://github.com/strapi/strapi/issues/26876
-  test('Sends a webhook to a local url on production', async () => {
-    const receiver = await createWebhookReceiver();
-    const originalNodeEnv = await setServerNodeEnv('production');
-
-    try {
-      const { webhook, status } = await createWebhook({ url: `${receiver.url}/hook` });
-
-      expect(status).toBe(201);
-
-      const res = await rq.post(`/admin/webhooks/${webhook.id}/trigger`);
-
-      expect(res.status).toBe(200);
-      expect(res.body.data).toEqual({ statusCode: 200 });
-      expect(receiver.calls).toHaveLength(1);
-      expect(receiver.calls[0].headers['x-strapi-event']).toBe('trigger-test');
-    } finally {
-      await setServerNodeEnv(originalNodeEnv);
-      await receiver.close();
-    }
+    expect(status).toBe(201);
+    expect(statusPrivate).toBe(201);
   });
 
   test('Can not create a webhook with a url that has no valid host', async () => {

@@ -1,9 +1,10 @@
 /**
  * Optional restrictions on where webhooks can be sent, set in `server.webhooks.destinationChecks`.
  *
- * Every check is off by default: a webhook can point at any URL the server can reach, including
- * localhost and private networks. Operators who want to limit that can turn checks on. They are a
- * convenience, not a security boundary: anyone allowed to manage webhooks chooses where they go.
+ * In production the three block options are on by default, as the URL check Strapi ran when a
+ * webhook was saved in production. Elsewhere every check is off. Operators can turn each one on or
+ * off. They are a convenience, not a security boundary: anyone allowed to manage webhooks chooses
+ * where they go.
  */
 import dns from 'node:dns';
 import net from 'node:net';
@@ -49,26 +50,37 @@ const BLOCK_OPTIONS: Record<AddressCategory, BlockedDestination['option']> = {
 
 const REDIRECT_MODES = new Set<RedirectMode>(['follow', 'check', 'none']);
 
-export const DEFAULT_DESTINATION_CHECKS: DestinationChecks = {
-  blockLoopback: false,
-  blockPrivateNetworks: false,
-  blockLinkLocal: false,
-  checkOnSend: false,
-  redirects: 'follow',
+/**
+ * The value of each option that isn't set. The block options are on in production. Read when the
+ * webhook runner is created, so a change of NODE_ENV after that has no effect.
+ */
+export const getDefaultDestinationChecks = (
+  nodeEnv: string | undefined = process.env.NODE_ENV
+): DestinationChecks => {
+  const isProduction = nodeEnv === 'production';
+
+  return {
+    blockLoopback: isProduction,
+    blockPrivateNetworks: isProduction,
+    blockLinkLocal: isProduction,
+    checkOnSend: false,
+    redirects: 'follow',
+  };
 };
 
 /**
  * Reads `server.webhooks.destinationChecks` and fills in the defaults. Throws on unknown options
  * and invalid values, so that a typo doesn't leave a check off without anyone noticing.
  */
-export const parseDestinationChecks = (config: unknown = {}): DestinationChecks => {
+export const parseDestinationChecks = (
+  config: unknown = {},
+  defaults: DestinationChecks = getDefaultDestinationChecks()
+): DestinationChecks => {
   if (typeof config !== 'object' || config === null || Array.isArray(config)) {
     throw new Error(`${CONFIG_KEY} must be an object`);
   }
 
-  const unknownKey = Object.keys(config).find(
-    (key) => !Object.hasOwn(DEFAULT_DESTINATION_CHECKS, key)
-  );
+  const unknownKey = Object.keys(config).find((key) => !Object.hasOwn(defaults, key));
 
   if (unknownKey) {
     throw new Error(`Unknown option ${CONFIG_KEY}.${unknownKey}`);
@@ -78,7 +90,7 @@ export const parseDestinationChecks = (config: unknown = {}): DestinationChecks 
   const setOptions = Object.fromEntries(
     Object.entries(config).filter(([, value]) => value !== undefined)
   );
-  const checks = { ...DEFAULT_DESTINATION_CHECKS, ...setOptions };
+  const checks = { ...defaults, ...setOptions };
 
   [...Object.values(BLOCK_OPTIONS), 'checkOnSend' as const].forEach((key) => {
     if (typeof checks[key] !== 'boolean') {

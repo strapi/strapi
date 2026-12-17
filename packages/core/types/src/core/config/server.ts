@@ -68,19 +68,23 @@ export interface Proxy {
 }
 
 /**
- * Optional restrictions on the addresses webhooks are sent to. Every check is off by default.
+ * Restrictions on the addresses webhooks are sent to. In production the three block options are
+ * on by default; elsewhere every check is off by default.
  */
 export interface WebhookDestinationChecks {
   /**
-   * Blocks loopback and unspecified addresses, and the server's own addresses. Defaults to false.
+   * Blocks loopback and unspecified addresses, and the server's own addresses. Defaults to true
+   * in production, false otherwise.
    */
   blockLoopback?: boolean;
   /**
-   * Blocks private and other non-public network ranges. Defaults to false.
+   * Blocks private and other non-public network ranges. Defaults to true
+   * in production, false otherwise.
    */
   blockPrivateNetworks?: boolean;
   /**
-   * Blocks link-local addresses and some cloud metadata addresses. Defaults to false.
+   * Blocks link-local addresses and some cloud metadata addresses. Defaults to true
+   * in production, false otherwise.
    */
   blockLinkLocal?: boolean;
   /**

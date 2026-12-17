@@ -680,6 +680,41 @@ describe('Destination checks', () => {
     expect(lookup).not.toHaveBeenCalled();
   });
 
+  test('Blocks local, private and link-local destinations by default in production', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+
+    try {
+      const { runner } = setupRunner();
+
+      await expect(runner.checkDestination('http://hook.test/hook')).resolves.toMatchObject({
+        option: 'blockLoopback',
+      });
+      await expect(runner.checkDestination('http://10.0.0.5/hook')).resolves.toMatchObject({
+        option: 'blockPrivateNetworks',
+      });
+      await expect(
+        runner.checkDestination('http://169.254.169.254/latest/meta-data')
+      ).resolves.toMatchObject({ option: 'blockLinkLocal' });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  // https://github.com/strapi/strapi/issues/26876
+  test('Allows local and private destinations in production when the options are off', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+
+    try {
+      const { runner, run } = setupRunner({ blockLoopback: false, blockPrivateNetworks: false });
+
+      await expect(runner.checkDestination('http://hook.test/hook')).resolves.toBeUndefined();
+      await expect(runner.checkDestination('http://10.0.0.5/hook')).resolves.toBeUndefined();
+      await expect(run('/hook')).resolves.toEqual({ statusCode: 200 });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   test('Warns at startup when checkOnSend or redirects are set without a block option', () => {
     expect(setupRunner({ checkOnSend: true }).logger.warn).toHaveBeenCalledTimes(1);
     expect(setupRunner({ redirects: 'check' }).logger.warn).toHaveBeenCalledTimes(1);

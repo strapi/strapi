@@ -251,25 +251,25 @@ describe('Webhooks controller destination checks', () => {
     emitAuditMock.mockClear();
   });
 
-  // https://github.com/strapi/strapi/issues/26876
-  test.each(['http://localhost:1337/hook', 'http://10.0.0.5/hook'])(
-    'createWebhook saves %s in production when no check is on',
-    async (url) => {
-      vi.stubEnv('NODE_ENV', 'production');
+  // The controller has no environment rule of its own: the runner's checks decide, and their
+  // defaults depend on NODE_ENV (see webhook-runner.vitest.test.ts)
+  test('createWebhook saves a local URL in production when the checks allow it', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
 
-      try {
-        const created = { ...webhook, url };
-        setStrapi({ createWebhook: vi.fn(async () => created) });
-        const ctx = createCtx({ body: { ...body, url } });
+    try {
+      const url = 'http://localhost:1337/hook';
+      const created = { ...webhook, url };
+      const runner = setStrapi({ createWebhook: vi.fn(async () => created) });
+      const ctx = createCtx({ body: { ...body, url } });
 
-        await webhooksController.createWebhook(ctx as any);
+      await webhooksController.createWebhook(ctx as any);
 
-        expect(ctx.created).toHaveBeenCalledWith({ data: created });
-      } finally {
-        vi.unstubAllEnvs();
-      }
+      expect(runner.checkDestination).toHaveBeenCalledWith(url);
+      expect(ctx.created).toHaveBeenCalledWith({ data: created });
+    } finally {
+      vi.unstubAllEnvs();
     }
-  );
+  });
 
   test('createWebhook saves a URL the checks allow', async () => {
     const createWebhook = vi.fn(async () => webhook);
