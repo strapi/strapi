@@ -70,10 +70,6 @@ const removeId = (value: any) => {
   }
 };
 
-/**
- * Returns a copy of an entry without its id and the ids of its components, nested ones included.
- * Relations and media keep theirs.
- */
 const removeIds = (model: Struct.ComponentSchema | Struct.ContentTypeSchema) => (entry: any) =>
   removeIdsMut(model, cloneDeep(entry));
 
@@ -241,5 +237,4 @@ const contentTypes = () => ({
 type ContentTypesService = typeof contentTypes;
 
 export default contentTypes;
-export { removeIds };
 export { ContentTypesService };

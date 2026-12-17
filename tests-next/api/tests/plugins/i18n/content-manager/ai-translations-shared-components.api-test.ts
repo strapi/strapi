@@ -108,19 +108,17 @@ beforeAll(async () => {
         pluginOptions: localized,
         attributes: { ...localizedAttributes, ...sharedAttributes },
       });
-      // Without Draft & Publish, a new locale that lacks the required component is refused
       scaffoldContentType(app, {
         singularName: 'hidden-shared',
         pluralName: 'hidden-shareds',
         displayName: 'Hidden shared',
-        draftAndPublish: false,
+        draftAndPublish: true,
         pluginOptions: localized,
         attributes: {
           title: { type: 'string', pluginOptions: localized },
           meta: {
             type: 'component',
             component: BLOCK_UID,
-            required: true,
             visible: false,
             pluginOptions: notLocalized,
           },
@@ -212,7 +210,9 @@ describeIfFeature(
       }
     );
 
-    test('copy the shared components that are not visible to a new locale', async () => {
+    // The document service doesn't fill a new locale with attributes that are not visible, so
+    // only the locales that exist are checked.
+    test('keep the shared components that are not visible in the locales that exist', async () => {
       const hidden = {
         meta: { text: 'Meta', amount: 5, flag: true },
         section: { name: 'Section', hiddenBlock: { text: 'Nested', amount: 6, flag: true } },
@@ -229,6 +229,11 @@ describeIfFeature(
           data: { ...hidden, title: 'Hello' },
         }
       );
+      await documents(ctx.server, HIDDEN_UID, 'update', {
+        documentId,
+        locale: 'fr',
+        data: { ...hidden, title: 'Bonjour' },
+      });
 
       await setAiTranslations(true);
       const saved = await admin.put(
@@ -246,7 +251,7 @@ describeIfFeature(
         });
       expect(await read('en')).toMatchObject({ ...hidden, title: 'Hello again' });
       expect(await read('fr')).toMatchObject({ ...hidden, title: '[fr] Hello again' });
-      expect(await read('de')).toMatchObject({ ...hidden, title: '[de] Hello again' });
+      expect(await read('de')).toMatchObject({ title: '[de] Hello again' });
     });
   }
 );

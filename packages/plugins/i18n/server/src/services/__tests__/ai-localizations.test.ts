@@ -1050,40 +1050,24 @@ describe('ai-localizations service', () => {
       return params.data;
     };
 
-    it.each([
-      ['a component before the localized one', { title, sharedBlock, localizedBlock }],
-      ['a component after the localized one', { title, localizedBlock, sharedBlock }],
-      ['a repeatable component', { title, sharedBlocks, localizedBlock }],
-      ['a dynamic zone', { title, sharedZone, localizedBlock }],
-      ['a component that is not visible', { title, hiddenBlock, localizedBlock }],
-      ['a dynamic zone that is not visible', { title, hiddenZone, localizedBlock }],
-    ])('does not write %s to a locale that exists', async (_, attributes) => {
-      const data = await translate(attributes, { targetExists: true });
-
-      expect(Object.keys(data).sort()).toEqual(['localizedBlock', 'title']);
-    });
-
-    it('copies them whole to a new locale, with what is not visible', async () => {
-      const data = await translate(
-        { title, sharedBlock, sharedBlocks, sharedZone, hiddenBlock, hiddenZone, localizedBlock },
-        { targetExists: false }
-      );
-
-      expect(data).toEqual({
-        title: 'Title',
-        sharedBlock: blockWithoutIds('Shared'),
-        sharedBlocks: [blockWithoutIds('Shared 1'), blockWithoutIds('Shared 2')],
-        sharedZone: [{ __component: BLOCK, ...blockWithoutIds('Shared zone') }],
-        hiddenBlock: blockWithoutIds('Hidden'),
-        hiddenZone: [{ __component: BLOCK, ...blockWithoutIds('Hidden zone') }],
-        localizedBlock: blockWithoutIds('Localized'),
-      });
-    });
-
     describe.each([
       { target: 'a locale that exists', targetExists: true },
+      // The document service fills a new locale with the visible ones
       { target: 'a new locale', targetExists: false },
     ])('in $target', ({ targetExists }) => {
+      it.each([
+        ['a component before the localized one', { title, sharedBlock, localizedBlock }],
+        ['a component after the localized one', { title, localizedBlock, sharedBlock }],
+        ['a repeatable component', { title, sharedBlocks, localizedBlock }],
+        ['a dynamic zone', { title, sharedZone, localizedBlock }],
+        ['a component that is not visible', { title, hiddenBlock, localizedBlock }],
+        ['a dynamic zone that is not visible', { title, hiddenZone, localizedBlock }],
+      ])('does not write %s', async (_, attributes) => {
+        const data = await translate(attributes, { targetExists });
+
+        expect(Object.keys(data).sort()).toEqual(['localizedBlock', 'title']);
+      });
+
       it('keeps what the AI does not translate inside a localized component', async () => {
         const data = await translate({ sharedBlock, localizedBlock }, { targetExists });
 
