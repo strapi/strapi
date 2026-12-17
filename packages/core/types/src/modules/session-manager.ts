@@ -7,6 +7,8 @@ export interface SessionEntry {
   sessionId: string;
   deviceId?: string;
   origin: string;
+  /** The login family; null on rows created before families existed. */
+  familyId?: string | null;
   childId?: string | null;
   type?: 'refresh' | 'session';
   status?: 'active' | 'rotated' | 'revoked';
@@ -22,7 +24,7 @@ export interface OriginSessionManagerService {
     userId: string,
     deviceId: string | undefined,
     options?: { type?: 'refresh' | 'session'; metadata?: Record<string, unknown> }
-  ): Promise<{ token: string; sessionId: string; absoluteExpiresAt: string }>;
+  ): Promise<{ token: string; sessionId: string; familyId: string; absoluteExpiresAt: string }>;
   generateAccessToken(refreshToken: string): Promise<{ token: string } | { error: string }>;
   rotateRefreshToken(refreshToken: string): Promise<
     | {
@@ -47,6 +49,18 @@ export interface OriginSessionManagerService {
   listSessions(userId: string): Promise<SessionEntry[]>;
   revokeSessionById(userId: string, sessionId: string): Promise<boolean>;
   isSessionActive(sessionId: string): Promise<boolean>;
+  /**
+   * The row behind `sessionId` (any status) when it belongs to this origin, with `familyId`
+   * resolved: a row created before families existed is its own family.
+   */
+  findSession(sessionId: string): Promise<(SessionEntry & { familyId: string }) | null>;
+  /** Deletes every row of one login family of the user, whatever its status, in one statement. */
+  invalidateFamily(userId: string, familyId: string): Promise<void>;
+  /**
+   * Deletes every row of the user for this origin, whatever its status, except the rows of family
+   * `keepFamilyId`, in one statement.
+   */
+  invalidateOtherFamilies(userId: string, keepFamilyId: string): Promise<void>;
 }
 
 export interface SessionManagerService {

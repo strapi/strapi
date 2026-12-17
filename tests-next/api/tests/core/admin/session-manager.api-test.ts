@@ -18,6 +18,7 @@ interface StoredSession {
   origin: string;
   status: string;
   childId: string | null;
+  familyId: string | null;
   expiresAt: string;
   absoluteExpiresAt: string | null;
 }
@@ -25,6 +26,7 @@ interface StoredSession {
 interface RefreshTokenResult {
   token: string;
   sessionId: string;
+  familyId: string;
   absoluteExpiresAt: string;
 }
 
@@ -72,6 +74,12 @@ describe('SessionManager API Integration', () => {
         call<ValidationResult>('validateRefreshToken', token),
       generateAccessToken: (token: string) => call<TokenResult>('generateAccessToken', token),
       rotateRefreshToken: (token: string) => call<TokenResult>('rotateRefreshToken', token),
+      findSession: (sessionId: string) =>
+        call<(StoredSession & { familyId: string }) | null>('findSession', sessionId),
+      invalidateFamily: (userId: string, familyId: string) =>
+        call<void>('invalidateFamily', userId, familyId),
+      invalidateOtherFamilies: (userId: string, keepFamilyId: string) =>
+        call<void>('invalidateOtherFamilies', userId, keepFamilyId),
     };
   };
 
@@ -599,6 +607,83 @@ describe('SessionManager API Integration', () => {
         expect(sessions.every((s) => s.deviceId === testDeviceId && s.origin === testOrigin)).toBe(
           true
         );
+      });
+    });
+
+    describe('login families', () => {
+      const otherUserId = 'test-user-other';
+
+      afterEach(async () => {
+        await queryDb(ctx.server, contentTypeUID, 'deleteMany', {
+          where: { userId: otherUserId },
+        });
+      });
+
+      /** A login rotated once: its rotated root and its active child share the family. */
+      const rotatedLogin = async (deviceId: string) => {
+        const root = await sessionManager('admin').generateRefreshToken(testUserId, deviceId);
+        const child = await sessionManager('admin').rotateRefreshToken(root.token);
+        if (!child.sessionId) {
+          throw new Error('rotation failed');
+        }
+        return { familyId: root.familyId, ids: [root.sessionId, child.sessionId] };
+      };
+
+      const remainingIds = async () =>
+        (await findSessions({ userId: testUserId })).map((s) => s.sessionId).sort();
+
+      it('a login starts a family that every rotation keeps', async () => {
+        const login = await rotatedLogin(testDeviceId);
+
+        const rows = await findSessions({ userId: testUserId });
+        expect(rows.map((r) => r.familyId)).toEqual([login.familyId, login.familyId]);
+        await expect(sessionManager('admin').findSession(login.ids[0])).resolves.toMatchObject({
+          familyId: login.familyId,
+          status: 'rotated',
+        });
+      });
+
+      it('invalidateOtherFamilies keeps one family, rotated rows included, and nothing else', async () => {
+        const kept = await rotatedLogin('device-kept');
+        // Same client device id as the kept login: the device id decides nothing
+        await rotatedLogin('device-kept');
+        await rotatedLogin('device-other');
+        // A row from before families existed, of the same user
+        const legacy = await sessionManager('admin').generateRefreshToken(testUserId, 'legacy');
+        await updateSession(legacy.sessionId, { familyId: null });
+        // Another user and another origin are never touched
+        const foreign = await sessionManager('admin').generateRefreshToken(otherUserId, 'x');
+        const otherOrigin = await sessionManager('users-permissions').generateRefreshToken(
+          testUserId,
+          'device-kept'
+        );
+
+        await sessionManager('admin').invalidateOtherFamilies(testUserId, kept.familyId);
+
+        expect(await remainingIds()).toEqual([...kept.ids, otherOrigin.sessionId].sort());
+        expect(await findSession(foreign.sessionId)).not.toBeNull();
+      });
+
+      it('invalidateOtherFamilies keeps a family that began before families existed', async () => {
+        const legacy = await sessionManager('admin').generateRefreshToken(testUserId, 'legacy');
+        await updateSession(legacy.sessionId, { familyId: null });
+        const child = await sessionManager('admin').rotateRefreshToken(legacy.token);
+        await rotatedLogin('device-other');
+
+        const kept = await sessionManager('admin').findSession(legacy.sessionId);
+        expect(kept?.familyId).toBe(legacy.sessionId);
+        await sessionManager('admin').invalidateOtherFamilies(testUserId, kept!.familyId);
+
+        expect(await remainingIds()).toEqual([legacy.sessionId, child.sessionId!].sort());
+      });
+
+      it('invalidateFamily signs one login out, rotated rows included', async () => {
+        const gone = await rotatedLogin('device-a');
+        const stays = await rotatedLogin('device-a');
+
+        await sessionManager('admin').invalidateFamily(testUserId, gone.familyId);
+
+        expect(await remainingIds()).toEqual([...stays.ids].sort());
       });
     });
   });
