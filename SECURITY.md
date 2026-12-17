@@ -215,7 +215,7 @@ Ahead of the public disclosure of a confirmed vulnerability, Strapi sends pre-di
 - **Strapi Enterprise** customers
 - **Partners enrolled in the Strapi Partner Program** with an active paid license or subscription attached to their partner agreement
 
-These notifications are intended to give affected paying customers and partners time to prepare for the release and to assess exposure on the deployments they operate. Pre-disclosure notifications are subject to confidentiality terms in the recipient's commercial agreement with Strapi; recipients **must not** publicly discuss, blog, tweet, or otherwise share the contents of these notifications before the coordinated public disclosure date.
+These notifications are intended to give affected paying customers and partners time to prepare for the release and to assess exposure on the deployments they operate. Pre-disclosure notifications are confidential under the non-disclosure terms included in the recipient's license agreement with Strapi; recipients **must not** publicly discuss, blog, tweet, or otherwise share the contents of these notifications before the coordinated public disclosure date.
 
 We do **not** operate an open / community-tier pre-disclosure list. Free-tier users, community plugin maintainers, and the general public learn about vulnerabilities at the time of public disclosure via the GitHub Advisory, CVE record, release notes, and our blog.
 
