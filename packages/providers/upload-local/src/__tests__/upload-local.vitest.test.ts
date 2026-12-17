@@ -1,7 +1,8 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { Readable } from 'stream';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import localProvider from '../index';
 
@@ -159,5 +160,107 @@ describe('Local provider', () => {
       expect(fs.existsSync(path.join(uploadsDir, 'new_hash.json'))).toBe(true);
       expect(fs.existsSync(path.join(uploadsDir, 'old_hash_to_remove.json'))).toBe(false);
     });
+  });
+
+  describe('durability', () => {
+    const oldFile = { name: 'old', hash: 'durable_old', ext: '.txt' } as any;
+    const realOpen = fs.promises.open;
+    const realFsync = fs.fsync;
+
+    let events: string[];
+    let folderSyncError: NodeJS.ErrnoException | undefined;
+
+    const createFile = () =>
+      ({
+        name: 'new',
+        hash: 'durable_new',
+        ext: '.txt',
+        buffer: Buffer.from('content'),
+        stream: Readable.from([Buffer.from('content')]),
+      }) as any;
+
+    const writers = [
+      ['upload', (provider: any, file: any) => provider.upload(file)],
+      ['uploadStream', (provider: any, file: any) => provider.uploadStream(file)],
+      ['replace', (provider: any, file: any) => provider.replace(file, oldFile)],
+      ['replaceStream', (provider: any, file: any) => provider.replaceStream(file, oldFile)],
+    ] as const;
+
+    const oldPath = () => path.join(uploadsDir, 'durable_old.txt');
+
+    beforeEach(() => {
+      events = [];
+      folderSyncError = undefined;
+      fs.writeFileSync(oldPath(), 'old');
+
+      vi.spyOn(fs, 'fsync').mockImplementation(((fd: number, callback: fs.NoParamCallback) => {
+        events.push(`file:${fs.fstatSync(fd).size}:old=${fs.existsSync(oldPath())}`);
+        realFsync(fd, callback);
+      }) as typeof fs.fsync);
+
+      vi.spyOn(fs.promises, 'open').mockImplementation(async (target, ...args) => {
+        const handle = await realOpen(target, ...args);
+        vi.spyOn(handle, 'sync').mockImplementation(async () => {
+          events.push(`folder:${target === uploadsDir}:old=${fs.existsSync(oldPath())}`);
+          if (folderSyncError) {
+            throw folderSyncError;
+          }
+        });
+        return handle;
+      });
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      fs.rmSync(oldPath(), { force: true });
+      fs.rmSync(path.join(uploadsDir, 'durable_new.txt'), { force: true });
+    });
+
+    test.each(writers)(
+      '%s syncs the whole file, then its folder, before it resolves',
+      async (_name, write) => {
+        const file = createFile();
+
+        await write(localProvider.init({}), file);
+
+        // The old file is still there at both points: replacing removes it last.
+        expect(events).toEqual(['file:7:old=true', 'folder:true:old=true']);
+        expect(file.url).toBe('/uploads/durable_new.txt');
+      }
+    );
+
+    test.each(writers)('%s rejects when the file cannot be synced', async (_name, write) => {
+      const error = Object.assign(new Error('i/o error'), { code: 'EIO' });
+      vi.mocked(fs.fsync).mockImplementation(((_fd: number, callback: fs.NoParamCallback) =>
+        callback(error)) as typeof fs.fsync);
+      const file = createFile();
+
+      await expect(write(localProvider.init({}), file)).rejects.toBe(error);
+
+      expect(file.url).toBeUndefined();
+      expect(fs.existsSync(oldPath())).toBe(true);
+    });
+
+    test.each(writers)('%s rejects when the folder cannot be synced', async (_name, write) => {
+      folderSyncError = Object.assign(new Error('i/o error'), { code: 'EIO' });
+      const file = createFile();
+
+      await expect(write(localProvider.init({}), file)).rejects.toBe(folderSyncError);
+
+      expect(file.url).toBeUndefined();
+      expect(fs.existsSync(oldPath())).toBe(true);
+    });
+
+    test.each(['EPERM', 'EINVAL', 'ENOTSUP'])(
+      'Accepts a platform that cannot sync a folder (%s)',
+      async (code) => {
+        folderSyncError = Object.assign(new Error('unsupported'), { code });
+        const file = createFile();
+
+        await localProvider.init({}).uploadStream(file);
+
+        expect(file.url).toBe('/uploads/durable_new.txt');
+      }
+    );
   });
 });

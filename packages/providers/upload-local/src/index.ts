@@ -33,6 +33,36 @@ const { kbytesToBytes, bytesToHumanReadable } = utils.file;
 
 const UPLOADS_FOLDER_NAME = 'uploads';
 
+// Windows and some network filesystems can't open or sync a folder
+const FOLDER_SYNC_UNSUPPORTED_CODES = [
+  'EACCES',
+  'EISDIR',
+  'EINVAL',
+  'ENOSYS',
+  'ENOTSUP',
+  'EOPNOTSUPP',
+  'EPERM',
+];
+
+/**
+ * Makes a new file's folder entry survive a power loss: syncing the file only covers its content.
+ */
+const syncFolder = async (folderPath: string): Promise<void> => {
+  try {
+    const folder = await fs.promises.open(folderPath, 'r');
+    try {
+      await folder.sync();
+    } finally {
+      await folder.close();
+    }
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (!code || !FOLDER_SYNC_UNSUPPORTED_CODES.includes(code)) {
+      throw error;
+    }
+  }
+};
+
 interface InitOptions {
   sizeLimit?: number;
 }
@@ -93,15 +123,17 @@ const providerModule = {
         return new Promise((resolve, reject) => {
           pipeline(
             stream,
-            fs.createWriteStream(path.join(uploadPath, `${file.hash}${file.ext}`)),
+            fs.createWriteStream(path.join(uploadPath, `${file.hash}${file.ext}`), { flush: true }),
             (err) => {
               if (err) {
                 return reject(err);
               }
 
-              file.url = `/${UPLOADS_FOLDER_NAME}/${file.hash}${file.ext}`;
+              syncFolder(uploadPath).then(() => {
+                file.url = `/${UPLOADS_FOLDER_NAME}/${file.hash}${file.ext}`;
 
-              resolve();
+                resolve();
+              }, reject);
             }
           );
         });
@@ -115,15 +147,22 @@ const providerModule = {
 
         return new Promise((resolve, reject) => {
           // write file in public/assets folder
-          fs.writeFile(path.join(uploadPath, `${file.hash}${file.ext}`), buffer, (err) => {
-            if (err) {
-              return reject(err);
+          fs.writeFile(
+            path.join(uploadPath, `${file.hash}${file.ext}`),
+            buffer,
+            { flush: true },
+            (err) => {
+              if (err) {
+                return reject(err);
+              }
+
+              syncFolder(uploadPath).then(() => {
+                file.url = `/${UPLOADS_FOLDER_NAME}/${file.hash}${file.ext}`;
+
+                resolve();
+              }, reject);
             }
-
-            file.url = `/${UPLOADS_FOLDER_NAME}/${file.hash}${file.ext}`;
-
-            resolve();
-          });
+          );
         });
       },
       replaceStream(newFile: File, oldFile: File): Promise<void> {
@@ -141,24 +180,26 @@ const providerModule = {
         const { stream } = newFile;
 
         return new Promise((resolve, reject) => {
-          pipeline(stream, fs.createWriteStream(newPath), (err) => {
+          pipeline(stream, fs.createWriteStream(newPath, { flush: true }), (err) => {
             if (err) {
               return reject(err);
             }
 
-            newFile.url = `/${UPLOADS_FOLDER_NAME}/${newFile.hash}${newFile.ext}`;
+            syncFolder(uploadPath).then(() => {
+              newFile.url = `/${UPLOADS_FOLDER_NAME}/${newFile.hash}${newFile.ext}`;
 
-            if (!samePath && fs.existsSync(oldPath)) {
-              fs.unlink(oldPath, (unlinkErr) => {
-                if (unlinkErr) {
-                  return reject(unlinkErr);
-                }
-                resolve();
-              });
-              return;
-            }
+              if (!samePath && fs.existsSync(oldPath)) {
+                fs.unlink(oldPath, (unlinkErr) => {
+                  if (unlinkErr) {
+                    return reject(unlinkErr);
+                  }
+                  resolve();
+                });
+                return;
+              }
 
-            resolve();
+              resolve();
+            }, reject);
           });
         });
       },
@@ -174,24 +215,26 @@ const providerModule = {
         const { buffer } = newFile;
 
         return new Promise((resolve, reject) => {
-          fs.writeFile(newPath, buffer, (err) => {
+          fs.writeFile(newPath, buffer, { flush: true }, (err) => {
             if (err) {
               return reject(err);
             }
 
-            newFile.url = `/${UPLOADS_FOLDER_NAME}/${newFile.hash}${newFile.ext}`;
+            syncFolder(uploadPath).then(() => {
+              newFile.url = `/${UPLOADS_FOLDER_NAME}/${newFile.hash}${newFile.ext}`;
 
-            if (!samePath && fs.existsSync(oldPath)) {
-              fs.unlink(oldPath, (unlinkErr) => {
-                if (unlinkErr) {
-                  return reject(unlinkErr);
-                }
-                resolve();
-              });
-              return;
-            }
+              if (!samePath && fs.existsSync(oldPath)) {
+                fs.unlink(oldPath, (unlinkErr) => {
+                  if (unlinkErr) {
+                    return reject(unlinkErr);
+                  }
+                  resolve();
+                });
+                return;
+              }
 
-            resolve();
+              resolve();
+            }, reject);
           });
         });
       },
