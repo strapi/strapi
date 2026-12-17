@@ -7,17 +7,17 @@ const sanitizePermissionFields = <T extends Partial<Permission>>(permission: T) 
   _.pick(permission, PERMISSION_FIELDS);
 
 /**
- * How a permission names a condition: by its name (admin RBAC), or by its name and the params it
- * is bound to (Content API permissions)
+ * How a Content API permission names a condition: by its name, or by its name and the params it
+ * is bound to. Admin RBAC permissions name theirs by string, the default of {@link Permission}.
  */
 export type ConditionRef = string | { name: string; params?: Record<string, unknown> };
 
-export interface Permission {
+export interface Permission<TCondition = string> {
   action: string;
   actionParameters?: Record<string, unknown>;
   subject?: string | object | null;
   properties?: Record<string, any>;
-  conditions?: ConditionRef[];
+  conditions?: TCondition[];
 }
 
 /**

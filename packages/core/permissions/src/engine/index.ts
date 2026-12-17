@@ -60,7 +60,7 @@ type ConditionProvider = Omit<Provider, 'get' | 'register'> & {
 export interface Engine {
   hooks: PermissionEngineHooks;
   on(hook: HookName, handler: (...args: any[]) => any): Engine;
-  generateAbility(permissions: Permission[], options?: object): Promise<Ability>;
+  generateAbility(permissions: Permission<ConditionRef>[], options?: object): Promise<Ability>;
   createRegisterFunction(
     can: (permission: PermissionRule) => unknown,
     options: Record<string, unknown>
@@ -88,7 +88,7 @@ export interface EngineParams {
 interface EvaluateParams {
   options: Record<string, unknown>;
   register: (permission: PermissionRule) => Promise<unknown>;
-  permission: Permission;
+  permission: Permission<ConditionRef>;
 }
 
 interface Condition {
@@ -131,7 +131,7 @@ const newEngine = (params: EngineParams): Engine => {
 
     const permission = (await state.hooks['format.permission'].call(
       params.permission
-    )) as Permission;
+    )) as Permission<ConditionRef>;
 
     const afterFormatValidation = await runValidationHook(
       'after-format::validate.permission',
