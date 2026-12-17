@@ -1,43 +1,53 @@
+/* eslint-disable no-template-curly-in-string -- literal .npmrc content */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import { getRegistryAuthHeader } from '../registry-token';
 
+const REGISTRY = 'https://registry.example.com';
+
 describe('getRegistryAuthHeader', () => {
+  let root: string;
+  let home: string;
   let cwd: string;
   const originalEnv = { ...process.env };
 
   beforeEach(() => {
-    cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'registry-token-'));
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'registry-token-'));
+    home = path.join(root, 'home');
+    cwd = path.join(root, 'project');
+    fs.mkdirSync(home);
+    fs.mkdirSync(cwd);
+
+    // Ignore the npm config of the machine that runs the tests
+    jest.spyOn(os, 'homedir').mockReturnValue(home);
+    delete process.env.npm_config_userconfig;
+    delete process.env.NPM_CONFIG_USERCONFIG;
+    delete process.env.MY_NPM_TOKEN;
   });
 
   afterEach(() => {
-    fs.rmSync(cwd, { recursive: true, force: true });
+    jest.restoreAllMocks();
+    fs.rmSync(root, { recursive: true, force: true });
     process.env = { ...originalEnv };
   });
 
-  const writeNpmrc = (contents: string) => {
-    fs.writeFileSync(path.join(cwd, '.npmrc'), contents);
+  const writeNpmrc = (contents: string, dir = cwd) => {
+    fs.writeFileSync(path.join(dir, '.npmrc'), contents);
   };
 
   it('returns undefined when no .npmrc credentials exist', () => {
-    // Point HOME at an empty dir so the machine's real ~/.npmrc is ignored.
-    process.env.HOME = cwd;
-    jest.spyOn(os, 'homedir').mockReturnValue(cwd);
-
-    expect(getRegistryAuthHeader('https://registry.example.com', cwd)).toBeUndefined();
+    expect(getRegistryAuthHeader(REGISTRY, cwd)).toBeUndefined();
   });
 
   it('resolves a Bearer token from the matching nerf dart', () => {
-    jest.spyOn(os, 'homedir').mockReturnValue(cwd);
     writeNpmrc('//registry.example.com/:_authToken=abc123\n');
 
-    expect(getRegistryAuthHeader('https://registry.example.com', cwd)).toBe('Bearer abc123');
+    expect(getRegistryAuthHeader(REGISTRY, cwd)).toBe('Bearer abc123');
   });
 
   it('matches a registry served under a sub-path (longest match first)', () => {
-    jest.spyOn(os, 'homedir').mockReturnValue(cwd);
     writeNpmrc(
       [
         '//registry.example.com/:_authToken=root-token',
@@ -45,24 +55,91 @@ describe('getRegistryAuthHeader', () => {
       ].join('\n')
     );
 
-    expect(
-      getRegistryAuthHeader('https://registry.example.com/artifactory/api/npm/repo/', cwd)
-    ).toBe('Bearer scoped-token');
-  });
-
-  it('expands env var references like npm does', () => {
-    jest.spyOn(os, 'homedir').mockReturnValue(cwd);
-    process.env.MY_NPM_TOKEN = 'from-env';
-    // eslint-disable-next-line no-template-curly-in-string -- literal .npmrc content
-    writeNpmrc('//registry.example.com/:_authToken=${MY_NPM_TOKEN}\n');
-
-    expect(getRegistryAuthHeader('https://registry.example.com', cwd)).toBe('Bearer from-env');
+    expect(getRegistryAuthHeader(`${REGISTRY}/artifactory/api/npm/repo/`, cwd)).toBe(
+      'Bearer scoped-token'
+    );
   });
 
   it('supports legacy Basic _auth credentials', () => {
-    jest.spyOn(os, 'homedir').mockReturnValue(cwd);
     writeNpmrc('//registry.example.com/:_auth=dXNlcjpwYXNz\n');
 
-    expect(getRegistryAuthHeader('https://registry.example.com', cwd)).toBe('Basic dXNlcjpwYXNz');
+    expect(getRegistryAuthHeader(REGISTRY, cwd)).toBe('Basic dXNlcjpwYXNz');
+  });
+
+  it('supports username and base64 encoded _password credentials', () => {
+    const password = Buffer.from('pass').toString('base64');
+    writeNpmrc(
+      `//registry.example.com/:username=user\n//registry.example.com/:_password="${password}"\n`
+    );
+
+    expect(getRegistryAuthHeader(REGISTRY, cwd)).toBe('Basic dXNlcjpwYXNz');
+  });
+
+  it.each(['"', "'"])('removes the %s quotes around a value', (quote) => {
+    writeNpmrc(`//registry.example.com/:_auth=${quote}ZmFrZTpmYWtlMQ==${quote}\n`);
+
+    expect(getRegistryAuthHeader(REGISTRY, cwd)).toBe('Basic ZmFrZTpmYWtlMQ==');
+  });
+
+  describe('environment variables', () => {
+    it.each(['${MY_NPM_TOKEN}', '${MY_NPM_TOKEN?}', '"${MY_NPM_TOKEN}"'])('expands %s', (value) => {
+      process.env.MY_NPM_TOKEN = 'from-env';
+      writeNpmrc(`//registry.example.com/:_authToken=${value}\n`);
+
+      expect(getRegistryAuthHeader(REGISTRY, cwd)).toBe('Bearer from-env');
+    });
+
+    it.each(['_authToken=${MY_NPM_TOKEN}', '_authToken=${MY_NPM_TOKEN?}', '_auth=${MY_NPM_TOKEN}'])(
+      'sends no header for %s when the variable is not set',
+      (setting) => {
+        writeNpmrc(`//registry.example.com/:${setting}\n`);
+
+        expect(getRegistryAuthHeader(REGISTRY, cwd)).toBeUndefined();
+      }
+    );
+  });
+
+  describe('credentials for another registry', () => {
+    it.each(['_authToken=abc123', '_auth=dXNlcjpwYXNz'])(
+      'ignores %s without a registry',
+      (setting) => {
+        writeNpmrc(`${setting}\n`);
+
+        expect(getRegistryAuthHeader(REGISTRY, cwd)).toBeUndefined();
+      }
+    );
+
+    it('ignores a token of a different host', () => {
+      writeNpmrc('//other.example.com/:_authToken=abc123\n');
+
+      expect(getRegistryAuthHeader(REGISTRY, cwd)).toBeUndefined();
+    });
+  });
+
+  describe('config files', () => {
+    it('reads the user .npmrc', () => {
+      writeNpmrc('//registry.example.com/:_authToken=user-token\n', home);
+
+      expect(getRegistryAuthHeader(REGISTRY, cwd)).toBe('Bearer user-token');
+    });
+
+    it('prefers the project .npmrc over the user one', () => {
+      writeNpmrc('//registry.example.com/:_authToken=user-token\n', home);
+      writeNpmrc('//registry.example.com/:_authToken=project-token\n');
+
+      expect(getRegistryAuthHeader(REGISTRY, cwd)).toBe('Bearer project-token');
+    });
+
+    it.each(['npm_config_userconfig', 'NPM_CONFIG_USERCONFIG'])(
+      'reads the user config from %s instead of the home directory',
+      (name) => {
+        const userConfig = path.join(root, 'custom-npmrc');
+        fs.writeFileSync(userConfig, '//registry.example.com/:_authToken=custom-token\n');
+        process.env[name] = userConfig;
+        writeNpmrc('//registry.example.com/:_authToken=user-token\n', home);
+
+        expect(getRegistryAuthHeader(REGISTRY, cwd)).toBe('Bearer custom-token');
+      }
+    );
   });
 });

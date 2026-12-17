@@ -10,14 +10,16 @@ import path from 'node:path';
  * npm stores per-registry credentials keyed by "nerf dart" — the registry URL
  * stripped of its protocol, e.g. `//registry.example.com/:_authToken=...`. This
  * mirrors that lookup (longest path match first, for registries served under a
- * sub-path) and expands `${ENV_VAR}` references like npm does.
+ * sub-path) and expands `${ENV_VAR}` and `${ENV_VAR?}` references. Credentials
+ * without a registry are ignored, like npm does, so that they are never sent to a
+ * registry they were not meant for.
  *
  * Returns `undefined` when no credentials are configured, so requests to public
  * registries stay unauthenticated exactly as before.
  */
 
 const expandEnv = (value: string): string =>
-  value.replace(/\$\{([^}]+)\}/g, (_match, name) => process.env[name] ?? '');
+  value.replace(/\$\{([^}?]+)\??\}/g, (_match, name) => process.env[name] ?? '');
 
 const parseNpmrc = (filePath: string): Record<string, string> => {
   const config: Record<string, string> = {};
@@ -36,7 +38,11 @@ const parseNpmrc = (filePath: string): Record<string, string> => {
 
     if (line && !isComment && separatorIndex !== -1) {
       const key = line.slice(0, separatorIndex).trim();
-      const value = line.slice(separatorIndex + 1).trim();
+      // npm quotes the values that contain a `=`, e.g. base64 credentials
+      const value = line
+        .slice(separatorIndex + 1)
+        .trim()
+        .replace(/^(["'])(.*)\1$/, '$2');
       config[key] = value;
     }
   }
@@ -59,35 +65,39 @@ const nerfDartCandidates = (registryUrl: string): string[] => {
   return candidates;
 };
 
-export const getRegistryAuthHeader = (registryUrl: string, cwd: string): string | undefined => {
-  // Project config overrides user config, so parse the user file first and let
-  // the project file take precedence when merging.
-  const npmrcFiles = [path.join(os.homedir(), '.npmrc'), path.join(cwd, '.npmrc')];
+// npm lets users move their config file, e.g. `actions/setup-node` does it in CI
+const getUserConfigPath = (): string =>
+  process.env.npm_config_userconfig ||
+  process.env.NPM_CONFIG_USERCONFIG ||
+  path.join(os.homedir(), '.npmrc');
 
-  const config: Record<string, string> = {};
-  for (const file of npmrcFiles) {
-    Object.assign(config, parseNpmrc(file));
-  }
+export const getRegistryAuthHeader = (registryUrl: string, cwd: string): string | undefined => {
+  // The project config overrides the user config
+  const config: Record<string, string> = {
+    ...parseNpmrc(getUserConfigPath()),
+    ...parseNpmrc(path.join(cwd, '.npmrc')),
+  };
+
+  // Empty when the setting is missing, or when it references a variable that is not set
+  const getSetting = (key: string): string => expandEnv(config[key] ?? '');
 
   for (const base of nerfDartCandidates(registryUrl)) {
-    const authToken = config[`${base}:_authToken`];
+    const authToken = getSetting(`${base}:_authToken`);
     if (authToken) {
-      return `Bearer ${expandEnv(authToken)}`;
+      return `Bearer ${authToken}`;
     }
 
-    const auth = config[`${base}:_auth`];
+    const auth = getSetting(`${base}:_auth`);
     if (auth) {
-      return `Basic ${expandEnv(auth)}`;
+      return `Basic ${auth}`;
     }
-  }
 
-  // Legacy, non-scoped credentials.
-  if (config._authToken) {
-    return `Bearer ${expandEnv(config._authToken)}`;
-  }
-
-  if (config._auth) {
-    return `Basic ${expandEnv(config._auth)}`;
+    const username = getSetting(`${base}:username`);
+    const encodedPassword = getSetting(`${base}:_password`);
+    if (username && encodedPassword) {
+      const password = Buffer.from(encodedPassword, 'base64').toString('utf8');
+      return `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
+    }
   }
 
   return undefined;

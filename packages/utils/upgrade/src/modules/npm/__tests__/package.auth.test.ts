@@ -9,9 +9,8 @@ import { Logger } from '../../logger';
 
 // Reproduction for https://github.com/strapi/strapi/issues/26962
 // The upgrade tool must send the npm-configured credentials when the registry
-// requires authentication. `Package.refresh()` currently issues a bare
-// `fetch()` with no Authorization header, so an authenticated registry returns
-// 403 and the upgrade fails with "Request failed for <url>".
+// requires authentication, otherwise the registry returns 403 and the upgrade
+// fails with "Request failed for <url>".
 
 const TOKEN = 's3cr3t-repro-token';
 
@@ -91,8 +90,6 @@ describe('Package.refresh() against an authenticated registry (#26962)', () => {
     expect(authed.status).toBe(200);
 
     // The upgrade tool should succeed too, because credentials are configured.
-    // BUG: refresh() sends no Authorization header, so this rejects with
-    // "Request failed for <url>" (the registry answers 403).
     await expect(pkg.refresh()).resolves.toBeDefined();
     expect(pkg.isLoaded).toBe(true);
   });
