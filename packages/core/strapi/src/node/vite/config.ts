@@ -174,7 +174,7 @@ const resolveProductionConfig = async (ctx: BuildContext): Promise<InlineConfig>
 
   return {
     ...baseConfig,
-    logLevel: 'silent',
+    logLevel: (process.env.STRAPI_VITE_LOG_LEVEL as 'info' | undefined) ?? 'silent',
     mode: 'production',
     build: {
       ...baseConfig.build,
