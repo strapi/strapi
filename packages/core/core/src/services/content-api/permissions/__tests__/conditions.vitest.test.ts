@@ -534,13 +534,13 @@ describe('Content API conditions: applyCondition', () => {
     });
   });
 
-  it('is what providers.condition.get gives, for a ref and for a name nobody registered', async () => {
+  it('is what providers.condition.getBound gives, for a ref and for a name nobody registered', async () => {
     global.strapi = createStrapi();
     const p = instantiatePermissionsUtilities(global.strapi);
     await p.providers.condition.register(isOwner());
 
-    const forUser = (ref: Parameters<typeof p.providers.condition.get>[0], caller = user) =>
-      applyCondition(p.providers.condition.get(ref), { ...ctx, user: caller });
+    const forUser = (ref: Parameters<typeof p.providers.condition.getBound>[0], caller = user) =>
+      applyCondition(p.providers.condition.getBound(ref), { ...ctx, user: caller });
 
     expect(forUser({ name: 'test.is-owner', params: { setOnCreate: false } })).toEqual({
       filter: { owner: { documentId: { $eq: 'u1' } } },
@@ -953,7 +953,7 @@ describe('Content API conditions: a function that throws', () => {
     });
 
     const handlerOf = (name: string) =>
-      p.providers.condition.get(name)!.handler({ user, permission: { subject: NOTE } });
+      p.providers.condition.getBound(name)!.handler({ user, permission: { subject: NOTE } });
 
     it('gives false from the handler instead of throwing', () => {
       expect(() => handlerOf('test.boom')).not.toThrow();
@@ -1104,7 +1104,9 @@ describe('Content API conditions: provider and data ability', () => {
       p.generateAbility([{ action, conditions }], { user });
 
     const handlerOf = (name: string, caller: typeof user | null = user) =>
-      p.providers.condition.get(name)!.handler({ user: caller, permission: { subject: NOTE } });
+      p.providers.condition
+        .getBound(name)!
+        .handler({ user: caller, permission: { subject: NOTE } });
 
     it('gives no data rule: it cannot keep its filter while its locks are dropped', async () => {
       await register('test.bad-locks', { lockedFields: (() => 'owner') as never });
@@ -1234,18 +1236,21 @@ describe('Content API conditions: provider and data ability', () => {
       query: { state: { $eq: '$params.state' } },
     });
 
-    const bound = p.providers.condition.get({ name: 'test.state', params: { state: 'open' } })!;
+    const bound = p.providers.condition.getBound({
+      name: 'test.state',
+      params: { state: 'open' },
+    })!;
     const options = { user, permission: { subject: NOTE } };
 
     expect(bound.name).toBe('test.state');
     expect(bound.definition.displayName).toBe('State');
     expect(bound.handler(options)).toEqual({ state: { $eq: 'open' } });
-    expect(p.providers.condition.get('test.state')!.handler(options)).toBe(false);
-    expect(p.providers.condition.get('test.mine')!.handler(options)).toEqual({
+    expect(p.providers.condition.getBound('test.state')!.handler(options)).toBe(false);
+    expect(p.providers.condition.getBound('test.mine')!.handler(options)).toEqual({
       owner: { documentId: { $eq: 'u1' } },
     });
-    expect(p.providers.condition.get('api::gone')).toBeUndefined();
-    expect(p.providers.condition.get({ name: 'api::gone' })).toBeUndefined();
+    expect(p.providers.condition.getBound('api::gone')).toBeUndefined();
+    expect(p.providers.condition.getBound({ name: 'api::gone' })).toBeUndefined();
   });
 
   it('refuses a duplicate name and registration after load', async () => {
@@ -1297,7 +1302,9 @@ describe('Content API conditions: provider and data ability', () => {
 
     await register({ query: () => true });
 
-    expect(applyCondition(p.providers.condition.get('test.nothing'), ctx)).toEqual({ filter: {} });
+    expect(applyCondition(p.providers.condition.getBound('test.nothing'), ctx)).toEqual({
+      filter: {},
+    });
   });
 
   it('refuses a param default that is not of the declared type, at registration', async () => {
@@ -1362,7 +1369,7 @@ describe('Content API conditions: provider and data ability', () => {
 
     await p.providers.condition.register(definition);
 
-    const stored = p.providers.condition.get('test.frozen')!.definition;
+    const stored = p.providers.condition.get('test.frozen')!;
 
     expect(stored).not.toBe(definition);
     expect(stored).toEqual(definition);
@@ -1379,7 +1386,7 @@ describe('Content API conditions: provider and data ability', () => {
     (definition.params!.field as { required?: boolean }).required = false;
     definition.query = { shared: { $eq: true } };
 
-    const after = p.providers.condition.get('test.frozen')!.definition;
+    const after = p.providers.condition.get('test.frozen')!;
 
     expect(after.displayName).toBe('Frozen');
     expect(after.subjects).toEqual([NOTE]);
@@ -1483,7 +1490,7 @@ describe('Content API conditions: $profile placeholders', () => {
       });
 
       expect(p.conditions.readsProfile()).toBe(true);
-      expect(p.providers.condition.get('test.org')!.definition.usesProfile).toBe(true);
+      expect(p.providers.condition.get('test.org')!.usesProfile).toBe(true);
     });
 
     it('readsProfile is true for usesProfile: true', async () => {

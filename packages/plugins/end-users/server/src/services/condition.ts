@@ -91,6 +91,18 @@ const conditionProvider = (strapi: Core.Strapi) =>
   strapi.contentAPI.permissions.providers.condition;
 
 /**
+ * The registered conditions of the Content API's own shape. A condition another plugin registered
+ * as `{ name, ...anything }` has nothing to show or edit here and is left out.
+ */
+const registeredDefinitions = (strapi: Core.Strapi): ContentApiConditionDefinition[] =>
+  conditionProvider(strapi)
+    .values()
+    .filter(
+      (definition): definition is ContentApiConditionDefinition =>
+        (definition as Partial<ContentApiConditionDefinition>).query !== undefined
+    );
+
+/**
  * Where a definition came from is decided by whoever registers it, never by the definition: a
  * `source` it names is replaced. Anything that is not a definition is passed on as
  * it is, for core to refuse.
@@ -994,7 +1006,7 @@ const conditionService = ({ strapi }: { strapi: Core.Strapi }) => {
 
     /** Every registered condition: the built-in ones, the project's and other plugins' */
     list(): ContentApiConditionDefinition[] {
-      return conditionProvider(strapi).values();
+      return registeredDefinitions(strapi);
     },
 
     /** See `loadProjectConditions`. The plugin's `register()` already does it once. */
@@ -1025,17 +1037,15 @@ const conditionService = ({ strapi }: { strapi: Core.Strapi }) => {
       const [used, grants] = await Promise.all([rolesUsing(), writeGrants()]);
       const autoReload = isAutoReload(strapi);
 
-      return conditionProvider(strapi)
-        .values()
-        .map((definition) =>
-          toListItem(definition, {
-            layout,
-            roles: sortedRoles(used.get(definition.name)),
-            autoReload,
-            record: builderRecordsOf(strapi).get(definition.name),
-            grants,
-          })
-        );
+      return registeredDefinitions(strapi).map((definition) =>
+        toListItem(definition, {
+          layout,
+          roles: sortedRoles(used.get(definition.name)),
+          autoReload,
+          record: builderRecordsOf(strapi).get(definition.name),
+          grants,
+        })
+      );
     },
 
     /**

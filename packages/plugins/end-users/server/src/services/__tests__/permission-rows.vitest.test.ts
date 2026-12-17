@@ -259,12 +259,7 @@ const setup = () => {
 
   const definitions = new Map(CONDITIONS.map((definition) => [definition.name, definition]));
   const condition = {
-    get(ref: string | { name: string; params?: Record<string, unknown> }) {
-      const { name, params } = typeof ref === 'string' ? { name: ref, params: {} } : ref;
-      const definition = definitions.get(name);
-
-      return definition && { name, definition, params: { ...params } };
-    },
+    get: (name: string) => definitions.get(name),
   };
 
   const strapi = {

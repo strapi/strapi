@@ -286,13 +286,12 @@ const permissionService = ({ strapi }: { strapi: Core.Strapi }) => {
     uid: string,
     { name, params }: PermissionRow['conditions'][number]
   ): string | undefined => {
-    const bound = strapi.contentAPI.permissions.providers.condition.get(name);
+    const definition = strapi.contentAPI.permissions.providers.condition.get(name) as
+      ContentApiConditionDefinition | undefined;
 
-    if (bound === undefined) {
+    if (definition === undefined) {
       return `"${name}" is not a registered condition`;
     }
-
-    const { definition } = bound;
 
     if (!strapi.contentAPI.permissions.conditions.appliesTo(definition, uid)) {
       return `the condition "${name}" does not apply to ${uid}`;
@@ -496,7 +495,8 @@ const permissionService = ({ strapi }: { strapi: Core.Strapi }) => {
       // Checked before a transaction is opened: a malformed diff writes nothing
       const stored = toStoredDiff(diff);
       const definitionOf = (name: string) =>
-        strapi.contentAPI.permissions.providers.condition.get(name)?.definition;
+        strapi.contentAPI.permissions.providers.condition.get(name) as
+          ContentApiConditionDefinition | undefined;
       const toCreate = stored.create.map((row) => ({
         ...row,
         conditions: declaredParamsOnly(row.conditions, definitionOf),

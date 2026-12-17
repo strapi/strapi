@@ -149,4 +149,62 @@ describe('Content API conditions: the utilities an editor calls', () => {
     expect(p.conditions.appliesTo(mine, NOTE)).toBe(true);
     expect(p.providers.condition.values()).toEqual([]);
   });
+
+  describe('the provider', () => {
+    it('gives the registered definition from get(name), and a bound handler from getBound', async () => {
+      await p.providers.condition.register(mine);
+
+      const definition = p.providers.condition.get('api::mine');
+
+      expect(definition).toMatchObject({ name: 'api::mine', displayName: 'Mine' });
+      expect(Object.isFrozen(definition)).toBe(true);
+
+      const bound = p.providers.condition.getBound({ name: 'api::mine' });
+
+      expect(bound?.definition).toBe(definition);
+      expect(bound?.handler({ user: sampleUser, permission: { subject: NOTE } })).toEqual({
+        owner: { documentId: { $eq: 'u1' } },
+      });
+      expect(p.providers.condition.getBound('api::gone')).toBeUndefined();
+    });
+
+    it('registers a definition that has only a name and any other keys, as given', async () => {
+      const handler = vi.fn(() => true);
+      const legacy = { name: 'plugin::legacy.always', handler, anything: { nested: 1 } };
+
+      await expect(p.providers.condition.register(legacy)).resolves.toBeDefined();
+      await expect(
+        p.providers.condition.register({ name: 'plugin::legacy.bare' })
+      ).resolves.toBeDefined();
+
+      expect(p.providers.condition.get('plugin::legacy.always')).toBe(legacy);
+      expect(
+        p.providers.condition
+          .getBound('plugin::legacy.always')
+          ?.handler({ user: sampleUser, permission: { subject: NOTE } })
+      ).toBe(true);
+      expect(handler).toHaveBeenCalledTimes(1);
+      // Nothing to run for it
+      expect(p.providers.condition.getBound('plugin::legacy.bare')).toBeUndefined();
+    });
+
+    it('checks the new fields of a definition that has them, and still needs a name', async () => {
+      await expect(
+        p.providers.condition.register({ name: 'plugin::legacy.bad', displayName: 3 } as never)
+      ).rejects.toThrow('Condition "plugin::legacy.bad": displayName must be a non-empty string');
+      await expect(
+        p.providers.condition.register({
+          name: 'plugin::legacy.bad',
+          source: 'elsewhere',
+        } as never)
+      ).rejects.toThrow('source must be one of');
+      await expect(p.providers.condition.register({} as never)).rejects.toThrow(
+        'A Content API condition needs a name'
+      );
+      // A query makes it the Content API's shape, which needs a displayName
+      await expect(
+        p.providers.condition.register({ name: 'plugin::legacy.bad', query: {} } as never)
+      ).rejects.toThrow('displayName must be a non-empty string');
+    });
+  });
 });

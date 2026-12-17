@@ -1,6 +1,8 @@
 import { engine as permissionsEngine } from '@strapi/permissions';
 
+import { toEngineProviders } from './engine';
 import { contentTypeOfAction, grantsNothing, materialize, toDataAction } from './materialize';
+import type { ConditionRef } from './conditions';
 import { DATA_ABILITY } from './types';
 import type {
   CompiledPermissions,
@@ -20,7 +22,11 @@ interface KeyedProvider {
 interface GeneratorParams {
   /** The route engine: the one API tokens and Users & Permissions build their abilities with */
   engine: Engine;
-  providers: Providers & { action: KeyedProvider; syntheticAction: KeyedProvider };
+  providers: Providers & {
+    action: KeyedProvider;
+    syntheticAction: KeyedProvider;
+    condition: { getBound(ref: ConditionRef): unknown };
+  };
   /** The registered content types, keyed by uid */
   getContentTypes: () => object;
 }
@@ -62,7 +68,7 @@ const dataAbilityBuilder = (): permissionsEngine.abilities.CustomAbilityBuilder 
 
 /**
  * What the data ability is built from. The engine evaluates each row's conditions for the caller
- * (`providers.condition.get({ name, params })`): a row whose conditions are all false, or all
+ * (`providers.condition.getBound({ name, params })`): a row whose conditions are all false, or all
  * unregistered, gives no data rule and fails closed; it stays in `CompiledPermissions.rules` as a
  * row the caller holds, as does a row with no fields and a row stored under another content type
  * than its action's, which are never handed to this function. Several conditions on one row are ORed into
@@ -105,7 +111,7 @@ export const createAbilityGenerator = ({ engine, providers, getContentTypes }: G
   // A second engine for the data rules. Unknown actions are dropped silently: the route engine
   // already logs every action it doesn't know
   const dataEngine = permissionsEngine.new({
-    providers,
+    providers: toEngineProviders(providers),
     abilityBuilderFactory: dataAbilityBuilder,
   });
 

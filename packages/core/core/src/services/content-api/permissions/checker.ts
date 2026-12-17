@@ -17,7 +17,7 @@ export interface CheckerParams {
   providers: {
     action: KeyedProvider;
     syntheticAction: KeyedProvider;
-    condition: { get(ref: ConditionRef): BoundCondition | undefined };
+    condition: { getBound(ref: ConditionRef): BoundCondition | undefined };
   };
 }
 
@@ -160,7 +160,7 @@ export const createPermissionChecker = ({ providers }: CheckerParams): Permissio
 
       const applied = row.conditions
         .map((ref) =>
-          applyCondition(providers.condition.get(ref), { user: compiled.user, uid, now })
+          applyCondition(providers.condition.getBound(ref), { user: compiled.user, uid, now })
         )
         .filter((result): result is AppliedCondition => result !== false);
 

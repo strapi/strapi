@@ -61,7 +61,7 @@ const setup = ({
     contentAPI: {
       permissions: {
         subjectOf,
-        providers: { condition: { get: (name: string) => conditions.get(name) } },
+        providers: { condition: { get: (name: string) => conditions.get(name)?.definition } },
       },
     },
   });

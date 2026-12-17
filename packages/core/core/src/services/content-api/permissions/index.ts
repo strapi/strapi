@@ -6,7 +6,7 @@ import {
   createConditionProvider,
   createSyntheticActionProvider,
 } from './providers';
-import createPermissionEngine from './engine';
+import createPermissionEngine, { toEngineProviders } from './engine';
 import { createEntryCheck } from './assert-entry';
 import { createWrittenCheck } from './assert-written';
 import { createWriteStatus } from './write-status';
@@ -199,7 +199,7 @@ export default (strapi: Core.Strapi) => {
 
   // Create an instance of a content-API permission engine
   // and binds a custom validation handler to it
-  const engine = createPermissionEngine({ providers });
+  const engine = createPermissionEngine({ providers: toEngineProviders(providers) });
 
   engine.on(
     'before-format::validate.permission',

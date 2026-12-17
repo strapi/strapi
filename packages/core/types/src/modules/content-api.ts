@@ -112,7 +112,7 @@ export type QueryStringParams<TSchemas extends QueryParamSchemas> = {
 /** Options for addInputParams: keys are param names, values are schema + optional matchRoute. */
 export type AddInputParamsOptions = Record<string, InputParamEntry>;
 
-/** @deprecated The condition provider registers {@link ContentApiConditionDefinition}s */
+/** The former condition shape, still accepted by `register`: a name and whatever else */
 export interface Condition {
   name: string;
   [key: string]: unknown;
@@ -123,14 +123,18 @@ type BaseProvider = ReturnType<typeof providerFactory>;
 
 /**
  * The Content API conditions registry. `register` rejects a duplicate name, a malformed definition,
- * and any registration once Strapi has loaded, and resolves to the base provider it wraps. `get`
- * takes a condition as a permission row names it and gives the definition with the row's params
- * bound, or undefined for a name nobody registered.
+ * and any registration once Strapi has loaded, and resolves to the base provider it wraps. A
+ * definition with only a `name` (the former shape) is accepted as is.
+ *
+ * `get(name)` gives the definition as registered, or undefined for a name nobody registered.
+ * `getBound` takes a condition as a permission row names it and gives the definition with the
+ * row's params bound, which is what the permission engine calls.
  */
 export type ConditionProvider = Omit<BaseProvider, 'register' | 'get' | 'values'> & {
-  register: (definition: ContentApiConditionDefinition) => Promise<BaseProvider>;
-  get: (ref: ConditionRef) => BoundCondition | undefined;
-  values: () => ContentApiConditionDefinition[];
+  register: (definition: ContentApiConditionDefinition | Condition) => Promise<BaseProvider>;
+  get: (name: string) => ContentApiConditionDefinition | Condition | undefined;
+  getBound: (ref: ConditionRef) => BoundCondition | undefined;
+  values: () => (ContentApiConditionDefinition | Condition)[];
 };
 
 type ActionProvider = {

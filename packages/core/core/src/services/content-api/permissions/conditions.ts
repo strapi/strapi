@@ -513,7 +513,7 @@ export interface AppliedCondition {
  * condition is evaluated first and `stamp` and `lockedFields` run only when it holds, so a caller the
  * condition denies never reaches them. `false` for a caller it denies, for Public when the
  * definition has a `stamp` (a stamp writes the caller into the data), for a name nobody registered
- * (`bound` undefined, what `providers.condition.get(ref)` gives) and for a `stamp` or `lockedFields`
+ * (`bound` undefined, what `providers.condition.getBound(ref)` gives) and for a `stamp` or `lockedFields`
  * that gives something else than an object or a list of field names.
  */
 export const applyCondition = (
@@ -593,8 +593,21 @@ export const applyCondition = (
  * project or builder condition fails at boot instead of denying at request time.
  */
 export function assertConditionDefinition(
-  definition: unknown
-): asserts definition is ContentApiConditionDefinition {
+  definition: unknown,
+  options?: { partial?: false }
+): asserts definition is ContentApiConditionDefinition;
+/**
+ * With `partial`, a definition that holds only a name is valid: `displayName` and `query` are
+ * checked when present, not required. For the registry, which accepts the former `{ name, ... }` shape.
+ */
+export function assertConditionDefinition(
+  definition: unknown,
+  options: { partial: true }
+): asserts definition is { name: string };
+export function assertConditionDefinition(
+  definition: unknown,
+  { partial = false }: { partial?: boolean } = {}
+): void {
   const { name } = (isPlainObject(definition) ? definition : {}) as { name?: unknown };
 
   if (typeof name !== 'string' || name === '') {
@@ -608,11 +621,14 @@ export function assertConditionDefinition(
   const { displayName, subjects, params, query, stamp, lockedFields, source } =
     definition as Record<string, unknown>;
 
-  if (typeof displayName !== 'string' || displayName === '') {
+  if (
+    !(partial && displayName === undefined) &&
+    (typeof displayName !== 'string' || displayName === '')
+  ) {
     fail('displayName must be a non-empty string');
   }
 
-  if (typeof query !== 'function' && !isPlainObject(query)) {
+  if (!(partial && query === undefined) && typeof query !== 'function' && !isPlainObject(query)) {
     fail('query must be a filter object or a function');
   }
 

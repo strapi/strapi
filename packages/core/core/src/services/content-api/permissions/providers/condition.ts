@@ -2,38 +2,69 @@ import { isPlainObject } from 'lodash';
 import { providerFactory } from '@strapi/utils';
 import type { Modules } from '@strapi/types';
 
-import { applyCondition, freezeConditionDefinition } from '../conditions';
+import {
+  applyCondition,
+  assertConditionDefinition,
+  freezeConditionDefinition,
+} from '../conditions';
 import type { BoundCondition, ConditionRef, ContentApiConditionDefinition } from '../conditions';
+
+type LegacyCondition = Modules.ContentAPI.Condition;
+
+const isContentApiDefinition = (
+  definition: ContentApiConditionDefinition | LegacyCondition
+): definition is ContentApiConditionDefinition =>
+  (definition as { query?: unknown }).query !== undefined;
 
 /**
  * The Content API conditions registry, keyed by condition name.
  *
- * Permission rows name a condition with the params it binds (`{ name, params }`), so `get` takes
- * that ref and gives a handler bound to those params, which the permission engine calls once per
- * row with `{ user, permission }`. The handler is `applyCondition`: false for a caller the condition
- * denies, for a definition whose `stamp` or `lockedFields` gives the wrong shape, so a malformed
- * condition never keeps its filter while its locks are dropped, and for one whose functions throw
- * (logged once per name): a buggy condition denies its row, it never fails the ability
- * build. A name nobody registered gives undefined, which the engine skips: a row whose every
- * condition is skipped or false gets no rule.
+ * `get(name)`, `values()` and the rest of the provider behave as they always have: `get` gives the
+ * registered definition. A definition of the shape `{ name, ...anything }` registers as it did
+ * before (it is stored as given, since nothing about it is known), and `handler`, if it has one,
+ * still runs for the rows that name it.
  *
- * `register` stores a validated, frozen copy of the definition, so nobody can change a registered
- * condition afterwards. To use a condition for a caller (its filter, stamp and locked fields) pass
- * what `get` gives to `applyCondition`.
+ * A definition with a `query` is the Content API's own shape. It is validated, and a validated,
+ * frozen copy is stored, so nobody can change a registered condition afterwards.
+ *
+ * `getBound` is what the permission engine and the checker use. Permission rows name a condition
+ * with the params it binds (`{ name, params }`), so it takes that ref and gives a handler bound to
+ * those params, which the engine calls once per row with `{ user, permission }`. The handler is
+ * `applyCondition`: false for a caller the condition denies, for a definition whose `stamp` or
+ * `lockedFields` gives the wrong shape, so a malformed condition never keeps its filter while its
+ * locks are dropped, and for one whose functions throw (logged once per name): a buggy condition
+ * denies its row, it never fails the ability build. A name nobody registered gives undefined, which
+ * the engine skips: a row whose every condition is skipped or false gets no rule.
  */
 export default (options = {}) => {
-  const provider = providerFactory<ContentApiConditionDefinition>(options);
+  const provider = providerFactory<ContentApiConditionDefinition | LegacyCondition>(options);
 
-  const get = (ref: ConditionRef): BoundCondition | undefined => {
+  const getBound = (ref: ConditionRef): BoundCondition | undefined => {
     const { name, params } =
       typeof ref === 'string' ? { name: ref, params: undefined } : (ref ?? {});
-    const definition = typeof name === 'string' ? provider.get(name) : undefined;
+    const registered = typeof name === 'string' ? provider.get(name) : undefined;
 
-    if (definition === undefined) {
+    if (registered === undefined) {
       return undefined;
     }
 
     const bound = isPlainObject(params) ? { ...params } : {};
+
+    if (!isContentApiDefinition(registered)) {
+      const { handler } = registered;
+
+      // A condition registered with the former shape: its own handler, which the engine calls
+      return typeof handler === 'function'
+        ? {
+            name: registered.name,
+            definition: registered as unknown as ContentApiConditionDefinition,
+            params: bound,
+            handler: handler.bind(registered),
+          }
+        : undefined;
+    }
+
+    const definition = registered;
 
     return {
       name: definition.name,
@@ -67,11 +98,19 @@ export default (options = {}) => {
   return {
     ...provider,
 
-    async register(definition: ContentApiConditionDefinition) {
+    async register(definition: ContentApiConditionDefinition | LegacyCondition) {
       if (strapi.isLoaded) {
         throw new Error(
           `You can't register new conditions after Strapi has loaded. Register conditions in a register or bootstrap function.`
         );
+      }
+
+      // Without a `query` it is not the Content API's shape: only the name is required, and the
+      // fields it does have are checked
+      if (!isContentApiDefinition(definition)) {
+        assertConditionDefinition(definition, { partial: true });
+
+        return provider.register(definition.name, definition);
       }
 
       const frozen = freezeConditionDefinition(definition);
@@ -79,10 +118,6 @@ export default (options = {}) => {
       return provider.register(frozen.name, frozen);
     },
 
-    get,
-
-    // The registry's own `delete` reads the item through `this.get`, which is the bound `get` here
-    delete: (name: string) => provider.delete(name),
-    clear: () => provider.clear(),
+    getBound,
   } satisfies Modules.ContentAPI.ConditionProvider;
 };
