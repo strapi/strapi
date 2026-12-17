@@ -1,3 +1,5 @@
+import { omit } from 'lodash';
+
 import type { Core, Modules, Schema, UID } from '@strapi/types';
 import { traverseEntity } from '@strapi/utils';
 import { getService } from '../utils';
@@ -5,6 +7,20 @@ import type { GenerateTranslationsResult } from './ai-translations';
 
 const isLocalizedAttribute = (attribute: Schema.Attribute.Attribute | undefined): boolean => {
   return (attribute?.pluginOptions as any)?.i18n?.localized === true;
+};
+
+/**
+ * Root components and dynamic zones that all locales share. Only the root is checked: the
+ * attributes of a component have no localized flag of their own.
+ */
+const getSharedComponentAttributes = (schema: Schema.Schema): string[] => {
+  return Object.keys(schema.attributes).filter((key) => {
+    const attribute = schema.attributes[key];
+    return (
+      (attribute.type === 'component' || attribute.type === 'dynamiczone') &&
+      !isLocalizedAttribute(attribute)
+    );
+  });
 };
 
 const UNSUPPORTED_ATTRIBUTE_TYPES = new Set<Schema.Attribute.Kind>([
@@ -359,7 +375,11 @@ const createAILocalizationsService = ({ strapi }: { strapi: Core.Strapi }) => {
             documentId,
             locale,
             fields: [],
-            data: mergedData,
+            // Shared components are not the translation's to write: the merge leaves them without
+            // their text, and i18n would sync that to every locale, the source one included. An
+            // existing locale keeps its stored value. The document service fills a new one, as when
+            // an editor creates a locale: it copies the visible attributes only.
+            data: omit(mergedData, getSharedComponentAttributes(schema)),
           });
         })
       );
