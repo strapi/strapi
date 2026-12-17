@@ -1,14 +1,6 @@
-import path from 'node:path';
-
 import type { Modules, UID } from '@strapi/types';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
-import {
-  documents,
-  runInServer,
-  scaffoldContentType,
-  scaffoldServerScript,
-  stopAllServers,
-} from '@strapi/tests-shared';
+import { documents, scaffoldContentType, stopAllServers } from '@strapi/tests-shared';
 
 import {
   createAdminClient,
@@ -75,10 +67,6 @@ const deleteWebhook = async (id: Webhook['id']) => {
   };
 };
 
-/** Sets NODE_ENV in the server, where the url validation reads it. Returns the previous value. */
-const setServerNodeEnv = (value: string | undefined) =>
-  runInServer<string | undefined>(ctx.server, 'admin-webhooks', 'setNodeEnv', { value });
-
 describe('Admin API Webhooks', () => {
   // Initialization Actions
   beforeAll(async () => {
@@ -99,7 +87,6 @@ describe('Admin API Webhooks', () => {
             },
           });
         }
-        scaffoldServerScript(app, path.join(__dirname, 'server/admin-webhooks.js'));
       },
     });
     rq = await createAdminClient(ctx.server, SUPER_ADMIN);
@@ -121,17 +108,20 @@ describe('Admin API Webhooks', () => {
     });
   });
 
-  test('Can not create a webhook with a local url on production', async () => {
-    // change NODE_ENV to 'production' to test this
-    const originalNodeEnv = await setServerNodeEnv('production');
-
+  // Outside production no destination check is on by default (production is in
+  // admin-webhook-destinations.api-test.ts, since the defaults are read when the server starts)
+  test('Can create a webhook with a local or private url outside production', async () => {
     const { status } = await createWebhook({ url: 'http://localhost:1337' });
-    const { status: statusInt } = await createWebhook({ url: '私の.家' });
+    const { status: statusPrivate } = await createWebhook({ url: 'http://10.0.0.5/hook' });
 
-    await setServerNodeEnv(originalNodeEnv);
+    expect(status).toBe(201);
+    expect(statusPrivate).toBe(201);
+  });
+
+  test('Can not create a webhook with a url that has no valid host', async () => {
+    const { status } = await createWebhook({ url: '私の.家' });
 
     expect(status).toBe(400);
-    expect(statusInt).toBe(400);
   });
 
   test('Can not create a webhook with an invalid url', async () => {
