@@ -8321,7 +8321,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@rolldown/pluginutils@npm:^1.0.1":
+"@rolldown/pluginutils@npm:^1.0.1, @rolldown/pluginutils@npm:^1.1.1":
   version: 1.1.2
   resolution: "@rolldown/pluginutils@npm:1.1.2"
   checksum: 10c0/e8efec560238e1e2aa6ac784a81dd6c2c1aae195c9eac1f8f4c1df43a6426d10c4c8c537fed9c5d0a1867b57c3258b7e0bdaff3a426f7d9dc995310b6f22fffe
@@ -10861,6 +10861,7 @@ __metadata:
     "@types/node": "npm:22.20.0"
     "@types/webpack-bundle-analyzer": "npm:4.7.0"
     "@types/webpack-hot-middleware": "npm:2.25.12"
+    "@vitejs/plugin-react": "npm:6.3.1"
     "@vitejs/plugin-react-swc": "npm:4.3.3"
     boxen: "npm:5.1.2"
     browserslist: "npm:^4.28.9"
@@ -13548,6 +13549,27 @@ __metadata:
   peerDependencies:
     vite: ^4 || ^5 || ^6 || ^7 || ^8
   checksum: 10c0/4600857f2900d9912e5fee1c99a6babd9cfcc53156cd2dd7fb299c88e2fe7231a92e193c5f76c0e836eb170ab46040d68edf69b822257e1668f089570c0928c9
+  languageName: node
+  linkType: hard
+
+"@vitejs/plugin-react@npm:6.3.1":
+  version: 6.3.1
+  resolution: "@vitejs/plugin-react@npm:6.3.1"
+  dependencies:
+    "@rolldown/pluginutils": "npm:^1.1.1"
+  peerDependencies:
+    "@rolldown/plugin-babel": ^0.1.7 || ^0.2.0 || ^0.3.0
+    babel-plugin-react-compiler: ^1.0.0
+    oxc-transform-react: ">=0.152.0 <0.157.0"
+    vite: ^8.0.0
+  peerDependenciesMeta:
+    "@rolldown/plugin-babel":
+      optional: true
+    babel-plugin-react-compiler:
+      optional: true
+    oxc-transform-react:
+      optional: true
+  checksum: 10c0/1a73b6621e2d118bf374f1d55b29202dcaeadafb713646d67abf744d579cb47120f38a3134ddcc28be728be6be9edff0eee3f223d4bbe73bd24153c377cf6a66
   languageName: node
   linkType: hard
 

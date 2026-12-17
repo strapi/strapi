@@ -10,6 +10,12 @@ jest.mock('browserslist-to-esbuild', () => ({
   default: jest.fn(() => ['chrome100']),
 }));
 
+// ESM-only, which Jest cannot load
+jest.mock('@vitejs/plugin-react', () => ({
+  __esModule: true,
+  default: jest.fn(() => ({ name: 'vite:react' })),
+}));
+
 jest.mock('@tailwindcss/vite', () => ({
   __esModule: true,
   default: jest.fn(() => ({ name: 'tailwindcss' })),

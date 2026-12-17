@@ -131,6 +131,7 @@
     "@strapi/utils": "5.66.0",
     "@tailwindcss/postcss": "4.3.3",
     "@tailwindcss/vite": "4.3.3",
+    "@vitejs/plugin-react": "6.3.1",
     "@vitejs/plugin-react-swc": "4.3.3",
     "boxen": "5.1.2",
     "browserslist": "^4.28.9",

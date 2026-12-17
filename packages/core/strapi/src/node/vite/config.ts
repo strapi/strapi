@@ -29,7 +29,12 @@ const resolveBaseConfig = async (ctx: BuildContext): Promise<InlineConfig> => {
   // Imported dynamically so this file's CJS build resolves Vite's ESM Node API instead of
   // its CJS entry, which emits "The CJS build of Vite's Node API is deprecated".
   // https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated
-  const { default: react } = await import('@vitejs/plugin-react-swc');
+  // POC hack: STRAPI_VITE_REACT=swc keeps @vitejs/plugin-react-swc, the default is
+  // @vitejs/plugin-react 6, which uses Oxc (built into Vite 8) for JSX and React Refresh
+  const { default: react } =
+    process.env.STRAPI_VITE_REACT === 'swc'
+      ? await import('@vitejs/plugin-react-swc')
+      : await import('@vitejs/plugin-react');
   // Imported dynamically, because the CJS build turns a static import into a require() of an
   // ESM-only package, which Node before 22.12 cannot load
   const { default: tailwindcss } = await import('@tailwindcss/vite');
@@ -224,6 +229,14 @@ const resolveDevelopmentConfig = async (ctx: BuildContext): Promise<InlineConfig
       },
     },
     appType: 'custom',
+    // POC hack: STRAPI_VITE_BUNDLED_DEV=1 tries Vite 8's experimental full bundle mode in dev
+    ...(process.env.STRAPI_VITE_BUNDLED_DEV === '1' && {
+      experimental: { bundledDev: true },
+      build: {
+        ...baseConfig.build,
+        rolldownOptions: { input: { strapi: path.join(ctx.runtimeDir, 'index.html') } },
+      },
+    }),
   };
 };
 
