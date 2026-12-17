@@ -38,6 +38,9 @@ add an additional check if the feature toggle returned in `http://localhost:1337
 
 If the feature is enabled on the current content-type, the selected stage will show up in the information sidebar next to the edit view. Users
 can select any other stage of the current workflow provided they have the necessary permissions to change the current stage see [EE Review Workflows](./01-backend.md).
+The stages none of their roles can move entries to are listed disabled. A hint names them: under the select in the side panel, as a tooltip on the select in the header. The hint is what keyboard and screen reader users get, as a disabled option cannot be focused.
+
+Other plugins can add a component to each stage of the list, for example the reason a stage is disabled, with the `entry.stageOption` injection zone of the `review-workflows` admin plugin. It gets `stage`: the stage as the server lists it, with `canTransitionTo`. See [Plugin information](./02-settings.md#plugin-information) for how to add a component.
 
 Stage assignments are decoupled from entities, meaning updating entity attributes won't set the selected stage at the same time. Instead the stage select
 component will trigger an atomic update on the admin API to assign/ update a stage to the current entity.

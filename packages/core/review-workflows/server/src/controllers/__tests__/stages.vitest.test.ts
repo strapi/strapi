@@ -6,15 +6,33 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 import stagesController from '../stages';
 import { STAGE_MODEL_UID, WORKFLOW_MODEL_UID } from '../../constants/workflows';
 
-const { stagesService } = vi.hoisted(() => ({
+const { stagesService, workflowsService, stagePermissionsService } = vi.hoisted(() => ({
   stagesService: {
     find: vi.fn(),
     findById: vi.fn(),
   },
+  workflowsService: {
+    count: vi.fn(),
+    getAssignedWorkflow: vi.fn(),
+  },
+  stagePermissionsService: {
+    can: vi.fn(),
+    canTransitionToStageWithPermissions: vi.fn(),
+  },
 }));
 
 vi.mock('../../utils', () => ({
-  getService: vi.fn(() => stagesService),
+  getService: vi.fn((name: string) => {
+    if (name === 'workflows') {
+      return workflowsService;
+    }
+
+    if (name === 'stage-permissions') {
+      return stagePermissionsService;
+    }
+
+    return stagesService;
+  }),
 }));
 
 const stage = { id: 10, name: 'Todo' };
@@ -54,18 +72,22 @@ const createCtx = (overrides: Record<string, unknown> = {}) =>
   }) as unknown as Context & { notFound: Mock };
 
 describe('review-workflows stages controller', () => {
+  const findOneDocument = vi.fn();
+
   beforeEach(() => {
     vi.clearAllMocks();
 
     const permissionChecker = {
       create: vi.fn(() => ({
         sanitizeOutput: vi.fn(async (data: unknown) => data),
+        cannot: { read: () => false },
       })),
     };
 
     // The controller reads the global `strapi`
     vi.stubGlobal('strapi', {
       plugin: vi.fn(() => ({ service: vi.fn(() => permissionChecker) })),
+      documents: vi.fn(() => ({ findOne: findOneDocument })),
       get: vi.fn((name: string) => {
         if (name === 'query-params') {
           return { transform: transformQueryParams };
@@ -102,6 +124,58 @@ describe('review-workflows stages controller', () => {
 
       expect(ctx.notFound).toHaveBeenCalled();
       expect(ctx.body).toBeUndefined();
+    });
+  });
+
+  describe('listAvailableStages', () => {
+    // The user has role 1: it may move entries to "Review" but not to "Done"
+    const workflowStages = [
+      { id: 10, name: 'To do', permissions: [{ role: 1 }] },
+      { id: 11, name: 'Review', permissions: [{ role: 1 }] },
+      { id: 12, name: 'Done', permissions: [{ role: 2 }] },
+    ];
+
+    const createListCtx = () =>
+      createCtx({
+        params: { model_uid: 'api::article.article', id: 'abc' },
+        request: { query: {} },
+        forbidden: vi.fn(),
+      });
+
+    beforeEach(() => {
+      findOneDocument.mockResolvedValue({ documentId: 'abc', strapi_stage: { id: 10 } });
+      workflowsService.count.mockResolvedValue(1);
+      workflowsService.getAssignedWorkflow.mockResolvedValue({ stages: workflowStages });
+      stagePermissionsService.canTransitionToStageWithPermissions.mockImplementation(
+        (target: { permissions: Array<{ role: number }> }) => target.permissions[0]?.role === 1
+      );
+    });
+
+    it('lists every other stage in workflow order, marking the ones the user cannot move to', async () => {
+      stagePermissionsService.can.mockReturnValue(true);
+      const ctx = createListCtx();
+
+      await stagesController.listAvailableStages(ctx);
+
+      expect(ctx.body).toEqual({
+        data: [
+          { id: 11, name: 'Review', canTransitionTo: true },
+          { id: 12, name: 'Done', canTransitionTo: false },
+        ],
+        meta: { stageCount: 3, workflowCount: 1, canTransition: true },
+      });
+    });
+
+    it('lists no stage when the user cannot move the entry out of its stage', async () => {
+      stagePermissionsService.can.mockReturnValue(false);
+      const ctx = createListCtx();
+
+      await stagesController.listAvailableStages(ctx);
+
+      expect(ctx.body).toEqual({
+        data: [],
+        meta: { stageCount: 3, workflowCount: 1, canTransition: false },
+      });
     });
   });
 

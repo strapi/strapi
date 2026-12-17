@@ -13,17 +13,18 @@ type Zones = typeof INJECTION_ZONES;
  */
 const mockPlugins: Record<string, unknown> = {};
 
-const createPlugin = (injectionZones: Zones) => ({
-  getInjectedComponents: (container: keyof Zones, block: 'informations') =>
-    injectionZones[container][block],
-  injectComponent: (
-    container: keyof Zones,
-    block: 'informations',
-    component: Zones[keyof Zones]['informations'][number]
-  ) => {
-    injectionZones[container][block].push(component);
-  },
-});
+type ZoneComponent = Zones['listView']['informations'][number];
+
+const createPlugin = (injectionZones: Zones) => {
+  const zones: Record<string, Record<string, ZoneComponent[]>> = injectionZones;
+
+  return {
+    getInjectedComponents: (container: string, block: string) => zones[container][block],
+    injectComponent: (container: string, block: string, component: ZoneComponent) => {
+      zones[container][block].push(component);
+    },
+  };
+};
 
 jest.mock('@strapi/admin/strapi-admin', () => ({
   ...jest.requireActual('@strapi/admin/strapi-admin'),
@@ -66,6 +67,7 @@ describe('Review Workflows injection zones', () => {
     delete mockPlugins['review-workflows'];
     INJECTION_ZONES.listView.informations.length = 0;
     INJECTION_ZONES.editView.informations.length = 0;
+    INJECTION_ZONES.entry.stageOption.length = 0;
   });
 
   it('registers the plugin with its zones only when the feature is on', () => {
@@ -145,6 +147,21 @@ describe('Review Workflows injection zones', () => {
       expect(wrapper).toHaveClass('empty:hidden');
     }
   );
+
+  it('renders the stage option zone inline, with the stage', () => {
+    registerReviewWorkflows(true);
+    reviewWorkflows()!.injectComponent('entry', 'stageOption', {
+      name: 'reason',
+      Component: ({ stage }: { stage?: { name: string } }) => (
+        <em>{`No role for ${stage?.name}`}</em>
+      ),
+    });
+
+    render(<InjectionZone area="entry.stageOption" stage={{ name: 'Reviewed' }} />);
+
+    const reason = screen.getByText('No role for Reviewed');
+    expect(reason.parentElement?.tagName).toBe('SPAN');
+  });
 
   it('renders nothing when the plugin is not registered', () => {
     render(
