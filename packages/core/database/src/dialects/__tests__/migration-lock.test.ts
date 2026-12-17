@@ -84,10 +84,9 @@ const defaultPostgresOnRaw = async (sql: string) => {
   return { rows: [] };
 };
 
-const expectedPostgresSetupSql = [
-  'BEGIN ISOLATION LEVEL READ COMMITTED',
+const expectedPostgresOptionalSettingsSql = [
   'SAVEPOINT strapi_migration_lock_settings',
-  "SET LOCAL idle_in_transaction_session_timeout = '0'",
+  "SET LOCAL idle_in_transaction_session_timeout = '90s'",
   'RELEASE SAVEPOINT strapi_migration_lock_settings',
   'SAVEPOINT strapi_migration_lock_settings',
   "SELECT set_config('transaction_timeout', '0', true) WHERE current_setting('transaction_timeout', true) IS NOT NULL",
@@ -261,12 +260,13 @@ describe('PostgresDialect.withMigrationLock', () => {
     expect(client.destroyRawConnection).toHaveBeenCalledWith(rawConn);
     expect(client.acquireConnection).not.toHaveBeenCalled();
     expect(calls).toEqual([
-      ...expectedPostgresSetupSql.map((sql) => ({ sql, bindings: [], conn: rawConn })),
+      { sql: 'BEGIN ISOLATION LEVEL READ COMMITTED', bindings: [], conn: rawConn },
       {
         sql: `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`,
         bindings: [],
         conn: rawConn,
       },
+      ...expectedPostgresOptionalSettingsSql.map((sql) => ({ sql, bindings: [], conn: rawConn })),
       { sql: 'COMMIT', bindings: [], conn: rawConn },
     ]);
   });
@@ -297,10 +297,15 @@ describe('PostgresDialect.withMigrationLock', () => {
       expect.stringContaining('Waiting for PostgreSQL migration lock "strapi_migrations"')
     );
     expect(calls).toEqual([
-      ...expectedPostgresSetupSql.map((sql) => ({ sql, bindings: [], conn: rawConn })),
+      { sql: 'BEGIN ISOLATION LEVEL READ COMMITTED', bindings: [], conn: rawConn },
       { sql: tryLockSql, bindings: [], conn: rawConn },
+      { sql: 'ROLLBACK', bindings: [], conn: rawConn },
+      { sql: 'BEGIN ISOLATION LEVEL READ COMMITTED', bindings: [], conn: rawConn },
       { sql: tryLockSql, bindings: [], conn: rawConn },
+      { sql: 'ROLLBACK', bindings: [], conn: rawConn },
+      { sql: 'BEGIN ISOLATION LEVEL READ COMMITTED', bindings: [], conn: rawConn },
       { sql: tryLockSql, bindings: [], conn: rawConn },
+      ...expectedPostgresOptionalSettingsSql.map((sql) => ({ sql, bindings: [], conn: rawConn })),
       { sql: 'COMMIT', bindings: [], conn: rawConn },
     ]);
   });
@@ -351,12 +356,13 @@ describe('PostgresDialect.withMigrationLock', () => {
     expect(result).toBe('ok');
     expect(client.destroyRawConnection).toHaveBeenCalledWith(rawConn);
     expect(calls).toEqual([
-      ...expectedPostgresSetupSql.map((sql) => ({ sql, bindings: [], conn: rawConn })),
+      { sql: 'BEGIN ISOLATION LEVEL READ COMMITTED', bindings: [], conn: rawConn },
       {
         sql: `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`,
         bindings: [],
         conn: rawConn,
       },
+      ...expectedPostgresOptionalSettingsSql.map((sql) => ({ sql, bindings: [], conn: rawConn })),
       { sql: 'COMMIT', bindings: [], conn: rawConn },
     ]);
   });
@@ -382,7 +388,7 @@ describe('PostgresDialect.withMigrationLock', () => {
 
     expect(fn).not.toHaveBeenCalled();
     expect(calls.map((c) => c.sql)).toEqual([
-      ...expectedPostgresSetupSql,
+      'BEGIN ISOLATION LEVEL READ COMMITTED',
       `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`,
       'ROLLBACK',
     ]);
@@ -444,8 +450,9 @@ describe('PostgresDialect.withMigrationLock', () => {
     );
     expect(calls.map((c) => c.sql)).toEqual([
       'BEGIN ISOLATION LEVEL READ COMMITTED',
+      `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`,
       'SAVEPOINT strapi_migration_lock_settings',
-      "SET LOCAL idle_in_transaction_session_timeout = '0'",
+      "SET LOCAL idle_in_transaction_session_timeout = '90s'",
       'RELEASE SAVEPOINT strapi_migration_lock_settings',
       'SAVEPOINT strapi_migration_lock_settings',
       "SELECT set_config('transaction_timeout', '0', true) WHERE current_setting('transaction_timeout', true) IS NOT NULL",
@@ -460,7 +467,6 @@ describe('PostgresDialect.withMigrationLock', () => {
       'SAVEPOINT strapi_migration_lock_settings',
       'SET LOCAL tcp_keepalives_count = 6',
       'RELEASE SAVEPOINT strapi_migration_lock_settings',
-      `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`,
       'COMMIT',
     ]);
     expect(client.destroyRawConnection).toHaveBeenCalled();
@@ -617,8 +623,9 @@ describe('PostgresDialect.withMigrationLock', () => {
     ).rejects.toBe(migrationError);
 
     expect(calls.map((c) => c.sql)).toEqual([
-      ...expectedPostgresSetupSql,
+      'BEGIN ISOLATION LEVEL READ COMMITTED',
       `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`,
+      ...expectedPostgresOptionalSettingsSql,
       'COMMIT',
     ]);
     expect(client.destroyRawConnection).toHaveBeenCalledWith(rawConn);
