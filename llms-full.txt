@@ -3182,7 +3182,7 @@ export const toc = CodeOfConductTOC;
 
 ### Overview
 
-The Enterprise plugins live in a private repository. They use Strapi APIs, so a change in this repository can break them. The `e2e_enterprise_plugins` job in [`tests.yml`](https://github.com/strapi/strapi/blob/develop/.github/workflows/tests.yml) runs the [`enterprise-plugins`](https://github.com/strapi/strapi/blob/develop/tests-next/ui/tests/enterprise-plugins) domain of the ui suite (`tests-next/ui`, see its [README](https://github.com/strapi/strapi/blob/develop/tests-next/ui/README.md)) twice: with the oldest version of each plugin that we support, and with the latest published version.
+The Enterprise plugins live in a private repository. They use Strapi APIs, so a change in this repository can break them. The `e2e_enterprise_plugins` job in [`tests.yml`](https://github.com/strapi/strapi/blob/develop/.github/workflows/tests.yml) runs the [`enterprise-plugins`](https://github.com/strapi/strapi/blob/develop/tests/ui/tests/enterprise-plugins) domain of the ui suite (`tests/ui`, see its [README](https://github.com/strapi/strapi/blob/develop/tests/ui/README.md)) twice: with the oldest version of each plugin that we support, and with the latest published version.
 
 ### When the job runs
 
@@ -3210,7 +3210,7 @@ Strapi checks the license online in this job, unlike the other EE jobs of the ui
 
    ```shell
    export STRAPI_LICENSE="<your license>"
-   tests-next/ui/scripts/install-enterprise-plugins.sh latest "$HOME/.strapi-e2e/enterprise-plugins"
+   tests/ui/scripts/install-enterprise-plugins.sh latest "$HOME/.strapi-e2e/enterprise-plugins"
    ```
 
 2. Run the domain in the Enterprise Edition, from the repo root:
@@ -3220,7 +3220,7 @@ Strapi checks the license online in this job, unlike the other EE jobs of the ui
    STRAPI_TEST_EDITION=ee yarn nx run @strapi/tests-e2e:test -- --project=chromium tests/enterprise-plugins
    ```
 
-When `STRAPI_ENTERPRISE_PLUGINS_PATH` is set, the global setup of the ui suite ([`setup/extra-plugins.ts`](https://github.com/strapi/strapi/blob/develop/tests-next/ui/setup/extra-plugins.ts)) enables in its app every Strapi plugin installed there, with its config from [`plugins-config.ts`](https://github.com/strapi/strapi/blob/develop/tests-next/ui/tests/enterprise-plugins/plugins-config.ts), before the admin panel is built, so the bundle has their admin code. Installing another version in the same directory rebuilds the admin panel on the next run. Without it, the tests of the domain are skipped, and the app goes back to its own plugins on the next run. CE runs leave the domain out: its tests are tagged `@ee`.
+When `STRAPI_ENTERPRISE_PLUGINS_PATH` is set, the global setup of the ui suite ([`setup/extra-plugins.ts`](https://github.com/strapi/strapi/blob/develop/tests/ui/setup/extra-plugins.ts)) enables in its app every Strapi plugin installed there, with its config from [`plugins-config.ts`](https://github.com/strapi/strapi/blob/develop/tests/ui/tests/enterprise-plugins/plugins-config.ts), before the admin panel is built, so the bundle has their admin code. Installing another version in the same directory rebuilds the admin panel on the next run. Without it, the tests of the domain are skipped, and the app goes back to its own plugins on the next run. CE runs leave the domain out: its tests are tagged `@ee`.
 
 The CI job also sets `TESTS_REQUIRE_ENTERPRISE_PLUGINS=true`: the run then fails when `STRAPI_ENTERPRISE_PLUGINS_PATH` is unset, or when no test of the domain ran (all skipped, for example because the license lacks a feature).
 
@@ -3228,9 +3228,9 @@ The BYOK tests start a mock provider on port 8900, so run them with one worker p
 
 ### Add an Enterprise plugin
 
-1. Add its package to [`tests-next/ui/scripts/install-enterprise-plugins.sh`](https://github.com/strapi/strapi/blob/develop/tests-next/ui/scripts/install-enterprise-plugins.sh), with the oldest version that we support.
-2. Add its configuration to `tests-next/ui/tests/enterprise-plugins/plugins-config.ts`, under its Strapi plugin name.
-3. Add its tests to the `enterprise-plugins` domain of the ui suite, tagged `@ee`, with the skip of [`byok.ui-test.ts`](https://github.com/strapi/strapi/blob/develop/tests-next/ui/tests/enterprise-plugins/byok.ui-test.ts) and the license features they need in `requires`.
+1. Add its package to [`tests/ui/scripts/install-enterprise-plugins.sh`](https://github.com/strapi/strapi/blob/develop/tests/ui/scripts/install-enterprise-plugins.sh), with the oldest version that we support.
+2. Add its configuration to `tests/ui/tests/enterprise-plugins/plugins-config.ts`, under its Strapi plugin name.
+3. Add its tests to the `enterprise-plugins` domain of the ui suite, tagged `@ee`, with the skip of [`byok.ui-test.ts`](https://github.com/strapi/strapi/blob/develop/tests/ui/tests/enterprise-plugins/byok.ui-test.ts) and the license features they need in `requires`.
 
 ---
 
@@ -3265,7 +3265,7 @@ yarn test:ts   # all packages, front-end and back-end
 
 ### API integration tests
 
-The API integration tests live in `tests-next/api/tests/`, one folder per domain, and run with Vitest, one app per test file. Run `yarn build` first: the generated apps run the workspace packages from their `dist`. EE-only tests run only with `STRAPI_TEST_EDITION=ee` and a `STRAPI_LICENSE`. See the [api README](https://github.com/strapi/strapi/blob/develop/tests-next/api/README.md).
+The API integration tests live in `tests/api/tests/`, one folder per domain, and run with Vitest, one app per test file. Run `yarn build` first: the generated apps run the workspace packages from their `dist`. EE-only tests run only with `STRAPI_TEST_EDITION=ee` and a `STRAPI_LICENSE`. See the [api README](https://github.com/strapi/strapi/blob/develop/tests/api/README.md) for the test file shape, the helpers and how to debug a failing test.
 
 ```bash
 yarn workspace @strapi/tests-api test                                   # SQLite, CE
@@ -3274,11 +3274,11 @@ TESTS_DATABASE=mysql yarn workspace @strapi/tests-api test
 STRAPI_TEST_EDITION=ee yarn workspace @strapi/tests-api test tests/core  # EE, needs STRAPI_LICENSE
 ```
 
-The legacy `tests/` folder is deleted. CI fails a pull request that still adds a test to `tests/api/`, `tests/e2e/tests/`, `tests/cli/` or `tests/migration/` ([`check-legacy-test-paths.mjs`](https://github.com/strapi/strapi/blob/develop/scripts/check-legacy-test-paths.mjs)).
+The legacy API, E2E and CLI suites are deleted, and `tests-next/` was renamed `tests/`. CI fails a pull request that still adds a legacy test (`*.test.api.(js|ts)` under `tests/api/`, a spec under `tests/e2e/`, `*.test.cli.(js|ts)` under `tests/cli/`), and any pull request that has a file under `tests-next/`, even one it doesn't add ([`check-legacy-test-paths.mjs`](https://github.com/strapi/strapi/blob/develop/scripts/check-legacy-test-paths.mjs)).
 
 ### CLI tests
 
-The CLI tests live in `tests-next/cli/`. They use Vitest and run the CLI in a child process. Each test file generates its own empty app, adds content types with the scaffolders and data with the seeders of `@strapi/tests-shared`. See the [tests-next README](https://github.com/strapi/strapi/blob/develop/tests-next/README.md).
+The CLI tests live in `tests/cli/tests/`. They use Vitest and run the CLI in a child process. Each test file generates its own empty app, adds content types with the scaffolders and data with the seeders of `@strapi/tests-shared`. See the [cli README](https://github.com/strapi/strapi/blob/develop/tests/cli/README.md) for the test file shape, the helpers and how to debug a failing test.
 
 Run `yarn build` first: the generated apps run the workspace packages from their `dist`.
 
@@ -3290,7 +3290,7 @@ TESTS_DATABASE=mysql yarn nx run @strapi/tests-cli:test
 
 ### E2E tests
 
-The E2E tests use Playwright. They are the ui suite: the specs live in `tests-next/ui/tests/`, in one folder per domain, such as `admin`, `content-manager` and `i18n`, and end in `.ui-test.ts`. Run `yarn build` first.
+The E2E tests use Playwright. They are the ui suite: the specs live in `tests/ui/tests/`, in one folder per domain, such as `admin`, `content-manager` and `i18n`, and end in `.ui-test.ts`. Run `yarn build` first.
 
 ```bash
 yarn playwright install chromium webkit                                   # once per Playwright version
@@ -3299,7 +3299,7 @@ yarn nx run @strapi/tests-e2e:test -- --project=chromium tests/app        # one 
 STRAPI_TEST_EDITION=ee STRAPI_LICENSE=… yarn nx run @strapi/tests-e2e:test  # EE: @ee and @smoke tests
 ```
 
-Read the [ui suite README](https://github.com/strapi/strapi/blob/develop/tests-next/ui/README.md) before you write or change an E2E test. [Enterprise plugins](./e2e/03-enterprise-plugins.md) describes the job that runs the tests of the private Enterprise plugins.
+Read the [ui suite README](https://github.com/strapi/strapi/blob/develop/tests/ui/README.md) before you write or change an E2E test. [Enterprise plugins](./e2e/03-enterprise-plugins.md) describes the job that runs the tests of the private Enterprise plugins.
 
 ### Before you open a pull request
 
@@ -4101,7 +4101,7 @@ Old URLs must keep working. When you move, rename or delete a page:
 
 1. Add an entry to `docs/redirects.ts`: `{ from: '/old/path', to: '/new/path' }`. Use site URLs, without numeric prefixes or extensions. Never list a `from` that is still a route. For a deleted page, redirect to the closest page.
 2. Fix the relative links to the page. The build lists the ones you miss.
-3. Fix the references outside `docs/`. Run `rg 'docs/docs/' --glob '!docs/**'` at the repo root. Typical places are `AGENTS.md`, `CONTRIBUTING.md`, `tests-next/ui/README.md` and code comments.
+3. Fix the references outside `docs/`. Run `rg 'docs/docs/' --glob '!docs/**'` at the repo root. Typical places are `AGENTS.md`, `CONTRIBUTING.md`, `tests/ui/README.md` and code comments.
 
 Redirects only work in a production build. `yarn start` does not serve them. Test them with `yarn build && yarn serve`.
 
@@ -4352,7 +4352,7 @@ The `admin::audit-log` content type is registered by the CE admin (`packages/cor
 
 The routes, controller and services use one condition, `isAuditLogsEnabled` in `packages/core/admin/ee/server/src/audit-logs/utils.ts`: the license includes the `audit-logs` feature and `admin.auditLogs.enabled` is not `false`.
 
-The `admin::audit-logs.read` / `admin::audit-logs.export` permission actions follow the license only (`packages/core/admin/ee/server/src/bootstrap.ts`), like the actions of review workflows, content releases and SSO. Turning `admin.auditLogs.enabled` off keeps the actions registered, so it keeps the audit-log grants of every role and admin token. While the config is off the routes are not mounted, but the role and admin token editors still list the audit-log permissions. Turning the config back on makes the stored grants work again. `tests-next/api/tests/core/admin/ee/audit-logs/config-disabled-permissions.api-test.ts` covers this behaviour.
+The `admin::audit-logs.read` / `admin::audit-logs.export` permission actions follow the license only (`packages/core/admin/ee/server/src/bootstrap.ts`), like the actions of review workflows, content releases and SSO. Turning `admin.auditLogs.enabled` off keeps the actions registered, so it keeps the audit-log grants of every role and admin token. While the config is off the routes are not mounted, but the role and admin token editors still list the audit-log permissions. Turning the config back on makes the stored grants work again. `tests/api/tests/core/admin/ee/audit-logs/config-disabled-permissions.api-test.ts` covers this behaviour.
 
 While the license includes the `audit-logs` feature and the config is off, the EE `permission.getAll` controller (`packages/core/admin/ee/server/src/controllers/permission.ts`) adds `disabledByConfig: true` to the audit-log entries of the `settings` section of `GET /admin/permissions`. The role and admin token editors keep the section visible and editable, and show a "Disabled by configuration" badge on it. The section is not hidden on purpose: a role or admin token update replaces the full permission set, so hiding the section would delete its grants on the next save.
 
@@ -5076,7 +5076,7 @@ formExtensions.unstable_addInputParams('role', {
 
 A plugin's `validate` runs on every request of its form that passes steps 1 to 3, also without values, and can refuse it. Requests that core refuses before, such as a body that is not an object, a refused `plugins` value or, on EE user create, a full seat limit, never reach it.
 
-These rules hold with or without a plugin, and `tests-next/api/tests/core/admin/admin-form-extensions-no-plugin.api-test.ts` checks the six routes when no plugin added params: a route id that is not plain digits, or is above 2147483647, answers 404; a missing entity answers 404 whatever the body; the Super Admin role answers its own error before the body is checked; `plugins: {}` and `plugins: null` are accepted; any other `plugins` value answers 400 with a path under `plugins`, on API token create too.
+These rules hold with or without a plugin, and `tests/api/tests/core/admin/admin-form-extensions-no-plugin.api-test.ts` checks the six routes when no plugin added params: a route id that is not plain digits, or is above 2147483647, answers 404; a missing entity answers 404 whatever the body; the Super Admin role answers its own error before the body is checked; `plugins: {}` and `plugins: null` are accepted; any other `plugins` value answers 400 with a path under `plugins`, on API token create too.
 
 The save and the `afterSave` steps are not one transaction: if an `afterSave` throws on update, the entity stays saved and the request answers 500. On create, core deletes the new entity with its usual delete, as `DELETE` on its route would; if that delete fails too, the server log says so and the entity stays. Listeners and audit logs therefore see a create followed by a delete for a request that answered 500. The delete emits `role.delete`, `admin-user.delete` or `token.delete` on the event hub, which a plugin can listen to for clean-up. Users also emit `user.delete`, which is deprecated. Values an `afterSave` stored before the failure stay, the failing plugin's included: a plugin that stores rows per entity removes them when the entity is deleted. Keep the checks in `schema` and `validate` so that `afterSave` rarely fails. Inside a transaction, core could no longer retry a deadlock on its own, for example between two admins changing the roles of users who share one.
 
@@ -5532,10 +5532,10 @@ Tours integrate with the backend through:
 
 ### E2E Testing
 
-Tours are tested in the ui suite (`tests-next/ui`):
+Tours are tested in the ui suite (`tests/ui`):
 
-- `tests-next/ui/tests/admin/guided-tour.ui-test.ts` checks the overview, then runs each tour in a row (CE only).
-- `tests-next/ui/tests/content-type-builder/guided-tour.ui-test.ts` checks the Content-Type Builder tour when AI is on (EE).
+- `tests/ui/tests/admin/guided-tour.ui-test.ts` checks the overview, then runs each tour in a row (CE only).
+- `tests/ui/tests/content-type-builder/guided-tour.ui-test.ts` checks the Content-Type Builder tour when AI is on (EE).
 
 ### API Reference
 
@@ -10050,12 +10050,12 @@ MCP emits its own server-side telemetry events (`didStartMcpServer`, `didUseMcpS
 | `packages/core/core/src/services/mcp/internal/__tests__/`                                      | Configuration, server factory, capability sync, registries    |
 | `packages/core/content-manager/server/src/mcp/__tests__/derive-content-type-mcp-tools.test.ts` | Tool derivation per content type                              |
 | `packages/core/content-manager/server/src/mcp/sanitizers/__tests__/shape-relations.test.ts`    | Relation shaping                                              |
-| `tests-next/api/tests/core/mcp/mcp-auth.api-test.ts`                                           | End-to-end admin-token auth + `tools/list`                    |
-| `tests-next/api/tests/core/mcp/mcp-content-manager-rbac.api-test.ts`                           | RBAC on derived tools                                         |
-| `tests-next/api/tests/core/mcp/mcp-content-manager-shaping.api-test.ts`                        | Relation shaping, end to end                                  |
-| `tests-next/api/tests/core/mcp/mcp-upload-rbac.api-test.ts`                                    | Media Library tools: exposure, RBAC, read and write contracts |
-| `tests-next/api/tests/core/mcp/mcp-tool-input-limit.api-test.ts`                               | `server.mcp.maxToolInputElements`                             |
-| `tests-next/api/tests/core/mcp/mcp-audit-logs.api-test.ts`                                     | Audit logs of MCP actions (Enterprise Edition)                |
+| `tests/api/tests/core/mcp/mcp-auth.api-test.ts`                                                | End-to-end admin-token auth + `tools/list`                    |
+| `tests/api/tests/core/mcp/mcp-content-manager-rbac.api-test.ts`                                | RBAC on derived tools                                         |
+| `tests/api/tests/core/mcp/mcp-content-manager-shaping.api-test.ts`                             | Relation shaping, end to end                                  |
+| `tests/api/tests/core/mcp/mcp-upload-rbac.api-test.ts`                                         | Media Library tools: exposure, RBAC, read and write contracts |
+| `tests/api/tests/core/mcp/mcp-tool-input-limit.api-test.ts`                                    | `server.mcp.maxToolInputElements`                             |
+| `tests/api/tests/core/mcp/mcp-audit-logs.api-test.ts`                                          | Audit logs of MCP actions (Enterprise Edition)                |
 
 ### Alternatives
 
@@ -12083,7 +12083,7 @@ On update, `updateRelations` writes the same morph columns. An array, a `{ set: 
 
 **Plugins** — GraphQL helpers: `packages/plugins/graphql/server/src/services/content-api/register-functions/polymorphic.ts` and related type builders.
 
-**Tests** — Media connect / disconnect deltas and `singleRow`: `tests-next/api/tests/core/content-manager/media/media-delta-payloads.api-test.ts`. REST and broader relation behavior: `tests-next/api/tests/core/strapi/api/relations.api-test.ts`, `tests-next/api/tests/core/strapi/api/populate/`. Document service flows with morph relations: `tests-next/api/tests/core/strapi/document-service/relations/polymorphic.api-test.ts`. Unit coverage includes database populate (`query/helpers/populate` tests) and document-service populate / relation utilities where relevant.
+**Tests** — Media connect / disconnect deltas and `singleRow`: `tests/api/tests/core/content-manager/media/media-delta-payloads.api-test.ts`. REST and broader relation behavior: `tests/api/tests/core/strapi/api/relations.api-test.ts`, `tests/api/tests/core/strapi/api/populate/`. Document service flows with morph relations: `tests/api/tests/core/strapi/document-service/relations/polymorphic.api-test.ts`. Unit coverage includes database populate (`query/helpers/populate` tests) and document-service populate / relation utilities where relevant.
 
 ---
 
@@ -12438,7 +12438,7 @@ A query scope is a function that returns a `where` condition for a model. A plug
 
 A plugin uses a scope to narrow every query to the rows that a request may see. For example, a plugin keeps the rows of several groups in the same tables. A read sees the rows of its group and the shared rows, and a write changes only the rows of its group. The `type` in the scope context lets one scope return a different condition for reads and for writes.
 
-Code: [`src/query/scopes.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/query/scopes.ts) (registry), [`src/query/query-builder.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/query/query-builder.ts) (`processState` and `scopeJoin`), [`src/query/helpers/join.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/query/helpers/join.ts) (`Join.uid`, `idColumn` and `scope`). Tests: `src/query/__tests__/scopes.test.ts` and `tests-next/api/tests/core/database/query-scopes.api-test.ts`.
+Code: [`src/query/scopes.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/query/scopes.ts) (registry), [`src/query/query-builder.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/query/query-builder.ts) (`processState` and `scopeJoin`), [`src/query/helpers/join.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/query/helpers/join.ts) (`Join.uid`, `idColumn` and `scope`). Tests: `src/query/__tests__/scopes.test.ts` and `tests/api/tests/core/database/query-scopes.api-test.ts`.
 
 ### The contract
 
@@ -16874,13 +16874,13 @@ On failure, the toast shows the server message, or "An error occurred while movi
 
 ### Tests
 
-Unit tests are in `Dnd/tests/`, `FolderTree/tests/` and `utils/tests/`. The e2e specs are in [`tests-next/ui/tests/media-library/`](https://github.com/strapi/strapi/tree/develop/tests-next/ui/tests/media-library):
+Unit tests are in `Dnd/tests/`, `FolderTree/tests/` and `utils/tests/`. The e2e specs are in [`tests/ui/tests/media-library/`](https://github.com/strapi/strapi/tree/develop/tests/ui/tests/media-library):
 
 - `drag-drop-shallow.ui-test.ts`: files and folders onto folders in both views, a folder onto itself, the success toast, and the chip centered under the pointer within 1px.
 - `drag-drop-deep.ui-test.ts`: the sidebar targets, spring-loading, a folder hidden behind the summary row, Home, the descendant guard, and a mixed selection that clears after the move.
 - `bulk-move.ui-test.ts`: the move dialog.
 
-The helpers are in `tests-next/ui/pages/media-library/assets-page.ts`: `dragItemToFolder`, `dragItemToTreeFolder`, `dragItemToHome`, `dragFolderToSelf`, `grabItemAndHold`, and `dragItemOver` followed by `dropDraggedItemOn`. They drive `page.mouse`. A drag presses at the center of the item and moves 12px to pass the 8px activation distance, then waits for the drag preview (`drag-overlay-chip`) before going anywhere else: moves sent before dnd-kit starts the drag are lost, and the drop then lands on no target. If you raise the activation distance, update that first step. Before the release, the helpers wait for the chip to be centered on the pointer, move once more inside the target, and wait again: dnd-kit sets `over` in an effect one render after the move, and a release sent before that render drops on the previous target. `dragItemOver` leaves the button down over a target, so the test waits for what hovering causes (a spring-loaded folder opening) before `dropDraggedItemOn`. `moveSuccessNotification` is the notification that contains "been moved". See [Testing](./08-testing.md) for how to run the suites.
+The helpers are in `tests/ui/pages/media-library/assets-page.ts`: `dragItemToFolder`, `dragItemToTreeFolder`, `dragItemToHome`, `dragFolderToSelf`, `grabItemAndHold`, and `dragItemOver` followed by `dropDraggedItemOn`. They drive `page.mouse`. A drag presses at the center of the item and moves 12px to pass the 8px activation distance, then waits for the drag preview (`drag-overlay-chip`) before going anywhere else: moves sent before dnd-kit starts the drag are lost, and the drop then lands on no target. If you raise the activation distance, update that first step. Before the release, the helpers wait for the chip to be centered on the pointer, move once more inside the target, and wait again: dnd-kit sets `over` in an effect one render after the move, and a release sent before that render drops on the previous target. `dragItemOver` leaves the button down over a target, so the test waits for what hovering causes (a spring-loaded folder opening) before `dropDraggedItemOn`. `moveSuccessNotification` is the notification that contains "been moved". See [Testing](./08-testing.md) for how to run the suites.
 
 ---
 
@@ -16977,22 +16977,22 @@ Check positional changes in a real browser, and cover them with an e2e test.
 
 The e2e tests of both libraries are in the ui suite, which runs them on Chromium and WebKit:
 
-| Library               | Where                                                                                                                                 |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Current Media Library | [`tests-next/ui/tests/media-library/`](https://github.com/strapi/strapi/tree/develop/tests-next/ui/tests/media-library)               |
-| Legacy Media Library  | [`tests-next/ui/tests/media-library/legacy/`](https://github.com/strapi/strapi/tree/develop/tests-next/ui/tests/media-library/legacy) |
+| Library               | Where                                                                                                                       |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Current Media Library | [`tests/ui/tests/media-library/`](https://github.com/strapi/strapi/tree/develop/tests/ui/tests/media-library)               |
+| Legacy Media Library  | [`tests/ui/tests/media-library/legacy/`](https://github.com/strapi/strapi/tree/develop/tests/ui/tests/media-library/legacy) |
 
 #### The current Media Library (ui suite)
 
-The new Media Library is the default UI, so the specs need no flag. They follow the [ui suite README](https://github.com/strapi/strapi/blob/develop/tests-next/ui/README.md): most start from the base seed (`test.use({ seedPlan: BASE_SEED, resetScope: 'test' })`), whose nine media files include `ted_lasso_profile.jpeg` (5616 × 3744, used by the crop tests). `empty-state.ui-test.ts` uses no seed: the empty database is an empty library. The files the tests upload are in `tests-next/ui/fixtures/uploads/` (`UPLOADS` from the fixtures). The `test-image*.jpg` files are 1 × 1 PNGs with a `.jpg` name.
+The new Media Library is the default UI, so the specs need no flag. They follow the [ui suite README](https://github.com/strapi/strapi/blob/develop/tests/ui/README.md): most start from the base seed (`test.use({ seedPlan: BASE_SEED, resetScope: 'test' })`), whose nine media files include `ted_lasso_profile.jpeg` (5616 × 3744, used by the crop tests). `empty-state.ui-test.ts` uses no seed: the empty database is an empty library. The files the tests upload are in `tests/ui/fixtures/uploads/` (`UPLOADS` from the fixtures). The `test-image*.jpg` files are 1 × 1 PNGs with a `.jpg` name.
 
 ```bash
-cd tests-next/ui
+cd tests/ui
 npx playwright test tests/media-library
 TESTS_WEBKIT=true npx playwright test tests/media-library --project=webkit
 ```
 
-The page objects are in `tests-next/ui/pages/`:
+The page objects are in `tests/ui/pages/`:
 
 - `media-library/assets-page.ts` (`AssetsPage`): the Media Library page. `item(name)` is a card in grid view or a row in table view, by its exact name. `createFolder` waits until the list shows the folder.
 - `media-library/asset-details-drawer.ts` (`AssetDetailsDrawer`): the drawer and its crop editor. The drawer is named after its asset once loaded, so `root` is the dialog that holds the "File info" heading. The header close button and the dismiss button of the drawer's own alert are both named "Close", so `close()` presses Escape. The "File info" details have no role: `detail(label)` reads them from the drawer's text.
@@ -17005,16 +17005,16 @@ Copy-link steps need clipboard access: the files that use it grant it with `test
 
 #### The legacy Media Library
 
-The legacy specs are in the ui suite too, in `tests-next/ui/tests/media-library/legacy/`. The admin reads `useLegacyMediaLibrary` when it is built, so these files ask for an app whose admin was built with the flag, the `legacy-media-library` app variant:
+The legacy specs are in the ui suite too, in `tests/ui/tests/media-library/legacy/`. The admin reads `useLegacyMediaLibrary` when it is built, so these files ask for an app whose admin was built with the flag, the `legacy-media-library` app variant:
 
 ```ts
 test.use({ appVariant: 'legacy-media-library' });
 ```
 
-Playwright runs them in workers of their own, on a copy of that app. See "Tests that need another app" in the [ui suite README](https://github.com/strapi/strapi/blob/develop/tests-next/ui/README.md). Their page objects are in `tests-next/ui/pages/media-library/legacy-media-library.ts` (`LegacyAssetsPage`, `LegacyUploadDialog`, `LegacyMediaField`).
+Playwright runs them in workers of their own, on a copy of that app. See "Tests that need another app" in the [ui suite README](https://github.com/strapi/strapi/blob/develop/tests/ui/README.md). Their page objects are in `tests/ui/pages/media-library/legacy-media-library.ts` (`LegacyAssetsPage`, `LegacyUploadDialog`, `LegacyMediaField`).
 
 ```bash
-cd tests-next/ui
+cd tests/ui
 npx playwright test tests/media-library/legacy
 ```
 
@@ -18104,7 +18104,7 @@ Provides TypeScript compilation utilities and code generators for Strapi. Used i
 
 ### Purpose
 
-Holds the helpers that package unit tests (`packages/**/__tests__`) share, so they do not import from the repository's legacy `/tests` folder, which only holds the migration suite and will be removed after the move to `tests-next`. Internal tooling only; not published.
+Holds the helpers that package unit tests (`packages/**/__tests__`) share. The suites under `/tests` have their own helpers. Internal tooling only; not published.
 
 ### Key concepts
 
