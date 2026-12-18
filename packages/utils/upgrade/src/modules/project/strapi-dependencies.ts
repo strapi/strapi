@@ -1,4 +1,5 @@
 import semver from 'semver';
+import { normalizeXRanges } from '@strapi/utils';
 
 import { isLiteralSemVer, semVerFactory } from '../version';
 import * as constants from './constants';
@@ -61,40 +62,6 @@ export const findUnpinnedStrapiDependencies = (
 
   return unpinned;
 };
-
-/**
- * semver 7.8 rejects an X-range followed by more parts, such as `5.x.0`, `v5.x.0` or
- * `5.x.0-beta.1`, which earlier versions read as `5.x`. Rewriting each such comparator as
- * `5.x` restores the old reading without accepting anything else that is not a range.
- *
- * The range is split on `||` and whitespace first so that every pattern is anchored and runs in
- * linear time.
-
- *
- * Keep in sync with the copy in `packages/core/strapi/src/node/core/dependencies.ts`.
- */
-const X_RANGE_COMPARATOR =
-  /^([<>=~^]*)v?(\d+\.)?[xX*]((?:\.(?:\d+|[xX*]))*)(?:[-+][0-9A-Za-z.+-]*)?$/;
-
-const normalizeXRangeComparator = (comparator: string) => {
-  const match = X_RANGE_COMPARATOR.exec(comparator);
-
-  if (!match) {
-    return comparator;
-  }
-
-  const [, operator, major = '', rest] = match;
-  // `x.1.0` may carry a minor and a patch after the X, `5.x.0` only a patch
-  const extraParts = rest.split('.').length - 1;
-
-  return extraParts <= (major ? 1 : 2) ? `${operator}${major}x` : comparator;
-};
-
-const normalizeXRanges = (range: string) =>
-  range
-    .split('||')
-    .map((set) => set.trim().split(/\s+/).map(normalizeXRangeComparator).join(' '))
-    .join(' || ');
 
 const tryMinVersion = (range: string) => {
   try {

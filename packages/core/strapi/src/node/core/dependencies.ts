@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import semver, { SemVer } from 'semver';
+import { normalizeXRanges } from '@strapi/utils';
 import resolveFrom from 'resolve-from';
 import execa, { CommonOptions, ExecaReturnValue } from 'execa';
 import readPkgUp, { PackageJson } from 'read-pkg-up';
@@ -147,40 +148,6 @@ const reportMissingAdminPeerDeps = (logger: Logger, missing: AdminPeerDep[]) => 
   );
 };
 
-/**
- * semver 7.8 rejects an X-range followed by more parts, such as `18.x.0`, `v18.x.0` or
- * `18.x.0-beta.1`, which earlier versions read as `18.x`. Rewriting each such comparator as
- * `18.x` restores the old reading without accepting anything else that is not a range.
- *
- * The range is split on `||` and whitespace first so that every pattern is anchored and runs in
- * linear time.
-
- *
- * Keep in sync with the copy in `packages/utils/upgrade/src/modules/project/strapi-dependencies.ts`.
- */
-const X_RANGE_COMPARATOR =
-  /^([<>=~^]*)v?(\d+\.)?[xX*]((?:\.(?:\d+|[xX*]))*)(?:[-+][0-9A-Za-z.+-]*)?$/;
-
-const normalizeXRangeComparator = (comparator: string) => {
-  const match = X_RANGE_COMPARATOR.exec(comparator);
-
-  if (!match) {
-    return comparator;
-  }
-
-  const [, operator, major = '', rest] = match;
-  // `x.1.0` may carry a minor and a patch after the X, `18.x.0` only a patch
-  const extraParts = rest.split('.').length - 1;
-
-  return extraParts <= (major ? 1 : 2) ? `${operator}${major}x` : comparator;
-};
-
-const normalizeXRanges = (range: string) =>
-  range
-    .split('||')
-    .map((set) => set.trim().split(/\s+/).map(normalizeXRangeComparator).join(' '))
-    .join(' || ');
-
 const tryMinVersion = (range: string): SemVer | null => {
   try {
     return semver.minVersion(range);
@@ -191,6 +158,7 @@ const tryMinVersion = (range: string): SemVer | null => {
 
 /**
  * The lowest version a declared range allows, or null when the declared value is not a range.
+ * Ranges that semver 7.8 rejects but earlier versions accepted, such as `18.x.0`, are read as before.
  */
 const getMinDeclaredVersion = (range: string): SemVer | null =>
   tryMinVersion(range) ?? tryMinVersion(normalizeXRanges(range));
