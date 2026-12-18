@@ -11,11 +11,16 @@ const action = async () => {
   const appContext = await compileStrapi();
   const app = await createStrapi(appContext).load();
 
+  const httpRoutes = app.server.listHttpRoutes();
   const list = app.server.mount().listRoutes();
 
   const infoTable = new CLITable({
     head: [chalk.blue('Method'), chalk.blue('Path')],
     colWidths: [20],
+  });
+
+  httpRoutes.forEach((route) => {
+    infoTable.push([route.methods.map((method) => method.toUpperCase()).join('|'), route.path]);
   });
 
   list

@@ -26,6 +26,20 @@ const getContentAPIOptions = (ctx: Koa.Context) => {
   return options;
 };
 
+const getRequestHeader = (
+  headers: Headers | Record<string, string | string[] | undefined> | undefined,
+  name: string
+): string | undefined => {
+  if (!headers) {
+    return undefined;
+  }
+  if (headers instanceof Headers) {
+    return headers.get(name) ?? undefined;
+  }
+  const value = headers[name];
+  return Array.isArray(value) ? value[0] : value;
+};
+
 function createController<T extends Struct.SingleTypeSchema | Struct.CollectionTypeSchema>(opts: {
   contentType: T;
 }): T extends Struct.SingleTypeSchema
@@ -43,7 +57,7 @@ function createController({
       const ctx = requestCtx.get();
       return transformResponse(data, meta, {
         contentType,
-        encodeSourceMaps: ctx?.headers?.['strapi-encode-source-maps'] === 'true',
+        encodeSourceMaps: getRequestHeader(ctx?.headers, 'strapi-encode-source-maps') === 'true',
       });
     },
 

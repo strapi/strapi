@@ -9,12 +9,9 @@ import registerAllRoutes from './register-routes';
 import { markRoutesRegistered } from './routes-registration';
 import registerApplicationMiddlewares from './register-middlewares';
 import createKoaApp from './koa';
+import { createRouteRegistry } from './route-registry';
+import { createKoaRegistryMiddleware } from './route-matchers';
 import requestCtx from '../request-context';
-
-const healthCheck: Core.MiddlewareHandler = async (ctx) => {
-  ctx.set('strapi', 'You are so French!');
-  ctx.status = 204;
-};
 
 const createServer = (strapi: Core.Strapi): Modules.Server.Server => {
   const app = createKoaApp({
@@ -24,6 +21,20 @@ const createServer = (strapi: Core.Strapi): Modules.Server.Server => {
     keys: strapi.config.get('server.app.keys'),
   });
 
+  // Strapi-owned framework-agnostic route registry (compiled via Koa adapter in Layer 1)
+  const routeRegistry = createRouteRegistry();
+
+  // Native framework-agnostic `/_health` route — zero Koa or Hono types in the handler
+  routeRegistry.add({
+    method: 'ALL',
+    path: '/_health',
+    handler(ctx) {
+      ctx.response.set('strapi', 'You are so French!');
+      return ctx.response.empty(204);
+    },
+  });
+
+  app.use(createKoaRegistryMiddleware(routeRegistry));
   app.use((ctx, next) => requestCtx.run(ctx, () => next()));
 
   const router = new Router();
@@ -36,9 +47,6 @@ const createServer = (strapi: Core.Strapi): Modules.Server.Server => {
     'content-api': createContentAPI(strapi),
     admin: createAdminAPI(strapi),
   };
-
-  // init health check
-  router.all('/_health', healthCheck);
 
   const state = {
     mounted: false,
@@ -55,6 +63,28 @@ const createServer = (strapi: Core.Strapi): Modules.Server.Server => {
 
     use(...args) {
       app.use(...args);
+      return this;
+    },
+
+    route(route) {
+      routeRegistry.add(route);
+      return this;
+    },
+
+    replaceRoute(method, path, route) {
+      routeRegistry.replace(method, path, route);
+      return this;
+    },
+
+    useHttp(
+      pathOrMiddleware: string | Modules.Http.HttpMiddleware,
+      maybeMiddleware?: Modules.Http.HttpMiddleware
+    ) {
+      if (typeof pathOrMiddleware === 'function') {
+        routeRegistry.use(pathOrMiddleware);
+      } else if (maybeMiddleware) {
+        routeRegistry.use(pathOrMiddleware, maybeMiddleware);
+      }
       return this;
     },
 
@@ -93,6 +123,10 @@ const createServer = (strapi: Core.Strapi): Modules.Server.Server => {
       await registerApplicationMiddlewares(strapi);
 
       return this;
+    },
+
+    listHttpRoutes() {
+      return routeRegistry.list();
     },
 
     listRoutes() {
