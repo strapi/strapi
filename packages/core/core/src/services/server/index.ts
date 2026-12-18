@@ -1,6 +1,8 @@
 import type http from 'node:http';
 import type { Duplex } from 'node:stream';
 import Router from '@koa/router';
+import { Hono } from 'hono';
+import { getRequestListener } from '@hono/node-server';
 import type { Core, Modules } from '@strapi/types';
 
 import { createHTTPServer } from './http-server';
@@ -11,31 +13,24 @@ import registerAllRoutes from './register-routes';
 import { markRoutesRegistered } from './routes-registration';
 import registerApplicationMiddlewares from './register-middlewares';
 import createKoaApp from './koa';
-import { createKoaFetchHandler, normalizeBasePath, rewriteRequestBasePath } from './fetch-bridge';
+import {
+  createKoaFetchHandler,
+  extractSocketInfo,
+  normalizeBasePath,
+  rewriteRequestBasePath,
+  type NodeBindingsEnv,
+} from './fetch-bridge';
 import {
   createRouteRegistry,
   matchStrapiRoutePath,
   normalizeRoutePath,
   validateStrapiRoutePath,
 } from './route-registry';
-import { createKoaRegistryMiddleware } from './route-matchers';
+import { createHonoRouteMatcher } from './route-matchers';
 import requestCtx from '../request-context';
 
-const stripBasePathFromNodeUrl = (rawUrl: string, basePath: string): string => {
-  const queryIndex = rawUrl.indexOf('?');
-  const pathname = queryIndex === -1 ? rawUrl : rawUrl.slice(0, queryIndex);
-  const search = queryIndex === -1 ? '' : rawUrl.slice(queryIndex);
-
-  if (pathname === basePath) {
-    return `/${search}`;
-  }
-  if (pathname.startsWith(`${basePath}/`)) {
-    return `${pathname.slice(basePath.length)}${search}`;
-  }
-  return rawUrl;
-};
-
 const createServer = (strapi: Core.Strapi): Modules.Server.Server => {
+  // Transitional legacy Koa app & router (kept while core middlewares/controllers migrate to HttpContext)
   const app = createKoaApp({
     proxy: strapi.config.get('server.proxy.koa'),
     proxyIpHeader: strapi.config.get('server.proxy.ipHeader'),
@@ -43,20 +38,6 @@ const createServer = (strapi: Core.Strapi): Modules.Server.Server => {
     keys: strapi.config.get('server.app.keys'),
   });
 
-  // Strapi-owned framework-agnostic route registry
-  const routeRegistry = createRouteRegistry();
-
-  // Native framework-agnostic `/_health` route — zero Koa or Hono types in the handler
-  routeRegistry.add({
-    method: 'ALL',
-    path: '/_health',
-    handler(ctx) {
-      ctx.response.set('strapi', 'You are so French!');
-      return ctx.response.empty(204);
-    },
-  });
-
-  app.use(createKoaRegistryMiddleware(routeRegistry));
   app.use((ctx, next) => requestCtx.run(ctx, () => next()));
 
   const router = new Router();
@@ -73,6 +54,50 @@ const createServer = (strapi: Core.Strapi): Modules.Server.Server => {
   const state = {
     mounted: false,
   };
+
+  // Strapi-owned framework-agnostic route registry + swappable matcher (Hono by default)
+  const routeRegistry = createRouteRegistry();
+  const routeMatcher = createHonoRouteMatcher(routeRegistry);
+
+  // Native framework-agnostic `/_health` route — zero Koa or Hono types in the handler
+  routeRegistry.add({
+    method: 'ALL',
+    path: '/_health',
+    handler(ctx) {
+      ctx.response.set('strapi', 'You are so French!');
+      return ctx.response.empty(204);
+    },
+  });
+
+  // Built-in Fetch-native Hono app: Strapi's primary HTTP entry point
+  const hono = new Hono<{ Bindings: NodeBindingsEnv }>();
+
+  hono.onError((error) => {
+    strapi.log.error(error);
+    return new Response('Internal Server Error', { status: 500 });
+  });
+
+  // Dispatch first to Strapi's framework-agnostic route registry, falling back to legacy Koa
+  hono.all('*', async (c) => {
+    const matched = await routeMatcher.match(c.req.raw, c.env);
+    if (matched) {
+      return matched;
+    }
+
+    if (!state.mounted) {
+      server.mount();
+    }
+    return koaFetchHandler(c.req.raw, extractSocketInfo(c.env));
+  });
+
+  const handleFetchWithEnv = (request: Request, env?: NodeBindingsEnv): Promise<Response> => {
+    if (!state.mounted) {
+      server.mount();
+    }
+    return Promise.resolve(hono.fetch(request, env));
+  };
+
+  const handleFetch: Modules.Server.FetchHandler = (request) => handleFetchWithEnv(request);
 
   // Framework-agnostic Node HTTP Upgrade handlers (Data Transfer, live collaboration, etc.)
   const upgradeHandlers = new Map<string, Modules.Server.UpgradeHandler>();
@@ -148,55 +173,47 @@ const createServer = (strapi: Core.Strapi): Modules.Server.Server => {
     };
   };
 
-  // Lazy Node HTTP server — never allocated when Strapi is embedded in a host server / edge runtime
-  let httpServer: Modules.Server.HTTPServer | undefined;
-  const getHttpServer = (): Modules.Server.HTTPServer => {
-    if (!httpServer) {
-      httpServer = createHTTPServer(strapi, app);
-      attachUpgradeHandlers(httpServer);
-    }
-    return httpServer;
-  };
-
-  const handleFetch: Modules.Server.FetchHandler = (request) => {
-    if (!state.mounted) {
-      server.mount();
-    }
-    return koaFetchHandler(request);
-  };
-
   const createFetchHandler = (
     options: Modules.Server.FetchHandlerOptions = {}
   ): Modules.Server.FetchHandler => {
     const basePath = normalizeBasePath(options.basePath);
     if (!basePath) {
-      return (request) => handleFetch(request);
+      return (request) => handleFetchWithEnv(request);
     }
-    return (request) => handleFetch(rewriteRequestBasePath(request, basePath));
+    return (request) => handleFetchWithEnv(rewriteRequestBasePath(request, basePath));
   };
 
   const toNodeHandler = (
     options: Modules.Server.FetchHandlerOptions = {}
   ): http.RequestListener => {
     const basePath = normalizeBasePath(options.basePath);
-    let callback: http.RequestListener | undefined;
+    const fetchWithBindings = (request: Request, env?: NodeBindingsEnv) => {
+      const normalizedRequest = basePath ? rewriteRequestBasePath(request, basePath) : request;
+      return handleFetchWithEnv(normalizedRequest, env);
+    };
+
+    const listener = getRequestListener(fetchWithBindings, {
+      // Never monkey-patch Node's global Request / Response classes
+      overrideGlobalObjects: false,
+      errorHandler(error) {
+        strapi.log.error(error);
+        return new Response('Internal Server Error', { status: 500 });
+      },
+    });
 
     return (req, res) => {
-      if (!state.mounted) {
-        server.mount();
-      }
-      if (!callback) {
-        callback = app.callback();
-      }
-
-      if (!basePath || !req.url) {
-        callback(req, res);
-        return;
-      }
-
-      req.url = stripBasePathFromNodeUrl(req.url, basePath);
-      callback(req, res);
+      listener(req, res);
     };
+  };
+
+  // Lazy Node HTTP server — built strictly on top of Strapi's public `toNodeHandler` + `attachUpgradeHandlers`
+  let httpServer: Modules.Server.HTTPServer | undefined;
+  const getHttpServer = (): Modules.Server.HTTPServer => {
+    if (!httpServer) {
+      httpServer = createHTTPServer(strapi, toNodeHandler());
+      attachUpgradeHandlers(httpServer);
+    }
+    return httpServer;
   };
 
   const server: Modules.Server.Server = {
