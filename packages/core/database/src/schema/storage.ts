@@ -8,13 +8,30 @@ const TABLE_NAME = 'strapi_database_schema';
 export default (db: Database) => {
   const hasSchemaTable = () => db.getSchemaConnection().hasTable(TABLE_NAME);
 
-  const createSchemaTable = () => {
-    return db.getSchemaConnection().createTable(TABLE_NAME, (t) => {
-      t.increments('id');
-      t.json('schema');
-      t.datetime('time', { useTz: false });
-      t.string('hash');
-    });
+  const createSchemaTable = async () => {
+    try {
+      await db.getSchemaConnection().createTable(TABLE_NAME, (t) => {
+        t.increments('id');
+        t.json('schema');
+        t.datetime('time', { useTz: false });
+        t.string('hash');
+      });
+    } catch (error) {
+      // Two instances booting against an empty database can race between hasTable() and
+      // createTable(). If the table now exists, another instance created it concurrently.
+      let exists = false;
+      try {
+        exists = await hasSchemaTable();
+      } catch {
+        // Preserve the original table-creation error if the existence probe also fails.
+      }
+
+      if (exists) {
+        return;
+      }
+
+      throw error;
+    }
   };
 
   const checkTableExists = async () => {

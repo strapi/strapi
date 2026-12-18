@@ -3,6 +3,7 @@ import { createMigrationRunner } from './runner';
 import { internalMigrations } from './internal-migrations';
 import { createStorage } from './storage';
 import { transformLogMessage } from './logger';
+import { assertMigrationLockHeld, runWithSyncMigrationLock } from '../dialects/migration-lock';
 
 import type { InternalMigrationProvider, Migration } from './common';
 import type { Database } from '..';
@@ -14,6 +15,8 @@ export const createInternalMigrationProvider = (db: Database): InternalMigration
   const runner = createMigrationRunner({
     storage: createStorage({ db, tableName: 'strapi_migrations_internal' }),
     withPhase: (phase, fn) => db.runInPhase(phase, fn),
+    withLock: (fn) => runWithSyncMigrationLock(db, 'strapi_migrations', fn),
+    assertLockHeld: () => assertMigrationLockHeld(db, 'strapi_migrations'),
     logger: {
       info(message) {
         db.logger.info(transformLogMessage('info', message));

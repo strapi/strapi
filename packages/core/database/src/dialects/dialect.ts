@@ -2,6 +2,7 @@ import type { Knex } from 'knex';
 
 import type { Database } from '..';
 import type { ForeignKey, Index, Schema } from '../schema';
+import type { MigrationLockOptions } from './migration-lock';
 
 export interface SchemaInspector {
   getSchema(): Promise<Schema>;
@@ -65,6 +66,21 @@ export default class Dialect {
 
   async endSchemaUpdate() {
     // noop
+  }
+
+  /**
+   * Executes `fn` while holding a database advisory lock (session-scoped on
+   * MySQL/MariaDB, transaction-scoped on PostgreSQL) so concurrent Strapi
+   * instances do not run migrations simultaneously. Dialects without
+   * cross-process advisory locks (such as SQLite) run `fn` directly.
+   */
+  async withMigrationLock<T>(
+    _lockName: string,
+    fn: () => Promise<T>,
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    _options?: MigrationLockOptions
+  ): Promise<T> {
+    return fn();
   }
 
   transformErrors(error: Error | { message: string }) {
