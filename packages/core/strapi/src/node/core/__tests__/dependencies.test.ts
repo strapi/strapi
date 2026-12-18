@@ -231,21 +231,24 @@ describe('admin peer dependency checks', () => {
       await expect(validateDeclaredAdminPeerDeps(cwd, logger)).resolves.toBeUndefined();
     });
 
-    it('still rejects a declared version that is not a range', async () => {
-      process.env.NODE_ENV = 'development';
-      readPkgUpMock.mockResolvedValue({
-        path: `${cwd}/package.json`,
-        packageJson: {
-          ...packageJsonWithPeers,
-          dependencies: { ...packageJsonWithPeers.dependencies, react: 'latest' },
-        },
-      } as Awaited<ReturnType<typeof readPkgUp>>);
-      const logger = createLogger();
+    it.each(['latest', 'npm:react@18.3.1'])(
+      'still rejects a declared version that is not a range: %s',
+      async (declaredVersion) => {
+        process.env.NODE_ENV = 'development';
+        readPkgUpMock.mockResolvedValue({
+          path: `${cwd}/package.json`,
+          packageJson: {
+            ...packageJsonWithPeers,
+            dependencies: { ...packageJsonWithPeers.dependencies, react: declaredVersion },
+          },
+        } as Awaited<ReturnType<typeof readPkgUp>>);
+        const logger = createLogger();
 
-      await expect(validateDeclaredAdminPeerDeps(cwd, logger)).rejects.toThrow(
-        'The declared dependency, react has an invalid version in package.json: latest'
-      );
-    });
+        await expect(validateDeclaredAdminPeerDeps(cwd, logger)).rejects.toThrow(
+          `The declared dependency, react has an invalid version in package.json: ${declaredVersion}`
+        );
+      }
+    );
   });
 
   describe('validateStrapiPackageVersions', () => {

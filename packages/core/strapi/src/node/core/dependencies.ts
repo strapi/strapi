@@ -148,28 +148,29 @@ const reportMissingAdminPeerDeps = (logger: Logger, missing: AdminPeerDep[]) => 
 };
 
 /**
- * Validates declared admin peer dependencies (versions and node_modules presence).
+ * semver 7.8 rejects an X-range followed by a number, such as `18.x.0`, which earlier versions read
+ * as `18.x`. Rewriting those parts as `18.x` restores the old reading without accepting anything
+ * else that is not a range.
  */
-/**
- * The lowest version a declared range allows.
- *
- * semver 7.8 rejects some ranges that earlier versions accepted, such as `18.x.0`, so a range
- * `minVersion` cannot read falls back to `coerce`, which reads `18.x.0` as `18.0.0`.
- */
-const getMinDeclaredVersion = (range: string): SemVer | null => {
+const X_RANGE_WITH_TRAILING_NUMBER = /(\d+)\.[xX*]\.\d+/g;
+
+const tryMinVersion = (range: string): SemVer | null => {
   try {
-    const minVersion = semver.minVersion(range);
-
-    if (minVersion) {
-      return minVersion;
-    }
+    return semver.minVersion(range);
   } catch {
-    // Fall back to coerce below
+    return null;
   }
-
-  return semver.coerce(range);
 };
 
+/**
+ * The lowest version a declared range allows, or null when the declared value is not a range.
+ */
+const getMinDeclaredVersion = (range: string): SemVer | null =>
+  tryMinVersion(range) ?? tryMinVersion(range.replace(X_RANGE_WITH_TRAILING_NUMBER, '$1.x'));
+
+/**
+ * Validates declared admin peer dependencies (versions and node_modules presence).
+ */
 const validateDeclaredAdminPeerDeps = async (cwd: string, logger: Logger) => {
   const pkg = await loadProjectPackageJson(cwd);
   const declared = getDeclaredAdminPeerDeps(pkg.packageJson);

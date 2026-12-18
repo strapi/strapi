@@ -123,5 +123,20 @@ describe('strapi-dependencies', () => {
 
       expect(getStrapiPinTargetVersion(project).raw).toBe('5.0.0');
     });
+
+    it('uses the installed version when the declared value is not a range', () => {
+      const project = {
+        packageJSON: {
+          name: 'test-app',
+          version: '0.1.0',
+          dependencies: {
+            '@strapi/strapi': 'npm:@strapi/strapi@5.2.0',
+          },
+        },
+        getInstalledStrapiVersion: () => semVerFactory('5.12.0'),
+      } as const;
+
+      expect(getStrapiPinTargetVersion(project).raw).toBe('5.12.0');
+    });
   });
 });

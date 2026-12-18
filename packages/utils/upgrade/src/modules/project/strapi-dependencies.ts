@@ -62,6 +62,21 @@ export const findUnpinnedStrapiDependencies = (
   return unpinned;
 };
 
+/**
+ * semver 7.8 rejects an X-range followed by a number, such as `5.x.0`, which earlier versions read
+ * as `5.x`. Rewriting those parts as `5.x` restores the old reading without accepting anything
+ * else that is not a range.
+ */
+const X_RANGE_WITH_TRAILING_NUMBER = /(\d+)\.[xX*]\.\d+/g;
+
+const tryMinVersion = (range: string) => {
+  try {
+    return semver.minVersion(range);
+  } catch {
+    return null;
+  }
+};
+
 export const getStrapiPinTargetVersion = (project: AppProject): Version.SemVer => {
   const declared = project.packageJSON.dependencies?.[constants.STRAPI_DEPENDENCY_NAME];
 
@@ -75,17 +90,9 @@ export const getStrapiPinTargetVersion = (project: AppProject): Version.SemVer =
     return semVerFactory(declared);
   }
 
-  // semver 7.8 rejects some ranges that earlier versions accepted, such as `5.x.0`: fall back to
-  // `coerce`, which reads `5.x.0` as `5.0.0`
-  let minVersion: semver.SemVer | null = null;
-
-  try {
-    minVersion = semver.minVersion(declared);
-  } catch {
-    // Fall back to coerce below
-  }
-
-  minVersion ??= semver.coerce(declared);
+  const minVersion =
+    tryMinVersion(declared) ??
+    tryMinVersion(declared.replace(X_RANGE_WITH_TRAILING_NUMBER, '$1.x'));
 
   if (minVersion) {
     return semVerFactory(minVersion.version);
