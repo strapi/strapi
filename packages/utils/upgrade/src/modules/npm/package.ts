@@ -6,7 +6,7 @@ import { packageManager } from '@strapi/utils';
 // Import undici's dispatchers from their own files: loading undici's main entry replaces the
 // dispatcher of Node's built-in fetch (https://github.com/nodejs/undici/issues/5500)
 /* eslint-disable import/extensions -- required by the ESM build: undici has no exports map */
-import ProxyAgent from 'undici/lib/dispatcher/proxy-agent.js';
+import EnvHttpProxyAgent from 'undici/lib/dispatcher/env-http-proxy-agent.js';
 import Dispatcher1Wrapper from 'undici/lib/dispatcher/dispatcher1-wrapper.js';
 import Dispatcher from 'undici/lib/dispatcher/dispatcher.js';
 import connect from 'undici/lib/api/api-connect.js';
@@ -24,9 +24,21 @@ import { Logger } from '../logger';
 // tunnel used for https targets such as the npm registry, so add it here since the entry is skipped.
 Dispatcher.prototype.connect ??= connect;
 
-const proxyUrl = process.env.HTTP_PROXY || process.env.HTTPS_PROXY;
+const hasProxy = Boolean(
+  process.env.HTTP_PROXY ||
+  process.env.HTTPS_PROXY ||
+  process.env.http_proxy ||
+  process.env.https_proxy
+);
+// Like npm, use HTTPS_PROXY for https targets and HTTP_PROXY for http ones, and connect directly
+// to the hosts listed in NO_PROXY, so credentials are not sent through a proxy that should be skipped.
 // Wrapped so Node's built-in fetch (bundling its own undici) can use an undici 8 dispatcher
-const agent = proxyUrl ? new Dispatcher1Wrapper(new ProxyAgent(proxyUrl)) : undefined;
+const agent = hasProxy ? new Dispatcher1Wrapper(new EnvHttpProxyAgent()) : undefined;
+
+interface RegistryAuth {
+  header: string;
+  source: '.npmrc' | '.yarnrc.yml';
+}
 
 export class Package implements PackageInterface {
   name: string;
@@ -80,7 +92,7 @@ export class Package implements PackageInterface {
 
   private async getYarnMajorVersion(): Promise<number> {
     try {
-      const { stdout } = await execa('yarn', ['--version'], { timeout: 5_000 });
+      const { stdout } = await execa('yarn', ['--version'], { cwd: this.cwd, timeout: 5_000 });
       const version = stdout.trim();
       return parseInt(version.split('.')[0], 10);
     } catch {
@@ -121,7 +133,10 @@ export class Package implements PackageInterface {
         return undefined;
       }
 
-      const { stdout } = await execa(packageManagerName, [...command], { timeout: 10_000 });
+      const { stdout } = await execa(packageManagerName, [...command], {
+        cwd: this.cwd,
+        timeout: 10_000,
+      });
       return this.normalizeRegistryOutput(stdout);
     } catch {
       this.logger.warn('Failed to determine registry URL from package manager');
@@ -154,13 +169,18 @@ export class Package implements PackageInterface {
     }
   }
 
-  private async getAuthHeader(registryUrl: string): Promise<string | undefined> {
+  private async getAuth(registryUrl: string): Promise<RegistryAuth | undefined> {
     if (await this.isYarnBerryProject()) {
-      const yarnAuthHeader = await getYarnRegistryAuthHeader(registryUrl);
-      if (yarnAuthHeader) return yarnAuthHeader;
+      try {
+        const yarnAuthHeader = await getYarnRegistryAuthHeader(registryUrl, this.cwd);
+        if (yarnAuthHeader) return { header: yarnAuthHeader, source: '.yarnrc.yml' };
+      } catch {
+        this.logger.debug('Failed to read the Yarn registry credentials, falling back to .npmrc');
+      }
     }
 
-    return getRegistryAuthHeader(registryUrl, this.cwd);
+    const npmAuthHeader = getRegistryAuthHeader(registryUrl, this.cwd);
+    return npmAuthHeader ? { header: npmAuthHeader, source: '.npmrc' } : undefined;
   }
 
   findVersion(version: Version.SemVer): NPMPackageVersion | undefined {
@@ -175,16 +195,23 @@ export class Package implements PackageInterface {
 
     // Reuse the credentials the user already configured for their registry
     // (e.g. private registries that require authentication for reads).
-    const authHeader = await this.getAuthHeader(registryUrl);
-    if (authHeader) {
-      this.logger.debug(`Using configured registry credentials for ${registryUrl}`);
+    const auth = await this.getAuth(registryUrl);
+    if (auth) {
+      this.logger.debug(`Using the registry credentials from ${auth.source} for ${registryUrl}`);
     }
 
     const response = await fetch(packageURL, {
-      ...(authHeader ? { headers: { authorization: authHeader } } : {}),
+      ...(auth ? { headers: { authorization: auth.header } } : {}),
       // The global RequestInit types its dispatcher with Node's bundled undici types
       dispatcher: agent as unknown as RequestInit['dispatcher'],
     });
+
+    // Point at the configured credentials when the registry rejects them, e.g. an expired token
+    const isRejected = auth && (response.status === 401 || response.status === 403);
+    assert(
+      !isRejected,
+      `Request failed for ${packageURL}: ${registryUrl} rejected the credentials found in ${auth?.source} (HTTP ${response.status})`
+    );
 
     // TODO: Use a validation library to make sure the response structure is correct
     assert(response.ok, `Request failed for ${packageURL}`);

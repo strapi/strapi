@@ -81,6 +81,34 @@ describe('getRegistryAuthHeader', () => {
     expect(getRegistryAuthHeader(REGISTRY, cwd)).toBe('Basic ZmFrZTpmYWtlMQ==');
   });
 
+  describe('values', () => {
+    it.each([
+      ['abc123 # CI token', 'Bearer abc123'],
+      ['abc123 ; CI token', 'Bearer abc123'],
+      ['abc123#é', 'Bearer abc123'],
+      ['abc\\#123\\;456', 'Bearer abc#123;456'],
+      ['abc123\\', 'Bearer abc123\\'],
+      ['"abc#123"', 'Bearer abc#123'],
+      ["'abc;123'", 'Bearer abc;123'],
+    ])('reads %s like npm does', (value, expected) => {
+      writeNpmrc(`//registry.example.com/:_authToken=${value}\n`);
+
+      expect(getRegistryAuthHeader(REGISTRY, cwd)).toBe(expected);
+    });
+
+    it('reads a key that has no slash before the colon', () => {
+      writeNpmrc('//registry.example.com:_authToken=abc123\n');
+
+      expect(getRegistryAuthHeader(REGISTRY, cwd)).toBe('Bearer abc123');
+    });
+
+    it('reads a sub-path key that has no slash before the colon', () => {
+      writeNpmrc('//registry.example.com/npm/repo:_authToken=abc123\n');
+
+      expect(getRegistryAuthHeader(`${REGISTRY}/npm/repo/`, cwd)).toBe('Bearer abc123');
+    });
+  });
+
   describe('environment variables', () => {
     it.each(['${MY_NPM_TOKEN}', '${MY_NPM_TOKEN?}', '"${MY_NPM_TOKEN}"'])('expands %s', (value) => {
       process.env.MY_NPM_TOKEN = 'from-env';

@@ -5,18 +5,32 @@ interface YarnCredentials {
   npmAuthIdent?: string | null;
 }
 
-const getYarnSetting = async <T>(name: string): Promise<T | undefined> => {
+const getYarnSetting = async (name: string, cwd: string): Promise<unknown> => {
   try {
     // Yarn prints `********` instead of the secrets without `--no-redacted`
     const { stdout } = await execa('yarn', ['config', 'get', name, '--json', '--no-redacted'], {
+      cwd,
       timeout: 10_000,
     });
 
-    return JSON.parse(stdout) ?? undefined;
+    return JSON.parse(stdout);
   } catch {
     return undefined;
   }
 };
+
+// Yarn Classic answers these commands with a log object, e.g. `{"type":"log","data":"undefined"}`,
+// so only keep the values that have the type the setting has in Yarn Berry
+const asString = (value: unknown): string | undefined =>
+  typeof value === 'string' ? value : undefined;
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const asCredentials = (value: unknown): YarnCredentials | undefined =>
+  isPlainObject(value)
+    ? { npmAuthToken: asString(value.npmAuthToken), npmAuthIdent: asString(value.npmAuthIdent) }
+    : undefined;
 
 const removeTrailingSlash = (url: string): string => url.replace(/\/$/, '');
 
@@ -44,20 +58,23 @@ const toAuthHeader = ({ npmAuthToken, npmAuthIdent }: YarnCredentials): string |
  * not tied to a registry, so they are only used for the one Yarn is configured with.
  */
 export const getYarnRegistryAuthHeader = async (
-  registryUrl: string
+  registryUrl: string,
+  cwd: string
 ): Promise<string | undefined> => {
   const registry = removeTrailingSlash(registryUrl);
 
   const [npmRegistries, npmRegistryServer, npmAuthToken, npmAuthIdent] = await Promise.all([
-    getYarnSetting<Record<string, YarnCredentials>>('npmRegistries'),
-    getYarnSetting<string>('npmRegistryServer'),
-    getYarnSetting<string>('npmAuthToken'),
-    getYarnSetting<string>('npmAuthIdent'),
+    getYarnSetting('npmRegistries', cwd),
+    getYarnSetting('npmRegistryServer', cwd).then(asString),
+    getYarnSetting('npmAuthToken', cwd).then(asString),
+    getYarnSetting('npmAuthIdent', cwd).then(asString),
   ]);
 
   // The protocol is optional in the keys of `npmRegistries`
-  const registryCredentials =
-    npmRegistries?.[registry] ?? npmRegistries?.[registry.replace(/^[a-z]+:/, '')];
+  const registries = isPlainObject(npmRegistries) ? npmRegistries : {};
+  const registryCredentials = asCredentials(
+    registries[registry] ?? registries[registry.replace(/^[a-z]+:/, '')]
+  );
   if (registryCredentials) {
     return toAuthHeader(registryCredentials);
   }

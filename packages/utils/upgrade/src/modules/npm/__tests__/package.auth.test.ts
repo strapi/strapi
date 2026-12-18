@@ -4,8 +4,32 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { Package } from '../package';
+import type { Package as PackageClass } from '../package';
 import { Logger } from '../../logger';
+
+const PROXY_VARIABLES = [
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'NO_PROXY',
+  'no_proxy',
+];
+
+// package.ts builds its proxy agent from the environment when it loads, and undici reads NO_PROXY
+// on each request, so run each test with a known environment instead of the one of the machine
+// that runs the tests (e.g. behind a corporate proxy). The suite restores it after each test.
+const loadPackage = (env: Record<string, string> = {}): typeof PackageClass => {
+  PROXY_VARIABLES.forEach((name) => delete process.env[name]);
+  Object.assign(process.env, env);
+
+  let Package!: typeof PackageClass;
+  jest.isolateModules(() => {
+    ({ Package } = jest.requireActual<typeof import('../package')>('../package'));
+  });
+
+  return Package;
+};
 
 // Reproduction for https://github.com/strapi/strapi/issues/26962
 // The upgrade tool must send the npm-configured credentials when the registry
@@ -72,8 +96,11 @@ describe('Package.refresh() against an authenticated registry (#26962)', () => {
     });
   });
 
+  afterEach(() => {
+    process.env = { ...originalEnv };
+  });
+
   afterAll((done) => {
-    process.env = originalEnv;
     if (cwd) fs.rmSync(cwd, { recursive: true, force: true });
     server.close(done);
   });
@@ -81,6 +108,7 @@ describe('Package.refresh() against an authenticated registry (#26962)', () => {
   it('resolves the package version using the configured npm credentials', async () => {
     process.env.NPM_REGISTRY_URL = registryUrl;
 
+    const Package = loadPackage();
     const pkg = new Package('@test/test', cwd, mockLogger);
 
     // Sanity check: the token itself is valid — an authenticated request works.
@@ -92,5 +120,22 @@ describe('Package.refresh() against an authenticated registry (#26962)', () => {
     // The upgrade tool should succeed too, because credentials are configured.
     await expect(pkg.refresh()).resolves.toBeDefined();
     expect(pkg.isLoaded).toBe(true);
+  });
+
+  it('does not send the request through the proxy for a host in NO_PROXY', async () => {
+    process.env.NPM_REGISTRY_URL = registryUrl;
+
+    // Nothing listens on port 9, so a request that goes through the proxy fails
+    const Package = loadPackage({ HTTP_PROXY: 'http://127.0.0.1:9', NO_PROXY: '127.0.0.1' });
+
+    await expect(new Package('@test/test', cwd, mockLogger).refresh()).resolves.toBeDefined();
+  });
+
+  it('sends the request through the proxy for a host not in NO_PROXY', async () => {
+    process.env.NPM_REGISTRY_URL = registryUrl;
+
+    const Package = loadPackage({ HTTP_PROXY: 'http://127.0.0.1:9', NO_PROXY: 'example.com' });
+
+    await expect(new Package('@test/test', cwd, mockLogger).refresh()).rejects.toThrow();
   });
 });

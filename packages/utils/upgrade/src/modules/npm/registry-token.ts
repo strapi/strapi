@@ -21,6 +21,31 @@ import path from 'node:path';
 const expandEnv = (value: string): string =>
   value.replace(/\$\{([^}?]+)\??\}/g, (_match, name) => process.env[name] ?? '');
 
+// Parse a value like npm's `ini` parser does: a quoted value is kept as is, otherwise the value
+// stops at the first `;` or `#` (an inline comment), and `\;`, `\#` and `\\` are unescaped.
+const parseValue = (raw: string): string => {
+  const value = raw.trim();
+  if (/^(["']).*\1$/.test(value)) {
+    return value.slice(1, -1);
+  }
+
+  let result = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const char = value[i];
+    const next = value[i + 1];
+    if (char === '\\' && next !== undefined && ';#\\'.includes(next)) {
+      result += next;
+      i += 1;
+    } else if (char === ';' || char === '#') {
+      break;
+    } else {
+      result += char;
+    }
+  }
+
+  return result.trim();
+};
+
 const parseNpmrc = (filePath: string): Record<string, string> => {
   const config: Record<string, string> = {};
 
@@ -38,12 +63,7 @@ const parseNpmrc = (filePath: string): Record<string, string> => {
 
     if (line && !isComment && separatorIndex !== -1) {
       const key = line.slice(0, separatorIndex).trim();
-      // npm quotes the values that contain a `=`, e.g. base64 credentials
-      const value = line
-        .slice(separatorIndex + 1)
-        .trim()
-        .replace(/^(["'])(.*)\1$/, '$2');
-      config[key] = value;
+      config[key] = parseValue(line.slice(separatorIndex + 1));
     }
   }
 
@@ -51,7 +71,8 @@ const parseNpmrc = (filePath: string): Record<string, string> => {
 };
 
 // Build the candidate "nerf dart" keys for a registry URL, from the most
-// specific (full path) to the least specific (host only).
+// specific (full path) to the least specific (host only). Each one is also tried
+// without its trailing slash, as in `//registry.example.com:_authToken=...`.
 const nerfDartCandidates = (registryUrl: string): string[] => {
   const { host, pathname } = new URL(registryUrl);
   const segments = pathname.split('/').filter(Boolean);
@@ -59,7 +80,8 @@ const nerfDartCandidates = (registryUrl: string): string[] => {
   const candidates: string[] = [];
   for (let i = segments.length; i >= 0; i -= 1) {
     const subPath = segments.slice(0, i).join('/');
-    candidates.push(`//${host}/${subPath ? `${subPath}/` : ''}`);
+    const candidate = `//${host}/${subPath ? `${subPath}/` : ''}`;
+    candidates.push(candidate, candidate.slice(0, -1));
   }
 
   return candidates;
