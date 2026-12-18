@@ -18,6 +18,7 @@ const sendStartupTelemetry = (
     contentTypes: schema.contentTypes ?? {},
     components: schema.components ?? {},
     controllers: {},
+    localization: { isLocalizedContentType: vi.fn(() => false) },
     log: { error: vi.fn() },
   };
 
