@@ -10712,6 +10712,7 @@ __metadata:
     "@strapi/admin": "npm:5.66.0"
     "@strapi/design-system": "npm:2.5.0"
     "@strapi/icons": "npm:2.5.0"
+    "@strapi/provider-graphql-yoga": "npm:5.66.0"
     "@strapi/strapi": "npm:5.66.0"
     "@strapi/types": "npm:5.66.0"
     "@strapi/utils": "npm:5.66.0"
@@ -10900,7 +10901,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/provider-graphql-yoga@workspace:*, @strapi/provider-graphql-yoga@workspace:packages/providers/graphql-yoga":
+"@strapi/provider-graphql-yoga@npm:5.66.0, @strapi/provider-graphql-yoga@workspace:*, @strapi/provider-graphql-yoga@workspace:packages/providers/graphql-yoga":
   version: 0.0.0-use.local
   resolution: "@strapi/provider-graphql-yoga@workspace:packages/providers/graphql-yoga"
   dependencies:

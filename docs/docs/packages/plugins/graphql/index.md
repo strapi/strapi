@@ -13,7 +13,7 @@ review_notes:
 
 `@strapi/plugin-graphql` adds a GraphQL endpoint to a Strapi application. At `bootstrap`, the plugin turns content types and components into a standard `graphql-js` `GraphQLSchema` ("shadow CRUD"). It then hands that schema to a configured GraphQL provider package over a framework-agnostic Web Fetch (`Request` / `Response`) contract.
 
-The plugin has no dependency on Apollo Server or Koa packages. Application developers install the provider package they want, such as `@strapi/provider-graphql-yoga`, `@strapi/provider-graphql-apollo`, or `@strapi/provider-graphql-http`.
+The plugin has no dependency on Apollo Server or Koa packages. It depends on `@strapi/provider-graphql-yoga` by default so installing `@strapi/plugin-graphql` works out of the box (playground included), and also officially supports `@strapi/provider-graphql-apollo` as well as custom `{ init }` provider modules.
 
 ## Key concepts
 
@@ -28,7 +28,7 @@ Providers implement `GraphQLProviderModule` exported from `@strapi/plugin-graphq
   - `getCspDirectives?(): Record<string, string[]>` — optional CSP directive additions merged by `@strapi/core`'s `strapi::security` middleware when the provider's playground is enabled
   - `destroy?(): Promise<void>`
 
-[`server/src/providers/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/plugins/graphql/server/src/providers/index.ts) loads a provider by full package name or path (such as `@strapi/provider-graphql-yoga`, `@strapi/provider-graphql-apollo`, or `@strapi/provider-graphql-http`), or accepts a pre-loaded `{ init }` module object directly.
+[`server/src/providers/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/plugins/graphql/server/src/providers/index.ts) loads a provider by full package name or path (defaulting to `@strapi/provider-graphql-yoga`, or e.g. `@strapi/provider-graphql-apollo`), or accepts a pre-loaded `{ init }` module object directly.
 
 ### Bootstrap and HTTP bridge
 
@@ -58,8 +58,36 @@ The `content-api` service ([`services/content-api/`](https://github.com/strapi/s
 
 ## Related
 
-- [@strapi/provider-graphql-yoga](../../providers/graphql-yoga/index.md): GraphQL Yoga v6 provider (native Fetch API, GraphiQL, Envelop).
-- [@strapi/provider-graphql-apollo](../../providers/graphql-apollo/index.md): Apollo Server 5 provider (core `executeHTTPGraphQLRequest`, no Koa adapter).
-- [@strapi/provider-graphql-http](../../providers/graphql-http/index.md): minimal GraphQL-over-HTTP spec provider.
+- [@strapi/provider-graphql-yoga](../../providers/graphql-yoga/index.md): default GraphQL Yoga v6 provider (native Fetch API, GraphiQL, Envelop).
+- [@strapi/provider-graphql-apollo](../../providers/graphql-apollo/index.md): Apollo Server 5 provider (core `executeHTTPGraphQLRequest`, no Koa adapter; for Apollo plugins, Studio, tracing, or federation).
+
+### Custom provider example (`graphql-http`)
+
+Any Fetch-compatible GraphQL server can be passed as a `{ init }` module (for example wrapping `graphql-http/lib/use/fetch`):
+
+```ts
+import { factories } from '@strapi/core';
+import { createHandler } from 'graphql-http/lib/use/fetch';
+
+export default factories.createGraphQLProvider({
+  async init({ schema, validationRules, formatError }) {
+    const handler = createHandler({
+      schema,
+      validationRules,
+      onOperation: (_req, _args, result) => {
+        if (result.errors) {
+          result.errors = result.errors.map((err) => formatError(err.toJSON(), err) as never);
+        }
+        return result;
+      },
+    });
+    return {
+      fetch: (request, context) => handler(request, context),
+      isPlaygroundEnabled: () => false,
+    };
+  },
+});
+```
+
 - [Extension points](../../../architecture/04-extension-points.md): `register` and `bootstrap` phases.
 - [Authentication](../../../architecture/08-authentication.md): Content API auth strategy.

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { buildSchema } from 'graphql';
 import { describe, expect, it, vi } from 'vitest';
 
-import { createGraphQLProvider, resolveGraphQLProvider } from '../index';
+import { createGraphQLProvider, DEFAULT_GRAPHQL_PROVIDER, resolveGraphQLProvider } from '../index';
 import type { GraphQLProviderInitOptions } from '../types';
 
 const fixturesDir = path.dirname(fileURLToPath(import.meta.url));
@@ -18,16 +18,15 @@ const providerMissingInitPath = path.join(
 );
 
 describe('resolveGraphQLProvider', () => {
-  it('throws a clear error when no provider is configured', () => {
-    expect(() => resolveGraphQLProvider(undefined as unknown as string)).toThrow(
-      'GraphQL plugin requires a configured provider'
-    );
+  it('defaults to @strapi/provider-graphql-yoga when no provider is configured', () => {
+    const resolved = resolveGraphQLProvider(undefined);
+
+    expect(DEFAULT_GRAPHQL_PROVIDER).toBe('@strapi/provider-graphql-yoga');
+    expect(typeof resolved.init).toBe('function');
   });
 
   it('throws a clear error when the provider string is empty', () => {
-    expect(() => resolveGraphQLProvider('   ')).toThrow(
-      'GraphQL plugin requires a configured provider'
-    );
+    expect(() => resolveGraphQLProvider('   ')).toThrow('GraphQL plugin requires a valid provider');
   });
 
   it('throws a clear error when the provider package is not installed', () => {

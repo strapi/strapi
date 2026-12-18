@@ -1,6 +1,5 @@
 export default {
-  // No default provider: the app must install a @strapi/provider-graphql-* package and set `provider`.
-  provider: undefined,
+  provider: '@strapi/provider-graphql-yoga',
   providerOptions: {},
   shadowCRUD: true,
   endpoint: '/graphql',

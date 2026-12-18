@@ -11,6 +11,8 @@ export type {
   StrapiGraphQLContext,
 } from './types';
 
+export const DEFAULT_GRAPHQL_PROVIDER = '@strapi/provider-graphql-yoga';
+
 const isProviderModule = (value: unknown): value is GraphQLProviderModule =>
   typeof value === 'object' &&
   value !== null &&
@@ -20,21 +22,24 @@ const isProviderModule = (value: unknown): value is GraphQLProviderModule =>
 /**
  * Resolves a GraphQL provider by full package name/path (for example
  * "@strapi/provider-graphql-yoga") or a pre-loaded provider module object.
+ * Defaults to `@strapi/provider-graphql-yoga` when `provider` is omitted.
  */
 export const resolveGraphQLProvider = (
-  provider: string | GraphQLProviderModule
+  provider?: string | GraphQLProviderModule
 ): GraphQLProviderModule => {
   if (isProviderModule(provider)) {
     return provider;
   }
 
-  if (typeof provider !== 'string' || provider.trim() === '') {
+  const resolvedProvider = provider === undefined ? DEFAULT_GRAPHQL_PROVIDER : provider;
+
+  if (typeof resolvedProvider !== 'string' || resolvedProvider.trim() === '') {
     throw new Error(
-      'GraphQL plugin requires a configured provider (for example: provider: "@strapi/provider-graphql-yoga"). Install the provider package or pass a provider module directly.'
+      'GraphQL plugin requires a valid provider (for example: provider: "@strapi/provider-graphql-yoga"). Install the provider package or pass a provider module directly.'
     );
   }
 
-  const trimmed = provider.trim();
+  const trimmed = resolvedProvider.trim();
 
   let loaded: unknown;
   try {
@@ -67,7 +72,7 @@ export const resolveGraphQLProvider = (
 };
 
 export const createGraphQLProvider = async (
-  provider: string | GraphQLProviderModule,
+  provider: string | GraphQLProviderModule | undefined,
   options: GraphQLProviderInitOptions
 ): Promise<GraphQLProviderInstance> => {
   const providerModule = resolveGraphQLProvider(provider);
