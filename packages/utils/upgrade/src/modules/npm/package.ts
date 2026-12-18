@@ -30,7 +30,8 @@ const hasProxy = Boolean(
   process.env.http_proxy ||
   process.env.https_proxy
 );
-// Like npm, use HTTPS_PROXY for https targets and HTTP_PROXY for http ones, and connect directly
+// Like npm, use HTTPS_PROXY for https targets (falling back to HTTP_PROXY when it is not set) and
+// HTTP_PROXY for http ones, and connect directly
 // to the hosts listed in NO_PROXY, so credentials are not sent through a proxy that should be skipped.
 // Wrapped so Node's built-in fetch (bundling its own undici) can use an undici 8 dispatcher
 const agent = hasProxy ? new Dispatcher1Wrapper(new EnvHttpProxyAgent()) : undefined;

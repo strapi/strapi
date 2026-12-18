@@ -21,8 +21,9 @@ import path from 'node:path';
 const expandEnv = (value: string): string =>
   value.replace(/\$\{([^}?]+)\??\}/g, (_match, name) => process.env[name] ?? '');
 
-// Parse a value like npm's `ini` parser does: a quoted value is kept as is, otherwise the value
-// stops at the first `;` or `#` (an inline comment), and `\;`, `\#` and `\\` are unescaped.
+// Parse a value like npm's `ini` parser does: a value quoted as a whole is kept as is, otherwise the
+// value stops at the first `;` or `#` (an inline comment), and `\;`, `\#` and `\\` are unescaped.
+// So `"abc" # comment` keeps its quotes, as it does in npm.
 const parseValue = (raw: string): string => {
   const value = raw.trim();
   if (/^(["']).*\1$/.test(value)) {

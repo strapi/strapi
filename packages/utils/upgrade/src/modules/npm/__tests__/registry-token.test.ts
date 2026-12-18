@@ -90,6 +90,8 @@ describe('getRegistryAuthHeader', () => {
       ['abc123\\', 'Bearer abc123\\'],
       ['"abc#123"', 'Bearer abc#123'],
       ["'abc;123'", 'Bearer abc;123'],
+      // Not quoted as a whole, so npm cuts the comment but keeps the quotes
+      ['"abc123" # CI token', 'Bearer "abc123"'],
     ])('reads %s like npm does', (value, expected) => {
       writeNpmrc(`//registry.example.com/:_authToken=${value}\n`);
 

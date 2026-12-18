@@ -138,4 +138,31 @@ describe('Package.refresh() against an authenticated registry (#26962)', () => {
 
     await expect(new Package('@test/test', cwd, mockLogger).refresh()).rejects.toThrow();
   });
+
+  it('sends an https request through HTTP_PROXY when HTTPS_PROXY is not set', async () => {
+    // A proxy that records the CONNECT tunnels it is asked to open, then drops them
+    const tunnels: string[] = [];
+    const proxy = http.createServer();
+    proxy.on('connect', (req: http.IncomingMessage, socket: import('node:stream').Duplex) => {
+      tunnels.push(req.url ?? '');
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => {
+      proxy.listen(0, '127.0.0.1', resolve);
+    });
+
+    try {
+      const { port } = proxy.address() as AddressInfo;
+      process.env.NPM_REGISTRY_URL = 'https://registry.example.test';
+
+      const Package = loadPackage({ HTTP_PROXY: `http://127.0.0.1:${port}` });
+
+      await expect(new Package('@test/test', cwd, mockLogger).refresh()).rejects.toThrow();
+      expect(tunnels).toContain('registry.example.test:443');
+    } finally {
+      await new Promise((resolve) => {
+        proxy.close(resolve);
+      });
+    }
+  });
 });
