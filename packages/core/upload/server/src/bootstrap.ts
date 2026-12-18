@@ -87,7 +87,7 @@ export async function bootstrap({ strapi }: { strapi: Core.Strapi }) {
  * listen: they never fail a job.
  */
 const failInterruptedAIMetadataJobsOnListen = (strapi: Core.Strapi) => {
-  strapi.server.httpServer.once('listening', async () => {
+  strapi.eventHub.once('server.ready', async () => {
     try {
       await getService('aiMetadataJobs').failInterruptedJobs();
     } catch (error) {
