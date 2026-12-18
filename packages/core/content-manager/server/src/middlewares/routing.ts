@@ -1,13 +1,12 @@
-import type { UID, Core, Struct } from '@strapi/types';
-import type { Context, Next } from 'koa';
+import type { UID, Core, Modules, Struct } from '@strapi/types';
 import isNil from 'lodash/isNil';
 
 interface ContentType extends Struct.ContentTypeSchema {
   plugin?: string;
 }
 
-export default async (ctx: Context, next: Next) => {
-  const { model }: { model: UID.ContentType } = ctx.params;
+export default async (ctx: Modules.Http.HttpContext, next: Modules.Http.HttpNext) => {
+  const { model } = ctx.params as { model: UID.ContentType };
 
   const ct: ContentType = strapi.contentTypes[model];
 
@@ -22,9 +21,9 @@ export default async (ctx: Context, next: Next) => {
     controllers = strapi.plugin(ct.plugin).controllers;
   }
 
-  const { route }: { route: Core.Route } = ctx.state;
+  const { route }: { route?: Core.Route } = ctx.state;
 
-  if (typeof route.handler !== 'string') {
+  if (!route || typeof route.handler !== 'string') {
     return next();
   }
 

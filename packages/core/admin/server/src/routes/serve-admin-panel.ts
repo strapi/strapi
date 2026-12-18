@@ -1,5 +1,4 @@
 import type { ServerResponse } from 'http';
-import type { Context, Next } from 'koa';
 import { resolve, join, extname, basename } from 'path';
 import fse from 'fs-extra';
 import koaStatic from 'koa-static';
@@ -21,7 +20,7 @@ const registerAdminPanelRoute = ({ strapi }: { strapi: Core.Strapi }) => {
     buildDir = resolve(__dirname, '../../build');
   }
 
-  const serveAdminMiddleware = async (ctx: Context, next: Next) => {
+  const serveAdminMiddleware: Core.MiddlewareHandler = async (ctx, next) => {
     await next();
 
     if (ctx.method !== 'HEAD' && ctx.method !== 'GET') {
@@ -42,7 +41,7 @@ const registerAdminPanelRoute = ({ strapi }: { strapi: Core.Strapi }) => {
   strapi.server.routes([
     {
       method: 'GET',
-      path: `${strapi.config.get<string>('admin.path')}/:path*`,
+      path: `${strapi.config.get<string>('admin.path')}/*path`,
       handler: [
         serveAdminMiddleware,
         serveStatic(buildDir, {
@@ -68,10 +67,10 @@ const registerAdminPanelRoute = ({ strapi }: { strapi: Core.Strapi }) => {
 };
 
 // serveStatic is not supposed to be used to serve a folder that have sub-folders
-export const serveStatic = (filesDir: any, koaStaticOptions = {}) => {
+export const serveStatic = (filesDir: any, koaStaticOptions = {}): Core.MiddlewareHandler => {
   const serve = koaStatic(filesDir, koaStaticOptions);
 
-  return async (ctx: Context, next: Next) => {
+  return async (ctx, next) => {
     if (!extname(ctx.path)) {
       await next();
       return;
@@ -81,7 +80,7 @@ export const serveStatic = (filesDir: any, koaStaticOptions = {}) => {
     const newPath = `/${basename(ctx.path)}`;
 
     ctx.path = newPath;
-    await serve(ctx, async () => {
+    await serve(ctx as any, async () => {
       ctx.path = prev;
       await next();
       ctx.path = newPath;

@@ -57,7 +57,7 @@ describe('serveAdminPanel route', () => {
       const { strapi, getRoutes } = createStrapi('/dashboard');
       registerAdminPanelRoute({ strapi: strapi as unknown as Core.Strapi });
 
-      expect(getRoutes()[0].path).toBe('/dashboard/:path*');
+      expect(getRoutes()[0].path).toBe('/dashboard/*path');
     });
 
     test('SPA fallback revalidates the HTML shell', async () => {

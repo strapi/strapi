@@ -1,8 +1,10 @@
-import Router from '@koa/router';
 import { has } from 'lodash';
-import type { Core } from '@strapi/types';
+import compose from 'koa-compose';
+import type { Core, Modules } from '@strapi/types';
 
 import { createRouteManager } from './routing';
+import { createRouteRegistry, type RouteRegistry } from './route-registry';
+import { wrapMiddlewareForWebResponse } from './http-context';
 import { warnLateRegistration } from '../../utils/late-registration';
 
 interface Options {
@@ -24,12 +26,12 @@ const routePathsOf = (apiPrefix: string, routes: Core.Router | Core.RouteInput[]
   });
 };
 
-const createAPI = (strapi: Core.Strapi, opts: Options = {}) => {
+const createAPI = (strapi: Core.Strapi, opts: Options = {}): Modules.Server.API => {
   const { prefix, type } = opts;
 
-  const api = new Router({ prefix });
-
-  const routeManager = createRouteManager(strapi, { type });
+  const apiRegistry = createRouteRegistry();
+  const apiMiddlewares: Modules.Http.HttpMiddleware[] = [];
+  const routeManager = createRouteManager(strapi, { type, prefix });
 
   const state = {
     mounted: false,
@@ -37,7 +39,7 @@ const createAPI = (strapi: Core.Strapi, opts: Options = {}) => {
 
   /**
    * Development only: warns once per route added after `mount()`. `mount()` copies the routes of
-   * this API into the root router, so routes added afterwards are never served.
+   * this API into the root registry, so routes added afterwards are never served.
    */
   const warnAboutRoutesAddedAfterMount = (routes: Core.Router | Core.RouteInput[]) => {
     for (const { route, path } of routePathsOf(prefix ?? '', routes)) {
@@ -58,16 +60,16 @@ const createAPI = (strapi: Core.Strapi, opts: Options = {}) => {
 
   return {
     listRoutes() {
-      return [...api.stack];
+      return apiRegistry.list();
     },
 
-    use(fn: Router.Middleware) {
-      api.use(fn);
+    use(fn: Modules.Http.HttpMiddleware) {
+      apiMiddlewares.push(wrapMiddlewareForWebResponse(fn));
       return this;
     },
 
-    routes(routes: Core.Router | Core.Route[]) {
-      routeManager.addRoutes(routes, api);
+    routes(routes: Core.Router | Omit<Core.Route, 'info'>[]) {
+      routeManager.addRoutes(routes, apiRegistry);
 
       if (state.mounted === true) {
         warnAboutRoutesAddedAfterMount(routes);
@@ -76,10 +78,28 @@ const createAPI = (strapi: Core.Strapi, opts: Options = {}) => {
       return this;
     },
 
-    mount(router: Router) {
+    mount(targetRegistry: RouteRegistry) {
       state.mounted = true;
 
-      router.use(api.routes(), api.allowedMethods());
+      for (const entry of apiRegistry.getRoutes()) {
+        const handler: Modules.Http.HttpMiddleware =
+          apiMiddlewares.length > 0
+            ? (compose([
+                ...apiMiddlewares,
+                entry.handler,
+              ] as any) as unknown as Modules.Http.HttpMiddleware)
+            : entry.handler;
+
+        targetRegistry.add({
+          method: entry.method,
+          path: entry.path,
+          prefix: undefined,
+          info: entry.info,
+          route: entry.route,
+          handler,
+        });
+      }
+
       return this;
     },
   };

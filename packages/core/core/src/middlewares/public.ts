@@ -13,6 +13,8 @@ export const publicStatic: Core.MiddlewareFactory = (
   { strapi }: { strapi: Core.Strapi }
 ) => {
   const { maxAge } = defaultsDeep({}, config, defaults);
+  const staticDir = strapi.dirs.static.public;
+  const serveStatic = koaStatic(staticDir, { maxage: maxAge, defer: true });
 
   strapi.server.routes([
     {
@@ -23,15 +25,19 @@ export const publicStatic: Core.MiddlewareFactory = (
       },
       config: { auth: false },
     },
-    // All other public GET-routes except /uploads/(.*) which is handled in upload middleware
-    {
-      method: 'GET',
-      path: '/((?!uploads/).+)',
-      handler: koaStatic(strapi.dirs.static.public, {
-        maxage: maxAge,
-        defer: true,
-      }),
-      config: { auth: false },
-    },
   ]);
+
+  return async (ctx, next) => {
+    await next();
+    if (
+      (ctx.method === 'GET' || ctx.method === 'HEAD') &&
+      ctx.status === 404 &&
+      ctx.body == null &&
+      !ctx.state.route &&
+      !ctx.path.startsWith('/uploads/') &&
+      ctx.path !== '/uploads'
+    ) {
+      await serveStatic(ctx as any, async () => {});
+    }
+  };
 };

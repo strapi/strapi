@@ -27,7 +27,7 @@ const createCustomOrderController = ({ strapi }: { strapi: Core.Strapi }) => {
       }
 
       const { userAbility } = ctx.state;
-      const { id } = ctx.params as CustomOrder.MoveDocument.Params;
+      const { id } = ctx.params as unknown as CustomOrder.MoveDocument.Params;
       const model = ctx.params.model as UID.CollectionType;
       const { body } = ctx.request;
 

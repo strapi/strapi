@@ -1,4 +1,4 @@
-import type { ParameterizedContext } from 'koa';
+import type { HttpContext } from './http';
 
 import type { RouteConfig, MiddlewareHandler } from '../core';
 
@@ -46,7 +46,7 @@ export type StrategyVerifyConfig = { scope?: string | string[]; strategies?: str
 export interface Strategy<TCredentials = unknown, TAbility = unknown> {
   name: string;
   authenticate: (
-    ctx: ParameterizedContext
+    ctx: HttpContext
   ) =>
     | AuthenticationResponse<TCredentials, TAbility>
     | Promise<AuthenticationResponse<TCredentials, TAbility>>;
@@ -82,7 +82,7 @@ type ResponseCredentials<TResponse> = TResponse extends { credentials?: infer TC
  */
 type RegisteredStrategy<TResponse> = {
   name: string;
-  authenticate: (ctx: ParameterizedContext) => TResponse | Promise<TResponse>;
+  authenticate: (ctx: HttpContext) => TResponse | Promise<TResponse>;
   verify?: (
     auth: AuthenticationInfo<ResponseCredentials<TResponse>, ResponseAbility<TResponse>>,
     config: StrategyVerifyConfig

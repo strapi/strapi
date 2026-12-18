@@ -24,14 +24,15 @@ export const createPostHandler = (deps: McpHandlerDependencies): Core.Middleware
     // Opt out of Koa's response phase — the MCP SDK writes directly to ctx.res
     // (via res.writeHead / res.end / SSE streaming). Without this, Koa's respond()
     // would also try to write ctx.body to the socket after the handler returns.
-    ctx.respond = false;
-    const req = ctx.req;
-    const res = ctx.res;
+    const koaCtx = ctx as any;
+    koaCtx.respond = false;
+    const req = koaCtx.req;
+    const res = koaCtx.res;
 
     let hadAuthenticatedMcpRequest = false;
 
     try {
-      const authResult = await authenticationStrategy.authenticate(ctx);
+      const authResult = await authenticationStrategy.authenticate(koaCtx);
       if (authResult.authenticated === false) {
         sendDidNotAuthenticateMcpRequest(strapi, authResult.reason);
         sendJsonRpcError(res, 'AUTHENTICATION_REQUIRED');

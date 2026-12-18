@@ -1,5 +1,5 @@
 import { pick } from 'lodash';
-import type { Context, Next } from 'koa';
+import type { Modules } from '@strapi/types';
 
 import compose from 'koa-compose';
 import { emitAudit, errors } from '@strapi/utils';
@@ -19,16 +19,19 @@ const { ValidationError } = errors;
 const providerAuthenticationFlow = compose([
   middlewares.authenticate,
   middlewares.redirectWithAuth,
-]);
+] as any) as unknown as (
+  ctx: Modules.Http.HttpContext,
+  next: Modules.Http.HttpNext
+) => Promise<void>;
 
 export default {
-  async getProviders(ctx: Context) {
+  async getProviders(ctx: Modules.Http.HttpContext) {
     const { providerRegistry } = strapi.service('admin::passport');
 
     ctx.body = providerRegistry.getAll().map(toProviderDTO);
   },
 
-  async getProviderLoginOptions(ctx: Context) {
+  async getProviderLoginOptions(ctx: Modules.Http.HttpContext) {
     const adminStore = await utils.getAdminStore();
     const { providers: providersOptions } = (await adminStore.get({ key: 'auth' })) as any;
 
@@ -37,7 +40,7 @@ export default {
     };
   },
 
-  async updateProviderLoginOptions(ctx: Context) {
+  async updateProviderLoginOptions(ctx: Modules.Http.HttpContext) {
     const {
       request: { body },
     } = ctx;
@@ -62,7 +65,7 @@ export default {
     };
   },
 
-  providerLogin(ctx: Context, next: Next) {
+  providerLogin(ctx: Modules.Http.HttpContext, next: Modules.Http.HttpNext) {
     const {
       params: { provider: providerName },
     } = ctx;
