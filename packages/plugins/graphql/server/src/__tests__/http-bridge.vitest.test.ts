@@ -256,4 +256,47 @@ describe('buildWebRequest', () => {
       name: 'PayloadTooLargeError',
     });
   });
+
+  it('rejects oversized pre-parsed ctx.request.body even without content-length', async () => {
+    const reqStream = Readable.from([]) as unknown as IncomingMessage;
+    const ctx: StrapiHttpRouteContext = {
+      request: {
+        method: 'POST',
+        url: '/graphql?x=1',
+        header: { host: 'localhost', 'content-type': 'application/json' },
+        body: { query: 'x'.repeat(256) },
+      },
+      req: reqStream,
+      res: {} as ServerResponse,
+      state: {},
+      status: 0,
+      body: undefined,
+      set: vi.fn(),
+    };
+
+    await expect(buildWebRequest(ctx, new AbortController().signal, 128)).rejects.toMatchObject({
+      name: 'PayloadTooLargeError',
+    });
+  });
+
+  it('prefers ctx.request.protocol over spoofed x-forwarded-proto', async () => {
+    const reqStream = Readable.from([]) as unknown as IncomingMessage;
+    const ctx: StrapiHttpRouteContext = {
+      request: {
+        method: 'GET',
+        url: '/graphql',
+        protocol: 'http',
+        header: { host: 'localhost', 'x-forwarded-proto': 'https' },
+      },
+      req: reqStream,
+      res: {} as ServerResponse,
+      state: {},
+      status: 0,
+      body: undefined,
+      set: vi.fn(),
+    };
+
+    const request = await buildWebRequest(ctx, new AbortController().signal);
+    expect(request.url).toBe('http://localhost/graphql');
+  });
 });
