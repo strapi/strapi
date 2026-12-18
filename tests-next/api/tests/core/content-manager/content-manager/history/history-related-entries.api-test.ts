@@ -65,7 +65,14 @@ const readerUser = {
 /**
  * Fields kept on a related entry the user can't read, and the status of the entry.
  */
-const RELATED_ENTRY_FIELDS = ['id', 'documentId', 'locale', 'publishedAt', 'updatedAt', 'status'];
+const RELATED_ENTRY_FIELDS = new Set([
+  'id',
+  'documentId',
+  'locale',
+  'publishedAt',
+  'updatedAt',
+  'status',
+]);
 
 type RelationValue = { results: Array<Record<string, unknown>>; meta: { missingCount: number } };
 type HistoryVersion = { data: { title?: string; note?: RelationValue } };
@@ -125,7 +132,7 @@ describeIfFeature('cms-content-history', getServer, 'History - related entries',
     adminRq = asRq(await createAdminClient(ctx.server, SUPER_ADMIN));
     readerRq = asRq(await createAdminClient(ctx.server, readerUser));
 
-    const [note] = ctx.seeded.entries.filter((entry) => entry.uid === noteUid);
+    const note = ctx.seeded.entries.find((entry) => entry.uid === noteUid)!;
 
     // Created through the content manager, so that a history version is saved
     const post = await adminRq({
@@ -149,7 +156,7 @@ describeIfFeature('cms-content-history', getServer, 'History - related entries',
     const [note] = version.data.note?.results ?? [];
 
     expect(note.documentId).toEqual(expect.any(String));
-    expect(Object.keys(note).filter((key) => !RELATED_ENTRY_FIELDS.includes(key))).toEqual([]);
+    expect(Object.keys(note).filter((key) => !RELATED_ENTRY_FIELDS.has(key))).toEqual([]);
   });
 
   test('the super admin gets the related entries in full', async () => {

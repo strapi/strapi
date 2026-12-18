@@ -27,6 +27,25 @@ const actualFs = await vi.importActual<typeof import('fs')>('fs');
 
 const storeSet = vi.fn();
 const providerDelete = vi.fn();
+type FilesValidation = {
+  validFiles: unknown[];
+  validFileNames: string[];
+  errors: Array<{ file: unknown; originalIndex: number; error: { code: string; message: string } }>;
+};
+const validateFiles = vi.fn(async (files: any): Promise<FilesValidation> => ({
+  validFiles: [files],
+  validFileNames: [files.originalFilename],
+  errors: [],
+}));
+const formatFileInfo = vi.fn(async () => ({
+  name: 'filename.png',
+  alternativeText: null,
+  caption: null,
+  hash: 'filename_123',
+  ext: '.png',
+  mime: 'image/png',
+  size: 123,
+}));
 const logWarn = vi.fn();
 global.strapi = {
   log: { warn: logWarn },
@@ -46,15 +65,8 @@ global.strapi = {
       },
       services: {
         upload: {
-          formatFileInfo: async () => ({
-            name: 'filename.png',
-            alternativeText: null,
-            caption: null,
-            hash: 'filename_123',
-            ext: '.png',
-            mime: 'image/png',
-            size: 123,
-          }),
+          formatFileInfo,
+          validateFiles,
         },
         'image-manipulation': {
           getDimensions: () => ({ width: 100, height: 100 }),
@@ -142,6 +154,67 @@ describe('Project setting', () => {
       const parsedFiles = await parseFilesData(files);
 
       expect(parsedFiles).toEqual(expectedOutput);
+    });
+
+    it('Checks each logo against the upload type policy', async () => {
+      const files = {
+        menuLogo: {
+          size: 123,
+          filepath: '/tmp/filename_123',
+          originalFilename: 'file.png',
+          mimetype: 'image/png',
+        },
+      };
+
+      // @ts-expect-error - test purpose
+      await parseFilesData(files);
+
+      expect(validateFiles).toHaveBeenCalledTimes(1);
+      expect(validateFiles).toHaveBeenCalledWith(files.menuLogo);
+    });
+
+    it('Rejects a logo that the upload type policy does not allow', async () => {
+      validateFiles.mockImplementationOnce(async (file: any) => ({
+        validFiles: [],
+        validFileNames: [],
+        errors: [
+          {
+            file,
+            originalIndex: 0,
+            error: {
+              code: 'MIME_TYPE_NOT_ALLOWED',
+              message: "File type 'image/svg+xml' is not allowed",
+            },
+          },
+        ],
+      }));
+
+      const files = {
+        authLogo: {
+          size: 123,
+          filepath: '/tmp/filename_123',
+          originalFilename: 'file.svg',
+          mimetype: 'image/svg+xml',
+        },
+      };
+
+      // @ts-expect-error - test purpose
+      const result = parseFilesData(files);
+
+      await expect(result).rejects.toThrow("File type 'image/svg+xml' is not allowed");
+      await expect(result).rejects.toMatchObject({
+        name: 'ValidationError',
+        details: {
+          errors: [
+            {
+              path: ['authLogo'],
+              message: "File type 'image/svg+xml' is not allowed",
+              name: 'ValidationError',
+            },
+          ],
+        },
+      });
+      expect(formatFileInfo).not.toHaveBeenCalled();
     });
 
     it('Should skip empty files object with no error', async () => {
