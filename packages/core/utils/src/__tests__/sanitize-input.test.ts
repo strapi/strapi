@@ -1,9 +1,59 @@
 import * as z from 'zod/v4';
 import { createAPISanitizers } from '../sanitize';
-import { articleModel, getModel } from './test-fixtures';
+import { articleModel, getModel, pageModel } from './test-fixtures';
 
 describe('sanitizeInput', () => {
   const sanitizers = createAPISanitizers({ getModel });
+
+  describe('non-writable attributes', () => {
+    it('removes a non-writable root attribute', async () => {
+      const result = await sanitizers.input({ title: 'x', parentSystemCode: 'y' }, pageModel);
+
+      expect(result).toEqual({ title: 'x' });
+    });
+
+    it('removes non-writable attributes inside components and keeps the rest', async () => {
+      const input = {
+        title: 'x',
+        metadata: {
+          id: 1,
+          publicNote: 'note',
+          systemCode: 'x',
+          code: { id: 2, label: 'a', systemCode: 'x' },
+        },
+        codes: [
+          { id: 3, label: 'b', systemCode: 'x' },
+          { label: 'c', systemCode: 'x' },
+        ],
+      };
+
+      const result = await sanitizers.input(input, pageModel);
+
+      expect(result).toEqual({
+        title: 'x',
+        metadata: { id: 1, publicNote: 'note', code: { id: 2, label: 'a' } },
+        codes: [{ id: 3, label: 'b' }, { label: 'c' }],
+      });
+    });
+
+    it('removes non-writable attributes inside dynamic zone components', async () => {
+      const input = {
+        blocks: [
+          { __component: 'shared.metadata', id: 1, publicNote: 'note', systemCode: 'x' },
+          { __component: 'shared.code', label: 'a', systemCode: 'x' },
+        ],
+      };
+
+      const result = await sanitizers.input(input, pageModel);
+
+      expect(result).toEqual({
+        blocks: [
+          { __component: 'shared.metadata', id: 1, publicNote: 'note' },
+          { __component: 'shared.code', label: 'a' },
+        ],
+      });
+    });
+  });
 
   /**
    * When strictParams is true, only schema attributes and extra root keys from route.request.body are allowed.
