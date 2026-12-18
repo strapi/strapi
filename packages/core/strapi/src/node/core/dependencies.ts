@@ -152,7 +152,13 @@ const reportMissingAdminPeerDeps = (logger: Logger, missing: AdminPeerDep[]) => 
  * as `18.x`. Rewriting those parts as `18.x` restores the old reading without accepting anything
  * else that is not a range.
  */
-const X_RANGE_WITH_TRAILING_NUMBER = /(\d+)\.[xX*]\.\d+/g;
+const X_RANGE_WITH_TRAILING_NUMBER = /^([<>=~^]*)(\d+)\.[xX*]\.\d+$/;
+
+const normalizeXRanges = (range: string) =>
+  range
+    .split(' ')
+    .map((part) => part.replace(X_RANGE_WITH_TRAILING_NUMBER, '$1$2.x'))
+    .join(' ');
 
 const tryMinVersion = (range: string): SemVer | null => {
   try {
@@ -166,7 +172,7 @@ const tryMinVersion = (range: string): SemVer | null => {
  * The lowest version a declared range allows, or null when the declared value is not a range.
  */
 const getMinDeclaredVersion = (range: string): SemVer | null =>
-  tryMinVersion(range) ?? tryMinVersion(range.replace(X_RANGE_WITH_TRAILING_NUMBER, '$1.x'));
+  tryMinVersion(range) ?? tryMinVersion(normalizeXRanges(range));
 
 /**
  * Validates declared admin peer dependencies (versions and node_modules presence).

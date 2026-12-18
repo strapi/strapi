@@ -67,7 +67,13 @@ export const findUnpinnedStrapiDependencies = (
  * as `5.x`. Rewriting those parts as `5.x` restores the old reading without accepting anything
  * else that is not a range.
  */
-const X_RANGE_WITH_TRAILING_NUMBER = /(\d+)\.[xX*]\.\d+/g;
+const X_RANGE_WITH_TRAILING_NUMBER = /^([<>=~^]*)(\d+)\.[xX*]\.\d+$/;
+
+const normalizeXRanges = (range: string) =>
+  range
+    .split(' ')
+    .map((part) => part.replace(X_RANGE_WITH_TRAILING_NUMBER, '$1$2.x'))
+    .join(' ');
 
 const tryMinVersion = (range: string) => {
   try {
@@ -90,9 +96,7 @@ export const getStrapiPinTargetVersion = (project: AppProject): Version.SemVer =
     return semVerFactory(declared);
   }
 
-  const minVersion =
-    tryMinVersion(declared) ??
-    tryMinVersion(declared.replace(X_RANGE_WITH_TRAILING_NUMBER, '$1.x'));
+  const minVersion = tryMinVersion(declared) ?? tryMinVersion(normalizeXRanges(declared));
 
   if (minVersion) {
     return semVerFactory(minVersion.version);

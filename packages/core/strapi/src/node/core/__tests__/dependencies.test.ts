@@ -231,7 +231,7 @@ describe('admin peer dependency checks', () => {
       await expect(validateDeclaredAdminPeerDeps(cwd, logger)).resolves.toBeUndefined();
     });
 
-    it.each(['latest', 'npm:react@18.3.1'])(
+    it.each(['latest', 'npm:react@18.3.1', '18.0.x.0'])(
       'still rejects a declared version that is not a range: %s',
       async (declaredVersion) => {
         process.env.NODE_ENV = 'development';
