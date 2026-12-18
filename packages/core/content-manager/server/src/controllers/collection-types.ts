@@ -12,7 +12,11 @@ import type { Data, Modules, UID } from '@strapi/types';
 
 import { getService } from '../utils';
 import { validateBulkActionInput } from './validation';
-import { getProhibitedCloningFields, excludeNotCreatableFields } from './utils/clone';
+import {
+  getProhibitedCloningFields,
+  excludeFields,
+  excludeNotCreatableFields,
+} from './utils/clone';
 import { getDocumentLocaleAndStatus } from './validation/dimensions';
 import { formatDocumentWithMetadata } from './utils/metadata';
 import { indexByDocumentId } from './utils/document-status';
@@ -644,12 +648,16 @@ export default {
 
     const { locale } = await getDocumentLocaleAndStatus(ctx.request.body, model);
 
-    const { filters: readFilters } = await permissionChecker.sanitizedQuery.read({});
+    const readQuery = await permissionChecker.sanitizedQuery.read({});
+    // Populates what the read conditions check, e.g. the creator, to check fields on each entry
+    const populate = await getService('populate-builder')(model)
+      .populateFromQuery(readQuery)
+      .build();
     const sourceEntries = await strapi.documents(model).findMany({
-      filters: { $and: [{ documentId: sourceId }, readFilters ?? {}] },
+      filters: { $and: [{ documentId: sourceId }, readQuery.filters ?? {}] },
       locale: '*',
       status: 'draft',
-      fields: ['locale'],
+      populate,
     });
 
     if (sourceEntries.length === 0) {
@@ -657,27 +665,43 @@ export default {
     }
 
     const sourceLocales = sourceEntries.map((entry) => entry.locale as string);
-    const allowedLocales = sourceLocales.filter((code) =>
-      permissionChecker.can.create({ locale: code, createdBy: { id: user.id, roles: user.roles } })
-    );
+    const creator = { id: user.id, roles: user.roles };
+    const copies = sourceEntries
+      .map((entry) => ({ entry, copy: { locale: entry.locale, createdBy: creator } }))
+      .filter(({ copy }) => permissionChecker.can.create(copy));
 
-    if (allowedLocales.length === 0) {
+    if (copies.length === 0) {
       return ctx.forbidden();
     }
 
-    const data = excludeNotCreatableFields(
-      model,
-      permissionChecker
-    )(setCreatorFields({ user })({}));
+    const allowedLocales = copies.map(({ copy }) => copy.locale as string);
+
+    // Every copy gets the same data, and non-localized fields share one value across locales,
+    // so a field is copied only if every source entry lets the user read it and every copy
+    // lets the user create it
+    const canCopy = (path: string) =>
+      copies.every(
+        ({ entry, copy }) =>
+          permissionChecker.can.read(entry, path) && permissionChecker.can.create(copy, path)
+      );
+    const data = excludeFields(model, canCopy)(setCreatorFields({ user })({}));
 
     const clonedEntries = await documentManager.cloneLocales(sourceId, allowedLocales, data, model);
-    const clonedDocument =
+    const clonedEntry =
       clonedEntries.find((entry) => entry.locale === locale) ?? clonedEntries.at(0);
 
     // The source document can be deleted between the lookup and the clone
-    if (clonedDocument === undefined) {
+    if (clonedEntry === undefined) {
       return ctx.notFound();
     }
+
+    // Only the returned copy needs its relations and components
+    const clonedDocument =
+      (await documentManager.findOne(clonedEntry.documentId, model, {
+        locale: clonedEntry.locale,
+        status: 'draft',
+        populate: await buildDeepPopulate(model),
+      })) ?? clonedEntry;
 
     ctx.body = {
       data: await permissionChecker.sanitizeOutput(clonedDocument),
