@@ -206,37 +206,37 @@ export default class MysqlDialect extends Dialect {
 
             // MySQL Group Replication / InnoDB Cluster in multi-primary mode also keeps
             // GET_LOCK member-local (certification ignores named locks) and does not expose
-            // wsrep status variables. Detect multi-primary GR with >1 ONLINE members so
-            // Strapi fails open honestly (or fails closed when allowUnlocked is false).
+            // wsrep status variables. Use SHOW VARIABLES LIKE (returns 0 rows cleanly when
+            // GR is not installed, avoiding ER_UNKNOWN_SYSTEM_VARIABLE noise on standard
+            // MySQL/MariaDB), and only query performance_schema when multi-primary is active.
             let grMultiPrimaryMembers = 0;
             try {
-              const [grRows] = (await this.db.connection
-                .raw(
-                  "SELECT @@group_replication_single_primary_mode AS single_primary, (SELECT COUNT(*) FROM performance_schema.replication_group_members WHERE MEMBER_STATE = 'ONLINE') AS online_members"
-                )
-                .connection(conn)) as [
-                Array<{ single_primary?: unknown; online_members?: unknown }> | undefined,
-              ];
-              const singlePrimary = grRows?.[0]?.single_primary;
+              const [grVarRows] = (await this.db.connection
+                .raw("SHOW VARIABLES LIKE 'group_replication_single_primary_mode'")
+                .connection(conn)) as [Array<{ Value?: unknown }> | undefined];
+              const singlePrimary = grVarRows?.[0]?.Value;
               const isMultiPrimary =
                 singlePrimary === 0 ||
                 singlePrimary === '0' ||
                 singlePrimary === false ||
                 String(singlePrimary ?? '').toUpperCase() === 'OFF';
-              const rawOnlineMembers = grRows?.[0]?.online_members;
-              const parsedOnlineMembers =
-                typeof rawOnlineMembers === 'number'
-                  ? rawOnlineMembers
-                  : Number.parseInt(String(rawOnlineMembers ?? ''), 10);
-              if (
-                isMultiPrimary &&
-                Number.isFinite(parsedOnlineMembers) &&
-                parsedOnlineMembers > 1
-              ) {
-                grMultiPrimaryMembers = parsedOnlineMembers;
+              if (isMultiPrimary) {
+                const [grMemberRows] = (await this.db.connection
+                  .raw(
+                    "SELECT COUNT(*) AS online_members FROM performance_schema.replication_group_members WHERE MEMBER_STATE = 'ONLINE'"
+                  )
+                  .connection(conn)) as [Array<{ online_members?: unknown }> | undefined];
+                const rawOnlineMembers = grMemberRows?.[0]?.online_members;
+                const parsedOnlineMembers =
+                  typeof rawOnlineMembers === 'number'
+                    ? rawOnlineMembers
+                    : Number.parseInt(String(rawOnlineMembers ?? ''), 10);
+                if (Number.isFinite(parsedOnlineMembers) && parsedOnlineMembers > 1) {
+                  grMultiPrimaryMembers = parsedOnlineMembers;
+                }
               }
             } catch {
-              // Ignore when Group Replication or performance_schema is unavailable (e.g. MariaDB or restricted user).
+              // Ignore when Group Replication or performance_schema is unavailable.
             }
 
             if (grMultiPrimaryMembers > 1) {

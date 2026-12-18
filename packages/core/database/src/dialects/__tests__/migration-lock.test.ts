@@ -1003,7 +1003,7 @@ describe('MysqlDialect.withMigrationLock', () => {
       { sql: 'SELECT DATABASE() AS db', bindings: [], conn: rawConn },
       { sql: "SHOW STATUS LIKE 'wsrep_cluster_size'", bindings: [], conn: rawConn },
       {
-        sql: "SELECT @@group_replication_single_primary_mode AS single_primary, (SELECT COUNT(*) FROM performance_schema.replication_group_members WHERE MEMBER_STATE = 'ONLINE') AS online_members",
+        sql: "SHOW VARIABLES LIKE 'group_replication_single_primary_mode'",
         bindings: [],
         conn: rawConn,
       },
@@ -1206,7 +1206,10 @@ describe('MysqlDialect.withMigrationLock', () => {
           return [[{ db: 'strapi_db' }], []];
         }
         if (sql.includes('group_replication_single_primary_mode')) {
-          return [[{ single_primary: 0, online_members: 3 }], []];
+          return [[{ Variable_name: 'group_replication_single_primary_mode', Value: 'OFF' }], []];
+        }
+        if (sql.includes('replication_group_members')) {
+          return [[{ online_members: 3 }], []];
         }
         return [[], []];
       },
@@ -1228,7 +1231,7 @@ describe('MysqlDialect.withMigrationLock', () => {
           return [[{ db: 'strapi_db' }], []];
         }
         if (sql.includes('group_replication_single_primary_mode')) {
-          return [[{ single_primary: 1, online_members: 3 }], []];
+          return [[{ Variable_name: 'group_replication_single_primary_mode', Value: 'ON' }], []];
         }
         if (sql.includes('GET_LOCK')) {
           return [[{ acquired: 1, read_only: 0 }], []];
@@ -1242,6 +1245,7 @@ describe('MysqlDialect.withMigrationLock', () => {
       'ok'
     );
     expect(calls.some((c) => c.sql.includes('GET_LOCK'))).toBe(true);
+    expect(calls.some((c) => c.sql.includes('replication_group_members'))).toBe(false);
   });
 
   it('polls GET_LOCK(?, 0) until acquired and logs periodically while waiting', async () => {
