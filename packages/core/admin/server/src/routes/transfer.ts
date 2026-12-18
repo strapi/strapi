@@ -1,26 +1,4 @@
-import dataTransferAuthStrategy from '../strategies/data-transfer';
-
 export default [
-  // Transfer Push
-  {
-    method: 'GET',
-    path: '/transfer/runner/push',
-    handler: 'transfer.runner-push',
-    config: {
-      middlewares: ['admin::data-transfer'],
-      auth: { strategies: [dataTransferAuthStrategy], scope: ['push'] },
-    },
-  },
-  // Transfer Pull
-  {
-    method: 'GET',
-    path: '/transfer/runner/pull',
-    handler: 'transfer.runner-pull',
-    config: {
-      middlewares: ['admin::data-transfer'],
-      auth: { strategies: [dataTransferAuthStrategy], scope: ['pull'] },
-    },
-  },
   // Transfer Tokens
   {
     method: 'POST',

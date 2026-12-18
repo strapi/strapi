@@ -1,3 +1,5 @@
+import type http from 'node:http';
+import type { Duplex } from 'node:stream';
 import Router from '@koa/router';
 import type { Core, Modules } from '@strapi/types';
 
@@ -9,9 +11,29 @@ import registerAllRoutes from './register-routes';
 import { markRoutesRegistered } from './routes-registration';
 import registerApplicationMiddlewares from './register-middlewares';
 import createKoaApp from './koa';
-import { createRouteRegistry } from './route-registry';
+import { createKoaFetchHandler, normalizeBasePath, rewriteRequestBasePath } from './fetch-bridge';
+import {
+  createRouteRegistry,
+  matchStrapiRoutePath,
+  normalizeRoutePath,
+  validateStrapiRoutePath,
+} from './route-registry';
 import { createKoaRegistryMiddleware } from './route-matchers';
 import requestCtx from '../request-context';
+
+const stripBasePathFromNodeUrl = (rawUrl: string, basePath: string): string => {
+  const queryIndex = rawUrl.indexOf('?');
+  const pathname = queryIndex === -1 ? rawUrl : rawUrl.slice(0, queryIndex);
+  const search = queryIndex === -1 ? '' : rawUrl.slice(queryIndex);
+
+  if (pathname === basePath) {
+    return `/${search}`;
+  }
+  if (pathname.startsWith(`${basePath}/`)) {
+    return `${pathname.slice(basePath.length)}${search}`;
+  }
+  return rawUrl;
+};
 
 const createServer = (strapi: Core.Strapi): Modules.Server.Server => {
   const app = createKoaApp({
@@ -21,7 +43,7 @@ const createServer = (strapi: Core.Strapi): Modules.Server.Server => {
     keys: strapi.config.get('server.app.keys'),
   });
 
-  // Strapi-owned framework-agnostic route registry (compiled via Koa adapter in Layer 1)
+  // Strapi-owned framework-agnostic route registry
   const routeRegistry = createRouteRegistry();
 
   // Native framework-agnostic `/_health` route — zero Koa or Hono types in the handler
@@ -41,7 +63,7 @@ const createServer = (strapi: Core.Strapi): Modules.Server.Server => {
 
   const routeManager = createRouteManager(strapi);
 
-  const httpServer = createHTTPServer(strapi, app);
+  const koaFetchHandler = createKoaFetchHandler(app);
 
   const apis = {
     'content-api': createContentAPI(strapi),
@@ -52,10 +74,138 @@ const createServer = (strapi: Core.Strapi): Modules.Server.Server => {
     mounted: false,
   };
 
-  return {
+  // Framework-agnostic Node HTTP Upgrade handlers (Data Transfer, live collaboration, etc.)
+  const upgradeHandlers = new Map<string, Modules.Server.UpgradeHandler>();
+
+  const attachUpgradeHandlers = (
+    nodeServer: http.Server,
+    options: Modules.Server.FetchHandlerOptions = {}
+  ): (() => void) => {
+    const basePath = normalizeBasePath(options.basePath);
+
+    const onUpgrade = (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
+      let pathname: string;
+      try {
+        pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+      } catch {
+        if (nodeServer.listenerCount('upgrade') === 1 && !socket.destroyed && socket.writable) {
+          socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+          socket.destroy();
+        }
+        return;
+      }
+
+      if (basePath) {
+        if (pathname === basePath) {
+          pathname = '/';
+        } else if (pathname.startsWith(`${basePath}/`)) {
+          pathname = pathname.slice(basePath.length);
+        } else {
+          return;
+        }
+      }
+
+      const normalizedPath = normalizeRoutePath(pathname);
+      let matchedHandler: Modules.Server.UpgradeHandler | undefined;
+      let matchedParams: Record<string, string> | undefined;
+
+      for (const [pattern, candidate] of upgradeHandlers.entries()) {
+        const params = matchStrapiRoutePath(pattern, normalizedPath);
+        if (params !== null) {
+          matchedHandler = candidate;
+          matchedParams = params;
+          break;
+        }
+      }
+
+      if (!matchedHandler) {
+        // Only reject unmatched upgrades if Strapi is the sole `'upgrade'` listener on this server
+        if (nodeServer.listenerCount('upgrade') === 1 && !socket.destroyed && socket.writable) {
+          socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+          socket.destroy();
+        }
+        return;
+      }
+
+      Promise.resolve(
+        matchedHandler(req, socket, head, {
+          params: matchedParams ?? {},
+          path: normalizedPath,
+        })
+      ).catch((error) => {
+        strapi.log.error(error);
+        if (!socket.destroyed && socket.writable) {
+          socket.write('HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\n\r\n');
+          socket.destroy();
+        }
+      });
+    };
+
+    nodeServer.on('upgrade', onUpgrade);
+
+    return () => {
+      nodeServer.off('upgrade', onUpgrade);
+    };
+  };
+
+  // Lazy Node HTTP server — never allocated when Strapi is embedded in a host server / edge runtime
+  let httpServer: Modules.Server.HTTPServer | undefined;
+  const getHttpServer = (): Modules.Server.HTTPServer => {
+    if (!httpServer) {
+      httpServer = createHTTPServer(strapi, app);
+      attachUpgradeHandlers(httpServer);
+    }
+    return httpServer;
+  };
+
+  const handleFetch: Modules.Server.FetchHandler = (request) => {
+    if (!state.mounted) {
+      server.mount();
+    }
+    return koaFetchHandler(request);
+  };
+
+  const createFetchHandler = (
+    options: Modules.Server.FetchHandlerOptions = {}
+  ): Modules.Server.FetchHandler => {
+    const basePath = normalizeBasePath(options.basePath);
+    if (!basePath) {
+      return (request) => handleFetch(request);
+    }
+    return (request) => handleFetch(rewriteRequestBasePath(request, basePath));
+  };
+
+  const toNodeHandler = (
+    options: Modules.Server.FetchHandlerOptions = {}
+  ): http.RequestListener => {
+    const basePath = normalizeBasePath(options.basePath);
+    let callback: http.RequestListener | undefined;
+
+    return (req, res) => {
+      if (!state.mounted) {
+        server.mount();
+      }
+      if (!callback) {
+        callback = app.callback();
+      }
+
+      if (!basePath || !req.url) {
+        callback(req, res);
+        return;
+      }
+
+      req.url = stripBasePathFromNodeUrl(req.url, basePath);
+      callback(req, res);
+    };
+  };
+
+  const server: Modules.Server.Server = {
     app,
     router,
-    httpServer,
+
+    get httpServer() {
+      return getHttpServer();
+    },
 
     api(name) {
       return apis[name];
@@ -104,6 +254,10 @@ const createServer = (strapi: Core.Strapi): Modules.Server.Server => {
     },
 
     mount() {
+      if (state.mounted) {
+        return this;
+      }
+
       state.mounted = true;
 
       Object.values(apis).forEach((api) => api.mount(router));
@@ -125,6 +279,19 @@ const createServer = (strapi: Core.Strapi): Modules.Server.Server => {
       return this;
     },
 
+    fetch: handleFetch,
+
+    createFetchHandler,
+
+    toNodeHandler,
+
+    upgrade(path, handler) {
+      upgradeHandlers.set(validateStrapiRoutePath(path), handler);
+      return this;
+    },
+
+    attachUpgradeHandlers,
+
     listHttpRoutes() {
       return routeRegistry.list();
     },
@@ -138,13 +305,18 @@ const createServer = (strapi: Core.Strapi): Modules.Server.Server => {
         this.mount();
       }
 
-      return httpServer.listen(...args);
+      return getHttpServer().listen(...args);
     },
 
     async destroy() {
-      await httpServer.destroy();
+      if (httpServer) {
+        await httpServer.destroy();
+        httpServer = undefined;
+      }
     },
   };
+
+  return server;
 };
 
 export { createServer };

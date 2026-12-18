@@ -7,9 +7,9 @@ import { getService } from '../utils';
 
 const { UnauthorizedError, ForbiddenError } = errors;
 
-const extractToken = (ctx: Context) => {
-  if (ctx.request && ctx.request.header && ctx.request.header.authorization) {
-    const parts = ctx.request.header.authorization.split(/\s+/);
+const extractTokenFromHeader = (authorization?: string) => {
+  if (authorization) {
+    const parts = authorization.split(/\s+/);
 
     if (parts[0].toLowerCase() !== 'bearer' || parts.length !== 2) {
       return null;
@@ -22,13 +22,11 @@ const extractToken = (ctx: Context) => {
 };
 
 /**
- * Authenticate the validity of the token
- *
- *  @type {import('.').AuthenticateFunction}
+ * Authenticate the validity of a transfer token from an Authorization header
  */
-export const authenticate = async (ctx: Context) => {
+export const authenticateHeader = async (authorization?: string) => {
   const { token: tokenService } = getService('transfer');
-  const token = extractToken(ctx);
+  const token = extractTokenFromHeader(authorization);
 
   if (!token) {
     return { authenticated: false };
@@ -68,6 +66,15 @@ export const authenticate = async (ctx: Context) => {
   );
 
   return { authenticated: true, ability, credentials: transferToken };
+};
+
+/**
+ * Authenticate the validity of the token
+ *
+ *  @type {import('.').AuthenticateFunction}
+ */
+export const authenticate = async (ctx: Context) => {
+  return authenticateHeader(ctx.request?.header?.authorization);
 };
 
 /**
@@ -115,5 +122,6 @@ export const name = 'data-transfer';
 export default {
   name,
   authenticate,
+  authenticateHeader,
   verify,
 };
