@@ -78,8 +78,14 @@ describe('Email templates (admin API)', () => {
 
     await recordLog('info');
 
-    const put = await admin.put(`/email/templates/${KEY}?locale=en`, { body });
-    const info = await releaseLog('info');
+    let put: Awaited<ReturnType<typeof admin.put>>;
+    let info: string[];
+    try {
+      put = await admin.put(`/email/templates/${KEY}?locale=en`, { body });
+    } finally {
+      // Released even when the request throws, so the patched logger never reaches later tests
+      info = await releaseLog('info');
+    }
 
     expect(put.status).toBe(200);
     expect(info).toContain(
