@@ -1,6 +1,8 @@
 import knex from 'knex';
 import type { Knex } from 'knex';
 
+import { normalizeSafeIntegers } from './dialects/sqlite/safe-integers';
+
 const clientMap = {
   sqlite: 'better-sqlite3',
   mysql: 'mysql2',
@@ -19,6 +21,17 @@ export const createConnection = (userConfig: Knex.Config, strapiConfig?: Partial
   }
 
   const knexConfig: Knex.Config = { ...userConfig, client: clientMap[userConfig.client] };
+
+  if (userConfig.client === 'sqlite') {
+    // The sqlite dialect reads integers as BigInt (see SqliteDialect.initialize); convert them back
+    const userPostProcessResponse = knexConfig.postProcessResponse;
+    knexConfig.postProcessResponse = (result, queryContext) => {
+      const normalized = normalizeSafeIntegers(result);
+      return userPostProcessResponse
+        ? userPostProcessResponse(normalized, queryContext)
+        : normalized;
+    };
+  }
 
   // initialization code to run upon opening a new connection
   if (strapiConfig?.pool?.afterCreate) {
