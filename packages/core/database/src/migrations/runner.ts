@@ -95,11 +95,12 @@ export const createMigrationRunner = (opts: MigrationRunnerOptions) => {
             throw wrapMigrationError(migration.name, 'up', error);
           }
 
-          assertLockHeld();
           await opts.storage.logMigration({ name: migration.name });
 
           const durationSeconds = (Date.now() - start) / 1000;
           logEvent(opts.logger, 'migrated', migration.name, { durationSeconds });
+
+          assertLockHeld();
         }
 
         return toBeApplied.map(({ name, path }) => ({ name, path }));
@@ -125,11 +126,12 @@ export const createMigrationRunner = (opts: MigrationRunnerOptions) => {
             throw wrapMigrationError(migration.name, 'down', error);
           }
 
-          assertLockHeld();
           await opts.storage.unlogMigration({ name: migration.name });
 
           const durationSeconds = Number.parseFloat(((Date.now() - start) / 1000).toFixed(3));
           logEvent(opts.logger, 'reverted', migration.name, { durationSeconds });
+
+          assertLockHeld();
         }
 
         return toBeReverted.map(({ name, path }) => ({ name, path }));

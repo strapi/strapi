@@ -124,6 +124,12 @@ export default class PostgresDialect extends Dialect {
       typeof rawWaitLogIntervalMs === 'number' && Number.isFinite(rawWaitLogIntervalMs)
         ? Math.max(0, Math.floor(rawWaitLogIntervalMs))
         : DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS;
+    const rawKeepAliveIntervalMs =
+      options?.keepAliveIntervalMs ?? DEFAULT_POSTGRES_LOCK_KEEPALIVE_INTERVAL_MS;
+    const keepAliveIntervalMs =
+      typeof rawKeepAliveIntervalMs === 'number' && Number.isFinite(rawKeepAliveIntervalMs)
+        ? Math.max(0, Math.floor(rawKeepAliveIntervalMs))
+        : DEFAULT_POSTGRES_LOCK_KEEPALIVE_INTERVAL_MS;
     const schema = this.db.getSchemaName?.() || 'public';
     const [key1, key2] = getPostgresAdvisoryLockKeys(`strapi:${schema}:${lockName}`);
 
@@ -141,7 +147,7 @@ export default class PostgresDialect extends Dialect {
     // Inline the validated 32-bit integer keys (no `?` parameter bindings) so
     // pg uses the simple query protocol and does not hold a snapshot/portal
     // that would block CREATE INDEX CONCURRENTLY in user migrations.
-    const tryLockSql = `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`;
+    const tryLockSql = `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired, pg_is_in_recovery() AS standby`;
 
     // The wait belongs to the whole acquisition, not to one connection: a reconnect
     // keeps the same deadline and log cadence.
@@ -184,7 +190,15 @@ export default class PostgresDialect extends Dialect {
               inTransaction = true;
 
               const tryResult = await this.db.connection.raw(tryLockSql).connection(conn);
-              const acquired = tryResult?.rows?.[0]?.acquired;
+              const row = tryResult?.rows?.[0];
+              const acquired = row?.acquired;
+              const standby = row?.standby;
+
+              if (standby === true || standby === 't') {
+                throw new Error(
+                  `PostgreSQL server is in recovery (standby); refusing to treat advisory lock "${lockName}" as a distributed lock`
+                );
+              }
 
               if (acquired === true) {
                 await this.applyOptionalLockSettings(conn);
@@ -245,7 +259,7 @@ export default class PostgresDialect extends Dialect {
           }
         },
         keepAlive: {
-          intervalMs: DEFAULT_POSTGRES_LOCK_KEEPALIVE_INTERVAL_MS,
+          intervalMs: keepAliveIntervalMs,
           ping: async (conn) => {
             // Use SHOW (not SELECT 1) so the keepalive never takes a snapshot that
             // could block CREATE INDEX CONCURRENTLY in user migrations.
