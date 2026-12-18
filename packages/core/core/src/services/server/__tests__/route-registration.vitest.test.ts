@@ -69,11 +69,11 @@ describe('server route registration', () => {
     expect(router.stack.map((layer) => layer.path)).toContain('/articles');
   });
 
-  test('lists routes registered on the root router', async () => {
+  test('lists routes registered on the HTTP route registry', async () => {
     const server = createServer(strapi);
 
     try {
-      expect(server.listRoutes().some((layer) => layer.path === '/_health')).toBe(true);
+      expect(server.listHttpRoutes().some((route) => route.path === '/_health')).toBe(true);
     } finally {
       await server.destroy();
     }
