@@ -60,6 +60,10 @@ Because the `useRBAC` hook fetches data from the API to check against `condition
 
 Using all this information, we can disabled & hide fields in the application based on the user's permissions.
 
+## uid routes
+
+`POST /content-manager/uid/generate` and `POST /content-manager/uid/check-availability` compare a value with the uids stored in `contentTypeUID`, so they need the permission to create or update that content type's entries. A role that can only read it, or that can only edit other content types, gets 403.
+
 ## Single types nobody created yet
 
 `GET /content-manager/single-types/:model` answers 404 to every user who can read the single type when it has no entry at all. When an entry exists, but none the user can read matches the requested locale or status (another locale or status, or read conditions such as `admin::is-creator`), only a user who can create it gets an empty `data` with the entry's metadata; the others get 403. A reader limited by locales or conditions can therefore tell "nothing exists" (404) from "something exists that they cannot read" (403). No content, id or locale is sent.
