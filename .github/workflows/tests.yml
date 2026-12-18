@@ -373,7 +373,7 @@ jobs:
 
   migration_v5:
     if: needs.conditions.outputs.migrations == 'true' || needs.conditions.outputs.global == 'true'
-    name: 'v4 → workspace migration test (latest v4, ${{ matrix.database }}, node: 20)'
+    name: 'v4 → workspace migration test (latest v4, ${{ matrix.database }}, node: 20 → 22)'
     runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
     needs: [conditions, build]
     timeout-minutes: 30
@@ -389,14 +389,15 @@ jobs:
         database: [sqlite, postgres, mysql, mariadb]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Record the Node 20 version used for the Strapi v4 baseline, then install & build
-      # the monorepo on Node 22 (required by engines.node and node-gyp@13 / undici@8).
+      # Provision Node 20 for the standalone Strapi v4 baseline (install + seed), then
+      # switch to Node 22 for the monorepo install/build and workspace Strapi v5 validation.
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 20
-      - name: Record Node 20 version
-        id: node20
-        run: echo "version=$(node -v | sed 's/^v//')" >> "$GITHUB_OUTPUT"
+      - name: Enable Corepack and record Node 20 bin dir
+        run: |
+          corepack enable
+          echo "V4_NODE_DIR=$(dirname "$(which node)")" >> "$GITHUB_ENV"
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 22
@@ -404,25 +405,14 @@ jobs:
         uses: ./.github/actions/yarn-nm-install
       - name: Monorepo build
         uses: ./.github/actions/run-build
-      # Rebuild better-sqlite3 for Node 20's ABI while node-gyp@13 runs under Node 22.
-      - name: Rebuild better-sqlite3 for Node 20
-        run: |
-          (cd node_modules/better-sqlite3 && ../../node_modules/.bin/node-gyp rebuild --release --target="${{ steps.node20.outputs.version }}")
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 20
-      - name: Enable Corepack and verify better-sqlite3 on Node 20
-        run: |
-          corepack enable
-          node -e "const Database = require('better-sqlite3'); const db = new Database(':memory:'); db.close();"
-      # Host runs the orchestrator (run-migration-scenario.js) and workspace validation.
-      # The v4 baseline is scaffolded and seeded on the host (Node 20). Compose is
-      # only used to start postgres/mysql/mariadb services when the matrix leg needs them.
+      # Host (Node 22) runs the orchestrator, unit tests, and workspace v5 validation.
+      # Only the standalone v4 baseline install and seed use V4_NODE_DIR (Node 20).
+      # Compose is only used to start postgres/mysql/mariadb services when the matrix leg needs them.
       - name: Migration fixture unit tests
         run: yarn test:migrations:unit
       # Latest Strapi v4 line: npm dist-tag `legacy` on @strapi/strapi (resolved by the orchestrator).
       - name: Run migration integration test
-        run: timeout 25m yarn test:migrations --initial legacy --initial-node 20 --database ${{ matrix.database }} --skip-build
+        run: timeout 25m yarn test:migrations --initial legacy --initial-node 20 --workspace-node 22 --database ${{ matrix.database }} --skip-build
 
   sonarqube:
     name: SonarQube Analysis

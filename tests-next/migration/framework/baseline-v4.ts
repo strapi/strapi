@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const execa = require('execa');
+const { resolveNodeBinary } = require('./node-check');
 
 type MigrationContext = {
   REPO_ROOT: string;
@@ -19,13 +20,25 @@ type V4BaselineOpts = {
   multiplier: number;
   dbEnv: DbEnv;
   initialVersion?: string;
+  v4NodeDir?: string;
 };
+
+function prependPath(
+  env: Record<string, string | undefined>,
+  dir: string
+): Record<string, string | undefined> {
+  return {
+    ...env,
+    PATH: [dir, env.PATH].filter(Boolean).join(path.delimiter),
+  };
+}
 
 /**
  * Scaffold v4 app, prepare DB, install, seed (same DB the later stages use).
  */
 async function runV4Baseline(ctx: MigrationContext, opts: V4BaselineOpts): Promise<DbEnv> {
-  const { database, multiplier, dbEnv, initialVersion = 'legacy' } = opts;
+  const { database, multiplier, dbEnv, initialVersion = 'legacy', v4NodeDir } = opts;
+  const v4NodeBin = v4NodeDir ? resolveNodeBinary(v4NodeDir) : process.execPath;
 
   console.log('\n📁 Scaffolding Strapi v4 app...');
   await execa(
@@ -61,27 +74,29 @@ async function runV4Baseline(ctx: MigrationContext, opts: V4BaselineOpts): Promi
   fs.writeFileSync(path.join(ctx.V4_APP_DIR, 'yarn.lock'), '');
 
   console.log('\n📦 yarn install (v4 app)...');
+  const installEnv = nestedYarnInstallEnv(dbEnv);
   await execa('yarn', ['install'], {
     cwd: ctx.V4_APP_DIR,
     stdio: 'inherit',
-    env: nestedYarnInstallEnv(dbEnv),
+    env: v4NodeDir ? prependPath(installEnv, v4NodeDir) : installEnv,
   });
 
   console.log('\n🌱 Seeding v4 database...');
+  const seedEnv = {
+    ...process.env,
+    ...dbEnv,
+    SEED_MULTIPLIER: String(multiplier),
+    NODE_PATH: [path.join(ctx.REPO_ROOT, 'node_modules'), process.env.NODE_PATH]
+      .filter(Boolean)
+      .join(path.delimiter),
+  };
   await execa(
-    process.execPath,
+    v4NodeBin,
     ['--import', 'tsx', path.join('scripts', 'seed.ts'), '--multiplier', String(multiplier)],
     {
       cwd: ctx.V4_APP_DIR,
       stdio: 'inherit',
-      env: {
-        ...process.env,
-        ...dbEnv,
-        SEED_MULTIPLIER: String(multiplier),
-        NODE_PATH: [path.join(ctx.REPO_ROOT, 'node_modules'), process.env.NODE_PATH]
-          .filter(Boolean)
-          .join(path.delimiter),
-      },
+      env: v4NodeDir ? prependPath(seedEnv, v4NodeDir) : seedEnv,
     }
   );
 
