@@ -27,7 +27,7 @@ import { useUpdateLocaleMutation } from '../services/locales';
 import { isBaseQueryError } from '../utils/baseQuery';
 import { getTranslation } from '../utils/getTranslation';
 
-import { AdvancedForm, BaseForm, LOCALE_SCHEMA, SubmitButton } from './CreateLocale';
+import { AdvancedForm, BaseForm, createLocaleSchema, SubmitButton } from './CreateLocale';
 
 /* -------------------------------------------------------------------------------------------------
  * EditLocale
@@ -143,7 +143,7 @@ const EditModal = ({ id, code, isDefault, name, open, onOpenChange }: EditModalP
             name,
             isDefault,
           }}
-          validationSchema={LOCALE_SCHEMA}
+          validationSchema={createLocaleSchema(formatMessage)}
         >
           <Modal.Header>
             <Modal.Title>
