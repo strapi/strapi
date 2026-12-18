@@ -73,7 +73,12 @@ export const prefersHtmlAccept = (acceptHeader?: string): boolean => {
         htmlQuality = quality;
         htmlIndex = i;
       }
-    } else if (type === 'application/json' || type === 'application/graphql-response+json') {
+    } else if (
+      type === 'application/json' ||
+      type === 'application/graphql-response+json' ||
+      type === 'application/*' ||
+      type === '*/*'
+    ) {
       if (quality > jsonQuality) {
         jsonQuality = quality;
         jsonIndex = i;

@@ -224,17 +224,23 @@ export const createFetchBridgeHandler = (
       }
 
       if (response.body) {
-        if (!abortController.signal.aborted) {
+        const stream = Readable.fromWeb(response.body as unknown as WebReadableStream);
+        if (!abortController.signal.aborted && typeof ctx.res?.once === 'function') {
           streamingBody = true;
+          const onAbort = () => {
+            stream.destroy();
+          };
           const cleanup = () => {
+            abortController.signal.removeEventListener('abort', onAbort);
             ctx.res?.off?.('close', onClose);
             ctx.res?.off?.('finish', cleanup);
             ctx.res?.off?.('close', cleanup);
           };
-          ctx.res?.once?.('finish', cleanup);
-          ctx.res?.once?.('close', cleanup);
+          abortController.signal.addEventListener('abort', onAbort, { once: true });
+          ctx.res.once('finish', cleanup);
+          ctx.res.once('close', cleanup);
         }
-        ctx.body = Readable.fromWeb(response.body as unknown as WebReadableStream);
+        ctx.body = stream;
       }
     } finally {
       if (!streamingBody) {

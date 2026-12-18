@@ -299,4 +299,72 @@ describe('buildWebRequest', () => {
     const request = await buildWebRequest(ctx, new AbortController().signal);
     expect(request.url).toBe('http://localhost/graphql');
   });
+
+  it('destroys streamed response and detaches listeners on client disconnect', async () => {
+    const { ctx, resEmitter } = createMockCtx({ method: 'GET', url: '/graphql' });
+    let capturedSignal: AbortSignal | undefined;
+
+    const provider: GraphQLProviderInstance = {
+      async fetch(_request, context) {
+        capturedSignal = context.signal;
+        const stream = new ReadableStream({
+          start() {
+            // Keep stream open until destroyed
+          },
+        });
+        return new Response(stream, { status: 200 });
+      },
+      isPlaygroundEnabled: () => false,
+    };
+
+    const handler = createFetchBridgeHandler(provider);
+    await handler(ctx);
+
+    const bodyStream = ctx.body as Readable;
+    expect(bodyStream).toBeInstanceOf(Readable);
+    expect(resEmitter.listenerCount('close')).toBeGreaterThan(0);
+
+    resEmitter.emit('close');
+
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(bodyStream.destroyed).toBe(true);
+    expect(resEmitter.listenerCount('close')).toBe(0);
+    expect(resEmitter.listenerCount('finish')).toBe(0);
+  });
+
+  it('detaches onClose immediately when ctx.res lacks once', async () => {
+    const on = vi.fn();
+    const off = vi.fn();
+    const reqStream = Readable.from([]) as unknown as IncomingMessage;
+    const ctx: StrapiHttpRouteContext = {
+      request: {
+        method: 'GET',
+        url: '/graphql',
+        header: { host: 'localhost:1337' },
+      },
+      req: reqStream,
+      res: {
+        writableEnded: false,
+        on,
+        off,
+      } as unknown as ServerResponse,
+      state: {},
+      status: 0,
+      body: undefined,
+      set: vi.fn(),
+    };
+
+    const provider: GraphQLProviderInstance = {
+      async fetch() {
+        return new Response('ok', { status: 200 });
+      },
+      isPlaygroundEnabled: () => false,
+    };
+
+    const handler = createFetchBridgeHandler(provider);
+    await handler(ctx);
+
+    expect(on).toHaveBeenCalledWith('close', expect.any(Function));
+    expect(off).toHaveBeenCalledWith('close', on.mock.calls[0][1]);
+  });
 });
