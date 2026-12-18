@@ -142,6 +142,9 @@ const LeftMenu = ({ isFullPage = false }: { isFullPage?: boolean }) => {
   const formatLinkTitle = (link: ContentManagerLink) =>
     formatMessage({ id: link.title, defaultMessage: link.title });
 
+  const formatFolderName = (name: string) =>
+    formatMessage({ id: name, defaultMessage: name });
+
   const linkTo = (link: ContentManagerLink) => ({
     pathname: link.to,
     search: i18nLocale ? `?plugins[i18n][locale]=${i18nLocale}` : '',
@@ -208,7 +211,7 @@ const LeftMenu = ({ isFullPage = false }: { isFullPage?: boolean }) => {
     return (
       <SubNav.Folder
         key={node.id}
-        label={node.name}
+        label={formatFolderName(node.name)}
         depth={depth}
         open={!collapsedFolderTokens.includes(token)}
         onToggle={(open) => handleFolderToggle(token, open)}
@@ -289,7 +292,7 @@ const LeftMenu = ({ isFullPage = false }: { isFullPage?: boolean }) => {
                     );
                   },
                   matchFolderName: (name) => {
-                    return contains(name, trimmedSearch);
+                    return contains(formatFolderName(name), trimmedSearch);
                   },
                 }).sort((a, b) => compareLinks(a.link, b.link))
               : null;
@@ -306,7 +309,7 @@ const LeftMenu = ({ isFullPage = false }: { isFullPage?: boolean }) => {
                     endAction={
                       path.length > 0 ? (
                         <Typography variant="pi" textColor="neutral500">
-                          {path.join(' / ')}
+                          {path.map(formatFolderName).join(' / ')}
                         </Typography>
                       ) : undefined
                     }

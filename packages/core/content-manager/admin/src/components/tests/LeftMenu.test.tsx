@@ -7,6 +7,21 @@ import { LeftMenu } from '../LeftMenu';
 
 import type { Modules } from '@strapi/types';
 
+// Folder names are translated through useIntl, like the content-type link
+// titles. The shared test render passes empty messages, so tests inject
+// translations here instead. Empty by default, so existing tests are
+// unaffected; the translation test below fills it in.
+const mockMessages: Record<string, string> = {};
+
+jest.mock('react-intl', () => ({
+  ...jest.requireActual('react-intl'),
+  useIntl: () => ({
+    formatMessage: ({ id, defaultMessage }: { id: string; defaultMessage?: string }) =>
+      mockMessages[id] ?? defaultMessage ?? id,
+    locale: 'fr',
+  }),
+}));
+
 interface TestContentType {
   uid: string;
   isDisplayed: boolean;
@@ -119,6 +134,12 @@ const renderMenu = (initialEntries: string[] = ['/content-manager']) =>
   });
 
 describe('LeftMenu', () => {
+  afterEach(() => {
+    for (const key of Object.keys(mockMessages)) {
+      delete mockMessages[key];
+    }
+  });
+
   it('renders the resolved folder tree with nested groups', async () => {
     mockInit(true);
     renderMenu();
@@ -177,6 +198,33 @@ describe('LeftMenu', () => {
 
     expect(href).toContain('i18n');
     expect(href).toContain('fr');
+  });
+
+  it('translates folder names with admin translations', async () => {
+    mockMessages.Blog = 'Blogue';
+    mockMessages.Taxonomy = 'Taxonomie';
+    mockInit(true);
+    renderMenu();
+
+    expect(await screen.findByText('Blogue')).toBeInTheDocument();
+    expect(screen.getByText('Taxonomie')).toBeInTheDocument();
+    expect(screen.queryByText('Blog')).not.toBeInTheDocument();
+    expect(screen.queryByText('Taxonomy')).not.toBeInTheDocument();
+  });
+
+  it('matches search and folder paths on translated folder names', async () => {
+    mockMessages.Blog = 'Blogue';
+    mockMessages.Taxonomy = 'Taxonomie';
+    mockInit(true);
+    const { user } = renderMenu();
+
+    await screen.findByText('Blogue');
+
+    await user.type(screen.getByPlaceholderText('Search'), 'taxonomie');
+
+    expect(await screen.findByText('Blogue / Taxonomie')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Category/ })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Article' })).not.toBeInTheDocument();
   });
 
   describe('folder collapse persistence', () => {
