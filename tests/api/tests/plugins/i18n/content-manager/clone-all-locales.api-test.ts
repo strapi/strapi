@@ -42,6 +42,22 @@ const AUTHOR = {
   roles: ['clone-author'],
 };
 
+const LOCALE_FIELDS_EDITOR = {
+  email: 'clone-locale-fields@test.io',
+  password: 'Testing123!',
+  firstname: 'Locale',
+  lastname: 'Fields',
+  roles: ['clone-en-all-fields', 'clone-fr-title-only'],
+};
+
+const OWN_FIELDS_READER = {
+  email: 'clone-own-fields@test.io',
+  password: 'Testing123!',
+  firstname: 'Own',
+  lastname: 'Fields',
+  roles: ['clone-title-reader', 'clone-own-entries'],
+};
+
 type Row = {
   documentId: Data.DocumentID;
   locale: string;
@@ -59,6 +75,8 @@ describe('Content Manager: duplicate an entry in all its locales', () => {
   let rqRestricted: Client;
   let rqPartialReader: Client;
   let rqAuthor: Client;
+  let rqLocaleFields: Client;
+  let rqOwnFields: Client;
 
   const createDocument = async (uid: UID.ContentType, dataByLocale: Record<string, object>) => {
     const [[firstLocale, firstData], ...otherLocales] = Object.entries(dataByLocale);
@@ -186,8 +204,67 @@ describe('Content Manager: duplicate an entry in all its locales', () => {
               conditions: ['admin::is-creator'],
             })),
           },
+          {
+            name: 'Clone en all fields',
+            code: 'clone-en-all-fields',
+            permissions: [
+              {
+                action: 'plugin::content-manager.explorer.create',
+                subject: ARTICLE,
+                properties: { fields: ['title', 'rating'], locales: ['en'] },
+                conditions: [],
+              },
+              {
+                action: 'plugin::content-manager.explorer.read',
+                subject: ARTICLE,
+                properties: { fields: ['title', 'rating'], locales: ['en', 'fr'] },
+                conditions: [],
+              },
+            ],
+          },
+          {
+            name: 'Clone fr title only',
+            code: 'clone-fr-title-only',
+            permissions: [
+              {
+                action: 'plugin::content-manager.explorer.create',
+                subject: ARTICLE,
+                properties: { fields: ['title'], locales: ['fr'] },
+                conditions: [],
+              },
+            ],
+          },
+          {
+            name: 'Clone title reader',
+            code: 'clone-title-reader',
+            permissions: [
+              {
+                action: 'plugin::content-manager.explorer.read',
+                subject: ARTICLE,
+                properties: { fields: ['title'], locales: ['en', 'fr'] },
+                conditions: [],
+              },
+            ],
+          },
+          {
+            name: 'Clone own entries',
+            code: 'clone-own-entries',
+            permissions: ['create', 'read'].map((action) => ({
+              action: `plugin::content-manager.explorer.${action}`,
+              subject: ARTICLE,
+              properties: { fields: ['title', 'rating'], locales: ['en', 'fr'] },
+              conditions: ['admin::is-creator'],
+            })),
+          },
         ],
-        adminUsers: [SUPER_ADMIN, RESTRICTED_EDITOR, PARTIAL_READER, AUTHOR],
+        adminUsers: [
+          SUPER_ADMIN,
+          RESTRICTED_EDITOR,
+          PARTIAL_READER,
+          AUTHOR,
+          LOCALE_FIELDS_EDITOR,
+          OWN_FIELDS_READER,
+        ],
       },
     });
 
@@ -195,6 +272,8 @@ describe('Content Manager: duplicate an entry in all its locales', () => {
     rqRestricted = await createAdminClient(ctx.server, RESTRICTED_EDITOR);
     rqPartialReader = await createAdminClient(ctx.server, PARTIAL_READER);
     rqAuthor = await createAdminClient(ctx.server, AUTHOR);
+    rqLocaleFields = await createAdminClient(ctx.server, LOCALE_FIELDS_EDITOR);
+    rqOwnFields = await createAdminClient(ctx.server, OWN_FIELDS_READER);
   });
 
   afterAll(stopAllServers);
@@ -269,6 +348,45 @@ describe('Content Manager: duplicate an entry in all its locales', () => {
     expect(await findRows(ARTICLE, res.body.data.documentId)).toMatchObject([
       { locale: 'en', title: 'Hello' },
       { locale: 'fr', title: 'Bonjour' },
+    ]);
+  });
+
+  test('empties a field the user cannot create in one of the copied locales', async () => {
+    const sourceId = await createDocument(ARTICLE, {
+      en: { title: 'Hello', rating: 4 },
+      fr: { title: 'Bonjour' },
+    });
+
+    const res = await rqLocaleFields.post(allLocalesUrl(ARTICLE, sourceId), {
+      query: { locale: 'en' },
+      body: {},
+    });
+
+    expect(res.status).toBe(200);
+    expect([...res.body.meta.clonedLocales].sort()).toEqual(['en', 'fr']);
+    // One value is shared by every locale, and the user cannot create it in French
+    expect(await findRows(ARTICLE, res.body.data.documentId)).toMatchObject([
+      { locale: 'en', title: 'Hello', rating: null },
+      { locale: 'fr', title: 'Bonjour', rating: null },
+    ]);
+  });
+
+  test('empties a field the user cannot read on the source entry', async () => {
+    const sourceId = await createDocument(ARTICLE, {
+      en: { title: 'Hello', rating: 4 },
+      fr: { title: 'Bonjour' },
+    });
+
+    const res = await rqOwnFields.post(allLocalesUrl(ARTICLE, sourceId), {
+      query: { locale: 'en' },
+      body: {},
+    });
+
+    expect(res.status).toBe(200);
+    expect([...res.body.meta.clonedLocales].sort()).toEqual(['en', 'fr']);
+    expect(await findRows(ARTICLE, res.body.data.documentId)).toMatchObject([
+      { locale: 'en', title: 'Hello', rating: null },
+      { locale: 'fr', title: 'Bonjour', rating: null },
     ]);
   });
 

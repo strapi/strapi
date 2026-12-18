@@ -171,13 +171,10 @@ const documentManager = ({ strapi }: { strapi: Core.Strapi }) => {
       body: Partial<Modules.Documents.Params.Data.Input<UID.CollectionType>>,
       uid: UID.CollectionType
     ) {
-      const populate = await buildDeepPopulate(uid);
-
       const result = await strapi.documents(uid).clone({
         documentId: id,
         data: omit(body, ['id', 'documentId', 'locale']),
         locale: locales,
-        populate,
       });
 
       return result?.entries ?? [];

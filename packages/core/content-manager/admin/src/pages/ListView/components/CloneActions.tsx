@@ -478,6 +478,7 @@ const CloneAllLocalesAction: DocumentActionComponent = ({
   };
 };
 
+CloneAllLocalesAction.type = 'clone';
 CloneAllLocalesAction.position = ['header', 'table-row'];
 
 /* -------------------------------------------------------------------------------------------------
