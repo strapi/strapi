@@ -5,6 +5,7 @@ import {
   bootstrap,
   getOperationLimitsWarning,
   getTelemetryProviderName,
+  prefersHtmlAccept,
   resolveLandingPageEnabled,
 } from '../bootstrap';
 import type { GraphQLProviderModule } from '../providers';
@@ -309,7 +310,12 @@ describe('bootstrap provider integration & operation-limit warning', () => {
     const [[routes]] = (strapi.server.routes as ReturnType<typeof vi.fn>).mock.calls;
     const [authMiddleware] = routes[0].handler;
 
-    for (const accept of ['application/json, text/html;q=0.1', 'text/html;q=0']) {
+    for (const accept of [
+      'application/json, text/html;q=0.1',
+      'text/html;q=0',
+      'text/html;q=0.1, */*;q=1',
+      'text/html;q=0.5, application/*;q=0.9',
+    ]) {
       const ctx = {
         request: {
           method: 'GET',
@@ -325,7 +331,14 @@ describe('bootstrap provider integration & operation-limit warning', () => {
       expect(next).not.toHaveBeenCalled();
     }
 
-    expect(strapi.auth.authenticate).toHaveBeenCalledTimes(2);
+    expect(strapi.auth.authenticate).toHaveBeenCalledTimes(4);
+    expect(
+      prefersHtmlAccept(
+        'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8'
+      )
+    ).toBe(true);
+    expect(prefersHtmlAccept('text/html;q=0.1, */*;q=1')).toBe(false);
+    expect(prefersHtmlAccept('text/html;q=0.5, application/*;q=0.9')).toBe(false);
   });
 
   it('passes providerOptions through to provider.init without mutating them and hooks destroy', async () => {

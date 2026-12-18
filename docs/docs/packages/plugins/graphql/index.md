@@ -66,7 +66,8 @@ The `content-api` service ([`services/content-api/`](https://github.com/strapi/s
 Any Fetch-compatible GraphQL server can be passed as a `{ init }` module (for example wrapping `graphql-http/lib/use/fetch`):
 
 ```ts
-import { factories } from '@strapi/core';
+import { factories } from '@strapi/strapi';
+import { GraphQLError } from 'graphql';
 import { createHandler } from 'graphql-http/lib/use/fetch';
 
 export default factories.createGraphQLProvider({
@@ -74,11 +75,16 @@ export default factories.createGraphQLProvider({
     const handler = createHandler({
       schema,
       validationRules,
-      onOperation: (_req, _args, result) => {
-        if (result.errors) {
-          result.errors = result.errors.map((err) => formatError(err.toJSON(), err) as never);
-        }
-        return result;
+      formatError(err) {
+        const gqlErr = err instanceof GraphQLError ? err : new GraphQLError(String(err));
+        const formatted = formatError(gqlErr.toJSON(), err);
+        return new GraphQLError(formatted.message, {
+          nodes: gqlErr.nodes,
+          source: gqlErr.source,
+          positions: gqlErr.positions,
+          path: formatted.path,
+          extensions: formatted.extensions,
+        });
       },
     });
     return {
