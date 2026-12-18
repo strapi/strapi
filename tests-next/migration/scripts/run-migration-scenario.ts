@@ -43,6 +43,7 @@ const { buildScenarioFromFlags } = require('../framework/build-scenario');
 const {
   assertNodeMajor,
   assertNodeMajorForBinary,
+  getNodeMajorForBinary,
   resolveNodeBinary,
 } = require('../framework/node-check');
 const { materializeScenarioVersions } = require('../framework/resolve-strapi-version');
@@ -175,14 +176,14 @@ function resolveV4NodeDir(): string | undefined {
 
 /**
  * Validate --initial-node and --workspace-node.
- * When --v4-node-dir / V4_NODE_DIR is set, --initial-node checks that binary and
- * --workspace-node checks the host process. Otherwise both check the single host process.
+ * For v4-scaffold baselines with --v4-node-dir / V4_NODE_DIR, --initial-node checks that binary
+ * and --workspace-node checks the host process. Otherwise both check the single host process.
  */
-function assertNodeMajors(v4NodeDir: string | undefined): void {
+function assertNodeMajors(v4NodeDir: string | undefined, baselineType: string): void {
   const initial = argv.initialNode as number | undefined;
   const workspace = (argv.workspaceNode ?? argv.finalNode) as number | undefined;
 
-  if (v4NodeDir) {
+  if (baselineType === 'v4-scaffold' && v4NodeDir) {
     const v4NodeBin = resolveNodeBinary(v4NodeDir);
     assertNodeMajorForBinary(v4NodeBin, initial, 'initial-node');
     assertNodeMajor(workspace, 'workspace-node');
@@ -362,7 +363,8 @@ async function run(): Promise<void> {
 
   assertCliInitialOrScenario();
   const v4NodeDir = resolveV4NodeDir();
-  assertNodeMajors(v4NodeDir);
+  const { scenario, sourceLabel } = resolveScenario();
+  assertNodeMajors(v4NodeDir, scenario.baseline.type);
 
   const database = resolveDatabase();
   const multiplier = resolveMultiplier();
@@ -372,12 +374,11 @@ async function run(): Promise<void> {
     skipBuild: argv.skipBuild,
   });
 
-  const { scenario, sourceLabel } = resolveScenario();
-
   const dataOrigin =
     scenario.dataOrigin != null ? scenario.dataOrigin : inferDataOrigin(scenario.baseline);
-  if (scenario.baseline.type === 'v4-scaffold' && !v4NodeDir) {
-    assertNodeForV4();
+  if (scenario.baseline.type === 'v4-scaffold') {
+    const v4Major = v4NodeDir ? getNodeMajorForBinary(resolveNodeBinary(v4NodeDir)) : undefined;
+    assertNodeForV4(v4Major);
   }
 
   const composeProject = process.env.STRAPI_MIGRATION_COMPOSE_PROJECT || 'strapi_migration_v5';

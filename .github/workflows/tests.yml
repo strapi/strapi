@@ -394,10 +394,8 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 20
-      - name: Enable Corepack and record Node 20 bin dir
-        run: |
-          corepack enable
-          echo "V4_NODE_DIR=$(dirname "$(which node)")" >> "$GITHUB_ENV"
+      - name: Record Node 20 bin dir
+        run: echo "V4_NODE_DIR=$(node -p 'path.dirname(process.execPath)')" >> "$GITHUB_ENV"
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 22

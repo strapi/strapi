@@ -29,4 +29,24 @@ describe('node-check', () => {
       assertNodeMajorForBinary(process.execPath, undefined, 'initial-node')
     ).not.toThrow();
   });
+
+  it('logs and exits with code 1 when assertNodeMajorForBinary sees a mismatch', () => {
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const exitSpy = jest.spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('process.exit');
+    }) as never);
+
+    try {
+      expect(() =>
+        assertNodeMajorForBinary(process.execPath, getNodeMajor() + 1, 'initial-node')
+      ).toThrow('process.exit');
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('--initial-node requires major')
+      );
+      expect(exitSpy).toHaveBeenCalledWith(1);
+    } finally {
+      errorSpy.mockRestore();
+      exitSpy.mockRestore();
+    }
+  });
 });
