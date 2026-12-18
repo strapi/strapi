@@ -17,9 +17,11 @@ describe('Upload GraphQL extension', () => {
     getNamePaths: jest.Mock;
   };
   let resolvers: Record<string, Resolver>;
+  let isActive: jest.Mock;
   let isFolderCRUDEnabled: boolean;
   let model: { uid: string; attributes?: Record<string, { private?: boolean }> };
   let types: Array<{ name?: string; type?: string }>;
+  let resolversConfig: Record<string, { middlewares?: Array<(...args: any[]) => unknown> }>;
 
   const install = () => {
     mockDbFindOne = jest.fn();
@@ -30,6 +32,7 @@ describe('Upload GraphQL extension', () => {
       getNamePaths: jest.fn(),
     };
     resolvers = {};
+    isActive = jest.fn().mockReturnValue(false);
 
     const nexus = {
       inputObjectType: jest.fn((config) => config),
@@ -50,14 +53,20 @@ describe('Upload GraphQL extension', () => {
           disableMutations: jest.fn(),
           field: () => ({ disable: jest.fn(), disableOutput: jest.fn() }),
         }),
-        use(register: (ctx: { nexus: unknown }) => { types: typeof types }) {
-          types = register({ nexus }).types;
+        use(
+          register: (ctx: { nexus: unknown }) => {
+            types: typeof types;
+            resolversConfig: typeof resolversConfig;
+          }
+        ) {
+          ({ types, resolversConfig } = register({ nexus }));
         },
       },
       utils: { naming: { getTypeName: () => 'UploadFile' } },
     };
 
     const strapi = {
+      contentAPI: { permissions: { checker: { isActive } } },
       getModel: jest.fn(() => model),
       db: { query: jest.fn().mockReturnValue({ findOne: mockDbFindOne }) },
       plugin(name: string) {
@@ -163,6 +172,97 @@ describe('Upload GraphQL extension', () => {
 
       expect(result).toBeNull();
       expect(mockUploadService.remove).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a caller whose permissions carry data rules (end-users)', () => {
+    const context = {
+      state: { auth: { strategy: 'end-users', credentials: { documentId: 'u' } } },
+    };
+
+    beforeEach(() => {
+      isActive.mockReturnValue(true);
+    });
+
+    it('refuses updateUploadFile and changes nothing', async () => {
+      await expect(
+        resolvers.updateUploadFile(null, { id: '7', info: { name: 'x' } }, context)
+      ).rejects.toMatchObject({ name: 'ForbiddenError' });
+
+      expect(isActive).toHaveBeenCalledWith(context.state.auth);
+      expect(mockDbFindOne).not.toHaveBeenCalled();
+      expect(mockUploadService.updateFileInfo).not.toHaveBeenCalled();
+    });
+
+    it('refuses deleteUploadFile and removes nothing', async () => {
+      await expect(resolvers.deleteUploadFile(null, { id: '7' }, context)).rejects.toMatchObject({
+        name: 'ForbiddenError',
+      });
+
+      expect(mockUploadService.findOne).not.toHaveBeenCalled();
+      expect(mockUploadService.remove).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the file queries of a caller whose permissions carry data rules', () => {
+    const queries = ['Query.uploadFiles', 'Query.uploadFiles_connection', 'Query.uploadFile'];
+
+    it.each(queries)('refuses %s before it resolves anything', async (name) => {
+      const context = {
+        state: { auth: { strategy: 'end-users', credentials: { documentId: 'u' } } },
+      };
+      const resolve = jest.fn();
+      const [middleware] = resolversConfig[name].middlewares!;
+
+      isActive.mockReturnValue(true);
+
+      await expect(middleware(resolve, null, {}, context, {})).rejects.toMatchObject({
+        name: 'ForbiddenError',
+      });
+      expect(resolve).not.toHaveBeenCalled();
+    });
+
+    it.each(queries)(
+      'leaves %s to a request with no credentials (the Public role)',
+      async (name) => {
+        const context = { state: { auth: { strategy: 'end-users', credentials: null } } };
+        const resolve = jest.fn().mockResolvedValue([file]);
+        const [middleware] = resolversConfig[name].middlewares!;
+
+        isActive.mockReturnValue(true);
+
+        await expect(middleware(resolve, null, {}, context, {})).resolves.toEqual([file]);
+      }
+    );
+
+    it.each(queries)('leaves %s to every other caller', async (name) => {
+      const context = { state: { auth: { strategy: 'api-token' } } };
+      const resolve = jest.fn().mockResolvedValue([file]);
+      const [middleware] = resolversConfig[name].middlewares!;
+
+      await expect(middleware(resolve, null, {}, context, {})).resolves.toEqual([file]);
+    });
+  });
+
+  describe('every other caller (API token, Users & Permissions, admin)', () => {
+    const context = { state: { auth: { strategy: 'api-token' } } };
+
+    it('still updates a file by id', async () => {
+      mockUploadService.updateFileInfo.mockResolvedValue(file);
+
+      await resolvers.updateUploadFile(null, { id: '7', info: { name: 'x' } }, context);
+
+      expect(isActive).toHaveBeenCalledWith(context.state.auth);
+      expect(mockUploadService.updateFileInfo).toHaveBeenCalledWith('7', { name: 'x' });
+    });
+
+    it('still deletes a file by id', async () => {
+      mockUploadService.findOne.mockResolvedValue(file);
+      mockUploadService.remove.mockResolvedValue(file);
+
+      await resolvers.deleteUploadFile(null, { id: '7' }, context);
+
+      expect(mockUploadService.remove).toHaveBeenCalledWith(file);
     });
   });
 

@@ -2,7 +2,7 @@ import { has, isPlainObject } from 'lodash';
 import { hooks } from '@strapi/utils';
 
 import * as domain from '../domain';
-import type { Permission } from '../domain/permission';
+import type { ConditionRef, Permission } from '../domain/permission';
 import type { PermissionRule } from '../types';
 
 export interface PermissionEngineHooks {
@@ -47,8 +47,8 @@ const createEngineHooks = (): PermissionEngineHooks => ({
 /**
  * Create a context from a domain {@link Permission} used by the validate hooks
  */
-const createValidateContext = (permission: Permission) => ({
-  get permission(): Readonly<Permission> {
+const createValidateContext = (permission: Permission<ConditionRef>) => ({
+  get permission(): Readonly<Permission<ConditionRef>> {
     return clonePermission(permission);
   },
 });
@@ -56,13 +56,16 @@ const createValidateContext = (permission: Permission) => ({
 /**
  * Create a context from a domain {@link Permission} used by the before valuate hook
  */
-const createBeforeEvaluateContext = (permission: Permission) => ({
-  get permission(): Readonly<Permission> {
+const createBeforeEvaluateContext = (permission: Permission<ConditionRef>) => ({
+  get permission(): Readonly<Permission<ConditionRef>> {
     return clonePermission(permission);
   },
 
   addCondition(condition: string) {
-    Object.assign(permission, domain.permission.addCondition(condition, permission));
+    Object.assign(
+      permission, // Adds a name, which a list of refs holds as well
+      domain.permission.addCondition(condition, permission as Permission)
+    );
 
     return this;
   },
@@ -121,7 +124,7 @@ const createWillRegisterContext = ({ permission, options }: WillRegisterContextP
  * A permission whose properties a typed handler reads as `unknown`, except `fields`, which the
  * engine passes to CASL as a list of field names ({@link PermissionRule}).
  */
-export type TypedPermission = Omit<Permission, 'properties'> & {
+export type TypedPermission = Omit<Permission<ConditionRef>, 'properties'> & {
   properties?: Record<string, unknown> & NonNullable<PermissionRule['properties']>;
 };
 

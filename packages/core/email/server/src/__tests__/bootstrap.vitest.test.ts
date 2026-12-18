@@ -23,6 +23,7 @@ const createStrapiMock = (provider = 'sendmail') => {
       }),
     },
     log: { warn },
+    db: { lifecycles: { subscribe: vi.fn() }, query: vi.fn() },
     plugin: vi.fn((name: string) => {
       if (name === 'email') {
         return emailPlugin;
@@ -70,5 +71,19 @@ describe('Email plugin bootstrap', () => {
     await bootstrap({ strapi });
 
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('always registers the template permissions, so roles keep the grants they hold', async () => {
+    // No template is registered: the permissions still exist, or the admin would delete the stored
+    // grants of every role on this boot
+    const { strapi, registerMany } = createStrapiMock();
+
+    await bootstrap({ strapi });
+
+    const uids = registerMany.mock.calls.flatMap(([actions]) =>
+      actions.map(({ uid }: { uid: string }) => uid)
+    );
+
+    expect(uids).toEqual(['settings.read', 'templates.read', 'templates.update']);
   });
 });
