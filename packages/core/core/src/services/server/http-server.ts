@@ -1,24 +1,17 @@
-import http from 'http';
-import type { Socket } from 'net';
-import Koa from 'koa';
+import http from 'node:http';
+import type { Socket } from 'node:net';
 import type { Core } from '@strapi/types';
 
 export interface Server extends http.Server {
   destroy: () => Promise<void>;
 }
 
-const createHTTPServer = (strapi: Core.Strapi, koaApp: Koa): Server => {
+/**
+ * Thin standalone Node `http.Server` wrapper over Strapi's public `toNodeHandler()` listener.
+ * Uses the exact same request/upgrade boundary available to external host servers.
+ */
+const createHTTPServer = (strapi: Core.Strapi, listener: http.RequestListener): Server => {
   const connections = new Set<Socket>();
-
-  // lazy creation of the request listener
-  let handler: http.RequestListener;
-  const listener: http.RequestListener = function handleRequest(req, res) {
-    if (!handler) {
-      handler = koaApp.callback();
-    }
-
-    return handler(req, res);
-  };
 
   const options = strapi.config.get<http.ServerOptions>('server.http.serverOptions', {});
 
