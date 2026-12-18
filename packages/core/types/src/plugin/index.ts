@@ -105,7 +105,8 @@ type ExtensionOptions = {
 /**
  * The value of an `ExtensionOptions` member without `undefined`, or its default when nothing else
  * is left. A generic wrapper can pass `{ controllers: undefined }` or `{ routes: undefined }`
- * explicitly: the member then keeps its default instead of becoming `undefined`.
+ * explicitly: the member then keeps its default instead of becoming `undefined`. An optional key
+ * (`Plugin.Extension<Partial<Options>>`) gives the declared type.
  */
 type ExtensionOption<TValue, TDefault> = [Exclude<TValue, undefined>] extends [never]
   ? TDefault
@@ -149,11 +150,11 @@ export type ExtensionPlugin<TOptions extends ExtensionOptions = ExtensionOptions
   'config' | 'controllers' | 'routes' | 'contentTypes'
 > & {
   config: Record<string, unknown>;
-  controllers: TOptions extends { controllers: infer TControllers }
-    ? ExtensionOption<TControllers, Record<string, Factory<Controller>>>
+  controllers: 'controllers' extends keyof TOptions
+    ? ExtensionOption<TOptions['controllers'], Record<string, Factory<Controller>>>
     : Record<string, Factory<Controller>>;
-  routes: TOptions extends { routes: infer TRoutes }
-    ? ExtensionOption<TRoutes, ExtensionRoutes>
+  routes: 'routes' extends keyof TOptions
+    ? ExtensionOption<TOptions['routes'], ExtensionRoutes>
     : ExtensionRoutes;
   contentTypes: Record<string, { schema: ExtensionContentTypeSchema }>;
 };
@@ -168,6 +169,11 @@ export type ExtensionPlugin<TOptions extends ExtensionOptions = ExtensionOptions
  * API router of a core plugin is a function (`ContentApiRoutesFactory`), so that branch never runs
  * and the route is not added. With the routes type of the plugin, as in the example, that narrowing
  * fails to compile.
+ *
+ * The return type keeps the options, so a chained extension stays typed. To replace a member with
+ * another valid shape, declare that shape in the options, e.g.
+ * `routes: { 'content-api': Core.RouterInput | Plugin.ContentApiRoutesFactory }`: the swap then
+ * compiles without a cast. An `as` cast remains the fallback.
  *
  * @example
  * ```ts

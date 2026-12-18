@@ -124,6 +124,8 @@ The default routes type is the union of the shapes that a plugin can hold when t
 
 The content API router of users-permissions, upload, i18n, email and content-type-builder comes from `createContentApiRoutesFactory` in [`content-api-router.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/utils/src/content-api-router.ts). It is a function that also exposes its routes as `.routes` (`Plugin.ContentApiRoutesFactory`). Do not narrow it with `typeof router !== 'function'` before you push a route: the check is always false for these routers, so the push never runs and Strapi does not register the route. With the routes type of the plugin, as in the example, that narrowing fails to compile.
 
+The return type of `Plugin.Extension` keeps the options, so a chained extension stays typed. Strapi accepts any valid plugin as the return value, but the narrowed type rejects a member replaced with another shape, for example a `ContentApiRoutesFactory` replaced with a router object. To replace a member, declare the new shape in the options, for example `routes: { 'content-api': Core.RouterInput | Plugin.ContentApiRoutesFactory }`: the swap then compiles without a cast. An `as` cast remains the fallback.
+
 ## Registry replacement
 
 In `register` or `bootstrap`, code can replace or wrap entries in the registries. See [Container and registries](./03-container-and-registries.md#registry-operations) for the exact rules.

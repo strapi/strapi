@@ -152,15 +152,27 @@ true satisfies Assert<
     Plugin.ExtensionPlugin<UsersPermissionsOptions>
   >
 >;
+// Optional keys give the declared types, as required keys do.
+true satisfies Assert<
+  IsEqual<
+    Plugin.ExtensionPlugin<{
+      controllers?: UsersPermissionsOptions['controllers'];
+      routes?: UsersPermissionsOptions['routes'];
+    }>,
+    Plugin.ExtensionPlugin<UsersPermissionsOptions>
+  >
+>;
+true satisfies Assert<
+  IsEqual<
+    Plugin.ExtensionPlugin<{ routes?: UsersPermissionsOptions['routes'] }>['controllers'],
+    Plugin.ExtensionPlugin['controllers']
+  >
+>;
+
 // A wrapper that forwards its own optional options: `user` keeps the controllers option, and the
 // route push compiles with the routes option.
 type WrapperOptions = Partial<UsersPermissionsOptions>;
-export const wrapExtension = (
-  options: WrapperOptions
-): Plugin.Extension<{
-  controllers: WrapperOptions['controllers'];
-  routes: WrapperOptions['routes'];
-}> => {
+export const wrapExtension = (options: WrapperOptions): Plugin.Extension<WrapperOptions> => {
   return (plugin) => {
     plugin.routes['content-api'].routes.push({ method: 'GET', path: '/', handler: 'user.me' });
     plugin.controllers.user.me = async () => {};
@@ -177,6 +189,30 @@ export const undefinedOptionsExtension: Plugin.Extension<{
   plugin.controllers.user.me = async () => {};
   // @ts-expect-error the default routes: a router may have no `.routes`.
   plugin.routes['content-api'].routes.push({ method: 'GET', path: '/', handler: 'user.me' });
+  return plugin;
+};
+
+// The return type keeps the options: swapping the content API router for another shape fails with
+// the narrowed routes option, and compiles when the option declares that shape.
+declare const plainContentApiFactory: (params: { strapi: Core.Strapi }) => Core.RouterInput;
+export const narrowedSwapExtension: Plugin.Extension<UsersPermissionsOptions> = (plugin) => {
+  // @ts-expect-error the routes option declares a `ContentApiRoutesFactory`, not a plain factory.
+  plugin.routes['content-api'] = plainContentApiFactory;
+  // @ts-expect-error the routes option declares a `ContentApiRoutesFactory`, not a router object.
+  plugin.routes['content-api'] = { type: 'content-api', routes: [] };
+  return plugin;
+};
+export const unionSwapExtension: Plugin.Extension<{
+  routes: {
+    admin: Core.RouterInput;
+    'content-api':
+      | Core.RouterInput
+      | Plugin.ContentApiRoutesFactory
+      | ((params: { strapi: Core.Strapi }) => Core.RouterInput);
+  };
+}> = (plugin) => {
+  plugin.routes['content-api'] = plainContentApiFactory;
+  plugin.routes['content-api'] = { type: 'content-api', routes: [] };
   return plugin;
 };
 
