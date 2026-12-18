@@ -7,6 +7,11 @@ import {
   matchStrapiRoutePath,
   validateStrapiRoutePath,
 } from '../route-registry';
+import {
+  createHonoRouteMatcher,
+  createKoaRouteMatcher,
+  type RouteMatcherAdapter,
+} from '../route-matchers';
 import { createServer } from '../index';
 import requestCtx from '../../request-context';
 
@@ -82,6 +87,93 @@ describe('Strapi RouteRegistry & path syntax validation', () => {
         info: { apiName: 'article' },
       },
     ]);
+  });
+});
+
+describe.each<{
+  name: string;
+  create: (r: ReturnType<typeof createRouteRegistry>) => RouteMatcherAdapter;
+}>([
+  { name: 'hono', create: createHonoRouteMatcher },
+  { name: 'koa', create: createKoaRouteMatcher },
+])('Swappable RouteMatcherAdapter parity ($name)', ({ create }) => {
+  it('executes identical Strapi HttpContext handlers, middlewares, cookies, and replaceRoute()', async () => {
+    const registry = createRouteRegistry();
+    registry.use('/api', async (ctx, next) => {
+      ctx.state.scoped = true;
+      ctx.response.set('x-scoped', 'yes');
+      return next();
+    });
+    registry.add({
+      method: 'GET',
+      prefix: '/api',
+      path: '/articles/:id',
+      handler(ctx) {
+        return ctx.response.json({
+          id: ctx.params.id,
+          scoped: ctx.state.scoped,
+          als: requestCtx.get()?.state?.scoped,
+        });
+      },
+    });
+    registry.add({
+      method: 'POST',
+      path: '/cookies',
+      async handler(ctx) {
+        const body = await ctx.json<{ name: string }>();
+        ctx.cookies.set('a', body.name, { httpOnly: true, path: '/' });
+        ctx.cookies.set('b', '2', { sameSite: 'Lax', path: '/' });
+        return ctx.response.created({ ok: true });
+      },
+    });
+    registry.add({
+      method: 'GET',
+      path: '/optional/:uid?',
+      handler(ctx) {
+        return ctx.response.json({ uid: ctx.params.uid ?? null });
+      },
+    });
+
+    const matcher = create(registry);
+
+    const res = await matcher.match(new Request('http://localhost/api/articles/99'));
+    expect(res?.status).toBe(200);
+    expect(res?.headers.get('x-scoped')).toBe('yes');
+    await expect(res?.json()).resolves.toEqual({ id: '99', scoped: true, als: true });
+
+    const unmatched = await matcher.match(new Request('http://localhost/nope'));
+    expect(unmatched).toBeUndefined();
+
+    const cookieRes = await matcher.match(
+      new Request('http://localhost/cookies', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'strapi' }),
+      })
+    );
+    expect(cookieRes?.status).toBe(201);
+    const setCookies = (
+      cookieRes?.headers as Headers & { getSetCookie?: () => string[] }
+    )?.getSetCookie?.();
+    expect(setCookies).toHaveLength(2);
+
+    await expect(
+      (await matcher.match(new Request('http://localhost/optional')))?.json()
+    ).resolves.toEqual({ uid: null });
+    await expect(
+      (await matcher.match(new Request('http://localhost/optional/v6')))?.json()
+    ).resolves.toEqual({ uid: 'v6' });
+
+    registry.replace('GET', '/optional/:uid?', {
+      method: 'GET',
+      path: '/optional/:uid?',
+      handler(ctx) {
+        return ctx.response.json({ replaced: true, uid: ctx.params.uid ?? null });
+      },
+    });
+    await expect(
+      (await matcher.match(new Request('http://localhost/optional/v6')))?.json()
+    ).resolves.toEqual({ replaced: true, uid: 'v6' });
   });
 });
 

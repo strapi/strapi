@@ -1,6 +1,7 @@
 import { Readable } from 'node:stream';
 import Koa from 'koa';
 import Router from '@koa/router';
+import { Hono } from 'hono';
 import type { Modules } from '@strapi/types';
 
 import { applyContextHeadersToResponse, createHttpContext } from './http-context';
@@ -61,6 +62,9 @@ export const matchesMiddlewareScope = (
   const normalized = scopePath.endsWith('/*') ? scopePath.slice(0, -2) : scopePath;
   return requestPath === normalized || requestPath.startsWith(`${normalized}/`);
 };
+
+/** Translates Strapi's path syntax into Hono's route pattern syntax. */
+export const toHonoPath = (strapiPath: string): string => strapiPath;
 
 /** Translates Strapi's path syntax into `@koa/router`'s pattern syntax. */
 export const toKoaPath = (strapiPath: string): string => {
@@ -251,6 +255,73 @@ export const createKoaRouteMatcher = (registry: RouteRegistry): RouteMatcherAdap
         request.clone(),
         extractSocketInfo(env as NodeBindingsEnv | undefined)
       );
+      if (response.headers.get('x-strapi-unmatched') === '1') {
+        return undefined;
+      }
+      return response;
+    },
+  };
+};
+
+/**
+ * Hono-backed implementation of `RouteMatcherAdapter` (default v6 matcher).
+ * Hono is strictly an internal implementation detail — routes and handlers only see `HttpContext`.
+ */
+export const createHonoRouteMatcher = (registry: RouteRegistry): RouteMatcherAdapter => {
+  let compiledVersion = -1;
+  let hono: Hono<{ Bindings: NodeBindingsEnv }> | undefined;
+
+  const compile = () => {
+    const app = new Hono<{ Bindings: NodeBindingsEnv }>();
+    const registeredMiddlewares = registry.getMiddlewares();
+
+    app.notFound(() => new Response(null, { status: 404, headers: { 'x-strapi-unmatched': '1' } }));
+
+    for (const route of registry.getRoutes()) {
+      const honoPath = toHonoPath(route.path);
+      const methodKey = route.method.toLowerCase() as Lowercase<HttpMethod>;
+
+      const routeHandler = async (c: any) => {
+        const socketInfo = extractSocketInfo(c.env);
+        const rawParams = c.req.param() as Record<string, string | undefined>;
+        const params: Record<string, string> = {};
+        for (const [key, value] of Object.entries(rawParams)) {
+          if (value !== undefined) {
+            params[key] = value;
+          }
+        }
+
+        const ctx = createHttpContext({
+          request: c.req.raw,
+          params,
+          ip: socketInfo?.remoteAddress,
+          secure: socketInfo?.encrypted,
+        });
+
+        const scopedMiddlewares = registeredMiddlewares
+          .filter((entry) => matchesMiddlewareScope(entry.path, ctx.path))
+          .map((entry) => entry.middleware);
+
+        const chain = [...scopedMiddlewares, ...(route.middlewares ?? [])];
+        return executePipeline(ctx, chain, route.handler);
+      };
+
+      if (methodKey === 'all') {
+        app.all(honoPath, routeHandler);
+      } else {
+        app.on(route.method, honoPath, routeHandler);
+      }
+    }
+
+    compiledVersion = registry.version;
+    hono = app;
+    return app;
+  };
+
+  return {
+    async match(request: Request, env?: unknown): Promise<Response | undefined> {
+      const app = hono && compiledVersion === registry.version ? hono : compile();
+      const response = await app.fetch(request, env as NodeBindingsEnv | undefined);
       if (response.headers.get('x-strapi-unmatched') === '1') {
         return undefined;
       }
