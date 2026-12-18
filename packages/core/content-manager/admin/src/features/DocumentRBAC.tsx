@@ -91,17 +91,28 @@ const DocumentRBAC = ({ children, permissions, model }: DocumentRBACProps) => {
     rawQuery
   );
 
+  /**
+   * `contentTypePermissions` is a flat list, so we select the permissions of a given action
+   * (e.g. `plugin::content-manager.explorer.create` -> `create`) by the last segment of their action.
+   */
+  const getPermissionsByAction = (action: string) =>
+    contentTypePermissions.filter(
+      (permission) => permission.action.split('.').slice(-1)[0] === action
+    );
+
   const canCreateFields =
     !isLoading && allowedActions.canCreate
-      ? extractAndDedupeFields(contentTypePermissions.create)
+      ? extractAndDedupeFields(getPermissionsByAction('create'))
       : [];
 
   const canReadFields =
-    !isLoading && allowedActions.canRead ? extractAndDedupeFields(contentTypePermissions.read) : [];
+    !isLoading && allowedActions.canRead
+      ? extractAndDedupeFields(getPermissionsByAction('read'))
+      : [];
 
   const canUpdateFields =
     !isLoading && allowedActions.canUpdate
-      ? extractAndDedupeFields(contentTypePermissions.update)
+      ? extractAndDedupeFields(getPermissionsByAction('update'))
       : [];
 
   /**

@@ -47,7 +47,7 @@ const ApplicationInfoPage = () => {
 
   const {
     allowedActions: { canRead, canUpdate },
-  } = useRBAC(Object.values({ ...settings?.['project-settings'] }).flat());
+  } = useRBAC(Object.values(settings?.['project-settings'] ?? {}).flat());
 
   const handleSubmit: React.FormEventHandler<HTMLFormElement> = (e) => {
     e.preventDefault();
