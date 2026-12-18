@@ -8,3 +8,15 @@ const findReferencesQuerySchema = z.object({
 });
 
 export const validateFindReferencesQuery = validateZodSchema(findReferencesQuerySchema);
+
+const uniqueIds = z
+  .array(z.number().int().positive())
+  .default([])
+  .transform((ids) => [...new Set(ids)]);
+
+const findUsageCountsBodySchema = z.object({
+  fileIds: uniqueIds,
+  folderIds: uniqueIds,
+});
+
+export const validateFindUsageCountsBody = validateZodSchema(findUsageCountsBodySchema);

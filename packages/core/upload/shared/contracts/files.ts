@@ -242,6 +242,54 @@ export declare namespace GetFileReferences {
   }
 }
 
+/** A file and the number of documents that use it; `0` when it is unused */
+export interface FileUsageCount {
+  id: Data.ID;
+  name: string;
+  documents: number;
+}
+
+/**
+ * POST /upload/files/usage-count - Count the documents that use a selection of files and folders
+ *
+ * Documents are counted once, whatever their versions and locales, and whatever the read
+ * permissions of the user. A folder counts the files of all its subfolders.
+ */
+export declare namespace GetFilesUsageCount {
+  export interface Request {
+    body: {
+      fileIds?: Data.ID[];
+      folderIds?: Data.ID[];
+    };
+  }
+
+  export interface Response {
+    data: {
+      /** The selected files, in the order of the request */
+      files: FileUsageCount[];
+      /** The selected folders, in the order of the request */
+      folders: {
+        id: Data.ID;
+        /** The files inside, subfolders included */
+        assets: number;
+        /** The unique documents using a file inside */
+        documents: number;
+        /** The files inside that are used */
+        usedFiles: FileUsageCount[];
+      }[];
+    };
+    meta: {
+      /**
+       * `assets` and `usedAssets` count each file of the selection once, and `total` each
+       * document once. `published` and `requiredField` are not buckets of `total`: documents with
+       * a selected file in a published version, and in a required media field.
+       */
+      counts: Record<'assets' | 'usedAssets' | 'total' | 'published' | 'requiredField', number>;
+    };
+    error?: errors.ApplicationError | errors.ValidationError;
+  }
+}
+
 /**
  * POST /upload/actions/bulk-delete - Delete Files
  */

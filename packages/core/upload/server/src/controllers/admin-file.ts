@@ -8,7 +8,10 @@ import { ACTIONS, ASSET_USAGE_FUTURE_FLAG, FILE_MODEL_UID } from '../constants';
 import { findEntityAndCheckPermissions } from './utils/find-entity-and-check-permissions';
 import { extractIsUsedFilter } from './utils/is-used-filter';
 import { validateGenerateAIMetadataBody } from './validation/admin/ai-metadata';
-import { validateFindReferencesQuery } from './validation/admin/asset-references';
+import {
+  validateFindReferencesQuery,
+  validateFindUsageCountsBody,
+} from './validation/admin/asset-references';
 
 const addUsageFilter = <TQuery extends { filters?: object }>(query: TQuery, isUsed: boolean) => {
   const usageFilter = {
@@ -115,6 +118,23 @@ export default {
       ...query,
       userAbility,
     });
+  },
+
+  /**
+   * `POST /upload/files/usage-count`
+   *
+   * How many documents use a selection of files and folders, before it is deleted. A POST, as the
+   * selection can hold thousands of ids. The counts include the documents the user cannot read,
+   * without telling anything else about them.
+   */
+  async findUsageCounts(ctx: Context) {
+    if (!strapi.features.future.isEnabled(ASSET_USAGE_FUTURE_FLAG)) {
+      return ctx.notFound();
+    }
+
+    const selection = await validateFindUsageCountsBody(ctx.request.body ?? {});
+
+    ctx.body = await getService('assetReferences').findUsageCounts(selection);
   },
 
   async destroy(ctx: Context) {
