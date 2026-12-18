@@ -75,7 +75,17 @@ export const getStrapiPinTargetVersion = (project: AppProject): Version.SemVer =
     return semVerFactory(declared);
   }
 
-  const minVersion = semver.minVersion(declared);
+  // semver 7.8 rejects some ranges that earlier versions accepted, such as `5.x.0`: fall back to
+  // `coerce`, which reads `5.x.0` as `5.0.0`
+  let minVersion: semver.SemVer | null = null;
+
+  try {
+    minVersion = semver.minVersion(declared);
+  } catch {
+    // Fall back to coerce below
+  }
+
+  minVersion ??= semver.coerce(declared);
 
   if (minVersion) {
     return semVerFactory(minVersion.version);

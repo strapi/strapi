@@ -150,6 +150,26 @@ const reportMissingAdminPeerDeps = (logger: Logger, missing: AdminPeerDep[]) => 
 /**
  * Validates declared admin peer dependencies (versions and node_modules presence).
  */
+/**
+ * The lowest version a declared range allows.
+ *
+ * semver 7.8 rejects some ranges that earlier versions accepted, such as `18.x.0`, so a range
+ * `minVersion` cannot read falls back to `coerce`, which reads `18.x.0` as `18.0.0`.
+ */
+const getMinDeclaredVersion = (range: string): SemVer | null => {
+  try {
+    const minVersion = semver.minVersion(range);
+
+    if (minVersion) {
+      return minVersion;
+    }
+  } catch {
+    // Fall back to coerce below
+  }
+
+  return semver.coerce(range);
+};
+
 const validateDeclaredAdminPeerDeps = async (cwd: string, logger: Logger) => {
   const pkg = await loadProjectPackageJson(cwd);
   const declared = getDeclaredAdminPeerDeps(pkg.packageJson);
@@ -163,13 +183,7 @@ const validateDeclaredAdminPeerDeps = async (cwd: string, logger: Logger) => {
   const errors: string[] = [];
 
   for (const dep of declared) {
-    let minDeclaredVersion: SemVer | null = null;
-
-    try {
-      minDeclaredVersion = semver.minVersion(dep.declaredVersion);
-    } catch {
-      // Intentional fall-through (variable will be left as null, throwing below)
-    }
+    const minDeclaredVersion = getMinDeclaredVersion(dep.declaredVersion);
 
     if (!minDeclaredVersion) {
       errors.push(
