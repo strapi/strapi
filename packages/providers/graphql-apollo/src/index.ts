@@ -5,6 +5,7 @@ import {
   type ApolloServerPlugin,
   type HTTPGraphQLRequest,
 } from '@apollo/server';
+import { ApolloServerPluginLandingPageDisabled } from '@apollo/server/plugin/disabled';
 import {
   ApolloServerPluginLandingPageLocalDefault,
   ApolloServerPluginLandingPageProductionDefault,
@@ -65,11 +66,27 @@ const init = async (options: ApolloInitOptions): Promise<Providers.GraphQL.Provi
   const { schema, landingPage, validationRules, formatError, providerOptions } = options;
   const apolloOptions = (providerOptions ?? {}) as ApolloProviderOptions;
 
-  const landingPagePlugin: ApolloServerPlugin<Providers.GraphQL.Context> = landingPage
-    ? ApolloServerPluginLandingPageLocalDefault()
-    : ApolloServerPluginLandingPageProductionDefault();
-
   const userPlugins = Array.isArray(apolloOptions.plugins) ? apolloOptions.plugins : [];
+  const hasDisabledLandingPagePlugin = userPlugins.some(
+    (plugin) =>
+      (plugin as { __internal_plugin_id__?: string }).__internal_plugin_id__ ===
+      'LandingPageDisabled'
+  );
+
+  const defaultPlugins: ApolloServerPlugin<Providers.GraphQL.Context>[] = [];
+  if (!hasDisabledLandingPagePlugin) {
+    const landingPagePlugin: ApolloServerPlugin<Providers.GraphQL.Context> = landingPage
+      ? ApolloServerPluginLandingPageLocalDefault()
+      : ApolloServerPluginLandingPageProductionDefault();
+    // Suppress Apollo's own implicit default landing page so ours is the single implicit plugin;
+    // any custom renderLandingPage plugin in providerOptions.plugins still overrides it cleanly.
+    (
+      landingPagePlugin as { __internal_installed_implicitly__?: boolean }
+    ).__internal_installed_implicitly__ = true;
+    defaultPlugins.push(ApolloServerPluginLandingPageDisabled(), landingPagePlugin);
+  }
+
+  const playgroundEnabled = landingPage && !hasDisabledLandingPagePlugin;
   const userValidationRules = Array.isArray(apolloOptions.validationRules)
     ? apolloOptions.validationRules
     : [];
@@ -86,7 +103,7 @@ const init = async (options: ApolloInitOptions): Promise<Providers.GraphQL.Provi
     schema,
     formatError: chainedFormatError,
     validationRules: [...validationRules, ...userValidationRules],
-    plugins: [landingPagePlugin, ...userPlugins],
+    plugins: [...defaultPlugins, ...userPlugins],
   });
 
   await server.start();
@@ -155,11 +172,11 @@ const init = async (options: ApolloInitOptions): Promise<Providers.GraphQL.Provi
     },
 
     isPlaygroundEnabled() {
-      return landingPage;
+      return playgroundEnabled;
     },
 
     getCspDirectives(): Record<string, string[]> {
-      if (!landingPage) {
+      if (!playgroundEnabled) {
         return {};
       }
       return {

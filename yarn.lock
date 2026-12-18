@@ -11081,24 +11081,6 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/provider-graphql-http@workspace:packages/providers/graphql-http":
-  version: 0.0.0-use.local
-  resolution: "@strapi/provider-graphql-http@workspace:packages/providers/graphql-http"
-  dependencies:
-    "@strapi/types": "npm:5.66.0"
-    "@types/node": "npm:22.20.0"
-    eslint-config-custom: "npm:5.66.0"
-    graphql: "npm:^16.11.0"
-    graphql-http: "npm:^1.22.4"
-    tsconfig: "npm:5.66.0"
-    typescript: "npm:5.9.3"
-    vitest: "catalog:"
-    vitest-config: "npm:5.66.0"
-  peerDependencies:
-    graphql: ^16.11.0
-  languageName: unknown
-  linkType: soft
-
 "@strapi/provider-graphql-yoga@workspace:packages/providers/graphql-yoga":
   version: 0.0.0-use.local
   resolution: "@strapi/provider-graphql-yoga@workspace:packages/providers/graphql-yoga"
@@ -20603,15 +20585,6 @@ __metadata:
   peerDependencies:
     graphql: "*"
   checksum: 10c0/8f50268ab3e2553cfe64fad532a3bd60068865217f113ac7388bfea1484d36a7e711a1c26f6a03e67969923967f2a84b62618c07732ca2ca603c295f8a19dbf9
-  languageName: node
-  linkType: hard
-
-"graphql-http@npm:^1.22.4":
-  version: 1.23.1
-  resolution: "graphql-http@npm:1.23.1"
-  peerDependencies:
-    graphql: ">=0.11 <=17"
-  checksum: 10c0/32c058096bc2ef477233fa0d0a419a7a7c6e6479eb86151048b56d4beb7c688a0bec70bf47f017ad1772a23bfa1aca31d32405c9bc9983aa097b2304feb8f0e9
   languageName: node
   linkType: hard
 

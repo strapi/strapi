@@ -1,4 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
+import { ApolloServerPluginLandingPageDisabled } from '@apollo/server/plugin/disabled';
+import type { ApolloServerPlugin } from '@apollo/server';
 import {
   GraphQLError,
   GraphQLObjectType,
@@ -298,6 +300,90 @@ describe('@strapi/provider-graphql-apollo', () => {
     };
     expect(json.errors?.[0]?.message).toBe('Sanitized Error');
     expect(json.errors?.[0]?.extensions).toMatchObject({ fromUser: true, sanitized: true });
+
+    await provider.destroy?.();
+  });
+
+  it('serves the default Apollo landing page HTML when landingPage is true and no custom plugin is set', async () => {
+    const provider = await apolloProvider.init({
+      schema: createTestSchema(),
+      endpoint: '/graphql',
+      landingPage: true,
+      validationRules: [],
+      formatError: (formatted) => formatted,
+      providerOptions: {},
+    });
+
+    const response = await provider.fetch(
+      new Request('http://localhost:1337/graphql', {
+        method: 'GET',
+        headers: { accept: 'text/html' },
+      }),
+      { state: {} }
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain('<title>Apollo Server</title>');
+
+    await provider.destroy?.();
+  });
+
+  it('allows a custom landing-page plugin in providerOptions.plugins to override the default', async () => {
+    const customLandingPage: ApolloServerPlugin = {
+      async serverWillStart() {
+        return {
+          async renderLandingPage() {
+            return { html: '<html><body>Custom Landing Page</body></html>' };
+          },
+        };
+      },
+    };
+
+    const provider = await apolloProvider.init({
+      schema: createTestSchema(),
+      endpoint: '/graphql',
+      landingPage: true,
+      validationRules: [],
+      formatError: (formatted) => formatted,
+      providerOptions: { plugins: [customLandingPage] },
+    });
+
+    const response = await provider.fetch(
+      new Request('http://localhost:1337/graphql', {
+        method: 'GET',
+        headers: { accept: 'text/html' },
+      }),
+      { state: {} }
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain('Custom Landing Page');
+    expect(provider.isPlaygroundEnabled()).toBe(true);
+
+    await provider.destroy?.();
+  });
+
+  it('honors ApolloServerPluginLandingPageDisabled in providerOptions.plugins', async () => {
+    const provider = await apolloProvider.init({
+      schema: createTestSchema(),
+      endpoint: '/graphql',
+      landingPage: true,
+      validationRules: [],
+      formatError: (formatted) => formatted,
+      providerOptions: { plugins: [ApolloServerPluginLandingPageDisabled()] },
+    });
+
+    expect(provider.isPlaygroundEnabled()).toBe(false);
+    expect(provider.getCspDirectives?.()).toEqual({});
+
+    const response = await provider.fetch(
+      new Request('http://localhost:1337/graphql', {
+        method: 'GET',
+        headers: { accept: 'text/html' },
+      }),
+      { state: {} }
+    );
+    expect(response.status).toBe(400);
 
     await provider.destroy?.();
   });
