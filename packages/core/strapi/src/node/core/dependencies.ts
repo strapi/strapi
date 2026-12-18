@@ -154,6 +154,9 @@ const reportMissingAdminPeerDeps = (logger: Logger, missing: AdminPeerDep[]) => 
  *
  * The range is split on `||` and whitespace first so that every pattern is anchored and runs in
  * linear time.
+
+ *
+ * Keep in sync with the copy in `packages/utils/upgrade/src/modules/project/strapi-dependencies.ts`.
  */
 const X_RANGE_COMPARATOR =
   /^([<>=~^]*)v?(\d+\.)?[xX*]((?:\.(?:\d+|[xX*]))*)(?:[-+][0-9A-Za-z.+-]*)?$/;

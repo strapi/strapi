@@ -69,6 +69,9 @@ export const findUnpinnedStrapiDependencies = (
  *
  * The range is split on `||` and whitespace first so that every pattern is anchored and runs in
  * linear time.
+
+ *
+ * Keep in sync with the copy in `packages/core/strapi/src/node/core/dependencies.ts`.
  */
 const X_RANGE_COMPARATOR =
   /^([<>=~^]*)v?(\d+\.)?[xX*]((?:\.(?:\d+|[xX*]))*)(?:[-+][0-9A-Za-z.+-]*)?$/;
