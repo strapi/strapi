@@ -18,6 +18,7 @@ export type * as Localization from './localization';
 export type * as Fetch from './fetch';
 export type * as MCP from './mcp';
 export type * as Metrics from './metrics';
+export type * as NodeServer from './node-server';
 export type * as RequestContext from './request-context';
 export type * as SessionManager from './session-manager';
 export type * as Sanitizers from './sanitizers';

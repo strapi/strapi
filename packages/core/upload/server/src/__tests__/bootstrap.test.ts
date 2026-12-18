@@ -34,10 +34,10 @@ const createStrapiMock = ({
   aiMetadataJobs = { failInterruptedJobs: jest.fn() } as Partial<
     ReturnType<typeof createAIMetadataJobsService>
   >,
-  httpServer = new EventEmitter(),
+  eventHub = new EventEmitter(),
 } = {}) =>
   ({
-    server: { httpServer },
+    eventHub,
     has: jest.fn((name: string) => name === 'audit-logs-lifecycle' && !!auditLogsLifecycle),
     get(name: string) {
       switch (name) {
@@ -231,13 +231,13 @@ describe('Upload plugin bootstrap function', () => {
 
     /** Boots this server against the shared database, and resolves once its sweep ran */
     const bootAndListen = async () => {
-      const httpServer = new EventEmitter();
+      const eventHub = new EventEmitter();
       const failInterruptedJobs = jest.spyOn(jobs, 'failInterruptedJobs');
       // The entity manager reaches for the global `strapi.db` to open its transactions
-      global.strapi = { ...createStrapiMock({ aiMetadataJobs: jobs, httpServer }), db };
+      global.strapi = { ...createStrapiMock({ aiMetadataJobs: jobs, eventHub }), db };
 
       await bootstrap({ strapi });
-      httpServer.emit('listening');
+      eventHub.emit('server.ready');
       await failInterruptedJobs.mock.results[0]?.value;
 
       failInterruptedJobs.mockRestore();
@@ -268,10 +268,10 @@ describe('Upload plugin bootstrap function', () => {
     });
 
     test('fails a job left processing by a previous server once this server listens', async () => {
-      const httpServer = new EventEmitter();
+      const eventHub = new EventEmitter();
       const failInterruptedJobs = jest.spyOn(jobs, 'failInterruptedJobs');
       // The entity manager reaches for the global `strapi.db` to open its transactions
-      global.strapi = { ...createStrapiMock({ aiMetadataJobs: jobs, httpServer }), db };
+      global.strapi = { ...createStrapiMock({ aiMetadataJobs: jobs, eventHub }), db };
 
       // The previous server created the job, then stopped before `processExistingFiles` settled it,
       // so its heartbeat is stale
@@ -280,7 +280,7 @@ describe('Upload plugin bootstrap function', () => {
       await bootstrap({ strapi });
       expect(failInterruptedJobs).not.toHaveBeenCalled();
 
-      httpServer.emit('listening');
+      eventHub.emit('server.ready');
       await failInterruptedJobs.mock.results[0]?.value;
 
       // Without this, `/latest` keeps answering `processing` and the settings page polls forever
