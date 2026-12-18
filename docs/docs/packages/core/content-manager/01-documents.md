@@ -23,6 +23,19 @@ There are universal actions that can be performed on documents, these are:
 
 Documents that are `collection-types` additionally can be cloned. If a document has draft & published enabled then we can additionally publish & unpublish the document. All of this functionality is exposed via the [`useDocumentActions`](./hooks/use-document-actions.md) hook. Additional actions can be added by plugins via APIs.
 
+## Duplicating documents
+
+"Duplicate" in the row menu of the list view and in the header menu of the edit view copies the current locale into a new document (`POST /collection-types/:model/auto-clone/:sourceId`). An entry that exists in several locales also gets "Duplicate entry (all locales)", which copies all its locales into one new document after a confirmation (`POST /collection-types/:model/auto-clone/:sourceId/all-locales`). Both actions are in `admin/src/pages/ListView/components/CloneActions.tsx`.
+
+- Every copy is a draft, whatever the status of the source.
+- A locale is copied only when the user can read it and create it. A locale the user can read but not create is skipped and listed in `meta.skippedLocales`. When no locale is left, the request is refused with a 403.
+- A field the user cannot read on one of the source entries, or cannot create in one of the copied locales, is emptied in every copy. All copies get the same `data`, and a non-localized field keeps one value in every locale.
+- A content type with a unique field, or with a relation that a copy would take from the entry, is refused with a 400 that lists `prohibitedFields` (`getProhibitedCloningFields` on the server). Each locale then has to be duplicated on its own. The dialog finds these fields in the schema before it sends anything (`admin/src/utils/clone.ts`).
+- Nothing is created when one copy fails: the Document Service clones all the locales in one transaction, and its error names the locale that failed in `details.locale`.
+- The response holds the copy in the `locale` of the request, and the admin opens it.
+
+`strapi.documents(uid).clone()` copies the default locale, the locales given in `locale` (a code or a list of codes), or every locale with `'*'`.
+
 ## Plugin URL params
 
 A plugin can scope the edit view with its own URL params, as i18n does with `plugins[i18n][locale]=en`. The Content Manager keeps them in its links ("Create new entry" carries the list's `plugins` params to the create page) and sends them flattened, `?locale=en`, with the requests of the edit view (the document, its actions, the relation pickers) and of the list view. [`buildValidParams`](https://github.com/strapi/strapi/blob/develop/packages/core/content-manager/admin/src/utils/api.ts) does the flattening. The `mutate-edit-view-layout` hook gets them unflattened in `query`.

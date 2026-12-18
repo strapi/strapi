@@ -75,17 +75,16 @@ const getProhibitedCloningFields = (
 };
 
 /**
- * Iterates all attributes of the content type, and removes the ones that are not creatable.
- *   - If it's a relation, it sets the value to [] or null.
+ * Iterates all attributes of the content type, and empties the ones `canCopy` refuses.
+ *   - If it's a relation, it sets the value to { set: [] }.
  *   - If it's a regular attribute, it sets the value to null.
  * When cloning, if you don't set a field it will be copied from the original entry. So we need to
- * remove the fields that the user can't create.
+ * empty the fields that the user can't copy.
  */
-const excludeNotCreatableFields =
-  (uid: any, permissionChecker: any): ((body: any, path?: any[]) => any) =>
+const excludeFields =
+  (uid: any, canCopy: (path: string) => boolean): ((body: any, path?: any[]) => any) =>
   (body: any, path = []): any => {
     const model = strapi.getModel(uid);
-    const canCreate = (path: any) => permissionChecker.can.create(null, path);
 
     return Object.keys(model.attributes).reduce((body, attributeName) => {
       const attribute = model.attributes[attributeName];
@@ -97,25 +96,28 @@ const excludeNotCreatableFields =
       }
 
       switch (attribute.type) {
-        // Relation should be empty if the user can't create it
+        // Relation should be empty if the user can't copy it
         case 'relation': {
-          if (canCreate(attributePath)) return body;
+          if (canCopy(attributePath)) return body;
           return objects.set(body, attributePath, { set: [] });
         }
         // Go deeper into the component
         case 'component': {
-          return excludeNotCreatableFields(attribute.component, permissionChecker)(body, [
-            ...path,
-            attributeName,
-          ] as any);
+          return excludeFields(attribute.component, canCopy)(body, [...path, attributeName] as any);
         }
-        // Attribute should be null if the user can't create it
+        // Attribute should be null if the user can't copy it
         default: {
-          if (canCreate(attributePath)) return body;
+          if (canCopy(attributePath)) return body;
           return objects.set(body, attributePath, null);
         }
       }
     }, body);
   };
 
-export { getProhibitedCloningFields, excludeNotCreatableFields };
+/**
+ * Empties the fields the user can't create, see `excludeFields`.
+ */
+const excludeNotCreatableFields = (uid: any, permissionChecker: any) =>
+  excludeFields(uid, (path) => permissionChecker.can.create(null, path));
+
+export { getProhibitedCloningFields, excludeFields, excludeNotCreatableFields };

@@ -120,6 +120,36 @@ export declare namespace AutoClone {
 }
 
 /**
+ * POST /collection-types/:model/auto-clone/:sourceId/all-locales
+ */
+export declare namespace AutoCloneAllLocales {
+  export interface Request {
+    body: {};
+    query: {
+      locale?: string | null;
+    };
+  }
+
+  export interface Params {
+    model: string;
+    sourceId: Modules.Documents.ID;
+  }
+
+  export interface Response {
+    data: Document;
+    meta: {
+      clonedLocales: string[];
+      skippedLocales: string[];
+    };
+    error?: errors.ApplicationError<
+      string,
+      string,
+      { prohibitedFields?: ProhibitedCloningField[]; locale?: string }
+    >;
+  }
+}
+
+/**
  * POST /collection-types/:model/clone/:sourceId
  */
 export declare namespace Clone {

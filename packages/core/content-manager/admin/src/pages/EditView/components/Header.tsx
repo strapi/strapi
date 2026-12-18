@@ -43,6 +43,7 @@ import { useDoc } from '../../../hooks/useDocument';
 import { useDocumentActions } from '../../../hooks/useDocumentActions';
 import { CLONE_PATH, LIST_PATH } from '../../../router';
 import { getDisplayName } from '../../../utils/users';
+import { CloneAction, CloneAllLocalesAction } from '../../ListView/components/CloneActions';
 
 import { DocumentActionsMenu } from './DocumentActions';
 import { DocumentStatus } from './DocumentStatus';
@@ -795,7 +796,13 @@ const DeleteAction: DocumentActionComponent = ({ documentId, model, collectionTy
 DeleteAction.type = 'delete';
 DeleteAction.position = ['header', 'table-row'];
 
-const DEFAULT_HEADER_ACTIONS = [EditTheModelAction, ConfigureTheViewAction, DeleteAction];
+const DEFAULT_HEADER_ACTIONS = [
+  EditTheModelAction,
+  ConfigureTheViewAction,
+  CloneAction,
+  CloneAllLocalesAction,
+  DeleteAction,
+];
 
 export { Header, DEFAULT_HEADER_ACTIONS };
 export type { HeaderProps, HeaderActionDescription };

@@ -8,11 +8,15 @@ import {
   parseHasPublishedVersionQueryParam,
   hasPublishedVersionBooleanToPublicationFilterMode,
 } from '@strapi/utils';
-import type { Modules, UID } from '@strapi/types';
+import type { Data, Modules, UID } from '@strapi/types';
 
 import { getService } from '../utils';
 import { validateBulkActionInput } from './validation';
-import { getProhibitedCloningFields, excludeNotCreatableFields } from './utils/clone';
+import {
+  getProhibitedCloningFields,
+  excludeFields,
+  excludeNotCreatableFields,
+} from './utils/clone';
 import { getDocumentLocaleAndStatus } from './validation/dimensions';
 import { formatDocumentWithMetadata } from './utils/metadata';
 import { indexByDocumentId } from './utils/document-status';
@@ -613,6 +617,99 @@ export default {
     }
 
     await this.clone(ctx);
+  },
+
+  async autoCloneAllLocales(ctx: any) {
+    const { userAbility, user } = ctx.state;
+    const { model, sourceId }: { model: UID.CollectionType; sourceId: Data.DocumentID } =
+      ctx.params;
+
+    const documentManager = getService('document-manager');
+    const permissionChecker = getService('permission-checker').create({ userAbility, model });
+
+    // A role with no read permission at all gets no read filter below, so it is refused here
+    if (permissionChecker.cannot.create() || permissionChecker.cannot.read()) {
+      return ctx.forbidden();
+    }
+
+    if (!strapi.localization.isLocalizedContentType(strapi.getModel(model))) {
+      return ctx.badRequest('Only a localized content type can be cloned in all locales');
+    }
+
+    const prohibitedFields = getProhibitedCloningFields(model);
+
+    if (prohibitedFields.length > 0) {
+      return ctx.badRequest(
+        'Entity could not be cloned in all locales as it has unique and/or relational fields. ' +
+          'Clone each locale on its own and edit those fields manually.',
+        { prohibitedFields }
+      );
+    }
+
+    const { locale } = await getDocumentLocaleAndStatus(ctx.request.body, model);
+
+    const readQuery = await permissionChecker.sanitizedQuery.read({});
+    // Populates what the read conditions check, e.g. the creator, to check fields on each entry
+    const populate = await getService('populate-builder')(model)
+      .populateFromQuery(readQuery)
+      .build();
+    const sourceEntries = await strapi.documents(model).findMany({
+      filters: { $and: [{ documentId: sourceId }, readQuery.filters ?? {}] },
+      locale: '*',
+      status: 'draft',
+      populate,
+    });
+
+    if (sourceEntries.length === 0) {
+      return ctx.notFound();
+    }
+
+    const sourceLocales = sourceEntries.map((entry) => entry.locale as string);
+    const creator = { id: user.id, roles: user.roles };
+    const copies = sourceEntries
+      .map((entry) => ({ entry, copy: { locale: entry.locale, createdBy: creator } }))
+      .filter(({ copy }) => permissionChecker.can.create(copy));
+
+    if (copies.length === 0) {
+      return ctx.forbidden();
+    }
+
+    const allowedLocales = copies.map(({ copy }) => copy.locale as string);
+
+    // Every copy gets the same data, and non-localized fields share one value across locales,
+    // so a field is copied only if every source entry lets the user read it and every copy
+    // lets the user create it
+    const canCopy = (path: string) =>
+      copies.every(
+        ({ entry, copy }) =>
+          permissionChecker.can.read(entry, path) && permissionChecker.can.create(copy, path)
+      );
+    const data = excludeFields(model, canCopy)(setCreatorFields({ user })({}));
+
+    const clonedEntries = await documentManager.cloneLocales(sourceId, allowedLocales, data, model);
+    const clonedEntry =
+      clonedEntries.find((entry) => entry.locale === locale) ?? clonedEntries.at(0);
+
+    // The source document can be deleted between the lookup and the clone
+    if (clonedEntry === undefined) {
+      return ctx.notFound();
+    }
+
+    // Only the returned copy needs its relations and components
+    const clonedDocument =
+      (await documentManager.findOne(clonedEntry.documentId, model, {
+        locale: clonedEntry.locale,
+        status: 'draft',
+        populate: await buildDeepPopulate(model),
+      })) ?? clonedEntry;
+
+    ctx.body = {
+      data: await permissionChecker.sanitizeOutput(clonedDocument),
+      meta: {
+        clonedLocales: clonedEntries.map((entry) => entry.locale),
+        skippedLocales: sourceLocales.filter((code) => !allowedLocales.includes(code)),
+      },
+    };
   },
 
   async delete(ctx: any) {

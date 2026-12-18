@@ -92,7 +92,7 @@ export type Create<TContentTypeUID extends UID.ContentType> = Pick<
 
 export type Clone<TContentTypeUID extends UID.ContentType> = Pick<
   TContentTypeUID,
-  'data' | 'fields' | 'populate' | 'status' | 'locale:string' | 'lookup'
+  'data' | 'fields' | 'populate' | 'status' | 'locale' | 'lookup'
 > & {
   documentId: ID;
 };
