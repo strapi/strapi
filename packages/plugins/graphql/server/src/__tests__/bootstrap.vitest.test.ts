@@ -20,7 +20,7 @@ describe('getTelemetryProviderName', () => {
     );
   });
 
-  it('returns "custom" for module objects and local file paths', () => {
+  it('returns "custom" for module objects, local paths, and third-party package names', () => {
     expect(
       getTelemetryProviderName({
         init: () => ({ fetch: async () => new Response(), isPlaygroundEnabled: () => false }),
@@ -28,6 +28,9 @@ describe('getTelemetryProviderName', () => {
     ).toBe('custom');
     expect(getTelemetryProviderName('./my-provider')).toBe('custom');
     expect(getTelemetryProviderName('/abs/path/provider.js')).toBe('custom');
+    expect(getTelemetryProviderName('C:/Users/alice/provider.js')).toBe('custom');
+    expect(getTelemetryProviderName('file:///tmp/provider.js')).toBe('custom');
+    expect(getTelemetryProviderName('@acme/private-graphql-provider')).toBe('custom');
   });
 });
 
@@ -260,7 +263,7 @@ describe('bootstrap provider integration & operation-limit warning', () => {
     expect(strapi.auth.authenticate).not.toHaveBeenCalled();
   });
 
-  it('skips authentication for playground HTML GET requests with query parameters', async () => {
+  it('does not skip authentication for GET requests carrying GraphQL query params', async () => {
     const { strapi, plugin } = createStrapi({ depthLimit: 10, maxLimit: 100 });
     const isEnabled = vi.fn(() => true);
     plugin.service = vi.fn((name: string) => {
@@ -287,8 +290,42 @@ describe('bootstrap provider integration & operation-limit warning', () => {
 
     await authMiddleware(ctx, next);
 
-    expect(next).toHaveBeenCalledTimes(1);
-    expect(strapi.auth.authenticate).not.toHaveBeenCalled();
+    expect(strapi.auth.authenticate).toHaveBeenCalledTimes(1);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('does not skip authentication when Accept prefers JSON over text/html or has q=0', async () => {
+    const { strapi, plugin } = createStrapi({ depthLimit: 10, maxLimit: 100 });
+    const isEnabled = vi.fn(() => true);
+    plugin.service = vi.fn((name: string) => {
+      if (name === 'content-api') {
+        return { buildSchema: vi.fn(() => ({ type: 'schema', getTypeMap: () => ({}) })) };
+      }
+      return { playground: { setEnabled: vi.fn(), isEnabled } };
+    });
+
+    await bootstrap({ strapi });
+
+    const [[routes]] = (strapi.server.routes as ReturnType<typeof vi.fn>).mock.calls;
+    const [authMiddleware] = routes[0].handler;
+
+    for (const accept of ['application/json, text/html;q=0.1', 'text/html;q=0']) {
+      const ctx = {
+        request: {
+          method: 'GET',
+          path: '/graphql',
+          url: '/graphql',
+          header: { accept },
+        },
+        state: {},
+      };
+      const next = vi.fn();
+
+      await authMiddleware(ctx, next);
+      expect(next).not.toHaveBeenCalled();
+    }
+
+    expect(strapi.auth.authenticate).toHaveBeenCalledTimes(2);
   });
 
   it('passes providerOptions through to provider.init without mutating them and hooks destroy', async () => {

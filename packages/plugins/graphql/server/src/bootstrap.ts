@@ -12,6 +12,9 @@ import {
   type GraphQLProviderModule,
 } from './providers';
 
+const OFFICIAL_GRAPHQL_PROVIDER_RE = /^@strapi\/provider-graphql-[a-z0-9-]+$/;
+const GRAPHQL_OPERATION_QUERY_PARAMS = ['query', 'operationName', 'variables', 'extensions'];
+
 export const getTelemetryProviderName = (provider?: string | GraphQLProviderModule): string => {
   if (provider === undefined) {
     return DEFAULT_GRAPHQL_PROVIDER;
@@ -22,11 +25,71 @@ export const getTelemetryProviderName = (provider?: string | GraphQLProviderModu
   }
 
   const trimmed = provider.trim();
-  if (!trimmed || trimmed.startsWith('.') || trimmed.startsWith('/') || trimmed.includes('\\')) {
-    return 'custom';
+  return OFFICIAL_GRAPHQL_PROVIDER_RE.test(trimmed) ? trimmed : 'custom';
+};
+
+const hasGraphQLQueryParams = (rawUrl: string): boolean => {
+  const queryIndex = rawUrl.indexOf('?');
+  if (queryIndex === -1) {
+    return false;
+  }
+  const params = new URLSearchParams(rawUrl.slice(queryIndex + 1));
+  return GRAPHQL_OPERATION_QUERY_PARAMS.some((key) => params.has(key));
+};
+
+const parseAcceptQuality = (params: string[]): number => {
+  for (const param of params) {
+    const [key, value] = param.split('=').map((part) => part.trim().toLowerCase());
+    if (key === 'q') {
+      const parsed = Number(value);
+      return Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : 0;
+    }
+  }
+  return 1;
+};
+
+/**
+ * Returns true only when `text/html` is explicitly accepted with q > 0 and has
+ * higher (or equal, appearing earlier) priority than JSON / GraphQL media types.
+ */
+export const prefersHtmlAccept = (acceptHeader?: string): boolean => {
+  if (!acceptHeader) {
+    return false;
   }
 
-  return trimmed;
+  let htmlQuality = 0;
+  let htmlIndex = Number.POSITIVE_INFINITY;
+  let jsonQuality = 0;
+  let jsonIndex = Number.POSITIVE_INFINITY;
+
+  const entries = acceptHeader.split(',');
+  for (let i = 0; i < entries.length; i += 1) {
+    const [rawType, ...params] = entries[i].split(';').map((part) => part.trim());
+    const type = rawType.toLowerCase();
+    const quality = parseAcceptQuality(params);
+
+    if (type === 'text/html') {
+      if (quality > htmlQuality) {
+        htmlQuality = quality;
+        htmlIndex = i;
+      }
+    } else if (type === 'application/json' || type === 'application/graphql-response+json') {
+      if (quality > jsonQuality) {
+        jsonQuality = quality;
+        jsonIndex = i;
+      }
+    }
+  }
+
+  if (htmlQuality <= 0) {
+    return false;
+  }
+
+  if (htmlQuality !== jsonQuality) {
+    return htmlQuality > jsonQuality;
+  }
+
+  return htmlIndex < jsonIndex;
 };
 
 type OperationLimitConfig = {
@@ -130,12 +193,14 @@ export async function bootstrap({ strapi }: { strapi: Core.Strapi }) {
   (strapi.plugin('graphql') as unknown as { provider?: typeof provider }).provider = provider;
   utils.playground.setEnabled(provider.isPlaygroundEnabled());
 
-  strapi.telemetry
-    ?.send('didInitializePluginGraphQL', {
-      groupProperties: {
-        graphqlProvider: getTelemetryProviderName(providerConfig),
-      },
-    })
+  Promise.resolve()
+    .then(() =>
+      strapi.telemetry?.send('didInitializePluginGraphQL', {
+        groupProperties: {
+          graphqlProvider: getTelemetryProviderName(providerConfig),
+        },
+      })
+    )
     .catch(() => {});
 
   const configuredMaxBodySize = config<number | undefined>('maxBodySize');
@@ -161,8 +226,9 @@ export async function bootstrap({ strapi }: { strapi: Core.Strapi }) {
       const isPlaygroundRequest =
         ctx.request.method === 'GET' &&
         (ctx.request.path ?? ctx.request.url) === path &&
+        !hasGraphQLQueryParams(ctx.request.url) &&
         utils.playground.isEnabled() &&
-        ctx.request.header.accept?.includes('text/html');
+        prefersHtmlAccept(ctx.request.header.accept);
 
       // Skip authentication for the GraphQL Playground UI
       if (isPlaygroundRequest) {

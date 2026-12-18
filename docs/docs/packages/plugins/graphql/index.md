@@ -25,7 +25,7 @@ Providers implement `GraphQLProviderModule` exported from `@strapi/plugin-graphq
 - It returns a `GraphQLProviderInstance` with:
   - `fetch(request: Request, context: StrapiGraphQLContext): Promise<Response>`
   - `isPlaygroundEnabled(): boolean`
-  - `getCspDirectives?(): Record<string, string[]>` — optional CSP directive additions merged by `@strapi/core`'s `strapi::security` middleware when the provider's playground is enabled
+  - `getCspDirectives?(): Record<string, string[]>`: optional CSP directive additions merged by `@strapi/core`'s `strapi::security` middleware when the provider's playground is enabled
   - `destroy?(): Promise<void>`
 
 [`server/src/providers/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/plugins/graphql/server/src/providers/index.ts) loads a provider by full package name or path (defaulting to `@strapi/provider-graphql-yoga`, or e.g. `@strapi/provider-graphql-apollo`), or accepts a pre-loaded `{ init }` module object directly.
@@ -48,7 +48,7 @@ This bridge is transitional. Once `@strapi/core` adopts Strapi's framework-agnos
 
 ### Config
 
-The default config in `server/src/config/default-config.ts` has no default `provider`. Apps must set it to an installed provider, or `bootstrap` fails with a clear error. It also sets `providerOptions` (`{}`), `shadowCRUD` (`true`), `endpoint` (`/graphql`), `subscriptions` (`false`), `maxLimit` (`-1`), and `v4CompatibilityMode` (from `STRAPI_GRAPHQL_V4_COMPATIBILITY_MODE`). The code also reads `depthLimit`, `defaultLimit`, `landingPage`, `maxBodySize` (1 MB default; returns HTTP 413 when exceeded), `generateArtifacts`, and `artifacts`. `bootstrap` logs a warning when `depthLimit` or `maxLimit` is not a positive finite number.
+The default config in `server/src/config/default-config.ts` sets `provider` to `'@strapi/provider-graphql-yoga'`, along with `providerOptions` (`{}`), `shadowCRUD` (`true`), `endpoint` (`/graphql`), `subscriptions` (`false`), `maxLimit` (`-1`), and `v4CompatibilityMode` (from `STRAPI_GRAPHQL_V4_COMPATIBILITY_MODE`). The code also reads `depthLimit`, `defaultLimit`, `landingPage`, `maxBodySize` (1 MB default; returns HTTP 413 when exceeded), `generateArtifacts`, and `artifacts`. `bootstrap` logs a warning when `depthLimit` or `maxLimit` is not a positive finite number.
 
 ### Schema build and resolver wrapping
 

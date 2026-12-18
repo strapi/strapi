@@ -18,6 +18,7 @@ export interface StrapiHttpRouteContext {
   request: {
     method: string;
     url: string;
+    protocol?: string;
     header: Record<string, string | string[] | undefined>;
     body?: unknown;
   };
@@ -90,7 +91,7 @@ export const buildWebRequest = async (
   }
 
   const host = headers.get('host') ?? 'localhost';
-  const protocol = parseProtocol(headers.get('x-forwarded-proto'));
+  const protocol = parseProtocol(ctx.request.protocol ?? headers.get('x-forwarded-proto'));
 
   let url: string;
   try {
@@ -123,6 +124,12 @@ export const buildWebRequest = async (
       } else {
         body = JSON.stringify(ctx.request.body);
       }
+
+      const bodyByteLength =
+        typeof body === 'string' ? Buffer.byteLength(body, 'utf8') : body.byteLength;
+      if (bodyByteLength > maxBodySize) {
+        throw new PayloadTooLargeError();
+      }
     } else if (ctx.req && typeof ctx.req[Symbol.asyncIterator] === 'function') {
       body = await readBodyStream(ctx.req, maxBodySize);
     }
@@ -153,6 +160,8 @@ export const createFetchBridgeHandler = (
         abortController.abort();
       }
     };
+
+    let streamingBody = false;
 
     ctx.res?.on?.('close', onClose);
 
@@ -215,10 +224,22 @@ export const createFetchBridgeHandler = (
       }
 
       if (response.body) {
+        if (!abortController.signal.aborted) {
+          streamingBody = true;
+          const cleanup = () => {
+            ctx.res?.off?.('close', onClose);
+            ctx.res?.off?.('finish', cleanup);
+            ctx.res?.off?.('close', cleanup);
+          };
+          ctx.res?.once?.('finish', cleanup);
+          ctx.res?.once?.('close', cleanup);
+        }
         ctx.body = Readable.fromWeb(response.body as unknown as WebReadableStream);
       }
     } finally {
-      ctx.res?.off?.('close', onClose);
+      if (!streamingBody) {
+        ctx.res?.off?.('close', onClose);
+      }
     }
   };
 };

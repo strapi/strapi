@@ -46,7 +46,7 @@ export const resolveGraphQLProvider = (
     loaded = require(trimmed);
   } catch (err) {
     const newError = new Error(
-      `Could not load GraphQL provider "${provider}". Make sure "${trimmed}" is installed.`
+      `Could not load GraphQL provider "${trimmed}". Make sure "${trimmed}" is installed.`
     );
     if (err instanceof Error) {
       newError.stack = err.stack;
@@ -65,7 +65,7 @@ export const resolveGraphQLProvider = (
   }
 
   if (!isProviderModule(resolved)) {
-    throw new Error(`GraphQL provider "${provider}" does not export an init() function.`);
+    throw new Error(`GraphQL provider "${trimmed}" does not export an init() function.`);
   }
 
   return resolved;
