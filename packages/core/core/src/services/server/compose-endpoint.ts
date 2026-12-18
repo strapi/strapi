@@ -6,6 +6,7 @@ import Router from '@koa/router';
 import compose from 'koa-compose';
 import { resolveRouteMiddlewares } from './middleware';
 import { createPolicicesMiddleware } from './policy';
+import { getRouteParser } from './validated-input';
 
 const getMethod = (route: Core.Route) => {
   return route.method.toLowerCase().trim() as Lowercase<Core.Route['method']>;
@@ -82,6 +83,10 @@ export default (strapi: Core.Strapi) => {
 
       const action = getAction(route, strapi);
 
+      // A route created with `factories.createRoute` parses its request right before the handler,
+      // whatever the handler kind. Other routes get no parse step.
+      const parse = getRouteParser(route);
+
       const routeHandler = compose([
         createRouteInfoMiddleware(route),
         authenticate,
@@ -89,6 +94,7 @@ export default (strapi: Core.Strapi) => {
         createPolicicesMiddleware(route, strapi),
         ...middlewares,
         returnBodyMiddleware,
+        ...(parse === undefined ? [] : [parse]),
         ...castArray(action),
       ]);
 
