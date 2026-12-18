@@ -1,7 +1,6 @@
-import 'koa-body';
-import type { Context, Next } from 'koa';
+import type { HttpContext, HttpNext } from '../modules/http';
 
 export type Controller = Record<string, ControllerHandler>;
 export interface ControllerHandler<TResponse = unknown> {
-  (context: Context, next: Next): Promise<TResponse | void> | TResponse | void;
+  (context: HttpContext, next: HttpNext): Promise<TResponse | void> | TResponse | void;
 }

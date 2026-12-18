@@ -1,4 +1,4 @@
-import type Koa from 'koa';
+import type { Modules } from '@strapi/types';
 
 import { async } from '@strapi/utils';
 import {
@@ -17,7 +17,7 @@ import { getService } from '../utils';
 import { RELEASE_ACTION_MODEL_UID } from '../constants';
 
 const releaseActionController = {
-  async create(ctx: Koa.Context) {
+  async create(ctx: Modules.Http.HttpContext) {
     const releaseId: CreateReleaseAction.Request['params']['releaseId'] = ctx.params.releaseId;
     const releaseActionArgs = ctx.request.body as CreateReleaseAction.Request['body'];
 
@@ -31,7 +31,7 @@ const releaseActionController = {
     });
   },
 
-  async createMany(ctx: Koa.Context) {
+  async createMany(ctx: Modules.Http.HttpContext) {
     const releaseId: CreateManyReleaseActions.Request['params']['releaseId'] = ctx.params.releaseId;
     const releaseActionsArgs = ctx.request.body as CreateManyReleaseActions.Request['body'];
 
@@ -52,7 +52,7 @@ const releaseActionController = {
     });
   },
 
-  async findMany(ctx: Koa.Context) {
+  async findMany(ctx: Modules.Http.HttpContext) {
     const releaseId: GetReleaseActions.Request['params']['releaseId'] = ctx.params.releaseId;
     const permissionsManager = strapi.service('admin::permission').createPermissionsManager({
       ability: ctx.state.userAbility,
@@ -129,7 +129,7 @@ const releaseActionController = {
     };
   },
 
-  async update(ctx: Koa.Context) {
+  async update(ctx: Modules.Http.HttpContext) {
     const actionId: UpdateReleaseAction.Request['params']['actionId'] = ctx.params.actionId;
     const releaseId: UpdateReleaseAction.Request['params']['releaseId'] = ctx.params.releaseId;
     const releaseActionUpdateArgs = ctx.request.body as UpdateReleaseAction.Request['body'];
@@ -149,7 +149,7 @@ const releaseActionController = {
     };
   },
 
-  async delete(ctx: Koa.Context) {
+  async delete(ctx: Modules.Http.HttpContext) {
     const actionId: DeleteReleaseAction.Request['params']['actionId'] = ctx.params.actionId;
     const releaseId: DeleteReleaseAction.Request['params']['releaseId'] = ctx.params.releaseId;
 

@@ -1,4 +1,4 @@
-import type { Context, Next } from 'koa';
+import type { Modules } from '@strapi/types';
 import { errors } from '@strapi/utils';
 
 /**
@@ -6,7 +6,7 @@ import { errors } from '@strapi/utils';
  * This prevents SQL injection vulnerabilities in production by blocking schema modifications
  * when autoReload is disabled.
  */
-export default async (ctx: Context, next: Next) => {
+export default async (ctx: Modules.Http.HttpContext, next: Modules.Http.HttpNext) => {
   const autoReload = strapi.config.get('autoReload');
 
   if (autoReload !== true) {

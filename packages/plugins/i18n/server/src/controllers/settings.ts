@@ -1,10 +1,10 @@
-import type { Context } from 'koa';
+import type { Modules } from '@strapi/types';
 
 import { getService } from '../utils';
 import validateSettings from '../validation/settings';
 
 export default {
-  async updateSettings(ctx: Context) {
+  async updateSettings(ctx: Modules.Http.HttpContext) {
     const {
       request: { body },
     } = ctx;
@@ -16,7 +16,7 @@ export default {
     ctx.body = { data };
   },
 
-  async getSettings(ctx: Context) {
+  async getSettings(ctx: Modules.Http.HttpContext) {
     const settings = await getService('settings').getSettings();
 
     ctx.body = {

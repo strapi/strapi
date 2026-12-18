@@ -1,4 +1,4 @@
-import type { Core } from '@strapi/types';
+import type { Core, Modules } from '@strapi/types';
 import passport from 'koa-passport';
 import { getService } from '../../utils';
 import utils from './utils';
@@ -41,11 +41,12 @@ export const authenticate: Core.MiddlewareHandler = async (ctx, next) => {
     const scenario = user ? existingUserScenario : nonExistingUserScenario;
 
     return scenario(ctx, next)(user || profile, provider);
-  })(ctx, next);
+  })(ctx as any, next);
 };
 
-const existingUserScenario: Core.MiddlewareHandler =
-  (ctx, next) => async (user: any, provider: any) => {
+const existingUserScenario =
+  (ctx: Modules.Http.HttpContext, next: Modules.Http.HttpNext) =>
+  async (user: any, provider: any) => {
     const redirectUrls = utils.getPrefixedRedirectUrls();
 
     if (!user.isActive) {
@@ -65,8 +66,9 @@ const existingUserScenario: Core.MiddlewareHandler =
     return next();
   };
 
-const nonExistingUserScenario: Core.MiddlewareHandler =
-  (ctx, next) => async (profile: any, provider: any) => {
+const nonExistingUserScenario =
+  (ctx: Modules.Http.HttpContext, next: Modules.Http.HttpNext) =>
+  async (profile: any, provider: any) => {
     const { email, firstname, lastname, username } = profile;
     const redirectUrls = utils.getPrefixedRedirectUrls();
     const adminStore = await utils.getAdminStore();

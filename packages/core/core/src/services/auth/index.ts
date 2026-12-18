@@ -2,8 +2,7 @@ import assert from 'assert/strict';
 import { has } from 'lodash';
 
 import { errors } from '@strapi/utils';
-import type { Core } from '@strapi/types';
-import type { ParameterizedContext } from 'koa';
+import type { Core, Modules } from '@strapi/types';
 
 interface AuthenticationResponse {
   authenticated?: boolean;
@@ -20,7 +19,7 @@ interface AuthenticationInfo {
 
 interface Strategy {
   name: string;
-  authenticate: (ctx: ParameterizedContext) => Promise<AuthenticationResponse>;
+  authenticate: (ctx: Modules.Http.HttpContext) => Promise<AuthenticationResponse>;
   verify?: (auth: AuthenticationInfo, config: Core.RouteConfig['auth']) => Promise<any>;
 }
 

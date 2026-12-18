@@ -1,4 +1,4 @@
-import type { Context } from 'koa';
+import type { HttpContext } from '../../modules/http';
 
 import type * as UID from '../../uid';
 import type { MatchFirst, Test } from '../../utils';
@@ -13,12 +13,12 @@ import type { ControllerHandler } from '../controller';
 export interface Base {
   // TODO: Use actual entities instead of regular object
   transformResponse<TData>(data: TData, meta?: object): unknown;
-  sanitizeOutput<TData>(data: TData, ctx: Context): Promise<unknown>;
-  sanitizeInput<TData>(data: TData, ctx: Context): Promise<unknown>;
-  sanitizeQuery(ctx: Context): Promise<Record<string, unknown>>;
+  sanitizeOutput<TData>(data: TData, ctx: HttpContext): Promise<unknown>;
+  sanitizeInput<TData>(data: TData, ctx: HttpContext): Promise<unknown>;
+  sanitizeQuery(ctx: HttpContext): Promise<Record<string, unknown>>;
 
-  validateInput<TData>(data: TData, ctx: Context): Promise<void>;
-  validateQuery(ctx: Context): Promise<void>;
+  validateInput<TData>(data: TData, ctx: HttpContext): Promise<void>;
+  validateQuery(ctx: HttpContext): Promise<void>;
 }
 
 /**
