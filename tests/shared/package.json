@@ -14,7 +14,7 @@
     "create-strapi-app": "workspace:*",
     "knex": "3.3.0",
     "mysql2": "3.23.1",
-    "pg": "8.20.0",
+    "pg": "8.23.1",
     "vitest": "catalog:"
   },
   "devDependencies": {
