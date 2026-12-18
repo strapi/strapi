@@ -89,19 +89,24 @@ async function runV4Baseline(ctx: MigrationContext, opts: V4BaselineOpts): Promi
 
   console.log('\n📦 yarn install (v4 app)...');
   const installEnv = nestedYarnInstallEnv(dbEnv);
-  const v4InstallEnv = v4NodeDir ? prependPath(installEnv, v4NodeDir) : installEnv;
-  const repoYarnPath = v4NodeDir ? resolveRepoYarnPath(ctx.REPO_ROOT) : undefined;
-  if (repoYarnPath) {
+  if (v4NodeDir) {
+    const repoYarnPath = resolveRepoYarnPath(ctx.REPO_ROOT);
+    if (!repoYarnPath) {
+      throw new Error(
+        `Vendored Yarn release not found from ${path.join(ctx.REPO_ROOT, '.yarnrc.yml')}; ` +
+          'refusing to fall back to host PATH yarn while --v4-node-dir is set.'
+      );
+    }
     await execa(v4NodeBin, [repoYarnPath, 'install'], {
       cwd: ctx.V4_APP_DIR,
       stdio: 'inherit',
-      env: v4InstallEnv,
+      env: prependPath(installEnv, v4NodeDir),
     });
   } else {
     await execa('yarn', ['install'], {
       cwd: ctx.V4_APP_DIR,
       stdio: 'inherit',
-      env: v4InstallEnv,
+      env: installEnv,
     });
   }
 
