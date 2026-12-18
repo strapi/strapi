@@ -1,27 +1,25 @@
-import { yup, validateYupSchema } from '@strapi/utils';
+import { z, validateZodSchemaAsync } from '@strapi/utils';
 
 import { isoLocales } from '../constants';
 
-const allowedLocaleCodes = isoLocales.map((locale) => locale.code);
+const allowedLocaleCodes = isoLocales.map((locale) => locale.code) as [string, ...string[]];
 
-const createLocaleSchema = yup
-  .object()
-  .shape({
-    name: yup.string().max(50).nullable(),
-    code: yup.string().oneOf(allowedLocaleCodes).required(),
-    isDefault: yup.boolean().required(),
+const createLocaleSchema = z
+  .object({
+    name: z.string().max(50).nullable().optional(),
+    code: z.enum(allowedLocaleCodes),
+    isDefault: z.boolean(),
   })
-  .noUnknown();
+  .strict();
 
-const updateLocaleSchema = yup
-  .object()
-  .shape({
-    name: yup.string().min(1).max(50).nullable(),
-    isDefault: yup.boolean(),
+const updateLocaleSchema = z
+  .object({
+    name: z.string().min(1).max(50).nullable().optional(),
+    isDefault: z.boolean().optional(),
   })
-  .noUnknown();
+  .strict();
 
-const validateCreateLocaleInput = validateYupSchema(createLocaleSchema);
-const validateUpdateLocaleInput = validateYupSchema(updateLocaleSchema);
+const validateCreateLocaleInput = validateZodSchemaAsync(createLocaleSchema);
+const validateUpdateLocaleInput = validateZodSchemaAsync(updateLocaleSchema);
 
 export { validateCreateLocaleInput, validateUpdateLocaleInput };

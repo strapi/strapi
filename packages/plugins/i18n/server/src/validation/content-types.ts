@@ -1,38 +1,45 @@
-import { yup, validateYupSchema } from '@strapi/utils';
+import { z, strapiID, validateZodSchemaAsync } from '@strapi/utils';
 
-const validateGetNonLocalizedAttributesSchema = yup
-  .object()
-  .shape({
-    model: yup.string().required(),
-    id: yup.mixed().when('model', {
-      is: (model: any) => strapi.contentType(model)?.kind === 'singleType',
-      then: yup.strapiID().nullable(),
-      otherwise: yup.strapiID().required(),
-    }),
-    locale: yup.string().required(),
+const validateGetNonLocalizedAttributesSchema = z
+  .object({
+    model: z.string().min(1),
+    id: strapiID.nullable().optional(),
+    locale: z.string().min(1),
   })
-  .noUnknown()
-  .required();
+  .strict()
+  .superRefine((data, ctx) => {
+    const isSingleType = strapi.contentType(data.model as any)?.kind === 'singleType';
+    if (!isSingleType && (data.id === undefined || data.id === null)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['id'],
+        message: 'id is a required field',
+      });
+    }
+  });
 
-const validateGetNonLocalizedAttributesInput = validateYupSchema(
+const validateGetNonLocalizedAttributesInput = validateZodSchemaAsync(
   validateGetNonLocalizedAttributesSchema
 );
 
-const validateFillFromLocaleInputSchema = yup
-  .object()
-  .shape({
-    documentId: yup.string().when('collectionType', {
-      is: 'single-types',
-      then: (schema) => schema.nullable(),
-      otherwise: (schema) => schema.required(),
-    }),
-    sourceLocale: yup.string().required(),
-    targetLocale: yup.string().required(),
-    collectionType: yup.string().oneOf(['collection-types', 'single-types']).required(),
+const validateFillFromLocaleInputSchema = z
+  .object({
+    documentId: z.string().nullable().optional(),
+    sourceLocale: z.string().min(1),
+    targetLocale: z.string().min(1),
+    collectionType: z.enum(['collection-types', 'single-types']),
   })
-  .noUnknown()
-  .required();
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.collectionType !== 'single-types' && !data.documentId) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['documentId'],
+        message: 'documentId is a required field',
+      });
+    }
+  });
 
-const validateFillFromLocaleInput = validateYupSchema(validateFillFromLocaleInputSchema);
+const validateFillFromLocaleInput = validateZodSchemaAsync(validateFillFromLocaleInputSchema);
 
 export { validateGetNonLocalizedAttributesInput, validateFillFromLocaleInput };

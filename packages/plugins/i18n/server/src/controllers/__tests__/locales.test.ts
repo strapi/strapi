@@ -256,7 +256,7 @@ describe('Locales', () => {
         await controller.updateLocale(ctx, async () => {});
       } catch (e: any) {
         expect(e instanceof ApplicationError).toBe(true);
-        expect(e.message).toEqual('this field has unspecified keys: code');
+        expect(e.message).toEqual('Unrecognized key: "code"');
       }
 
       expect(findById).not.toHaveBeenCalled();
