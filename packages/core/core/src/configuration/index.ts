@@ -9,6 +9,7 @@ import { strings } from '@strapi/utils';
 import { getConfigUrls, getAbsoluteAdminUrl, getAbsoluteServerUrl } from './urls';
 import loadConfigDir from './config-loader';
 import { getDirs } from './get-dirs';
+import { normalizeBasePath } from '../services/server/fetch-bridge';
 
 import type { StrapiOptions } from '../Strapi';
 import { version as strapiVersion } from '../../package.json';
@@ -73,7 +74,7 @@ const defaultConfig = {
 };
 
 export const loadConfiguration = (opts: StrapiOptions) => {
-  const { appDir, distDir, autoReload = false, serveAdminPanel = true } = opts;
+  const { appDir, distDir, autoReload = false, serveAdminPanel = true, basePath } = opts;
 
   const pkgJSON = require(path.resolve(appDir, 'package.json'));
 
@@ -102,6 +103,29 @@ export const loadConfiguration = (opts: StrapiOptions) => {
   const envConfig = loadConfigDir(envDir);
 
   const config = _.merge(rootConfig, defaultConfig, baseConfig, envConfig);
+
+  const rawBasePath =
+    basePath !== undefined
+      ? basePath
+      : (_.get(config, 'server.basePath', '') as string | undefined);
+  const normalizedBasePath = normalizeBasePath(rawBasePath);
+  _.set(config, 'server.basePath', normalizedBasePath);
+
+  if (normalizedBasePath) {
+    const rawServerUrl = _.get(config, 'server.url', '');
+    if (!rawServerUrl) {
+      _.set(config, 'server.url', normalizedBasePath);
+    } else if (typeof rawServerUrl === 'string') {
+      const serverPathname = rawServerUrl.startsWith('http')
+        ? new URL(rawServerUrl).pathname.replace(/\/+$/, '')
+        : `/${rawServerUrl.replace(/^\/+|\/+$/g, '')}`;
+      if (serverPathname !== normalizedBasePath) {
+        throw new Error(
+          `Inconsistent Strapi configuration: server.basePath ("${normalizedBasePath}") does not match the path in server.url ("${rawServerUrl}").`
+        );
+      }
+    }
+  }
 
   const { serverUrl, adminUrl } = getConfigUrls(config);
 

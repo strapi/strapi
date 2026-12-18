@@ -7,6 +7,8 @@
  * detail.
  */
 
+import type * as Core from '../core';
+
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS' | 'ALL';
 
 export type HttpHeaders = Record<string, string | string[] | undefined>;
@@ -227,4 +229,34 @@ export interface MatchedRoute {
   route: any;
   params: Record<string, string>;
   path: string;
+}
+
+export interface FetchClientInfo {
+  remoteAddress?: string;
+  encrypted?: boolean;
+}
+
+export interface FetchHandlerOptions {
+  basePath?: string;
+  stripBasePath?: boolean;
+  getClientInfo?: (request: Request) => FetchClientInfo | undefined;
+}
+
+export type FetchHandler = (request: Request) => Promise<Response>;
+
+/**
+ * Runtime-agnostic Strapi HTTP kernel contract (RFC 2).
+ *
+ * Exposes standard Web Fetch dispatch (`fetch`, `toFetchHandler`) alongside unified
+ * route and middleware registration without any `node:http`, `node:stream`, or framework imports.
+ */
+export interface HttpKernel {
+  fetch(request: Request): Promise<Response>;
+  toFetchHandler(options?: FetchHandlerOptions): FetchHandler;
+  routes(routes: Core.Router | Core.Route[]): this;
+  replaceRoute(method: HttpMethod, path: string, route: Core.Route): this;
+  matchRoute(method: string, path: string): MatchedRoute | undefined;
+  use(...fns: HttpMiddleware[]): this;
+  use(pattern: string, ...fns: HttpMiddleware[]): this;
+  listRoutes(): RouteDescriptor[];
 }

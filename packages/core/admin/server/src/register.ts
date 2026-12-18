@@ -7,6 +7,7 @@ import adminTokenAuthStrategy from './strategies/admin-token';
 import { migrateAdminPreferedLanguageDkToDa } from './migrations/database/migrate-prefered-language-dk-to-da';
 import { createPermissionFieldRenamer } from './services/permission/rename-fields';
 import { registerAuditLogsEntitlements } from '../../ee/server/src/audit-logs/entitlements';
+import { registerDataTransferUpgradeHandlers } from './controllers/transfer/runner';
 
 export default ({ strapi }: { strapi: Core.Strapi }) => {
   strapi.db.migrations.providers.internal.register(migrateAdminPreferedLanguageDkToDa);
@@ -32,4 +33,6 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
   if (shouldServeAdminPanel) {
     registerAdminPanelRoute({ strapi });
   }
+
+  registerDataTransferUpgradeHandlers({ strapi });
 };

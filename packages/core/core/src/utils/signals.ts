@@ -1,6 +1,6 @@
 import type { Core } from '@strapi/types';
 
-export const destroyOnSignal = (strapi: Core.Strapi) => {
+export const destroyOnSignal = (strapi: Core.Strapi): (() => void) => {
   let signalReceived = false;
 
   // For unknown reasons, we receive signals 2 times.
@@ -14,7 +14,15 @@ export const destroyOnSignal = (strapi: Core.Strapi) => {
     }
   };
 
-  ['SIGTERM', 'SIGINT'].forEach((signal) => {
+  const signals: NodeJS.Signals[] = ['SIGTERM', 'SIGINT'];
+
+  signals.forEach((signal) => {
     process.on(signal, terminateStrapi);
   });
+
+  return () => {
+    signals.forEach((signal) => {
+      process.off(signal, terminateStrapi);
+    });
+  };
 };

@@ -106,6 +106,8 @@ export interface Server {
   emitErrors?: boolean;
   url?: string;
   absoluteUrl?: string;
+  /** Optional base path prefix (e.g. `'/cms'`) when mounting Strapi under a host server path. */
+  basePath?: string;
   proxy?: boolean | Proxy;
   cron?: Cron;
   dirs?: Dirs;
