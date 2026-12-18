@@ -8,7 +8,7 @@ import { COMPAT_ROW_TESTS } from './utils/compat-row-tests';
 const testsOf = (row: number) => COMPAT_ROW_TESTS[row] ?? [];
 
 /** Where the API tests of the compat mode and of a migrated database live. */
-const API_TESTS = 'tests-next/api/tests/plugins/end-users/';
+const API_TESTS = 'tests/api/tests/plugins/end-users/';
 
 const isApiTestIn = (file: string, folder: 'compat' | 'migration') =>
   file.startsWith(`${API_TESTS}${folder}/`);

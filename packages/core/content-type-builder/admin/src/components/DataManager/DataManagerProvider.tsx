@@ -351,6 +351,12 @@ const DataManagerProvider = ({ children }: DataManagerProviderProps) => {
       await updatePermissions();
       // Refresh content-manager caches that depend on the CT/component schema.
       dispatch(invalidateContentManagerSchemaCaches());
+
+      trackUsage('didUpdateCTBSchema', {
+        ...trackingEventProperties,
+        success: true,
+        ctbSessionId,
+      });
     } catch (err) {
       console.error({ err });
       toggleNotification({
@@ -371,12 +377,6 @@ const DataManagerProvider = ({ children }: DataManagerProviderProps) => {
       dispatchGuidedTour({
         type: 'set_completed_actions',
         payload: [GUIDED_TOUR_REQUIRED_ACTIONS.contentTypeBuilder.createSchema],
-      });
-
-      trackUsage('didUpdateCTBSchema', {
-        ...trackingEventProperties,
-        success: true,
-        ctbSessionId,
       });
     }
   }, [

@@ -6,8 +6,8 @@ import type { CompatRow } from '../../rows';
  * Paths are relative to the repository root.
  */
 
-const MIGRATION = 'tests-next/api/tests/plugins/end-users/migration';
-const NEXT_API = 'tests-next/api/tests/plugins/end-users/compat';
+const MIGRATION = 'tests/api/tests/plugins/end-users/migration';
+const NEXT_API = 'tests/api/tests/plugins/end-users/compat';
 const PLUGIN = 'packages/plugins/end-users/server/src';
 
 const auth = `${NEXT_API}/auth.api-test.ts`;

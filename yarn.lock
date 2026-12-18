@@ -11105,9 +11105,9 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/tests-api@workspace:tests-next/api":
+"@strapi/tests-api@workspace:tests/api":
   version: 0.0.0-use.local
-  resolution: "@strapi/tests-api@workspace:tests-next/api"
+  resolution: "@strapi/tests-api@workspace:tests/api"
   dependencies:
     "@sinonjs/fake-timers": "npm:10.0.2"
     "@strapi/content-releases": "workspace:*"
@@ -11131,9 +11131,9 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/tests-cli@workspace:tests-next/cli":
+"@strapi/tests-cli@workspace:tests/cli":
   version: 0.0.0-use.local
-  resolution: "@strapi/tests-cli@workspace:tests-next/cli"
+  resolution: "@strapi/tests-cli@workspace:tests/cli"
   dependencies:
     "@strapi/tests-shared": "workspace:*"
     "@types/node": "npm:22.20.0"
@@ -11143,9 +11143,9 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/tests-e2e@workspace:tests-next/ui":
+"@strapi/tests-e2e@workspace:tests/ui":
   version: 0.0.0-use.local
-  resolution: "@strapi/tests-e2e@workspace:tests-next/ui"
+  resolution: "@strapi/tests-e2e@workspace:tests/ui"
   dependencies:
     "@piwitests/reporter": "npm:0.45.0"
     "@playwright/test": "npm:1.64.1"
@@ -11156,15 +11156,15 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/tests-migration@workspace:tests-next/migration":
+"@strapi/tests-migration@workspace:tests/migration":
   version: 0.0.0-use.local
-  resolution: "@strapi/tests-migration@workspace:tests-next/migration"
+  resolution: "@strapi/tests-migration@workspace:tests/migration"
   languageName: unknown
   linkType: soft
 
-"@strapi/tests-shared@workspace:*, @strapi/tests-shared@workspace:tests-next/shared":
+"@strapi/tests-shared@workspace:*, @strapi/tests-shared@workspace:tests/shared":
   version: 0.0.0-use.local
-  resolution: "@strapi/tests-shared@workspace:tests-next/shared"
+  resolution: "@strapi/tests-shared@workspace:tests/shared"
   dependencies:
     "@strapi/strapi": "workspace:*"
     "@strapi/types": "workspace:*"
