@@ -1,4 +1,5 @@
 import { Core } from '@strapi/types';
+import * as z from 'zod/v4';
 import { getService } from '../utils';
 import {
   HomepageLayout,
@@ -9,6 +10,18 @@ import {
 
 const DEFAULT_WIDTH = 6 as const;
 const keyFor = (userId: number) => `homepage-layout:${userId}`;
+
+// Layouts stored before `updatedAt` was added have no timestamp. Read them
+// as legacy rows and stamp them now, instead of failing every read and every
+// update for that user (removing a widget then 500s and can never be saved).
+const StoredHomepageLayoutSchema = HomepageLayoutSchema.extend({
+  updatedAt: z.string().datetime().optional(),
+});
+
+const parseStoredLayout = (value: unknown): HomepageLayout => {
+  const parsed = StoredHomepageLayoutSchema.parse(value);
+  return { ...parsed, updatedAt: parsed.updatedAt ?? new Date().toISOString() };
+};
 
 const isContentTypeVisible = (model: any) =>
   model?.pluginOptions?.['content-type-builder']?.visible !== false;
@@ -54,7 +67,7 @@ export const homepageService = ({ strapi }: { strapi: Core.Strapi }) => {
       return null;
     }
 
-    return HomepageLayoutSchema.parse(value);
+    return parseStoredLayout(value);
   };
 
   const updateHomepageLayout = async (userId: number, input: unknown): Promise<HomepageLayout> => {
@@ -63,9 +76,7 @@ export const homepageService = ({ strapi }: { strapi: Core.Strapi }) => {
     const key = keyFor(userId);
 
     const currentRaw = await adminStore.get({ key });
-    const current: HomepageLayout | null = currentRaw
-      ? HomepageLayoutSchema.parse(currentRaw)
-      : null;
+    const current: HomepageLayout | null = currentRaw ? parseStoredLayout(currentRaw) : null;
 
     const widgetsNext = write.widgets ?? current?.widgets ?? [];
 
