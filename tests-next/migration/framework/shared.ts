@@ -244,11 +244,11 @@ async function prepareDockerDatabase(ctx: MigrationContext, client: DbClient): P
   }
 }
 
-function assertNodeForV4(): void {
-  const major = Number(process.versions.node.split('.')[0]);
+function assertNodeForV4(nodeMajor?: number): void {
+  const major = nodeMajor ?? Number(process.versions.node.split('.')[0]);
   if (major > 20) {
     console.warn(
-      `\n⚠️  Strapi v4 in this scaffold expects Node <= 20 (engines). Current Node is ${process.version}. If install or seed fails, use Node 20.\n`
+      `\n⚠️  Strapi v4 in this scaffold expects Node <= 20 (engines). Detected Node major ${major}. If install or seed fails, use Node 20 (or pass --v4-node-dir).\n`
     );
   }
 }

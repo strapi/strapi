@@ -27,10 +27,24 @@ function prependPath(
   env: Record<string, string | undefined>,
   dir: string
 ): Record<string, string | undefined> {
+  const pathKey = Object.keys(env).find((key) => key.toLowerCase() === 'path') ?? 'PATH';
   return {
     ...env,
-    PATH: [dir, env.PATH].filter(Boolean).join(path.delimiter),
+    [pathKey]: [dir, env[pathKey]].filter(Boolean).join(path.delimiter),
   };
+}
+
+function resolveRepoYarnPath(repoRoot: string): string | undefined {
+  const yarnrcPath = path.join(repoRoot, '.yarnrc.yml');
+  if (!fs.existsSync(yarnrcPath)) {
+    return undefined;
+  }
+  const match = fs.readFileSync(yarnrcPath, 'utf8').match(/^yarnPath:\s*['"]?([^\s'"]+)['"]?/m);
+  if (!match) {
+    return undefined;
+  }
+  const resolved = path.resolve(repoRoot, match[1]);
+  return fs.existsSync(resolved) ? resolved : undefined;
 }
 
 /**
@@ -75,11 +89,21 @@ async function runV4Baseline(ctx: MigrationContext, opts: V4BaselineOpts): Promi
 
   console.log('\n📦 yarn install (v4 app)...');
   const installEnv = nestedYarnInstallEnv(dbEnv);
-  await execa('yarn', ['install'], {
-    cwd: ctx.V4_APP_DIR,
-    stdio: 'inherit',
-    env: v4NodeDir ? prependPath(installEnv, v4NodeDir) : installEnv,
-  });
+  const v4InstallEnv = v4NodeDir ? prependPath(installEnv, v4NodeDir) : installEnv;
+  const repoYarnPath = v4NodeDir ? resolveRepoYarnPath(ctx.REPO_ROOT) : undefined;
+  if (repoYarnPath) {
+    await execa(v4NodeBin, [repoYarnPath, 'install'], {
+      cwd: ctx.V4_APP_DIR,
+      stdio: 'inherit',
+      env: v4InstallEnv,
+    });
+  } else {
+    await execa('yarn', ['install'], {
+      cwd: ctx.V4_APP_DIR,
+      stdio: 'inherit',
+      env: v4InstallEnv,
+    });
+  }
 
   console.log('\n🌱 Seeding v4 database...');
   const seedEnv = {
@@ -103,4 +127,4 @@ async function runV4Baseline(ctx: MigrationContext, opts: V4BaselineOpts): Promi
   return dbEnv;
 }
 
-module.exports = { runV4Baseline };
+module.exports = { runV4Baseline, prependPath, resolveRepoYarnPath };
