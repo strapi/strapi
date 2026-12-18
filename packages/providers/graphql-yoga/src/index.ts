@@ -110,7 +110,8 @@ const init = async (options: YogaInitOptions): Promise<Providers.GraphQL.Provide
     ...yogaOptions,
     schema,
     graphqlEndpoint: endpoint,
-    plugins: [createStrapiYogaPlugin(validationRules, formatError), ...userPlugins],
+    // Register Strapi's plugin after user plugins so Strapi's formatError sanitization runs last.
+    plugins: [...userPlugins, createStrapiYogaPlugin(validationRules, formatError)],
   });
 
   const playgroundEnabled =

@@ -301,4 +301,60 @@ describe('@strapi/provider-graphql-yoga', () => {
     const json = (await response.json()) as { errors?: Array<{ message: string }> };
     expect(json.errors?.[0]?.message).toBe('Wrapped');
   });
+
+  it('runs Strapi formatError after user plugin onExecutionResult hooks so sanitization always wins', async () => {
+    const order: string[] = [];
+
+    const provider = await yogaProvider.init({
+      schema: createTestSchema(),
+      endpoint: '/graphql',
+      landingPage: false,
+      validationRules: [],
+      formatError(formatted) {
+        order.push('strapi');
+        return {
+          ...formatted,
+          message: 'Sanitized by Strapi',
+          extensions: { ...formatted.extensions, sanitized: true },
+        };
+      },
+      providerOptions: {
+        plugins: [
+          {
+            onExecutionResult({ result, setResult }: any) {
+              order.push('user');
+              if (result && 'errors' in result && Array.isArray(result.errors)) {
+                setResult({
+                  ...result,
+                  errors: result.errors.map(
+                    (err: GraphQLError) =>
+                      new GraphQLError(err.message, {
+                        nodes: err.nodes,
+                        path: err.path,
+                        extensions: { ...err.extensions, fromUser: true },
+                      })
+                  ),
+                });
+              }
+            },
+          },
+        ],
+      },
+    });
+
+    const response = await provider.fetch(
+      new Request('http://localhost:1337/graphql', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: '{ boom }' }),
+      }),
+      { state: {} }
+    );
+    const json = (await response.json()) as {
+      errors?: Array<{ message: string; extensions?: Record<string, unknown> }>;
+    };
+    expect(order).toEqual(['user', 'strapi']);
+    expect(json.errors?.[0]?.message).toBe('Sanitized by Strapi');
+    expect(json.errors?.[0]?.extensions).toMatchObject({ fromUser: true, sanitized: true });
+  });
 });
