@@ -4,6 +4,7 @@ import { setCreatorFields, async, errors } from '@strapi/utils';
 import { getDocumentLocaleAndStatus } from './validation/dimensions';
 import { getService } from '../utils';
 import { formatDocumentWithMetadata } from './utils/metadata';
+import { getLocaleFilter } from './utils/locale';
 import { getPopulateForLocalizations } from '../services/utils/populate';
 import { EMPTY_DRAFT_RELATION_COUNTS } from '../services/utils/draft-relations';
 
@@ -176,7 +177,8 @@ export default {
     const sanitizedQuery = await permissionChecker.sanitizedQuery.delete(query);
     const populate = await buildPopulateFromQuery(sanitizedQuery, model);
 
-    const { locale } = await getDocumentLocaleAndStatus(query, model);
+    const { locale: requestedLocale } = await getDocumentLocaleAndStatus(query, model);
+    const locale = getLocaleFilter(model, requestedLocale);
     const documentLocales = await documentManager.findLocales(undefined, model, {
       populate,
       locale,
