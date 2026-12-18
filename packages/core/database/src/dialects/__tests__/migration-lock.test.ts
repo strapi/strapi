@@ -434,7 +434,7 @@ describe('migration lock helpers', () => {
     );
   });
 
-  it('force-destroys a hung keepalive socket and does not hang shutdown in finally', async () => {
+  it('does not falsely fail on a slow/hung keepalive ping, and force-destroys the hung socket in finally without hanging shutdown', async () => {
     const destroy = jest.fn();
     const hangingConn = { __knexUid: 'raw-hung', destroy };
     const { db, client, logger } = createMockDb({
@@ -442,35 +442,33 @@ describe('migration lock helpers', () => {
     });
     const release = jest.fn().mockResolvedValue(undefined);
 
-    await expect(
-      runWithPinnedConnectionLock(
-        db,
-        {
-          lockName: 'strapi_migrations',
-          acquire: async () => true,
-          release,
-          keepAlive: {
-            intervalMs: 5,
-            timeoutMs: 15,
-            shutdownGraceMs: 20,
-            ping() {
-              return new Promise<void>(() => {
-                // intentionally never settles
-              });
-            },
+    const result = await runWithPinnedConnectionLock(
+      db,
+      {
+        lockName: 'strapi_migrations',
+        acquire: async () => true,
+        release,
+        keepAlive: {
+          intervalMs: 5,
+          shutdownGraceMs: 20,
+          ping() {
+            return new Promise<void>(() => {
+              // intentionally never settles
+            });
           },
         },
-        async () => {
-          await sleep(45);
-          return 'done';
-        }
-      )
-    ).rejects.toThrow(MigrationLockLostError);
+      },
+      async () => {
+        await sleep(30);
+        return 'done';
+      }
+    );
 
+    expect(result).toBe('done');
     expect(destroy).toHaveBeenCalled();
     expect(release).not.toHaveBeenCalled();
     expect(client.destroyRawConnection).toHaveBeenCalledWith(hangingConn);
-    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Keepalive ping timed out'));
+    expect(logger.error).not.toHaveBeenCalled();
   });
 
   it('marks the lock lost immediately when the raw lock connection emits an error mid-run', async () => {
@@ -521,7 +519,7 @@ describe('PostgresDialect.withMigrationLock', () => {
     expect(calls).toEqual([
       { sql: 'BEGIN ISOLATION LEVEL READ COMMITTED', bindings: [], conn: rawConn },
       {
-        sql: `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`,
+        sql: `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired, pg_is_in_recovery() AS standby`,
         bindings: [],
         conn: rawConn,
       },
@@ -543,7 +541,7 @@ describe('PostgresDialect.withMigrationLock', () => {
     });
     const dialect = new PostgresDialect(db);
     const [key1, key2] = getPostgresAdvisoryLockKeys('strapi:public:strapi_migrations');
-    const tryLockSql = `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`;
+    const tryLockSql = `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired, pg_is_in_recovery() AS standby`;
 
     const result = await dialect.withMigrationLock('strapi_migrations', async () => 'acquired', {
       pollIntervalMs: 5,
@@ -617,7 +615,7 @@ describe('PostgresDialect.withMigrationLock', () => {
     expect(calls).toEqual([
       { sql: 'BEGIN ISOLATION LEVEL READ COMMITTED', bindings: [], conn: rawConn },
       {
-        sql: `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`,
+        sql: `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired, pg_is_in_recovery() AS standby`,
         bindings: [],
         conn: rawConn,
       },
@@ -648,7 +646,7 @@ describe('PostgresDialect.withMigrationLock', () => {
     expect(fn).not.toHaveBeenCalled();
     expect(calls.map((c) => c.sql)).toEqual([
       'BEGIN ISOLATION LEVEL READ COMMITTED',
-      `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`,
+      `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired, pg_is_in_recovery() AS standby`,
       'ROLLBACK',
     ]);
     expect(client.destroyRawConnection).toHaveBeenCalledWith(rawConn);
@@ -709,7 +707,7 @@ describe('PostgresDialect.withMigrationLock', () => {
     );
     expect(calls.map((c) => c.sql)).toEqual([
       'BEGIN ISOLATION LEVEL READ COMMITTED',
-      `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`,
+      `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired, pg_is_in_recovery() AS standby`,
       'SAVEPOINT strapi_migration_lock_settings',
       "SET LOCAL idle_in_transaction_session_timeout = '0'",
       'RELEASE SAVEPOINT strapi_migration_lock_settings',
@@ -886,7 +884,7 @@ describe('PostgresDialect.withMigrationLock', () => {
 
     expect(calls.map((c) => c.sql)).toEqual([
       'BEGIN ISOLATION LEVEL READ COMMITTED',
-      `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired`,
+      `SELECT pg_try_advisory_xact_lock(${key1}, ${key2}) AS acquired, pg_is_in_recovery() AS standby`,
       ...expectedPostgresOptionalSettingsSql,
       'COMMIT',
     ]);
@@ -935,10 +933,45 @@ describe('PostgresDialect.withMigrationLock', () => {
     expect(client.destroyRawConnection).toHaveBeenCalledWith(rawConn);
     expect(client.releaseConnection).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['boolean true', true],
+    ['string "t"', 't'],
+  ])(
+    'rolls back and fails open with a warning when PostgreSQL is in recovery (standby=%s)',
+    async (_label, standby) => {
+      const { db, client, calls, rawConn, logger } = createMockDb({
+        async onRaw(sql) {
+          if (sql.includes('pg_try_advisory_xact_lock')) {
+            return { rows: [{ acquired: true, standby }] };
+          }
+          return { rows: [] };
+        },
+      });
+      const dialect = new PostgresDialect(db);
+      const fn = jest.fn().mockResolvedValue('ran-unlocked');
+
+      const result = await dialect.withMigrationLock('strapi_migrations', fn);
+
+      expect(result).toBe('ran-unlocked');
+      expect(fn).toHaveBeenCalledTimes(1);
+      expect(calls[calls.length - 1]).toEqual({
+        sql: 'ROLLBACK',
+        bindings: [],
+        conn: rawConn,
+      });
+      expect(calls.some((c) => c.sql === 'COMMIT')).toBe(false);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('in recovery (standby)'));
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('continuing without a distributed lock')
+      );
+      expect(client.destroyRawConnection).toHaveBeenCalledWith(rawConn);
+    }
+  );
 });
 
 describe('MysqlDialect.withMigrationLock', () => {
-  it('uses an out-of-pool raw connection, checks wsrep_cluster_size, polls GET_LOCK(?, 0), and releases the lock without shrinking wait_timeout', async () => {
+  it('uses an out-of-pool raw connection, checks wsrep_cluster_size, sets session wait_timeout, polls GET_LOCK(?, 0), and releases the lock', async () => {
     const { db, client, calls, rawConn } = createMockDb({
       database: 'configured_db',
       async onRaw(sql) {
@@ -949,7 +982,7 @@ describe('MysqlDialect.withMigrationLock', () => {
           return [[], []];
         }
         if (sql.includes('GET_LOCK')) {
-          return [[{ acquired: 1 }], []];
+          return [[{ acquired: 1, read_only: 0 }], []];
         }
         if (sql.includes('RELEASE_LOCK')) {
           return [[{ released: 1 }], []];
@@ -969,10 +1002,130 @@ describe('MysqlDialect.withMigrationLock', () => {
     expect(calls).toEqual([
       { sql: 'SELECT DATABASE() AS db', bindings: [], conn: rawConn },
       { sql: "SHOW STATUS LIKE 'wsrep_cluster_size'", bindings: [], conn: rawConn },
-      { sql: 'SELECT GET_LOCK(?, 0) AS acquired', bindings: [expectedLockName], conn: rawConn },
+      {
+        sql: "SELECT @@group_replication_single_primary_mode AS single_primary, (SELECT COUNT(*) FROM performance_schema.replication_group_members WHERE MEMBER_STATE = 'ONLINE') AS online_members",
+        bindings: [],
+        conn: rawConn,
+      },
+      { sql: 'SET SESSION wait_timeout = 90', bindings: [], conn: rawConn },
+      {
+        sql: 'SELECT GET_LOCK(?, 0) AS acquired, @@global.read_only AS read_only',
+        bindings: [expectedLockName],
+        conn: rawConn,
+      },
       { sql: 'SELECT RELEASE_LOCK(?) AS released', bindings: [expectedLockName], conn: rawConn },
     ]);
   });
+
+  it('ignores errors from SET SESSION wait_timeout and still acquires the lock', async () => {
+    const { db } = createMockDb({
+      async onRaw(sql) {
+        if (sql.includes('SELECT DATABASE()')) {
+          return [[{ db: 'strapi_db' }], []];
+        }
+        if (sql.includes('SET SESSION wait_timeout')) {
+          throw new Error('Access denied for SET SESSION wait_timeout');
+        }
+        if (sql.includes('GET_LOCK')) {
+          return [[{ acquired: 1, read_only: 0 }], []];
+        }
+        return [[{ released: 1 }], []];
+      },
+    });
+    const dialect = new MysqlDialect(db);
+
+    const result = await dialect.withMigrationLock('strapi_migrations', async () => 'ok');
+    expect(result).toBe('ok');
+  });
+
+  it.each([
+    ['number 1', 1],
+    ['string "1"', '1'],
+    ['string "ON"', 'ON'],
+  ])(
+    'releases the lock and fails open with a warning when MySQL @@global.read_only is %s',
+    async (_label, readOnlyValue) => {
+      const { db, client, calls, rawConn, logger } = createMockDb({
+        async onRaw(sql) {
+          if (sql.includes('SELECT DATABASE()')) {
+            return [[{ db: 'strapi_db' }], []];
+          }
+          if (sql.includes('GET_LOCK')) {
+            return [[{ acquired: 1, read_only: readOnlyValue }], []];
+          }
+          if (sql.includes('RELEASE_LOCK')) {
+            return [[{ released: 1 }], []];
+          }
+          return [[], []];
+        },
+      });
+      const dialect = new MysqlDialect(db);
+      const expectedLockName = getMysqlLockName('strapi_db', 'strapi_migrations');
+      const fn = jest.fn().mockResolvedValue('ran-unlocked');
+
+      const result = await dialect.withMigrationLock('strapi_migrations', fn);
+
+      expect(result).toBe('ran-unlocked');
+      expect(fn).toHaveBeenCalledTimes(1);
+      expect(calls).toContainEqual({
+        sql: 'SELECT RELEASE_LOCK(?) AS released',
+        bindings: [expectedLockName],
+        conn: rawConn,
+      });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('MySQL server is read-only')
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('continuing without a distributed lock')
+      );
+      expect(client.destroyRawConnection).toHaveBeenCalledWith(rawConn);
+    }
+  );
+
+  it.each([
+    ['number 0', 0],
+    ['null', null],
+  ])(
+    'throws MigrationLockLostError when MySQL keepalive IS_USED_LOCK ownership check returns %s',
+    async (_label, heldValue) => {
+      const { db, calls, rawConn, logger } = createMockDb({
+        async onRaw(sql) {
+          if (sql.includes('SELECT DATABASE()')) {
+            return [[{ db: 'strapi_db' }], []];
+          }
+          if (sql.includes('GET_LOCK')) {
+            return [[{ acquired: 1, read_only: 0 }], []];
+          }
+          if (sql.includes('IS_USED_LOCK')) {
+            return [[{ held: heldValue }], []];
+          }
+          return [[{ released: 1 }], []];
+        },
+      });
+      const dialect = new MysqlDialect(db);
+      const expectedLockName = getMysqlLockName('strapi_db', 'strapi_migrations');
+
+      await expect(
+        dialect.withMigrationLock(
+          'strapi_migrations',
+          async () => {
+            await sleep(25);
+            return 'done';
+          },
+          { keepAliveIntervalMs: 5 }
+        )
+      ).rejects.toThrow(MigrationLockLostError);
+
+      expect(calls).toContainEqual({
+        sql: 'SELECT IS_USED_LOCK(?) = CONNECTION_ID() AS held',
+        bindings: [expectedLockName],
+        conn: rawConn,
+      });
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.stringContaining('is no longer held by this connection')
+      );
+    }
+  );
 
   it('ignores errors from SHOW STATUS wsrep_cluster_size and still acquires the lock', async () => {
     const { db } = createMockDb({
@@ -1034,6 +1187,51 @@ describe('MysqlDialect.withMigrationLock', () => {
         }
         if (sql.includes('GET_LOCK')) {
           return [[{ acquired: 1 }], []];
+        }
+        return [[{ released: 1 }], []];
+      },
+    });
+    const dialect = new MysqlDialect(db);
+
+    await expect(dialect.withMigrationLock('strapi_migrations', async () => 'ok')).resolves.toBe(
+      'ok'
+    );
+    expect(calls.some((c) => c.sql.includes('GET_LOCK'))).toBe(true);
+  });
+
+  it('warns and fails open on multi-primary Group Replication clusters without calling GET_LOCK', async () => {
+    const { db, client, calls, logger, rawConn } = createMockDb({
+      async onRaw(sql) {
+        if (sql.includes('SELECT DATABASE()')) {
+          return [[{ db: 'strapi_db' }], []];
+        }
+        if (sql.includes('group_replication_single_primary_mode')) {
+          return [[{ single_primary: 0, online_members: 3 }], []];
+        }
+        return [[], []];
+      },
+    });
+    const dialect = new MysqlDialect(db);
+
+    const result = await dialect.withMigrationLock('strapi_migrations', async () => 'ran');
+
+    expect(result).toBe('ran');
+    expect(calls.some((c) => c.sql.includes('GET_LOCK'))).toBe(false);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('online_members=3'));
+    expect(client.destroyRawConnection).toHaveBeenCalledWith(rawConn);
+  });
+
+  it('acquires GET_LOCK normally on single-primary Group Replication clusters', async () => {
+    const { db, calls } = createMockDb({
+      async onRaw(sql) {
+        if (sql.includes('SELECT DATABASE()')) {
+          return [[{ db: 'strapi_db' }], []];
+        }
+        if (sql.includes('group_replication_single_primary_mode')) {
+          return [[{ single_primary: 1, online_members: 3 }], []];
+        }
+        if (sql.includes('GET_LOCK')) {
+          return [[{ acquired: 1, read_only: 0 }], []];
         }
         return [[{ released: 1 }], []];
       },

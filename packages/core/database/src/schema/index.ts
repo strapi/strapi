@@ -106,8 +106,8 @@ export const createSchemaProvider = (db: Database): SchemaProvider => {
         await this.builder.updateSchema(diff);
       }
 
-      assertMigrationLockHeld(db, 'strapi_migrations');
       await this.schemaStorage.add(this.schema);
+      assertMigrationLockHeld(db, 'strapi_migrations');
 
       return status;
     },

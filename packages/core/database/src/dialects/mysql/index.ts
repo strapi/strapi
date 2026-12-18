@@ -5,6 +5,7 @@ import {
   DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS,
   DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS,
   DEFAULT_MYSQL_LOCK_KEEPALIVE_INTERVAL_MS,
+  DEFAULT_MYSQL_LOCK_WAIT_TIMEOUT_SECONDS,
   MigrationLockConnectionLostError,
   MigrationLockTimeoutError,
   getMysqlLockName,
@@ -18,6 +19,9 @@ import MysqlDatabaseInspector from './database-inspector';
 import type { Database } from '../..';
 
 import type { Information } from './database-inspector';
+
+const isMysqlReadOnly = (value: unknown): boolean =>
+  parseMysqlLockResult(value) === 1 || (typeof value === 'string' && value.toUpperCase() === 'ON');
 
 export default class MysqlDialect extends Dialect {
   schemaInspector: MysqlSchemaInspector;
@@ -126,6 +130,12 @@ export default class MysqlDialect extends Dialect {
       typeof rawWaitLogIntervalMs === 'number' && Number.isFinite(rawWaitLogIntervalMs)
         ? Math.max(0, Math.floor(rawWaitLogIntervalMs))
         : DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS;
+    const rawKeepAliveIntervalMs =
+      options?.keepAliveIntervalMs ?? DEFAULT_MYSQL_LOCK_KEEPALIVE_INTERVAL_MS;
+    const keepAliveIntervalMs =
+      typeof rawKeepAliveIntervalMs === 'number' && Number.isFinite(rawKeepAliveIntervalMs)
+        ? Math.max(0, Math.floor(rawKeepAliveIntervalMs))
+        : DEFAULT_MYSQL_LOCK_KEEPALIVE_INTERVAL_MS;
     const fallbackDatabase = this.db.connection.client?.connectionSettings?.database ?? '';
     let mysqlLockName = getMysqlLockName(fallbackDatabase, lockName);
 
@@ -194,15 +204,88 @@ export default class MysqlDialect extends Dialect {
               );
             }
 
+            // MySQL Group Replication / InnoDB Cluster in multi-primary mode also keeps
+            // GET_LOCK member-local (certification ignores named locks) and does not expose
+            // wsrep status variables. Detect multi-primary GR with >1 ONLINE members so
+            // Strapi fails open honestly (or fails closed when allowUnlocked is false).
+            let grMultiPrimaryMembers = 0;
+            try {
+              const [grRows] = (await this.db.connection
+                .raw(
+                  "SELECT @@group_replication_single_primary_mode AS single_primary, (SELECT COUNT(*) FROM performance_schema.replication_group_members WHERE MEMBER_STATE = 'ONLINE') AS online_members"
+                )
+                .connection(conn)) as [
+                Array<{ single_primary?: unknown; online_members?: unknown }> | undefined,
+              ];
+              const singlePrimary = grRows?.[0]?.single_primary;
+              const isMultiPrimary =
+                singlePrimary === 0 ||
+                singlePrimary === '0' ||
+                singlePrimary === false ||
+                String(singlePrimary ?? '').toUpperCase() === 'OFF';
+              const rawOnlineMembers = grRows?.[0]?.online_members;
+              const parsedOnlineMembers =
+                typeof rawOnlineMembers === 'number'
+                  ? rawOnlineMembers
+                  : Number.parseInt(String(rawOnlineMembers ?? ''), 10);
+              if (
+                isMultiPrimary &&
+                Number.isFinite(parsedOnlineMembers) &&
+                parsedOnlineMembers > 1
+              ) {
+                grMultiPrimaryMembers = parsedOnlineMembers;
+              }
+            } catch {
+              // Ignore when Group Replication or performance_schema is unavailable (e.g. MariaDB or restricted user).
+            }
+
+            if (grMultiPrimaryMembers > 1) {
+              throw new Error(
+                `MySQL GET_LOCK is not cluster-wide on multi-primary Group Replication clusters (online_members=${grMultiPrimaryMembers})`
+              );
+            }
+
+            // Set a bounded session wait_timeout (90s) so dead hosts without FIN/RST
+            // release the lock promptly instead of waiting for the 8h default, while
+            // servers with a very short wait_timeout (<30s) do not drop a healthy
+            // holder between 30s keepalive pings (each ping resets the idle timer).
+            try {
+              await this.db.connection
+                .raw(`SET SESSION wait_timeout = ${DEFAULT_MYSQL_LOCK_WAIT_TIMEOUT_SECONDS}`)
+                .connection(conn);
+            } catch {
+              // Best effort: ignore when restricted by server permissions or proxy.
+            }
+
             let lockAcquired = false;
 
             while (!lockAcquired) {
               const [rows] = (await this.db.connection
-                .raw('SELECT GET_LOCK(?, 0) AS acquired', [mysqlLockName])
-                .connection(conn)) as [Array<{ acquired?: unknown }> | undefined];
+                .raw('SELECT GET_LOCK(?, 0) AS acquired, @@global.read_only AS read_only', [
+                  mysqlLockName,
+                ])
+                .connection(conn)) as [
+                Array<{ acquired?: unknown; read_only?: unknown }> | undefined,
+              ];
 
               const rawValue = rows?.[0]?.acquired;
+              const rawReadOnly = rows?.[0]?.read_only;
               const result = parseMysqlLockResult(rawValue);
+
+              if (isMysqlReadOnly(rawReadOnly)) {
+                if (result === 1) {
+                  try {
+                    await this.db.connection
+                      .raw('SELECT RELEASE_LOCK(?) AS released', [mysqlLockName])
+                      .connection(conn);
+                  } catch {
+                    // Best effort; the lock connection is disposed on acquire failure.
+                  }
+                }
+                throw new Error(
+                  `MySQL server is read-only (@@global.read_only=${String(rawReadOnly)}); refusing to treat GET_LOCK as a distributed lock`
+                );
+              }
 
               if (result === 1) {
                 lockAcquired = true;
@@ -250,9 +333,18 @@ export default class MysqlDialect extends Dialect {
           }
         },
         keepAlive: {
-          intervalMs: DEFAULT_MYSQL_LOCK_KEEPALIVE_INTERVAL_MS,
+          intervalMs: keepAliveIntervalMs,
           ping: async (conn) => {
-            await this.db.connection.raw('SELECT 1').connection(conn);
+            const [rows] = (await this.db.connection
+              .raw('SELECT IS_USED_LOCK(?) = CONNECTION_ID() AS held', [mysqlLockName])
+              .connection(conn)) as [Array<{ held?: unknown }> | undefined];
+            const held = parseMysqlLockResult(rows?.[0]?.held);
+
+            if (held !== 1) {
+              throw new Error(
+                `MySQL migration lock "${lockName}" is no longer held by this connection (IS_USED_LOCK check returned ${String(rows?.[0]?.held)})`
+              );
+            }
           },
         },
         release: async (conn) => {

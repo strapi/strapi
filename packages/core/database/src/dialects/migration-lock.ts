@@ -6,8 +6,8 @@ import type { Database } from '..';
 export const DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS = 250;
 export const DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS = 30_000;
 export const DEFAULT_MYSQL_LOCK_KEEPALIVE_INTERVAL_MS = 30_000;
+export const DEFAULT_MYSQL_LOCK_WAIT_TIMEOUT_SECONDS = 90;
 export const DEFAULT_POSTGRES_LOCK_KEEPALIVE_INTERVAL_MS = 30_000;
-export const DEFAULT_MIGRATION_LOCK_KEEPALIVE_TIMEOUT_MS = 10_000;
 export const DEFAULT_MIGRATION_LOCK_KEEPALIVE_SHUTDOWN_GRACE_MS = 2_000;
 export const DEFAULT_MIGRATION_LOCK_MAX_RECONNECTS = 5;
 export const DEFAULT_MIGRATION_LOCK_RECONNECT_DELAY_MS = 1000;
@@ -46,6 +46,7 @@ export interface MigrationLockOptions {
    * while waiting. Defaults to DEFAULT_MIGRATION_LOCK_RECONNECT_DELAY_MS.
    */
   reconnectDelayMs?: number;
+  keepAliveIntervalMs?: number;
 }
 
 interface KnexLockClient {
@@ -79,7 +80,6 @@ const getUnsupportedLockReason = (client: KnexLockClient): string | undefined =>
 
 export interface AdvisoryLockKeepAlive {
   intervalMs: number;
-  timeoutMs?: number;
   shutdownGraceMs?: number;
   ping: (conn: unknown) => Promise<void>;
 }
@@ -457,7 +457,6 @@ export const runWithPinnedConnectionLock = async <T>(
   let keepAliveInFlight: Promise<void> | null = null;
   let keepAliveStopped = false;
   const lockState: { lostError: MigrationLockLostError | null } = { lostError: null };
-  const keepAliveTimeoutMs = keepAlive?.timeoutMs ?? DEFAULT_MIGRATION_LOCK_KEEPALIVE_TIMEOUT_MS;
   const keepAliveShutdownGraceMs =
     keepAlive?.shutdownGraceMs ?? DEFAULT_MIGRATION_LOCK_KEEPALIVE_SHUTDOWN_GRACE_MS;
 
@@ -517,26 +516,12 @@ export const runWithPinnedConnectionLock = async <T>(
         return;
       }
 
-      let timedOut = false;
-      keepAliveInFlight = runWithTimeout(
-        keepAlive.ping(conn),
-        keepAliveTimeoutMs,
-        `Keepalive ping timed out after ${keepAliveTimeoutMs}ms`
-      )
+      keepAliveInFlight = Promise.resolve(keepAlive.ping(conn))
         .catch((error) => {
           if (keepAliveStopped) {
             return;
           }
-          if (
-            error instanceof Error &&
-            error.message.startsWith('Keepalive ping timed out after')
-          ) {
-            timedOut = true;
-          }
           markLockLost(error);
-          if (timedOut) {
-            forceDestroyRawSocket(conn);
-          }
         })
         .finally(() => {
           keepAliveInFlight = null;
