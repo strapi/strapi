@@ -159,6 +159,16 @@ const transformPagedPaginationInfo = (
     const start = paginationInfo.start;
     const limit = paginationInfo.limit ?? total;
 
+    // A non-positive limit means no limit: every result fits on one page
+    if (limit <= 0) {
+      return {
+        page: 1,
+        pageSize: total,
+        pageCount: total > 0 ? 1 : 0,
+        total,
+      };
+    }
+
     // Start limit to page page size
     return {
       page: Math.floor(start / limit) + 1,
