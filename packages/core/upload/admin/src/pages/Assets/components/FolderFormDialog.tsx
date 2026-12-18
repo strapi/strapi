@@ -63,8 +63,9 @@ const splitPluginErrors = (error: ApiError, hasField: (pluginId: string) => bool
   return { onFields: Object.keys(onFields).length > 0 ? onFields : undefined, onName };
 };
 
-const StyledModalContent = styled(Modal.Content)`
-  max-width: 51.6rem;
+// A name-only form stays narrow. Fields that plugins add, such as side-by-side choices, need more room
+const StyledModalContent = styled(Modal.Content)<{ $hasPluginFields: boolean }>`
+  max-width: ${({ $hasPluginFields }) => ($hasPluginFields ? '64rem' : '51.6rem')};
 `;
 
 export const FolderFormDialog = (props: FolderFormDialogProps) => {
@@ -215,7 +216,10 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
       onOpenChange={onClose}
       hasUnsavedChanges={name !== initialName || pluginValues !== undefined}
     >
-      <StyledModalContent onOpenAutoFocus={handleOpenAutoFocus}>
+      <StyledModalContent
+        onOpenAutoFocus={handleOpenAutoFocus}
+        $hasPluginFields={pluginFields.length > 0}
+      >
         <Modal.Header>
           <Modal.Title>
             {props.mode === 'rename'
