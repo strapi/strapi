@@ -1,6 +1,6 @@
 import type { IncomingMessage } from 'node:http';
+import type { Duplex } from 'node:stream';
 import { randomUUID } from 'crypto';
-import type { Context } from 'koa';
 import type { RawData, ServerOptions } from 'ws';
 import { WebSocket, WebSocketServer } from 'ws';
 
@@ -14,8 +14,14 @@ import { stringifyTransferWebSocketPayload } from '../../../utils/transfer-webso
 
 type WSCallback = (client: WebSocket, request: IncomingMessage) => void;
 
+export type UpgradeHandler = (
+  req: IncomingMessage,
+  socket: Duplex,
+  head: Buffer
+) => void | Promise<void>;
+
 export interface HandlerOptions {
-  verify: (ctx: Context, scope?: TransferMethod) => Promise<void>;
+  verify: (req: IncomingMessage, scope?: TransferMethod) => Promise<void>;
   server?: ServerOptions;
 }
 
@@ -65,17 +71,17 @@ const resetTimeouts = () => {
 /**
  * Make sure that the upgrade header is a valid websocket one
  */
-export const assertValidHeader = (ctx: Context) => {
+export const assertValidHeader = (req: IncomingMessage) => {
   // if it's exactly what we expect, it's fine
-  if (ctx.headers.upgrade === 'websocket') {
+  if (req.headers.upgrade === 'websocket') {
     return;
   }
 
   // check if it could be an array that still includes websocket
-  const upgradeHeader = transformUpgradeHeader(ctx.headers.upgrade);
+  const upgradeHeader = transformUpgradeHeader(req.headers.upgrade);
 
   // Sanitize user input before writing it to our logs
-  const logSafeUpgradeHeader = JSON.stringify(ctx.headers.upgrade)
+  const logSafeUpgradeHeader = JSON.stringify(req.headers.upgrade)
     ?.replace(/[^a-z0-9\s.,|]/gi, '')
     .substring(0, 50);
 
@@ -116,13 +122,19 @@ export const isDataTransferMessage = (message: unknown): message is Protocol.Cli
 /**
  * Handle the upgrade to ws connection
  */
-export const handleWSUpgrade = (wss: WebSocketServer, ctx: Context, callback: WSCallback) => {
-  assertValidHeader(ctx);
+export const handleWSUpgrade = (
+  wss: WebSocketServer,
+  req: IncomingMessage,
+  socket: Duplex,
+  head: Buffer,
+  callback: WSCallback
+) => {
+  assertValidHeader(req);
 
-  wss.handleUpgrade(ctx.req, ctx.request.socket, Buffer.alloc(0), (client, request) => {
+  wss.handleUpgrade(req, socket, head, (client, request) => {
     if (!client) {
       // If the WebSocket upgrade failed, destroy the socket to avoid hanging
-      ctx.request.socket.destroy();
+      socket.destroy();
       return;
     }
 
@@ -131,25 +143,23 @@ export const handleWSUpgrade = (wss: WebSocketServer, ctx: Context, callback: WS
     strapi.log.info('[Data transfer] Disabling lifecycle hooks');
 
     // Create a connection between the client & the server
-    wss.emit('connection', client, ctx.req);
+    wss.emit('connection', client, req);
 
     // Invoke the ws callback
     callback(client, request);
   });
-
-  ctx.respond = false;
 };
 
 // Protocol related functions
 
 export const handlerControllerFactory =
   <T extends Partial<Handler>>(implementation: (proto: Handler) => T) =>
-  (options: HandlerOptions) => {
+  (options: HandlerOptions): UpgradeHandler => {
     const { verify, server: serverOptions } = options ?? {};
 
     const wss = new WebSocketServer({ ...serverOptions, noServer: true });
 
-    return async (ctx: Context) => {
+    return async (req: IncomingMessage, socket: Duplex, head: Buffer) => {
       const cb: WSCallback = (ws) => {
         const state: TransferState = { id: undefined };
         const messageUUIDs = new Set<string>();
@@ -162,7 +172,7 @@ export const handlerControllerFactory =
           strapi?.log?.error(err);
           try {
             ws.terminate();
-            ctx.req.socket.destroy();
+            socket.destroy();
           } catch {
             strapi?.log?.error('[Data transfer] Failed to close socket on error');
           }
@@ -324,7 +334,7 @@ export const handlerControllerFactory =
           },
 
           verifyAuth(scope?: TransferMethod) {
-            return verify(ctx, scope);
+            return verify(req, scope);
           },
 
           // Transfer commands
@@ -387,10 +397,14 @@ export const handlerControllerFactory =
       };
 
       try {
-        handleWSUpgrade(wss, ctx, cb);
+        handleWSUpgrade(wss, req, socket, head, cb);
       } catch (err) {
         strapi?.log?.error('[Data transfer] Error in websocket upgrade request');
         strapi?.log?.error(err);
+        if (!socket.destroyed && socket.writable) {
+          socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+          socket.destroy();
+        }
       }
     };
   };

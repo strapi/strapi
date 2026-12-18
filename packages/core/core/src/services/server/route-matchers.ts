@@ -1,9 +1,10 @@
 import { Readable } from 'node:stream';
-import type Koa from 'koa';
+import Koa from 'koa';
 import Router from '@koa/router';
 import type { Modules } from '@strapi/types';
 
 import { applyContextHeadersToResponse, createHttpContext } from './http-context';
+import { createKoaFetchHandler, extractSocketInfo, type NodeBindingsEnv } from './fetch-bridge';
 import type { RouteRegistry } from './route-registry';
 import requestCtx from '../request-context';
 
@@ -218,5 +219,42 @@ export const createKoaRegistryMiddleware = (registry: RouteRegistry): Koa.Middle
     const middleware =
       compiledMiddleware && compiledVersion === registry.version ? compiledMiddleware : compile();
     return middleware(koaCtx, next);
+  };
+};
+
+/**
+ * Koa-backed implementation of `RouteMatcherAdapter`.
+ * Proves Strapi's `RouteRegistry` and `HttpContext` can execute identically behind `@koa/router`.
+ */
+export const createKoaRouteMatcher = (registry: RouteRegistry): RouteMatcherAdapter => {
+  let compiledVersion = -1;
+  let fetchHandler: ReturnType<typeof createKoaFetchHandler> | undefined;
+
+  const compile = () => {
+    const koaApp = new Koa();
+    koaApp.use(createKoaRegistryMiddleware(registry));
+    koaApp.use(async (koaCtx) => {
+      koaCtx.status = 404;
+      koaCtx.set('x-strapi-unmatched', '1');
+    });
+
+    compiledVersion = registry.version;
+    fetchHandler = createKoaFetchHandler(koaApp);
+    return fetchHandler;
+  };
+
+  return {
+    async match(request: Request, env?: unknown): Promise<Response | undefined> {
+      const handler =
+        fetchHandler && compiledVersion === registry.version ? fetchHandler : compile();
+      const response = await handler(
+        request.clone(),
+        extractSocketInfo(env as NodeBindingsEnv | undefined)
+      );
+      if (response.headers.get('x-strapi-unmatched') === '1') {
+        return undefined;
+      }
+      return response;
+    },
   };
 };
