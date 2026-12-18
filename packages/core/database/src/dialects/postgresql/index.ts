@@ -9,6 +9,7 @@ import {
   DEFAULT_POSTGRES_LOCK_KEEPALIVE_INTERVAL_MS,
   MigrationLockConnectionLostError,
   MigrationLockTimeoutError,
+  MigrationLockUnsupportedError,
   getPostgresAdvisoryLockKeys,
   runWithPinnedConnectionLock,
   sleep,
@@ -195,7 +196,7 @@ export default class PostgresDialect extends Dialect {
               const standby = row?.standby;
 
               if (standby === true || standby === 't') {
-                throw new Error(
+                throw new MigrationLockUnsupportedError(
                   `PostgreSQL server is in recovery (standby); refusing to treat advisory lock "${lockName}" as a distributed lock`
                 );
               }
@@ -210,8 +211,10 @@ export default class PostgresDialect extends Dialect {
               // is unexpected. Throw so the fail-open path handles it instead of
               // silently treating it as "held by someone else" and polling forever.
               if (acquired !== false) {
-                throw new Error(
-                  `Unexpected result from pg_try_advisory_xact_lock for "${lockName}": ${String(acquired)}`
+                throw new MigrationLockUnsupportedError(
+                  `Unexpected result from pg_try_advisory_xact_lock for "${lockName}": ${String(
+                    acquired
+                  )}`
                 );
               }
 
