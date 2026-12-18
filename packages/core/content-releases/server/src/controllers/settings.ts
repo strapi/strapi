@@ -2,14 +2,14 @@
  * Used to store user configurations related to releases.
  * E.g the default timezone for the release schedule.
  */
-import type Koa from 'koa';
+import type { Modules } from '@strapi/types';
 
 import type { GetSettings, UpdateSettings, Settings } from '../../../shared/contracts/settings';
 import { getService } from '../utils';
 import { validateSettings } from './validation/settings';
 
 const settingsController = {
-  async find(ctx: Koa.Context) {
+  async find(ctx: Modules.Http.HttpContext) {
     // Get settings
     const settingsService = getService('settings', { strapi });
     const settings = await settingsService.find();
@@ -18,7 +18,7 @@ const settingsController = {
     ctx.body = { data: settings } satisfies GetSettings.Response;
   },
 
-  async update(ctx: Koa.Context) {
+  async update(ctx: Modules.Http.HttpContext) {
     // Data validation
     const settingsBody = ctx.request.body;
     const settings = (await validateSettings(settingsBody)) as Settings;

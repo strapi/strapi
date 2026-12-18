@@ -34,16 +34,16 @@ const watch = async (ctx: BuildContext): Promise<WebpackWatcher> => {
       path: '/__webpack_hmr',
     });
 
-    ctx.strapi.server.app.use((ctx, next) => {
+    ctx.strapi.server.app.use((koaCtx: any, next: any) => {
       return new Promise((resolve, reject) => {
-        hotMiddleware(ctx.req, ctx.res, (err) => {
+        hotMiddleware(koaCtx.req, koaCtx.res, (err) => {
           if (err) reject(err);
           else resolve(next());
         });
       });
     });
 
-    ctx.strapi.server.app.use(async (context, next) => {
+    ctx.strapi.server.app.use(async (context: any, next: any) => {
       await new Promise<void>((resolve) => {
         devMiddleware.waitUntilValid(() => {
           resolve();
@@ -75,7 +75,7 @@ const watch = async (ctx: BuildContext): Promise<WebpackWatcher> => {
     ctx.strapi.server.routes([
       {
         method: 'GET',
-        path: `${ctx.adminPath}/:path*`,
+        path: `${ctx.adminPath}/*path`,
         handler: serveAdmin,
         config: { auth: false },
       },

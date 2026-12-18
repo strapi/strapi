@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { errors } from '@strapi/utils';
 import type { Core } from '@strapi/types';
 
@@ -10,7 +11,13 @@ declare module 'koa' {
   }
 }
 
-const errorMiddleware: Core.MiddlewareFactory = (/* _, { strapi } */) => {
+const destroyPreviousBodyStream = (ctx: { body?: unknown }) => {
+  if (ctx.body instanceof Readable && !ctx.body.destroyed) {
+    ctx.body.destroy();
+  }
+};
+
+const errorMiddleware: Core.MiddlewareFactory = (_, { strapi: injectedStrapi } = {} as any) => {
   return async (ctx, next) => {
     try {
       await next();
@@ -19,6 +26,8 @@ const errorMiddleware: Core.MiddlewareFactory = (/* _, { strapi } */) => {
         return ctx.notFound();
       }
     } catch (error) {
+      destroyPreviousBodyStream(ctx);
+
       if (error instanceof errors.ApplicationError) {
         const { status, body } = formatApplicationError(error);
         ctx.status = status;
@@ -42,7 +51,7 @@ const errorMiddleware: Core.MiddlewareFactory = (/* _, { strapi } */) => {
         return;
       }
 
-      strapi.log.error(error);
+      (injectedStrapi ?? strapi).log.error(error);
 
       const { status, body } = formatInternalError(error);
       ctx.status = status;

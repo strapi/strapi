@@ -1,19 +1,20 @@
 import { enableFeatureMiddleware } from './utils';
 
-const contentManagerEntryRoute = (
+const contentManagerEntryRoutes = (
   method: 'GET' | 'PUT',
   action: 'stage' | 'stages' | 'assignee',
   handler: string,
   policies: Array<string | { name: string; config?: { actions: string[] } }>
-) => ({
-  method,
-  path: `/content-manager/(collection|single)-types/:model_uid/:id/${action}`,
-  handler,
-  config: {
-    middlewares: [enableFeatureMiddleware('review-workflows')],
-    policies,
-  },
-});
+) =>
+  (['collection-types', 'single-types'] as const).map((kind) => ({
+    method,
+    path: `/content-manager/${kind}/:model_uid/:id/${action}`,
+    handler,
+    config: {
+      middlewares: [enableFeatureMiddleware('review-workflows')],
+      policies,
+    },
+  }));
 
 export default {
   type: 'admin',
@@ -121,13 +122,13 @@ export default {
         ],
       },
     },
-    contentManagerEntryRoute('PUT', 'stage', 'stages.updateEntity', [
+    ...contentManagerEntryRoutes('PUT', 'stage', 'stages.updateEntity', [
       'admin::isAuthenticatedAdmin',
     ]),
-    contentManagerEntryRoute('GET', 'stages', 'stages.listAvailableStages', [
+    ...contentManagerEntryRoutes('GET', 'stages', 'stages.listAvailableStages', [
       'admin::isAuthenticatedAdmin',
     ]),
-    contentManagerEntryRoute('PUT', 'assignee', 'assignees.updateEntity', [
+    ...contentManagerEntryRoutes('PUT', 'assignee', 'assignees.updateEntity', [
       'admin::isAuthenticatedAdmin',
       {
         name: 'admin::hasPermissions',
