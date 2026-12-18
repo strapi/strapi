@@ -192,6 +192,7 @@ export const List = ({
         )}
         hasRadius
         icon={<EmptyDocuments width="16rem" />}
+        shadow="none"
       />
     );
   }
