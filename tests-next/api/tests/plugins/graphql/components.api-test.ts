@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
   scaffoldComponent,
   scaffoldContentType,
-  scaffoldDependency,
+  scaffoldGraphQL,
   stopAllServers,
 } from '@strapi/tests-shared';
 import type { UID } from '@strapi/types';
@@ -29,7 +29,7 @@ describe('Test Graphql Components API End to End', () => {
     ctx = await setupApp({
       name: 'graphql-components',
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
         scaffoldComponent(app, {
           uid: RGB_COLOR_UID,
           displayName: 'rgbColor',

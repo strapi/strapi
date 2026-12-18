@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { scaffoldContentType, scaffoldDependency, stopAllServers } from '@strapi/tests-shared';
+import { scaffoldContentType, scaffoldGraphQL, stopAllServers } from '@strapi/tests-shared';
 
 import { createClient, setupApp, type Client, type TestApp } from '../../../helpers';
 
@@ -14,7 +14,7 @@ describe('Test Graphql API End to End', () => {
     ctx = await setupApp({
       name: 'graphql-field-datetime',
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
         scaffoldContentType(app, {
           singularName: 'post',
           pluralName: 'posts',
@@ -101,7 +101,7 @@ describe('Test Graphql API End to End', () => {
         expect(body).toMatchObject({
           errors: [
             {
-              extensions: { code: 'BAD_USER_INPUT' },
+              message: expect.stringContaining('Variable "$data" got invalid value'),
             },
           ],
         });

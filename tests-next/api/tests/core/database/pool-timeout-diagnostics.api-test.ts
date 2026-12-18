@@ -6,7 +6,7 @@ import {
   runInServer,
   scaffoldConfig,
   scaffoldContentType,
-  scaffoldDependency,
+  scaffoldGraphQL,
   scaffoldServerScript,
   stopAllServers,
 } from '@strapi/tests-shared';
@@ -67,7 +67,7 @@ describe('Pool timeout diagnostics', () => {
     ctx = await setupApp({
       name: 'db-pool-timeout',
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
         scaffoldContentType(app, {
           displayName: 'pool-item',
           singularName: 'pool-item',

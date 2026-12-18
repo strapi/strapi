@@ -7,7 +7,7 @@ import {
   runInServer,
   scaffoldComponent,
   scaffoldContentType,
-  scaffoldDependency,
+  scaffoldGraphQL,
   scaffoldServerScript,
   stopAllServers,
 } from '@strapi/tests-shared';
@@ -51,7 +51,7 @@ describe('Query scopes', () => {
     ctx = await setupApp({
       name: 'db-query-scopes',
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
         scaffoldComponent(app, {
           uid: SEO_UID,
           displayName: 'qsseo',

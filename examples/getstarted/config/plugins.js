@@ -9,9 +9,8 @@ module.exports = () => ({
       defaultLimit: 25,
       maxLimit: 100,
 
-      apolloServer: {
-        tracing: true,
-      },
+      provider: '@strapi/provider-graphql-yoga',
+      providerOptions: {},
 
       v4CompatibilityMode: true,
     },

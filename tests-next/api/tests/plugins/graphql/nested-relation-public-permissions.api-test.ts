@@ -1,10 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import {
-  scaffoldContentType,
-  scaffoldDependency,
-  scaffoldPlugin,
-  stopAllServers,
-} from '@strapi/tests-shared';
+import { scaffoldContentType, scaffoldGraphQL, stopAllServers } from '@strapi/tests-shared';
 import type { Data, UID } from '@strapi/types';
 
 import {
@@ -94,9 +89,8 @@ describe('GraphQL nested-relation public permission reachability', () => {
     ctx = await setupApp({
       name: 'graphql-nested-relation-public-permissions',
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
         // The reproduction must use v5 syntax, whatever the env says
-        scaffoldPlugin(app, 'graphql', { config: { v4CompatibilityMode: false } });
+        scaffoldGraphQL(app, { config: { v4CompatibilityMode: false } });
         scaffoldContentType(app, {
           singularName: 'operation-limit-member',
           pluralName: 'operation-limit-members',

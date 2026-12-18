@@ -1,19 +1,36 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { scaffoldDependency, scaffoldPlugin, stopAllServers } from '@strapi/tests-shared';
+import { scaffoldGraphQL, stopAllServers, type App } from '@strapi/tests-shared';
 
 import { setupApp, type TestApp } from '../../helpers';
 
-type CorsConfig = boolean | { origin: string | string[]; credentials?: boolean };
+type CorsConfig = { origin: string | string[]; credentials?: boolean };
+
+const CORS_MIDDLEWARE = "'strapi::cors'";
 
 let ctx: TestApp;
+
+const configureCorsMiddleware = (app: App, corsConfig: CorsConfig) => {
+  const file = path.join(app.dir, 'config', 'middlewares.js');
+  const source = fs.readFileSync(file, 'utf8');
+  if (!source.includes(CORS_MIDDLEWARE)) {
+    throw new Error(`No ${CORS_MIDDLEWARE} in ${file}.`);
+  }
+  fs.writeFileSync(
+    file,
+    source.replace(CORS_MIDDLEWARE, JSON.stringify({ name: 'strapi::cors', config: corsConfig }))
+  );
+};
 
 const createStrapiInstanceWithCorsConfig = async (name: string, corsConfig?: CorsConfig) => {
   ctx = await setupApp({
     name,
     scaffold(app) {
-      scaffoldDependency(app, '@strapi/plugin-graphql');
+      scaffoldGraphQL(app);
       if (corsConfig !== undefined) {
-        scaffoldPlugin(app, 'graphql', { config: { apolloServer: { cors: corsConfig } } });
+        configureCorsMiddleware(app, corsConfig);
       }
     },
     seed: {},
@@ -32,15 +49,15 @@ const preflight = async (origin: string) => {
   return { statusCode: res.status, headers };
 };
 
-describe('Test GraphQL Plugin CORS Configuration', () => {
-  describe('CORS enabled by default (undefined config)', () => {
+describe('Test GraphQL CORS via strapi::cors middleware', () => {
+  describe('CORS enabled by default', () => {
     beforeAll(async () => {
       await createStrapiInstanceWithCorsConfig('graphql-cors-default');
     });
 
     afterAll(stopAllServers);
 
-    test('CORS headers are present with default config (undefined)', async () => {
+    test('CORS headers are present with default strapi::cors config', async () => {
       const res = await preflight('https://example.com');
 
       expect(res.statusCode).toBe(204);
@@ -52,39 +69,6 @@ describe('Test GraphQL Plugin CORS Configuration', () => {
 
       expect(res.statusCode).toBe(204);
       expect(res.headers['access-control-allow-origin']).toBe('https://example.com');
-    });
-  });
-
-  describe('CORS disabled (cors: false)', () => {
-    beforeAll(async () => {
-      await createStrapiInstanceWithCorsConfig('graphql-cors-disabled', false);
-    });
-
-    afterAll(stopAllServers);
-
-    test('CORS headers are still present from global middleware when GraphQL CORS is disabled', async () => {
-      const res = await preflight('https://example.com');
-
-      expect(res.statusCode).toBe(204);
-      // GraphQL plugin doesn't add CORS middleware when cors: false, but global CORS still applies
-      expect(res.headers['access-control-allow-origin']).toBeDefined();
-      // Global CORS allows all origins
-      expect(res.headers['access-control-allow-origin']).toBe('https://example.com');
-    });
-  });
-
-  describe('CORS enabled with boolean true', () => {
-    beforeAll(async () => {
-      await createStrapiInstanceWithCorsConfig('graphql-cors-enabled', true);
-    });
-
-    afterAll(stopAllServers);
-
-    test('CORS headers are present when enabled with boolean true', async () => {
-      const res = await preflight('https://example.com');
-
-      expect(res.statusCode).toBe(204);
-      expect(res.headers['access-control-allow-origin']).toBeDefined();
     });
   });
 
@@ -104,6 +88,12 @@ describe('Test GraphQL Plugin CORS Configuration', () => {
       expect(res.statusCode).toBe(204);
       expect(res.headers['access-control-allow-origin']).toBe('https://allowed-origin.com');
       expect(res.headers['access-control-allow-credentials']).toBe('true');
+    });
+
+    test('CORS rejects disallowed origin', async () => {
+      const res = await preflight('https://disallowed-origin.com');
+
+      expect(res.headers['access-control-allow-origin']).toBeUndefined();
     });
   });
 
@@ -126,6 +116,10 @@ describe('Test GraphQL Plugin CORS Configuration', () => {
       const res2 = await preflight('https://origin2.com');
       expect(res2.statusCode).toBe(204);
       expect(res2.headers['access-control-allow-origin']).toBe('https://origin2.com');
+
+      // Test disallowed origin
+      const res3 = await preflight('https://origin3.com');
+      expect(res3.headers['access-control-allow-origin']).toBeUndefined();
     });
   });
 });
