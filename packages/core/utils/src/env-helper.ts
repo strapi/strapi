@@ -74,6 +74,10 @@ function array(key: string, defaultValue?: string[]): string[] | undefined {
     value = value.substring(1, value.length - 1);
   }
 
+  if (value.trim() === '') {
+    return [];
+  }
+
   return value.split(',').map((v) => {
     return v.replace(/^ +| +$/g, '').replace(/^"+|"+$/g, '');
   });
