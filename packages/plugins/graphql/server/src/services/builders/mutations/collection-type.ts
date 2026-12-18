@@ -123,9 +123,9 @@ export default ({ strapi }: Context) => {
       },
 
       async resolve(parent, args) {
-        const { documentId } = args;
+        const { documentId, ...restParams } = args;
 
-        await strapi.documents!(uid).delete({ documentId });
+        await strapi.documents!(uid).delete({ ...restParams, documentId });
 
         return { documentId };
       },
