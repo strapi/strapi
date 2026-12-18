@@ -280,7 +280,8 @@ A transfer that fails before provider closing begins does not use this path. It 
 the engine reports the error and skips both the rollback and `#closeAfterError()`. A failure inside
 `close()` itself is different: `close()` sets `#closed` before the provider close calls finish, then
 `panic()` throws. Rollback is skipped because `#closed` is already set, and `#closeAfterError()`
-returns without closing again, so a partial archive or directory is left in place.
+returns without closing again, so the partial output is left in place. The local file provider is the
+exception: its `close()` removes the partial archive it opened before it rejects.
 
 ## Progress Tracking
 

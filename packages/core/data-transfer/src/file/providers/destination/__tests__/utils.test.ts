@@ -141,6 +141,37 @@ describe('Local File Destination Provider - Utils', () => {
         archive.destroy();
       }
     });
+
+    it('rejects a backpressured flush when the archive is destroyed before it drains', async () => {
+      // Nothing reads the pack, so an entry larger than its buffer stays un-drained and its
+      // callback is only called on drain. tar-stream drops that callback when the pack is destroyed.
+      const archive = tar.pack();
+      archive.on('error', () => undefined);
+      let archiveError: Error | undefined;
+      const writer = createTarEntryStream(
+        archive,
+        createFilePathFactory('entries'),
+        1024 * 1024,
+        () => archiveError
+      );
+
+      const failure = new Promise<unknown>((resolve) => {
+        writer.once('error', resolve);
+      });
+
+      writer.write('x'.repeat(512 * 1024), () => undefined);
+      // This chunk does not fit next to the first one, so it starts the flush that stalls
+      writer.write('y'.repeat(600 * 1024), () => undefined);
+      // The flush runs on a later tick and then waits for the pack to drain
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+
+      archiveError = new Error('I/O error');
+      archive.destroy(archiveError);
+
+      await expect(failure).resolves.toBe(archiveError);
+    }, 5000);
   });
   describe.each([
     ['tar entry stream', 'tar'],
@@ -157,6 +188,13 @@ describe('Local File Destination Provider - Utils', () => {
 
       if (kind === 'tar') {
         const archive = {
+          // The mock never closes, so the close listeners are no-ops
+          on() {
+            return this;
+          },
+          off() {
+            return this;
+          },
           // A real pack returns a stream when it accepts an entry. Undefined means it dropped
           // the callback, which writeEntry treats as a failure.
           entry(_header: unknown, content: string, done: EntryCallback) {
