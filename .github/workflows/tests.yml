@@ -372,8 +372,8 @@ jobs:
           retention-days: 1
 
   migration_v5:
-    if: needs.conditions.outputs.migrations == 'true'
-    name: 'v4 → workspace migration test (latest v4, ${{ matrix.database }}, node: 20)'
+    if: needs.conditions.outputs.migrations == 'true' || needs.conditions.outputs.global == 'true'
+    name: 'v4 → workspace migration test (latest v4, ${{ matrix.database }}, node: 20 → 22)'
     runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
     needs: [conditions, build]
     timeout-minutes: 30
@@ -389,21 +389,28 @@ jobs:
         database: [sqlite, postgres, mysql, mariadb]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Provision Node 20 for the standalone Strapi v4 baseline (install + seed), then
+      # switch to Node 22 for the monorepo install/build and workspace Strapi v5 validation.
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 20
+      - name: Record Node 20 bin dir
+        run: echo "V4_NODE_DIR=$(node -p 'path.dirname(process.execPath)')" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
       - name: Monorepo install
         uses: ./.github/actions/yarn-nm-install
-      # Host runs the orchestrator (run-migration-scenario.js) and workspace validation.
-      # The v4 baseline is scaffolded and seeded on the host (Node 20). Compose is
-      # only used to start postgres/mysql/mariadb services when the matrix leg needs them.
       - name: Monorepo build
         uses: ./.github/actions/run-build
+      # Host (Node 22) runs the orchestrator, unit tests, and workspace v5 validation.
+      # Only the standalone v4 baseline install and seed use V4_NODE_DIR (Node 20).
+      # Compose is only used to start postgres/mysql/mariadb services when the matrix leg needs them.
       - name: Migration fixture unit tests
         run: yarn test:migrations:unit
       # Latest Strapi v4 line: npm dist-tag `legacy` on @strapi/strapi (resolved by the orchestrator).
       - name: Run migration integration test
-        run: timeout 25m yarn test:migrations --initial legacy --initial-node 20 --database ${{ matrix.database }} --skip-build
+        run: timeout 25m yarn test:migrations --initial legacy --initial-node 20 --workspace-node 22 --database ${{ matrix.database }} --skip-build
 
   sonarqube:
     name: SonarQube Analysis

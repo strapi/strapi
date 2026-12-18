@@ -45,21 +45,21 @@ Optional checkpoints: [`CHECKPOINTS.md`](CHECKPOINTS.md).
 Job **`migration_v5`** in [`.github/workflows/tests.yml`](../../.github/workflows/tests.yml) runs:
 
 ```bash
-yarn test:migrations --initial legacy --initial-node 20 --database <matrix> --skip-build
+yarn test:migrations --initial legacy --initial-node 20 --workspace-node 22 --database <matrix> --skip-build
 ```
 
-on **sqlite**, **postgres**, **mysql**, and **mariadb** (Node **20**). **`legacy`** resolves to the latest Strapi v4 from npm (`@strapi/strapi@legacy`). The step uses **`timeout 25m`**.
+on **sqlite**, **postgres**, **mysql**, and **mariadb** (Node **20** via `V4_NODE_DIR` for the standalone v4 baseline install/seed; Node **22** for the monorepo install/build, unit tests, and workspace v5 validation). **`legacy`** resolves to the latest Strapi v4 from npm (`@strapi/strapi@legacy`). The step uses **`timeout 25m`**.
 
 ### CI parity (local vs GitHub)
 
 - Nested `yarn install` in ephemeral apps (`.migration-v5/`) uses an empty **`yarn.lock`** (standalone project marker) plus **`YARN_ENABLE_IMMUTABLE_INSTALLS=false`** so PR hardened mode does not fail with `YN0028` when the lockfile is populated.
-- CI also sets **`YARN_ENABLE_IMMUTABLE_INSTALLS: false`** on the job and passes **`--initial-node 20`** to match the runner.
+- CI also sets **`YARN_ENABLE_IMMUTABLE_INSTALLS: false`** and **`V4_NODE_DIR`** (pointing at the Node 20 bin dir) on the job, and passes **`--initial-node 20 --workspace-node 22`**.
 - **Postgres / MySQL / MariaDB** matrix legs start DB containers via `examples/complex/docker-compose.dev.yml`. CI sets **`STRAPI_BENCH_RUNTIME=docker`** (and `compose.ts` prefers Docker when **`GITHUB_ACTIONS=true`**) because Podman is often installed on runners but not running.
-- If CI fails on nested install but local passes, compare Node major and re-run with `--initial-node 20`.
+- Locally on Node 22+, pass `--v4-node-dir <path-to-node-20-bin>` (or `V4_NODE_DIR=...`) to mirror CI without switching the monorepo off Node 22+.
 
 ### When `migration_v5` runs
 
-Job **`migration_v5`** runs when the **`migrations`** path filter matches the PR/push diff. Exact globs are defined only in [`.github/filters.yaml`](../../.github/filters.yaml) (that file’s other groups, e.g. **`global:`**, are independent).
+Job **`migration_v5`** runs when either the **`migrations`** or **`global`** path filter matches the PR/push diff. Exact globs are defined only in [`.github/filters.yaml`](../../.github/filters.yaml).
 
 The filter includes `packages/core/database/**`. The upgrade boots workspace database code, and this job is the only MariaDB run. A database change that does not touch `tests/migration` still runs the matrix.
 

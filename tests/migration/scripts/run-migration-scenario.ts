@@ -40,7 +40,12 @@ const { runV5PinnedBaseline } = require('../framework/baseline-v5-pinned');
 const { runPinnedStrapiStage } = require('../framework/stage-pinned-v5');
 const { runValidators } = require('../framework/validators');
 const { buildScenarioFromFlags } = require('../framework/build-scenario');
-const { assertNodeMajor } = require('../framework/node-check');
+const {
+  assertNodeMajor,
+  assertNodeMajorForBinary,
+  getNodeMajorForBinary,
+  resolveNodeBinary,
+} = require('../framework/node-check');
 const { materializeScenarioVersions } = require('../framework/resolve-strapi-version');
 
 const REPO_ROOT = path.resolve(__dirname, '../../..');
@@ -84,13 +89,18 @@ const argv = yargs(hideBin(process.argv))
   .option('initial-node', {
     type: 'number',
     describe:
-      'Require this host Node.js major for the whole run (single process; e.g. 20 for Strapi v4 CI)',
+      'Require this Node.js major for the baseline stage (validated against --v4-node-dir / V4_NODE_DIR when set, otherwise the host process)',
   })
   .option('workspace-node', {
     alias: 'final-node',
     type: 'number',
     describe:
-      'Alias of --initial-node (same host-runtime guard). Must match --initial-node if both are set',
+      'Require this host Node.js major for the workspace stage (must match --initial-node unless --v4-node-dir / V4_NODE_DIR is set)',
+  })
+  .option('v4-node-dir', {
+    type: 'string',
+    describe:
+      'Directory containing the Node.js binary (e.g. Node 20) used only for the standalone v4 baseline install and seed (CLI > V4_NODE_DIR)',
   })
   .option('validators', {
     type: 'string',
@@ -155,13 +165,41 @@ function resolveMultiplier(): number {
   return 1;
 }
 
+/** CLI flag → env → undefined. Call after loadMigrationDotenv(). */
+function resolveV4NodeDir(): string | undefined {
+  const raw = (argv.v4NodeDir as string | undefined) || process.env.V4_NODE_DIR;
+  if (!raw || raw.trim() === '') {
+    return undefined;
+  }
+  return path.resolve(raw.trim());
+}
+
+function resolveV4NodeBinaryOrExit(v4NodeDir: string): string {
+  try {
+    return resolveNodeBinary(v4NodeDir);
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`\n❌ ${message}\n`);
+    process.exit(1);
+  }
+}
+
 /**
- * Single host-runtime guard: the runner is one Node process, so dual majors cannot work.
- * --workspace-node / --final-node are aliases of --initial-node.
+ * Validate --initial-node and --workspace-node.
+ * For v4-scaffold baselines with --v4-node-dir / V4_NODE_DIR, --initial-node checks that binary
+ * and --workspace-node checks the host process. Otherwise both check the single host process.
  */
-function resolveHostNodeMajor(): number | undefined {
+function assertNodeMajors(v4NodeDir: string | undefined, baselineType: string): void {
   const initial = argv.initialNode as number | undefined;
   const workspace = (argv.workspaceNode ?? argv.finalNode) as number | undefined;
+
+  if (baselineType === 'v4-scaffold' && v4NodeDir) {
+    const v4NodeBin = resolveV4NodeBinaryOrExit(v4NodeDir);
+    assertNodeMajorForBinary(v4NodeBin, initial, 'initial-node');
+    assertNodeMajor(workspace, 'workspace-node');
+    return;
+  }
+
   if (
     initial != null &&
     Number.isFinite(initial) &&
@@ -170,16 +208,15 @@ function resolveHostNodeMajor(): number | undefined {
     initial !== workspace
   ) {
     console.error(
-      '\n❌ Cannot use different --initial-node and --workspace-node: the migration runner is a single Node process.\n' +
-        '   Pass one host major (e.g. --initial-node 20), or switch Node and re-run.\n'
+      '\n❌ Cannot use different --initial-node and --workspace-node without --v4-node-dir (or V4_NODE_DIR).\n' +
+        '   Pass --v4-node-dir <dir> for a separate v4 Node binary, or pass one host major.\n'
     );
     process.exit(1);
   }
   const major = initial ?? workspace;
-  if (major == null || !Number.isFinite(major)) {
-    return undefined;
+  if (major != null && Number.isFinite(major)) {
+    assertNodeMajor(major, initial != null ? 'initial-node' : 'workspace-node');
   }
-  return major;
 }
 
 function normalizeVia(raw: unknown): string[] {
@@ -335,7 +372,9 @@ async function run(): Promise<void> {
   loadMigrationDotenv();
 
   assertCliInitialOrScenario();
-  assertNodeMajor(resolveHostNodeMajor(), 'initial-node');
+  const v4NodeDir = resolveV4NodeDir();
+  const { scenario, sourceLabel } = resolveScenario();
+  assertNodeMajors(v4NodeDir, scenario.baseline.type);
 
   const database = resolveDatabase();
   const multiplier = resolveMultiplier();
@@ -345,12 +384,13 @@ async function run(): Promise<void> {
     skipBuild: argv.skipBuild,
   });
 
-  const { scenario, sourceLabel } = resolveScenario();
-
   const dataOrigin =
     scenario.dataOrigin != null ? scenario.dataOrigin : inferDataOrigin(scenario.baseline);
   if (scenario.baseline.type === 'v4-scaffold') {
-    assertNodeForV4();
+    const v4Major = v4NodeDir
+      ? getNodeMajorForBinary(resolveV4NodeBinaryOrExit(v4NodeDir))
+      : undefined;
+    assertNodeForV4(v4Major);
   }
 
   const composeProject = process.env.STRAPI_MIGRATION_COMPOSE_PROJECT || 'strapi_migration_v5';
@@ -381,6 +421,7 @@ async function run(): Promise<void> {
       multiplier,
       dbEnv,
       initialVersion,
+      v4NodeDir,
     });
   } else if (scenario.baseline.type === 'v5-pinned') {
     await runV5PinnedBaseline(ctx, {
