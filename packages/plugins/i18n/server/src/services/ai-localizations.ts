@@ -190,37 +190,6 @@ const hasSameComponentLayout = (
   JSON.stringify(getComponentLayout(a, schema, getModel)) ===
   JSON.stringify(getComponentLayout(b, schema, getModel));
 
-/**
- * Picks where each attribute's unsupported fields come from for a locale that already exists.
- * A component or dynamic zone whose items no longer line up with the source locale takes its
- * values from the source locale, since the existing locale's items can't be matched by index.
- */
-const getUnsupportedFieldsSource = (
-  derivedDoc: Record<string, any> | null,
-  sourceDoc: Record<string, any> | null,
-  schema: Schema.Schema,
-  getModel: (uid: UID.Schema) => Schema.Schema | undefined
-): Record<string, any> | null => {
-  if (!derivedDoc || !sourceDoc) {
-    return derivedDoc || sourceDoc;
-  }
-
-  const result = { ...derivedDoc };
-
-  for (const [key, attribute] of Object.entries(schema.attributes)) {
-    if (attribute.type !== 'component' && attribute.type !== 'dynamiczone') {
-      continue;
-    }
-
-    const attributeSchema = { ...schema, attributes: { [key]: attribute } } as Schema.Schema;
-    if (!hasSameComponentLayout(derivedDoc, sourceDoc, attributeSchema, getModel)) {
-      result[key] = sourceDoc[key];
-    }
-  }
-
-  return result;
-};
-
 const createAILocalizationsService = ({ strapi }: { strapi: Core.Strapi }) => {
   const aiLocalizationJobsService = getService('ai-localization-jobs');
 
@@ -431,12 +400,7 @@ const createAILocalizationsService = ({ strapi }: { strapi: Core.Strapi }) => {
 
           let mergedData = structuredClone(content);
 
-          const sourceForUnsupportedFields = getUnsupportedFieldsSource(
-            derivedDoc,
-            sourceDocWithAllFields,
-            schema,
-            getModelBound
-          );
+          const sourceForUnsupportedFields = derivedDoc || sourceDocWithAllFields;
           mergedData = await mergeUnsupportedFields(
             mergedData,
             sourceForUnsupportedFields,

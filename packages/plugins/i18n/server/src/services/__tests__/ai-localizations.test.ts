@@ -901,7 +901,7 @@ describe('ai-localizations service', () => {
     });
   });
 
-  describe('generateDocumentLocalizations - dynamic zone restructured in the default locale', () => {
+  describe('generateDocumentLocalizations - AI result component layout', () => {
     const MODEL = 'api::recipe.recipe' as UID.ContentType;
     const localized = { i18n: { localized: true } };
 
@@ -960,11 +960,11 @@ describe('ai-localizations service', () => {
       { __component: 'recipe.photos' },
     ];
 
-    const setup = (deDoc: unknown, deSections: unknown[]) => {
+    const setup = (deSections: unknown[]) => {
       const jobsService = { upsertJobForDocument: jest.fn().mockResolvedValue(undefined) };
       const documentsApi = {
         findOne: jest.fn(async ({ locale }: { locale: string }) =>
-          structuredClone(locale === 'en' ? enDoc : deDoc)
+          locale === 'en' ? structuredClone(enDoc) : null
         ),
         update: jest.fn().mockResolvedValue({}),
       };
@@ -1013,61 +1013,6 @@ describe('ai-localizations service', () => {
       return { run, documentsApi, jobsService, mockStrapi };
     };
 
-    const savedSections = (documentsApi: { update: jest.Mock }) =>
-      documentsApi.update.mock.calls[0][0].data.sections.map((s: Record<string, unknown>) => ({
-        component: s.__component,
-        text: s.text,
-        size: s.size,
-        images: s.images,
-      }));
-
-    it('takes non-text values from the default locale when an item was inserted before existing ones', async () => {
-      const existingDe = {
-        documentId: 'doc1',
-        locale: 'de',
-        title: 'Suppe',
-        sections: [
-          { __component: 'recipe.paragraph', id: 11, text: 'Zwiebeln hacken' },
-          { __component: 'recipe.photos', id: 12, size: 'small', images: [photoA] },
-        ],
-      };
-      const { run, documentsApi } = setup(existingDe, aiSections);
-
-      await run();
-
-      expect(savedSections(documentsApi)).toEqual([
-        { component: 'recipe.paragraph', text: 'Ofen vorheizen' },
-        { component: 'recipe.photos', size: 'large', images: [photoB] },
-        { component: 'recipe.paragraph', text: 'Zwiebeln hacken' },
-        { component: 'recipe.photos', size: 'small', images: [photoA] },
-      ]);
-    });
-
-    it("keeps the locale's own non-text values when the item list is unchanged", async () => {
-      const localPhoto = { id: 201, url: 'photo-de.jpg' };
-      const existingDe = {
-        documentId: 'doc1',
-        locale: 'de',
-        title: 'Suppe',
-        sections: [
-          { __component: 'recipe.paragraph', id: 11, text: 'Ofen vorheizen' },
-          { __component: 'recipe.photos', id: 12, size: 'small', images: [localPhoto] },
-          { __component: 'recipe.paragraph', id: 13, text: 'Zwiebeln hacken' },
-          { __component: 'recipe.photos', id: 14, size: 'large', images: [photoA] },
-        ],
-      };
-      const { run, documentsApi } = setup(existingDe, aiSections);
-
-      await run();
-
-      expect(savedSections(documentsApi)).toEqual([
-        { component: 'recipe.paragraph', text: 'Ofen vorheizen' },
-        { component: 'recipe.photos', size: 'small', images: [localPhoto] },
-        { component: 'recipe.paragraph', text: 'Zwiebeln hacken' },
-        { component: 'recipe.photos', size: 'large', images: [photoA] },
-      ]);
-    });
-
     it.each([
       {
         name: 'reorders items',
@@ -1075,7 +1020,7 @@ describe('ai-localizations service', () => {
       },
       { name: 'drops an item', sections: aiSections.slice(0, 3) },
     ])('does not save a locale whose AI result $name', async ({ sections }) => {
-      const { run, documentsApi, jobsService, mockStrapi } = setup(null, sections);
+      const { run, documentsApi, jobsService, mockStrapi } = setup(sections);
 
       await run();
 
