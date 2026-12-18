@@ -217,13 +217,21 @@ describe('admin peer dependency checks', () => {
       await expect(validateDeclaredAdminPeerDeps(cwd, logger)).resolves.toBeUndefined();
     });
 
-    it('accepts an X-range followed by a number, such as 18.x.0', async () => {
+    it.each([
+      '18.x.0',
+      '>= 18.x.0',
+      '18.x.0||19.x.0',
+      'v18.x.0',
+      '18.x.0-beta.1',
+      'x.1.0',
+      '18.x.0\t',
+    ])('accepts an X-range followed by more parts: %j', async (declaredVersion) => {
       process.env.NODE_ENV = 'development';
       readPkgUpMock.mockResolvedValue({
         path: `${cwd}/package.json`,
         packageJson: {
           ...packageJsonWithPeers,
-          dependencies: { ...packageJsonWithPeers.dependencies, react: '18.x.0' },
+          dependencies: { ...packageJsonWithPeers.dependencies, react: declaredVersion },
         },
       } as Awaited<ReturnType<typeof readPkgUp>>);
       const logger = createLogger();
@@ -231,7 +239,7 @@ describe('admin peer dependency checks', () => {
       await expect(validateDeclaredAdminPeerDeps(cwd, logger)).resolves.toBeUndefined();
     });
 
-    it.each(['latest', 'npm:react@18.3.1', '18.0.x.0'])(
+    it.each(['latest', 'npm:react@18.3.1', '18.0.x.0', '1.x.2.3'])(
       'still rejects a declared version that is not a range: %s',
       async (declaredVersion) => {
         process.env.NODE_ENV = 'development';

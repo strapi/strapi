@@ -109,20 +109,23 @@ describe('strapi-dependencies', () => {
       expect(getStrapiPinTargetVersion(project).raw).toBe('4.26.1');
     });
 
-    it('reads an X-range followed by a number, such as 5.x.0', () => {
-      const project = {
-        packageJSON: {
-          name: 'test-app',
-          version: '0.1.0',
-          dependencies: {
-            '@strapi/strapi': '5.x.0',
+    it.each(['5.x.0', 'v5.x.0', '5.x.0-beta.1', '>=5.x.0 <6'])(
+      'reads an X-range followed by more parts: %j',
+      (declared) => {
+        const project = {
+          packageJSON: {
+            name: 'test-app',
+            version: '0.1.0',
+            dependencies: {
+              '@strapi/strapi': declared,
+            },
           },
-        },
-        getInstalledStrapiVersion: () => semVerFactory('5.12.0'),
-      } as const;
+          getInstalledStrapiVersion: () => semVerFactory('5.12.0'),
+        } as const;
 
-      expect(getStrapiPinTargetVersion(project).raw).toBe('5.0.0');
-    });
+        expect(getStrapiPinTargetVersion(project).raw).toBe('5.0.0');
+      }
+    );
 
     it('uses the installed version when the declared value is not a range', () => {
       const project = {

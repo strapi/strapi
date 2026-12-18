@@ -63,17 +63,35 @@ export const findUnpinnedStrapiDependencies = (
 };
 
 /**
- * semver 7.8 rejects an X-range followed by a number, such as `5.x.0`, which earlier versions read
- * as `5.x`. Rewriting those parts as `5.x` restores the old reading without accepting anything
- * else that is not a range.
+ * semver 7.8 rejects an X-range followed by more parts, such as `5.x.0`, `v5.x.0` or
+ * `5.x.0-beta.1`, which earlier versions read as `5.x`. Rewriting each such comparator as
+ * `5.x` restores the old reading without accepting anything else that is not a range.
+ *
+ * The range is split on `||` and whitespace first so that every pattern is anchored and runs in
+ * linear time.
  */
-const X_RANGE_WITH_TRAILING_NUMBER = /^([<>=~^]*)(\d+)\.[xX*]\.\d+$/;
+const X_RANGE_COMPARATOR =
+  /^([<>=~^]*)v?(\d+\.)?[xX*]((?:\.(?:\d+|[xX*]))*)(?:[-+][0-9A-Za-z.+-]*)?$/;
+
+const normalizeXRangeComparator = (comparator: string) => {
+  const match = X_RANGE_COMPARATOR.exec(comparator);
+
+  if (!match) {
+    return comparator;
+  }
+
+  const [, operator, major = '', rest] = match;
+  // `x.1.0` may carry a minor and a patch after the X, `5.x.0` only a patch
+  const extraParts = rest.split('.').length - 1;
+
+  return extraParts <= (major ? 1 : 2) ? `${operator}${major}x` : comparator;
+};
 
 const normalizeXRanges = (range: string) =>
   range
-    .split(' ')
-    .map((part) => part.replace(X_RANGE_WITH_TRAILING_NUMBER, '$1$2.x'))
-    .join(' ');
+    .split('||')
+    .map((set) => set.trim().split(/\s+/).map(normalizeXRangeComparator).join(' '))
+    .join(' || ');
 
 const tryMinVersion = (range: string) => {
   try {
