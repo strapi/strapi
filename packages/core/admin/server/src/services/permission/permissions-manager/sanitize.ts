@@ -157,7 +157,10 @@ export default ({ action, ability, model }: any) => {
         ]);
 
       if (sanitizedFilters !== undefined) sanitizedQuery.filters = sanitizedFilters;
-      if (sanitizedSort !== undefined) sanitizedQuery.sort = sanitizedSort;
+      if (query.sort) {
+        if (sanitizedSort === undefined) delete sanitizedQuery.sort;
+        else sanitizedQuery.sort = sanitizedSort;
+      }
       if (sanitizedPopulate !== undefined) sanitizedQuery.populate = sanitizedPopulate;
       if (sanitizedFields !== undefined) sanitizedQuery.fields = sanitizedFields;
 

@@ -238,6 +238,7 @@ export interface MorphRelationalAttribute extends BaseRelationalAttribute {
 
 export interface Model {
   uid: string;
+  draftAndPublish?: boolean;
   tableName: string;
   singularName: string;
   attributes: Record<string, Attribute>;

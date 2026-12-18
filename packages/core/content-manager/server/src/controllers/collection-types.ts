@@ -332,7 +332,8 @@ export default {
       query.status !== undefined ||
       query.hasPublishedVersion !== undefined ||
       query.publicationStatusFilter !== undefined;
-    const rawStatusSortOrder = extractStatusSortOrder(query.sort);
+    const hasDraftAndPublish = contentTypes.hasDraftAndPublish(strapi.getModel(model));
+    const rawStatusSortOrder = hasDraftAndPublish ? extractStatusSortOrder(query.sort) : null;
     // Disable status sort when a publication status filter is active — all results share the
     // same status, making the sort a no-op.
     const statusSortOrder = hasPublicationStatusFilter ? null : rawStatusSortOrder;
@@ -414,8 +415,6 @@ export default {
       findPageParams as Parameters<typeof documentManager.findPage>[0],
       model
     );
-
-    const hasDraftAndPublish = contentTypes.hasDraftAndPublish(strapi.getModel(model));
 
     const statusByDocumentId = hasDraftAndPublish
       ? indexByDocumentId(await documentMetadata.getManyAvailableStatus(model, documents))
