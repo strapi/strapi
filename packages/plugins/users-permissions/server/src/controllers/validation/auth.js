@@ -49,7 +49,8 @@ const forgotPasswordSchema = yup
   .object({
     email: yup.string().email().required(),
   })
-  .noUnknown();
+  .noUnknown()
+  .required();
 
 const createResetPasswordSchema = (config) =>
   yup
