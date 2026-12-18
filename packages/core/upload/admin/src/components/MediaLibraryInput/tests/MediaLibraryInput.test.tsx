@@ -90,6 +90,12 @@ const asset = (id: number, name: string): AssetFile =>
 const image = (name: string) => new File(['x'], name, { type: 'image/png' });
 
 /**
+ * What the browser reports for any `.ogg` file, whether it holds Vorbis
+ * audio or Theora video: Chrome maps the extension to `audio/ogg`.
+ */
+const ogg = (name: string) => new File(['x'], name, { type: 'audio/ogg' });
+
+/**
  * Finds the element whose whole text is `text`, for text split across child
  * elements (such as the parts of an asset's subtitle). Its ancestors also hold
  * the asset's name, so only the line itself matches.
@@ -129,10 +135,14 @@ const request = (name: string) => {
   return found;
 };
 
-const settle = async (name: string, outcome: 'complete' | 'fail' = 'complete') => {
+const settle = async (
+  name: string,
+  outcome: 'complete' | 'fail' = 'complete',
+  overrides: Partial<AssetFile> = {}
+) => {
   await act(async () => {
     if (outcome === 'complete') {
-      request(name).resolve(asset(nextId(), name));
+      request(name).resolve({ ...asset(nextId(), name), ...overrides });
     } else {
       request(name).reject(new UploadFileError('Server error'));
     }
@@ -278,6 +288,44 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
       expect(screen.queryByText('Uploading...')).not.toBeInTheDocument();
       expect(screen.getByText('photo.png')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Remove photo.png' })).toBeInTheDocument();
+    });
+
+    /**
+     * The browser reports every `.ogg` file as `audio/ogg`, so the client
+     * filter cannot tell a Theora video from Vorbis audio. The file must
+     * reach the server, which sniffs the content and stores it as
+     * `video/ogg`, and the field then attaches it.
+     */
+    it('uploads an .ogg video the browser reports as audio', async () => {
+      renderInput({ attribute: { allowedTypes: ['videos'] } });
+
+      dropFiles([ogg('clip.ogg')]);
+
+      await waitFor(() => expect(requests).toHaveLength(1));
+      await settle('clip.ogg', 'complete', { mime: 'video/ogg', ext: '.ogg' });
+
+      expect(screen.getByText('clip.ogg')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Remove clip.ogg' })).toBeInTheDocument();
+    });
+
+    /**
+     * The same `.ogg` drop in a videos field, when the server stores it as
+     * audio: the file stays in the library and off the field.
+     */
+    it('leaves an .ogg the server stores as audio off a videos field', async () => {
+      renderInput({ attribute: { multiple: true, allowedTypes: ['videos'] } });
+
+      dropFiles([ogg('song.ogg')]);
+
+      await waitFor(() => expect(requests).toHaveLength(1));
+      await settle('song.ogg', 'complete', { mime: 'audio/ogg', ext: '.ogg' });
+
+      expect(
+        await screen.findByText(
+          'song.ogg was added to the Media Library, but this field only accepts videos.'
+        )
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Remove song.ogg' })).not.toBeInTheDocument();
     });
 
     it('uploads to the Media Library root', async () => {
