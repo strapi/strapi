@@ -2,6 +2,7 @@ import type { Data, UID } from '@strapi/types';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
   documents,
+  queryDb,
   scaffoldContentType,
   scaffoldDependency,
   stopAllServers,
@@ -255,5 +256,99 @@ describe('Test Graphql API create localization', () => {
         publishedAt: null,
       },
     ]);
+  });
+
+  describe('Delete localizations', () => {
+    const createRecipeInEnglishAndFrench = async (name: string) => {
+      const englishRecipe = await documents<{ documentId: Data.DocumentID }>(
+        ctx.server,
+        RECIPE_UID,
+        'create',
+        {
+          locale: 'en',
+          status: 'published',
+          data: { name: `${name} en` },
+        }
+      );
+
+      await documents(ctx.server, RECIPE_UID, 'update', {
+        documentId: englishRecipe.documentId,
+        locale: 'fr',
+        status: 'published',
+        data: { name: `${name} fr` },
+      });
+
+      return englishRecipe.documentId;
+    };
+
+    const deleteRecipe = (variables: { documentId: Data.DocumentID; locale?: string }) => {
+      return graphqlQuery({
+        query: /* GraphQL */ `
+          mutation deleteRecipe($documentId: ID!, $locale: I18NLocaleCode) {
+            deleteRecipe(documentId: $documentId, locale: $locale) {
+              documentId
+            }
+          }
+        `,
+        variables,
+      });
+    };
+
+    const getLocales = async (documentId: Data.DocumentID) => {
+      const entries = await queryDb<Array<{ locale: string }>>(ctx.server, RECIPE_UID, 'findMany', {
+        where: { documentId },
+      });
+
+      // Each locale has a draft and a published entry
+      return [...new Set(entries.map(({ locale }) => locale))].sort();
+    };
+
+    test('Deletes only the given locale', async () => {
+      const documentId = await createRecipeInEnglishAndFrench('Delete given locale');
+
+      const response = await deleteRecipe({ documentId, locale: 'fr' });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.body).toEqual({ data: { deleteRecipe: { documentId } } });
+      expect(await getLocales(documentId)).toEqual(['en']);
+    });
+
+    test('Deletes nothing when the document is not in the given locale', async () => {
+      const { documentId } = await documents<{ documentId: Data.DocumentID }>(
+        ctx.server,
+        RECIPE_UID,
+        'create',
+        {
+          locale: 'en',
+          data: { name: 'Delete missing locale en' },
+        }
+      );
+
+      const response = await deleteRecipe({ documentId, locale: 'fr' });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.body).toEqual({ data: { deleteRecipe: { documentId } } });
+      expect(await getLocales(documentId)).toEqual(['en']);
+    });
+
+    test('Deletes only the default locale when no locale is given', async () => {
+      const documentId = await createRecipeInEnglishAndFrench('Delete default locale');
+
+      const response = await deleteRecipe({ documentId });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.body).toEqual({ data: { deleteRecipe: { documentId } } });
+      expect(await getLocales(documentId)).toEqual(['fr']);
+    });
+
+    test('Deletes every locale with the "*" locale', async () => {
+      const documentId = await createRecipeInEnglishAndFrench('Delete all locales');
+
+      const response = await deleteRecipe({ documentId, locale: '*' });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.body).toEqual({ data: { deleteRecipe: { documentId } } });
+      expect(await getLocales(documentId)).toEqual([]);
+    });
   });
 });
