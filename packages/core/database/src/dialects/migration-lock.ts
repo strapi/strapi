@@ -25,11 +25,20 @@ export class MigrationLockLostError extends Error {
   constructor(lockName: string, causeError?: unknown) {
     super(
       causeError !== undefined
-        ? `Lost migration lock "${lockName}" while running migrations: ${formatErrorMessage(causeError)}`
+        ? `Lost migration lock "${lockName}" while running migrations: ${formatErrorMessage(
+            causeError
+          )}`
         : `Lost migration lock "${lockName}" while running migrations`
     );
     this.name = 'MigrationLockLostError';
     this.causeError = causeError;
+  }
+}
+
+export class MigrationLockUnsupportedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'MigrationLockUnsupportedError';
   }
 }
 
@@ -80,6 +89,7 @@ const getUnsupportedLockReason = (client: KnexLockClient): string | undefined =>
 
 export interface AdvisoryLockKeepAlive {
   intervalMs: number;
+  timeoutMs?: number;
   shutdownGraceMs?: number;
   ping: (conn: unknown) => Promise<void>;
 }
@@ -263,6 +273,53 @@ const formatErrorMessage = (error: unknown): string => {
   return String(error);
 };
 
+const UNSUPPORTED_LOCK_SQL_STATES = new Set([
+  '42501', // PostgreSQL insufficient_privilege
+  '0A000', // PostgreSQL feature_not_supported
+  '42883', // PostgreSQL undefined_function
+]);
+
+const UNSUPPORTED_LOCK_MYSQL_CODES = new Set([
+  'ER_DBACCESS_DENIED_ERROR',
+  'ER_ACCESS_DENIED_ERROR',
+  'ER_TABLEACCESS_DENIED_ERROR',
+  'ER_SPECIFIC_ACCESS_DENIED_ERROR',
+  'ER_NOT_SUPPORTED_YET',
+  'ER_SP_DOES_NOT_EXIST',
+  'ER_PROCACCESS_DENIED_ERROR',
+]);
+
+const UNSUPPORTED_LOCK_MYSQL_ERRNOS = new Set([1044, 1045, 1142, 1227, 1235, 1305, 1370]);
+
+const UNSUPPORTED_LOCK_MESSAGE_PATTERN =
+  /pxc_strict_mode|prohibits use of get_lock|galera|wsrep|feature not supported|not supported|unsupported|permission denied|access denied|insufficient privilege|command denied|does not exist|unknown function/i;
+
+export const isMigrationLockUnsupportedError = (error: unknown): boolean => {
+  if (error instanceof MigrationLockUnsupportedError) {
+    return true;
+  }
+
+  if (error && typeof error === 'object') {
+    const dbError = error as { code?: unknown; errno?: unknown; sqlState?: unknown };
+    if (typeof dbError.code === 'string') {
+      if (
+        UNSUPPORTED_LOCK_SQL_STATES.has(dbError.code) ||
+        UNSUPPORTED_LOCK_MYSQL_CODES.has(dbError.code)
+      ) {
+        return true;
+      }
+    }
+    if (typeof dbError.sqlState === 'string' && UNSUPPORTED_LOCK_SQL_STATES.has(dbError.sqlState)) {
+      return true;
+    }
+    if (typeof dbError.errno === 'number' && UNSUPPORTED_LOCK_MYSQL_ERRNOS.has(dbError.errno)) {
+      return true;
+    }
+  }
+
+  return UNSUPPORTED_LOCK_MESSAGE_PATTERN.test(formatErrorMessage(error));
+};
+
 /**
  * Raised by a dialect `acquire` when the lock connection fails after this instance
  * has started waiting for another holder. This instance holds nothing at that point,
@@ -274,7 +331,9 @@ export class MigrationLockConnectionLostError extends Error {
 
   constructor(lockName: string, causeError: unknown) {
     super(
-      `Lost the connection while waiting for migration lock "${lockName}": ${formatErrorMessage(causeError)}`
+      `Lost the connection while waiting for migration lock "${lockName}": ${formatErrorMessage(
+        causeError
+      )}`
     );
     this.name = 'MigrationLockConnectionLostError';
     this.causeError = causeError;
@@ -398,9 +457,11 @@ export const runWithPinnedConnectionLock = async <T>(
   };
 
   for (;;) {
+    let acquiredRawConnection = false;
     try {
       conn = await client.acquireRawConnection!();
       hasConnection = true;
+      acquiredRawConnection = true;
 
       const acquired = await acquire(conn, acquireHooks);
       lockAcquired = acquired !== false;
@@ -416,7 +477,25 @@ export const runWithPinnedConnectionLock = async <T>(
         wasWaiting = true;
       }
 
-      if (wasWaiting && deadlineMs !== undefined && Date.now() >= deadlineMs) {
+      // Only fail open when the server/proxy explicitly indicates advisory locks are
+      // unsupported or denied (e.g. PXC strict mode, Galera, permission denied).
+      // Connection errors (e.g. connection-limit errors, ECONNRESET/ECONNREFUSED) are
+      // retried using the reconnect budget and then thrown instead of running unlocked.
+      if (!wasWaiting && acquiredRawConnection && isMigrationLockUnsupportedError(error)) {
+        if (allowUnlocked === false) {
+          throw error;
+        }
+
+        db.logger?.warn(
+          `Could not acquire migration lock "${lockName}" (${formatErrorMessage(
+            error
+          )}); continuing without a distributed lock.`
+        );
+
+        return fn();
+      }
+
+      if (deadlineMs !== undefined && Date.now() >= deadlineMs) {
         throw (
           createTimeoutError?.() ??
           new MigrationLockTimeoutError(
@@ -425,10 +504,7 @@ export const runWithPinnedConnectionLock = async <T>(
         );
       }
 
-      // The connection dropped while waiting for another instance (or a reconnect
-      // attempt failed to establish a replacement connection). Open a new one and
-      // keep waiting, so the wait does not turn into an unlocked run.
-      if (wasWaiting && consecutiveReconnects < maxReconnects) {
+      if (consecutiveReconnects < maxReconnects) {
         consecutiveReconnects += 1;
         db.logger?.warn(
           `${formatErrorMessage(error)}; reconnecting (${consecutiveReconnects}/${maxReconnects}).`
@@ -441,15 +517,7 @@ export const runWithPinnedConnectionLock = async <T>(
         continue;
       }
 
-      if (wasWaiting || allowUnlocked === false) {
-        throw error;
-      }
-
-      db.logger?.warn(
-        `Could not acquire migration lock "${lockName}" (${formatErrorMessage(error)}); continuing without a distributed lock.`
-      );
-
-      return fn();
+      throw error;
     }
   }
 
@@ -510,16 +578,28 @@ export const runWithPinnedConnectionLock = async <T>(
     }
   }
 
+  let keepAliveTimedOut = false;
   if (lockAcquired && keepAlive && keepAlive.intervalMs > 0) {
+    const keepAliveTimeoutMs = keepAlive.timeoutMs ?? keepAlive.intervalMs;
     keepAliveTimer = setInterval(() => {
       if (keepAliveStopped || keepAliveInFlight) {
         return;
       }
 
-      keepAliveInFlight = Promise.resolve(keepAlive.ping(conn))
+      const pingPromise = Promise.resolve().then(() => keepAlive.ping(conn));
+      const timeoutMessage = `Timed out after ${keepAliveTimeoutMs}ms waiting for migration lock keepalive ping`;
+      const guardedPing =
+        keepAliveTimeoutMs > 0
+          ? runWithTimeout(pingPromise, keepAliveTimeoutMs, timeoutMessage)
+          : pingPromise;
+
+      keepAliveInFlight = guardedPing
         .catch((error) => {
           if (keepAliveStopped) {
             return;
+          }
+          if (error instanceof Error && error.message === timeoutMessage) {
+            keepAliveTimedOut = true;
           }
           markLockLost(error);
         })
@@ -589,7 +669,7 @@ export const runWithPinnedConnectionLock = async <T>(
       }
     }
 
-    if (keepAliveHung) {
+    if (keepAliveHung || keepAliveTimedOut) {
       forceDestroyRawSocket(conn);
       await runWithTimeout(
         disposeConnection(),

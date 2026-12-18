@@ -8,6 +8,7 @@ import {
   DEFAULT_MYSQL_LOCK_WAIT_TIMEOUT_SECONDS,
   MigrationLockConnectionLostError,
   MigrationLockTimeoutError,
+  MigrationLockUnsupportedError,
   getMysqlLockName,
   parseMysqlLockResult,
   runWithPinnedConnectionLock,
@@ -134,7 +135,10 @@ export default class MysqlDialect extends Dialect {
       options?.keepAliveIntervalMs ?? DEFAULT_MYSQL_LOCK_KEEPALIVE_INTERVAL_MS;
     const keepAliveIntervalMs =
       typeof rawKeepAliveIntervalMs === 'number' && Number.isFinite(rawKeepAliveIntervalMs)
-        ? Math.max(0, Math.floor(rawKeepAliveIntervalMs))
+        ? Math.min(
+            Math.max(1, Math.floor(rawKeepAliveIntervalMs)),
+            Math.floor((DEFAULT_MYSQL_LOCK_WAIT_TIMEOUT_SECONDS * 1000) / 3)
+          )
         : DEFAULT_MYSQL_LOCK_KEEPALIVE_INTERVAL_MS;
     const fallbackDatabase = this.db.connection.client?.connectionSettings?.database ?? '';
     let mysqlLockName = getMysqlLockName(fallbackDatabase, lockName);
@@ -199,7 +203,7 @@ export default class MysqlDialect extends Dialect {
             }
 
             if (galeraClusterSize > 1) {
-              throw new Error(
+              throw new MigrationLockUnsupportedError(
                 `MySQL GET_LOCK is not cluster-wide on multi-node Galera/PXC clusters (wsrep_cluster_size=${galeraClusterSize})`
               );
             }
@@ -240,7 +244,7 @@ export default class MysqlDialect extends Dialect {
             }
 
             if (grMultiPrimaryMembers > 1) {
-              throw new Error(
+              throw new MigrationLockUnsupportedError(
                 `MySQL GET_LOCK is not cluster-wide on multi-primary Group Replication clusters (online_members=${grMultiPrimaryMembers})`
               );
             }
@@ -265,7 +269,7 @@ export default class MysqlDialect extends Dialect {
                   mysqlLockName,
                 ])
                 .connection(conn)) as [
-                Array<{ acquired?: unknown; read_only?: unknown }> | undefined,
+                Array<{ acquired?: unknown; read_only?: unknown }> | undefined
               ];
 
               const rawValue = rows?.[0]?.acquired;
@@ -282,8 +286,10 @@ export default class MysqlDialect extends Dialect {
                     // Best effort; the lock connection is disposed on acquire failure.
                   }
                 }
-                throw new Error(
-                  `MySQL server is read-only (@@global.read_only=${String(rawReadOnly)}); refusing to treat GET_LOCK as a distributed lock`
+                throw new MigrationLockUnsupportedError(
+                  `MySQL server is read-only (@@global.read_only=${String(
+                    rawReadOnly
+                  )}); refusing to treat GET_LOCK as a distributed lock`
                 );
               }
 
@@ -319,8 +325,10 @@ export default class MysqlDialect extends Dialect {
                 continue;
               }
 
-              throw new Error(
-                `Failed to acquire MySQL migration lock "${lockName}" (GET_LOCK returned ${String(rawValue)}).`
+              throw new MigrationLockUnsupportedError(
+                `Failed to acquire MySQL migration lock "${lockName}" (GET_LOCK returned ${String(
+                  rawValue
+                )}).`
               );
             }
 
@@ -342,7 +350,9 @@ export default class MysqlDialect extends Dialect {
 
             if (held !== 1) {
               throw new Error(
-                `MySQL migration lock "${lockName}" is no longer held by this connection (IS_USED_LOCK check returned ${String(rows?.[0]?.held)})`
+                `MySQL migration lock "${lockName}" is no longer held by this connection (IS_USED_LOCK check returned ${String(
+                  rows?.[0]?.held
+                )})`
               );
             }
           },
