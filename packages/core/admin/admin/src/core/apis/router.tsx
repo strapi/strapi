@@ -140,10 +140,7 @@ class Router {
     if (memory) {
       this.router = createMemoryRouter(routes, opts);
     } else {
-      this.router = createBrowserRouter(routes, {
-        ...opts,
-        future: { v7_relativeSplatPath: true, ...opts.future },
-      });
+      this.router = createBrowserRouter(routes, opts);
     }
 
     return this.router;
