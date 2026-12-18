@@ -174,6 +174,16 @@ function resolveV4NodeDir(): string | undefined {
   return path.resolve(raw.trim());
 }
 
+function resolveV4NodeBinaryOrExit(v4NodeDir: string): string {
+  try {
+    return resolveNodeBinary(v4NodeDir);
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`\n❌ ${message}\n`);
+    process.exit(1);
+  }
+}
+
 /**
  * Validate --initial-node and --workspace-node.
  * For v4-scaffold baselines with --v4-node-dir / V4_NODE_DIR, --initial-node checks that binary
@@ -184,7 +194,7 @@ function assertNodeMajors(v4NodeDir: string | undefined, baselineType: string): 
   const workspace = (argv.workspaceNode ?? argv.finalNode) as number | undefined;
 
   if (baselineType === 'v4-scaffold' && v4NodeDir) {
-    const v4NodeBin = resolveNodeBinary(v4NodeDir);
+    const v4NodeBin = resolveV4NodeBinaryOrExit(v4NodeDir);
     assertNodeMajorForBinary(v4NodeBin, initial, 'initial-node');
     assertNodeMajor(workspace, 'workspace-node');
     return;
@@ -377,7 +387,9 @@ async function run(): Promise<void> {
   const dataOrigin =
     scenario.dataOrigin != null ? scenario.dataOrigin : inferDataOrigin(scenario.baseline);
   if (scenario.baseline.type === 'v4-scaffold') {
-    const v4Major = v4NodeDir ? getNodeMajorForBinary(resolveNodeBinary(v4NodeDir)) : undefined;
+    const v4Major = v4NodeDir
+      ? getNodeMajorForBinary(resolveV4NodeBinaryOrExit(v4NodeDir))
+      : undefined;
     assertNodeForV4(v4Major);
   }
 
