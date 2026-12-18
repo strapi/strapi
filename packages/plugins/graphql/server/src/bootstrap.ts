@@ -6,7 +6,28 @@ import type { Core } from '@strapi/types';
 import { abortFieldsOnClientDisconnect } from './abort-disconnected-request';
 import { formatGraphqlError } from './format-graphql-error';
 import { createFetchBridgeHandler, type StrapiHttpRouteContext } from './http-bridge';
-import { createGraphQLProvider, type GraphQLProviderModule } from './providers';
+import {
+  createGraphQLProvider,
+  DEFAULT_GRAPHQL_PROVIDER,
+  type GraphQLProviderModule,
+} from './providers';
+
+export const getTelemetryProviderName = (provider?: string | GraphQLProviderModule): string => {
+  if (provider === undefined) {
+    return DEFAULT_GRAPHQL_PROVIDER;
+  }
+
+  if (typeof provider !== 'string') {
+    return 'custom';
+  }
+
+  const trimmed = provider.trim();
+  if (!trimmed || trimmed.startsWith('.') || trimmed.startsWith('/') || trimmed.includes('\\')) {
+    return 'custom';
+  }
+
+  return trimmed;
+};
 
 type OperationLimitConfig = {
   depthLimit?: unknown;
@@ -90,7 +111,7 @@ export async function bootstrap({ strapi }: { strapi: Core.Strapi }) {
   abortFieldsOnClientDisconnect(schema);
 
   const landingPage = resolveLandingPageEnabled(strapi);
-  const providerConfig = config<string | GraphQLProviderModule>('provider');
+  const providerConfig = config<string | GraphQLProviderModule | undefined>('provider');
   const providerOptions = config<Record<string, unknown>>('providerOptions') ?? {};
 
   const validationRules: ValidationRule[] = [
@@ -108,6 +129,14 @@ export async function bootstrap({ strapi }: { strapi: Core.Strapi }) {
 
   (strapi.plugin('graphql') as unknown as { provider?: typeof provider }).provider = provider;
   utils.playground.setEnabled(provider.isPlaygroundEnabled());
+
+  strapi.telemetry
+    ?.send('didInitializePluginGraphQL', {
+      groupProperties: {
+        graphqlProvider: getTelemetryProviderName(providerConfig),
+      },
+    })
+    .catch(() => {});
 
   const configuredMaxBodySize = config<number | undefined>('maxBodySize');
   const fetchBridge = createFetchBridgeHandler(provider, {

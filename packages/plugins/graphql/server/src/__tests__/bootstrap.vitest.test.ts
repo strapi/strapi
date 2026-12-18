@@ -1,8 +1,35 @@
 import type { Core } from '@strapi/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { bootstrap, getOperationLimitsWarning, resolveLandingPageEnabled } from '../bootstrap';
+import {
+  bootstrap,
+  getOperationLimitsWarning,
+  getTelemetryProviderName,
+  resolveLandingPageEnabled,
+} from '../bootstrap';
 import type { GraphQLProviderModule } from '../providers';
+
+describe('getTelemetryProviderName', () => {
+  it('returns the default Yoga package name when provider is undefined', () => {
+    expect(getTelemetryProviderName(undefined)).toBe('@strapi/provider-graphql-yoga');
+  });
+
+  it('returns the trimmed package name for package strings', () => {
+    expect(getTelemetryProviderName(' @strapi/provider-graphql-apollo ')).toBe(
+      '@strapi/provider-graphql-apollo'
+    );
+  });
+
+  it('returns "custom" for module objects and local file paths', () => {
+    expect(
+      getTelemetryProviderName({
+        init: () => ({ fetch: async () => new Response(), isPlaygroundEnabled: () => false }),
+      })
+    ).toBe('custom');
+    expect(getTelemetryProviderName('./my-provider')).toBe('custom');
+    expect(getTelemetryProviderName('/abs/path/provider.js')).toBe('custom');
+  });
+});
 
 describe('resolveLandingPageEnabled', () => {
   const originalEnv = process.env.NODE_ENV;

@@ -68,6 +68,7 @@
     "@graphql-tools/utils": "^12.1.0",
     "@strapi/design-system": "2.5.0",
     "@strapi/icons": "2.5.0",
+    "@strapi/provider-graphql-yoga": "5.66.0",
     "@strapi/utils": "5.66.0",
     "graphql": "^16.11.0",
     "graphql-depth-limit": "^1.1.0",

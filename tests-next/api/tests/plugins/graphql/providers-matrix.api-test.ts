@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
   scaffoldContentType,
+  scaffoldDependency,
   scaffoldGraphQL,
   stopAllServers,
   type GraphQLProviderName,
@@ -52,7 +53,7 @@ const grantPublicActions = async (adminClient: Client, actions: string[]) => {
   expect(updateRes.status).toBe(200);
 };
 
-const PROVIDERS: readonly GraphQLProviderName[] = ['yoga', 'apollo', 'http'];
+const PROVIDERS: readonly GraphQLProviderName[] = ['yoga', 'apollo'];
 
 describe.each(PROVIDERS)('GraphQL provider matrix (%s)', (provider) => {
   let ctx: TestApp;
@@ -257,18 +258,13 @@ describe.each(PROVIDERS)('GraphQL provider matrix (%s)', (provider) => {
       expect(contentType).toContain('text/html');
       expect(res.body).toContain('GraphiQL');
       expect(csp).toContain('https://unpkg.com');
-    } else if (provider === 'apollo') {
+    } else {
       expect(res.status).toBe(200);
       expect(contentType).toContain('text/html');
       expect(res.body).toContain('<title>Apollo Server</title>');
       expect(csp).toContain('https://sandbox.embed.apollographql.com');
       expect(csp).toContain('https://apollo-server-landing-page.cdn.apollographql.com');
       expect(csp).not.toContain("'apollo-server-landing-page.cdn.apollographql.com'");
-    } else {
-      expect(res.status).not.toBe(200);
-      expect(contentType).not.toContain('text/html');
-      expect(csp).not.toContain('unpkg.com');
-      expect(csp).not.toContain('sandbox.embed.apollographql.com');
     }
   });
 
@@ -280,5 +276,55 @@ describe.each(PROVIDERS)('GraphQL provider matrix (%s)', (provider) => {
     expect(Array.isArray(res.body.errors)).toBe(true);
     expect(res.body.errors.length).toBeGreaterThan(0);
     expect(res.body.errors[0].message).toEqual(expect.any(String));
+  });
+});
+
+describe('GraphQL zero-config default provider', () => {
+  let ctx: TestApp;
+  let publicClient: Client;
+
+  beforeAll(async () => {
+    ctx = await setupApp({
+      name: 'graphql-default-provider',
+      scaffold(app) {
+        // Install only @strapi/plugin-graphql with no provider config at all
+        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldContentType(app, {
+          singularName: 'article',
+          pluralName: 'articles',
+          displayName: 'Article',
+          attributes: {
+            title: { type: 'string' },
+          },
+        });
+      },
+      seed: {
+        adminUsers: [SUPER_ADMIN],
+      },
+    });
+
+    publicClient = createClient(ctx.server);
+    const adminClient = await createAdminClient(ctx.server, SUPER_ADMIN);
+    await grantPublicActions(adminClient, ['api::article.article.find']);
+  });
+
+  afterAll(stopAllServers);
+
+  test('serves GraphQL queries and GraphiQL playground out of the box with Yoga', async () => {
+    const queryRes = await publicClient.post('/graphql', {
+      body: { query: '{ articles { documentId title } }' },
+    });
+
+    expect(queryRes.status).toBe(200);
+    expect(queryRes.body.errors).toBeUndefined();
+    expect(Array.isArray(queryRes.body.data.articles)).toBe(true);
+
+    const playgroundRes = await request(ctx.server, '/graphql', {
+      headers: { accept: 'text/html' },
+    });
+
+    expect(playgroundRes.status).toBe(200);
+    expect(playgroundRes.headers.get('content-type') ?? '').toContain('text/html');
+    expect(playgroundRes.body).toContain('GraphiQL');
   });
 });
