@@ -28,6 +28,7 @@ import type {
   EnumerationProps,
 } from './FormInputs/types';
 import type * as Yup from 'yup';
+import type * as z from 'zod/v4';
 
 const DEFAULT_ON_PROCEED: NonNullable<BlockerProps['onProceed']> = () => {};
 const DEFAULT_ON_CANCEL: NonNullable<BlockerProps['onCancel']> = () => {};
@@ -178,8 +179,7 @@ interface FormProps<TFormValues extends FormValues = FormValues>
       ) => React.ReactNode);
   method: 'POST' | 'PUT';
   onSubmit?: (values: TFormValues, helpers: FormHelpers<TFormValues>) => Promise<void> | void;
-  // TODO: type the return value for a validation schema func from Yup.
-  validationSchema?: Yup.AnySchema;
+  validationSchema?: Yup.AnySchema | z.ZodType;
   initialErrors?: FormErrors<TFormValues>;
   validate?: (values: TFormValues, options: Record<string, string>) => Promise<TFormValues>;
 }
@@ -283,7 +283,21 @@ const Form = React.forwardRef<HTMLFormElement, FormProps>(
         try {
           let data;
           if (props.validationSchema) {
-            data = await props.validationSchema.validate(valuesToValidate, { abortEarly: false });
+            if (isZodSchema(props.validationSchema)) {
+              const result = await props.validationSchema.safeParseAsync(valuesToValidate);
+              if (!result.success) {
+                const errors = getZodFormErrors(result.error);
+
+                if (shouldSetErrors) {
+                  setErrors(errors);
+                }
+
+                return { errors };
+              }
+              data = result.data;
+            } else {
+              data = await props.validationSchema.validate(valuesToValidate, { abortEarly: false });
+            }
           } else if (props.validate) {
             data = await props.validate(valuesToValidate, options);
           } else {
@@ -292,7 +306,15 @@ const Form = React.forwardRef<HTMLFormElement, FormProps>(
 
           return { data };
         } catch (err) {
-          if (isErrorYupValidationError(err)) {
+          if (isZodError(err)) {
+            const errors = getZodFormErrors(err);
+
+            if (shouldSetErrors) {
+              setErrors(errors);
+            }
+
+            return { errors };
+          } else if (isErrorYupValidationError(err)) {
             const errors = getYupValidationErrors(err);
 
             if (shouldSetErrors) {
@@ -564,6 +586,35 @@ const isErrorYupValidationError = (err: unknown): err is Yup.ValidationError =>
 /**
  * @description handy utility to convert a yup validation error into a form
  * error object. To be used elsewhere.
+ */
+const isZodSchema = (schema: unknown): schema is z.ZodType =>
+  typeof schema === 'object' &&
+  schema !== null &&
+  '_zod' in schema &&
+  typeof (schema as z.ZodType).safeParseAsync === 'function';
+
+const isZodError = (err: unknown): err is z.ZodError =>
+  typeof err === 'object' &&
+  err !== null &&
+  (err as Error).name === 'ZodError' &&
+  'issues' in err &&
+  Array.isArray((err as z.ZodError).issues);
+
+const getZodFormErrors = (err: z.ZodError): FormErrors => {
+  let errors: FormErrors = {};
+
+  for (const issue of err.issues) {
+    const path = issue.path.join('.');
+    if (!getIn(errors, path)) {
+      errors = setIn(errors, path, issue.message);
+    }
+  }
+
+  return errors;
+};
+
+/**
+ * @deprecated Prefer Zod schemas with `<Form validationSchema={...} />`.
  */
 const getYupValidationErrors = (err: Yup.ValidationError): FormErrors => {
   let errors: FormErrors = {};
