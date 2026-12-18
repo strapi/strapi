@@ -54,22 +54,25 @@ const isBareSpecifier = (specifier: string) =>
 const isNodeBuiltin = (specifier: string) =>
   specifier.startsWith('node:') === true || builtinModules.includes(specifier);
 
-const importedPackages = [
-  ...new Set(
-    fs
-      .readdirSync(sourceRoot, { recursive: true, encoding: 'utf8' })
-      .filter(isPublishedSource)
-      .flatMap((relativePath) => {
-        const content = fs.readFileSync(path.join(sourceRoot, relativePath), 'utf8');
+const publishedImports = fs
+  .readdirSync(sourceRoot, { recursive: true, encoding: 'utf8' })
+  .filter(isPublishedSource)
+  .flatMap((relativePath) => {
+    const content = fs.readFileSync(path.join(sourceRoot, relativePath), 'utf8');
 
-        return ts.preProcessFile(content, true, true).importedFiles.map((file) => file.fileName);
-      })
-      .filter(
-        (specifier) => isBareSpecifier(specifier) === true && isNodeBuiltin(specifier) === false
-      )
-      .map(toPackageName)
-      .filter((packageName) => packageName !== manifest.name)
-  ),
+    return ts.preProcessFile(content, true, true).importedFiles.map((file) => ({
+      relativePath,
+      specifier: file.fileName,
+    }));
+  })
+  .filter(
+    ({ specifier }) => isBareSpecifier(specifier) === true && isNodeBuiltin(specifier) === false
+  )
+  .map(({ relativePath, specifier }) => ({ relativePath, packageName: toPackageName(specifier) }))
+  .filter(({ packageName }) => packageName !== manifest.name);
+
+const importedPackages = [
+  ...new Set(publishedImports.map(({ packageName }) => packageName)),
 ].sort();
 
 const findInstalledManifest = (packageName: string) => {
@@ -108,8 +111,46 @@ const toTypeProvider = (packageName: string) =>
  * package managers resolve to Koa 3 types next to the Koa 2 types of `@strapi/types`: the router
  * and Strapi middleware types then no longer match. Remove the entry once `@koa/router` ships its
  * own types (the test below fails when it does).
+ * Only the declarations used without strict types import `@koa/router`: with strict types,
+ * `strapi.server` uses the router types written in `modules/server.ts` (checked below).
  */
 const devOnlyTypeImports = ['@koa/router'];
+
+/** The declarations that may use `@koa/router`: `strapi.server` without strict types. */
+const koaRouterFile = path.join('modules', 'server.ts');
+const koaRouterDeclarations = ['API', 'Server'];
+
+/** The top-level declarations of `relativePath` that reference the default import of `packageName`. */
+const findDeclarationsUsingImport = (relativePath: string, packageName: string) => {
+  const sourceFile = ts.createSourceFile(
+    relativePath,
+    fs.readFileSync(path.join(sourceRoot, relativePath), 'utf8'),
+    ts.ScriptTarget.Latest,
+    true
+  );
+  const importDeclaration = sourceFile.statements
+    .filter(ts.isImportDeclaration)
+    .find(
+      (statement) =>
+        ts.isStringLiteral(statement.moduleSpecifier) === true &&
+        statement.moduleSpecifier.text === packageName
+    );
+  const binding = importDeclaration?.importClause?.name?.text;
+
+  if (binding === undefined) {
+    throw new Error(`${relativePath} has no default import of ${packageName}`);
+  }
+
+  const references = (node: ts.Node): boolean =>
+    (ts.isIdentifier(node) === true && node.text === binding) ||
+    ts.forEachChild(node, references) === true;
+
+  return sourceFile.statements
+    .filter((statement) => statement !== importDeclaration && references(statement) === true)
+    .map((statement) =>
+      ts.isInterfaceDeclaration(statement) === true ? statement.name.text : '<other>'
+    );
+};
 
 const typeProviders = importedPackages
   .filter((packageName) => devOnlyTypeImports.includes(packageName) === false)
@@ -132,6 +173,17 @@ describe('published type dependencies', () => {
   test.each(peerDependencies)('peer dependency %s is optional and installed for dev', (peer) => {
     expect(manifest.peerDependenciesMeta?.[peer]?.optional).toBe(true);
     expect(Object.keys(manifest.devDependencies ?? {})).toContain(peer);
+  });
+
+  test('only the declarations of strapi.server without strict types import @koa/router', () => {
+    const files = publishedImports
+      .filter(({ packageName }) => packageName === '@koa/router')
+      .map(({ relativePath }) => relativePath);
+
+    expect(files).toEqual([koaRouterFile]);
+    expect(findDeclarationsUsingImport(koaRouterFile, '@koa/router')).toEqual(
+      koaRouterDeclarations
+    );
   });
 
   test.each(devOnlyTypeImports)(
