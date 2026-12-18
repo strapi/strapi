@@ -9923,7 +9923,7 @@ __metadata:
     supertest: "npm:7.3.2"
     tsconfig: "npm:5.67.0"
     typescript: "npm:5.9.3"
-    undici: "npm:8.14.1"
+    undici: "npm:8.13.0"
     unit-test-utils: "npm:5.67.0"
     vitest: "catalog:"
     vitest-config: "npm:5.67.0"
@@ -10843,7 +10843,7 @@ __metadata:
     create-strapi-app: "workspace:*"
     eslint-config-custom: "workspace:*"
     knex: "npm:3.3.0"
-    mysql2: "npm:3.27.0"
+    mysql2: "npm:3.23.1"
     pg: "npm:8.23.1"
     react: "npm:18.3.1"
     react-dom: "npm:18.3.1"
@@ -10885,7 +10885,7 @@ __metadata:
     typedoc-github-wiki-theme: "npm:2.1.1"
     typedoc-plugin-markdown: "npm:4.14.1"
     typescript: "npm:5.9.3"
-    undici: "npm:8.14.1"
+    undici: "npm:8.13.0"
     vitest: "catalog:"
     vitest-config: "npm:5.67.0"
     zod: "npm:4.6.7"
@@ -10980,7 +10980,7 @@ __metadata:
     rimraf: "npm:6.1.5"
     semver: "npm:7.8.6"
     simple-git: "npm:4.3.0"
-    undici: "npm:8.14.1"
+    undici: "npm:8.13.0"
   bin:
     upgrade: ./bin/upgrade.js
   languageName: unknown
@@ -15604,7 +15604,7 @@ __metadata:
     "@types/react": "npm:^18"
     "@types/react-dom": "npm:^18"
     better-sqlite3: "npm:12.11.1"
-    mysql2: "npm:3.27.0"
+    mysql2: "npm:3.23.1"
     react: "npm:18.3.1"
     react-dom: "npm:18.3.1"
     react-router-dom: "npm:6.30.6"
@@ -16479,6 +16479,13 @@ __metadata:
   version: 1.0.0
   resolution: "delegates@npm:1.0.0"
   checksum: 10c0/ba05874b91148e1db4bf254750c042bf2215febd23a6d3cda2e64896aef79745fbd4b9996488bd3cafb39ce19dbce0fd6e3b6665275638befffe1c9b312b91b5
+  languageName: node
+  linkType: hard
+
+"denque@npm:^2.1.0":
+  version: 2.1.0
+  resolution: "denque@npm:2.1.0"
+  checksum: 10c0/f9ef81aa0af9c6c614a727cb3bd13c5d7db2af1abf9e6352045b86e85873e629690f6222f4edd49d10e4ccf8f078bbeec0794fafaf61b659c0589d0c511ec363
   languageName: node
   linkType: hard
 
@@ -19243,7 +19250,7 @@ __metadata:
     "@types/node": "npm:22.20.0"
     better-sqlite3: "npm:12.11.1"
     lodash: "npm:4.18.1"
-    mysql2: "npm:3.27.0"
+    mysql2: "npm:3.23.1"
     passport-google-oauth2: "npm:0.2.0"
     pg: "npm:8.23.1"
     react: "npm:18.3.1"
@@ -19944,21 +19951,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"iconv-lite@npm:^0.7.0":
+"iconv-lite@npm:^0.7.0, iconv-lite@npm:^0.7.2":
   version: 0.7.2
   resolution: "iconv-lite@npm:0.7.2"
   dependencies:
     safer-buffer: "npm:>= 2.1.2 < 3.0.0"
   checksum: 10c0/3c228920f3bd307f56bf8363706a776f4a060eb042f131cd23855ceca962951b264d0997ab38a1ad340e1c5df8499ed26e1f4f0db6b2a2ad9befaff22f14b722
-  languageName: node
-  linkType: hard
-
-"iconv-lite@npm:^0.7.3":
-  version: 0.7.3
-  resolution: "iconv-lite@npm:0.7.3"
-  dependencies:
-    safer-buffer: "npm:>= 2.1.2 < 3.0.0"
-  checksum: 10c0/be2fd2414f7e94be3a63063fa0ad5919c16bc7b6e00c77eea0765ced6db405739f38dd51016583058fba25cc1d0106ba30b83fbb7a7e32f824d4db76f23d8d33
   languageName: node
   linkType: hard
 
@@ -21847,7 +21845,7 @@ __metadata:
     "@types/node": "npm:22.20.0"
     better-sqlite3: "npm:12.11.1"
     lodash: "npm:4.18.1"
-    mysql2: "npm:3.27.0"
+    mysql2: "npm:3.23.1"
     passport-google-oauth2: "npm:0.2.0"
     pg: "npm:8.23.1"
     react: "npm:18.3.1"
@@ -22760,10 +22758,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"lru.min@npm:^1.1.5":
-  version: 1.1.5
-  resolution: "lru.min@npm:1.1.5"
-  checksum: 10c0/28580d8d03728ad4dc0fce4a8f56c3a5b8e25fbf51b0c4c64ca0cf7da5a2032b6d7c5ae206b42fbb271a85bc1686b22c9d1a1a675c54b68e797a396f72af9ae4
+"lru.min@npm:^1.1.0, lru.min@npm:^1.1.4":
+  version: 1.1.4
+  resolution: "lru.min@npm:1.1.4"
+  checksum: 10c0/d9cce4d9988ced2b2dd199f47016adefda27e8405a7f63b86a54e574d254bb0099ff9e91846b0c20379348e7a03d6f4de8b8f8cdfd5265b36eb3ec07bcf72f96
   languageName: node
   linkType: hard
 
@@ -23887,19 +23885,21 @@ __metadata:
   languageName: node
   linkType: hard
 
-"mysql2@npm:3.27.0":
-  version: 3.27.0
-  resolution: "mysql2@npm:3.27.0"
+"mysql2@npm:3.23.1":
+  version: 3.23.1
+  resolution: "mysql2@npm:3.23.1"
   dependencies:
     aws-ssl-profiles: "npm:^1.1.2"
+    denque: "npm:^2.1.0"
     generate-function: "npm:^2.3.1"
-    iconv-lite: "npm:^0.7.3"
+    iconv-lite: "npm:^0.7.2"
     long: "npm:^5.3.2"
-    lru.min: "npm:^1.1.5"
-    sql-escaper: "npm:^1.10.0"
+    lru.min: "npm:^1.1.4"
+    named-placeholders: "npm:^1.1.6"
+    sql-escaper: "npm:^1.5.1"
   peerDependencies:
     "@types/node": ">= 8"
-  checksum: 10c0/49aa4fcc5c87deac111a5cec84a753c195a56d427388a3311cc3afd94999e323952d4f2e4e735047f3d7dee14bc73faa5803ad36b1b30abbd59cb91d2d90b291
+  checksum: 10c0/67bd75281b6be93a8a8ce6b95640f3596e8bc3de985e56dc5c861a0090dc959cd8b97ee5b3242b1dd4b495a0ddb13683eecc4d0369aaf39058b367937919f9cd
   languageName: node
   linkType: hard
 
@@ -23911,6 +23911,15 @@ __metadata:
     object-assign: "npm:^4.0.1"
     thenify-all: "npm:^1.0.0"
   checksum: 10c0/103114e93f87362f0b56ab5b2e7245051ad0276b646e3902c98397d18bb8f4a77f2ea4a2c9d3ad516034ea3a56553b60d3f5f78220001ca4c404bd711bd0af39
+  languageName: node
+  linkType: hard
+
+"named-placeholders@npm:^1.1.6":
+  version: 1.1.6
+  resolution: "named-placeholders@npm:1.1.6"
+  dependencies:
+    lru.min: "npm:^1.1.0"
+  checksum: 10c0/65b7ffaf932a371602e4153808601e8f377d7fc85fa15b491ee821418e52ab4950155b840803a6eaf3d5b94d6e8aedc1bee723475541cb4713feb3544dca9336
   languageName: node
   linkType: hard
 
@@ -28037,10 +28046,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"sql-escaper@npm:^1.10.0":
-  version: 1.10.5
-  resolution: "sql-escaper@npm:1.10.5"
-  checksum: 10c0/896c7a423a579d5693925195e30fc466a27288fd6a1148a1c8aa3f649889fedda3e3c22735b6a695508b479937ff96e08767114a51927e79ea517822864c819d
+"sql-escaper@npm:^1.5.1":
+  version: 1.5.1
+  resolution: "sql-escaper@npm:1.5.1"
+  checksum: 10c0/49986addddfbf86fe041de827abc9a089a6f757d4bec86860576e625468b0fa93a9ee42c5f20ed7d77391c0bbe02c68fb65a73b134367456681fd1a589bed231
   languageName: node
   linkType: hard
 
@@ -29641,10 +29650,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"undici@npm:8.14.1, undici@npm:^8.4.1":
-  version: 8.14.1
-  resolution: "undici@npm:8.14.1"
-  checksum: 10c0/ce604ad22d8387b49a97d4e264f7ced1ec8468129baed6da7a9787ee5c90738726d6f14cfc70b983e23c4911df9c6b2f5b4a321ee85520598c0f755e01692d76
+"undici@npm:8.13.0":
+  version: 8.13.0
+  resolution: "undici@npm:8.13.0"
+  checksum: 10c0/a932546a05c996d1fc11c880ed5253ee06ec858e6a003231c70d6f8e60ba049fa6b0d86483f8e54c2e0bed6c6c51c5bca8780390fe4b4ec5b4504af60078ebde
   languageName: node
   linkType: hard
 
@@ -29659,6 +29668,13 @@ __metadata:
   version: 6.29.1
   resolution: "undici@npm:6.29.1"
   checksum: 10c0/2d6970289fcbaca69a484e968fbb5e6fdadf7d9bff30bb5476f71b619d143ec76df1c75a309ac3cb3b3d78238793c613dcaad47dc9d92b63f9e8e73b86ffec23
+  languageName: node
+  linkType: hard
+
+"undici@npm:^8.4.1":
+  version: 8.14.1
+  resolution: "undici@npm:8.14.1"
+  checksum: 10c0/ce604ad22d8387b49a97d4e264f7ced1ec8468129baed6da7a9787ee5c90738726d6f14cfc70b983e23c4911df9c6b2f5b4a321ee85520598c0f755e01692d76
   languageName: node
   linkType: hard
 
