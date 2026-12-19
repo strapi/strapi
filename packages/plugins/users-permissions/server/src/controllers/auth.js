@@ -24,6 +24,9 @@ const {
 const { ApplicationError, ValidationError, ForbiddenError } = utils.errors;
 const { buildSessionMetadata, sanitizeSessionEntry, sortSessionsForDisplay } = utils;
 
+/** How long after the provider redirect its session can still be used to sign in. */
+const GRANT_MAX_AGE_MS = 5 * 60 * 1000;
+
 const sanitizeUser = (user, ctx) => {
   const { auth } = ctx.state;
   const userSchema = strapi.getModel('plugin::users-permissions.user');
@@ -203,9 +206,18 @@ module.exports = ({ strapi }) => ({
 
     // Connect the user with the third-party provider.
     try {
-      const grantResponse = _.get(ctx, 'session.grant.response');
+      const grant = _.get(ctx, 'session.grant');
 
-      if (!grantResponse) {
+      // A provider session is used once, whatever the outcome
+      if (ctx.session) {
+        ctx.session.grant = {};
+      }
+
+      const grantResponse = grant?.response;
+      const isFresh =
+        Number.isFinite(grant?.issuedAt) && Date.now() - grant.issuedAt <= GRANT_MAX_AGE_MS;
+
+      if (!grantResponse || grant.provider !== provider || !isFresh) {
         throw new ApplicationError('OAuth authentication requires a completed provider session');
       }
 
@@ -356,6 +368,10 @@ module.exports = ({ strapi }) => ({
     const mode = strapi.config.get('plugin::users-permissions.jwtManagement', 'legacy-support');
     if (mode !== 'refresh') {
       return ctx.notFound();
+    }
+
+    if (ctx.session) {
+      ctx.session.grant = {};
     }
 
     if (!ctx.state.user) {
