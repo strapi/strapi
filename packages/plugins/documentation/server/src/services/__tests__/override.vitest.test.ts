@@ -91,11 +91,20 @@ describe('Documentation plugin | Override service', () => {
     ]);
   });
 
-  it('should register an override from a YAML string', () => {
+  it('should register an override from a YAML string and warn that it is deprecated', () => {
     const overrideService = override({ strapi });
     overrideService.registerOverride('info:\n  title: My API\n');
 
     expect(overrideService.registeredOverrides).toEqual([{ info: { title: 'My API' } }]);
+    expect(strapi.log.warn).toHaveBeenCalledTimes(1);
+    expect(strapi.log.warn).toHaveBeenCalledWith(expect.stringContaining('deprecated'));
+  });
+
+  it('should not warn when the override is an object', () => {
+    const overrideService = override({ strapi });
+    overrideService.registerOverride({ openapi: '3.0.0' } as any);
+
+    expect(strapi.log.warn).not.toHaveBeenCalled();
   });
 
   it.each([
