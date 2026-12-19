@@ -1,0 +1,15 @@
+{
+  "color-picker.description": "任意の色を選択",
+  "color-picker.input.aria-label": "カラーピッカー入力",
+  "color-picker.input.format": "HEX",
+  "color-picker.label": "色",
+  "color-picker.options.advanced.regex": "正規表現パターン",
+  "color-picker.options.advanced.regex.description": "HEX 値を検証するための正規表現を指定します",
+  "color-picker.options.advanced.requiredField": "必須フィールド",
+  "color-picker.options.advanced.requiredField.description": "このフィールドが空の場合、エントリーを作成できません",
+  "color-picker.settings": "設定",
+  "color-picker.toggle.aria-label": "カラーピッカーの切り替え",
+  "plugin.description.long": "Strapi が提供するカラーピッカーのカスタムフィールド。彩度と色相のスライダーを使って色を選択し、値を HEX 文字列として保存します。",
+  "plugin.description.short": "Strapi が提供するカラーピッカーのカスタムフィールド。",
+  "plugin.name": "カラーピッカー"
+}
