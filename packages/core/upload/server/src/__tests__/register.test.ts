@@ -276,6 +276,38 @@ describe('Upload plugin register', () => {
     });
   });
 
+  describe('provider resolution', () => {
+    const registerProvider = async (provider: string) => {
+      const uploadPlugin: Record<string, any> = {};
+      global.strapi = mockStrapi({ provider }, uploadPlugin);
+
+      await register({ strapi: global.strapi });
+
+      return uploadPlugin.provider;
+    };
+
+    test('keeps the case of an absolute provider path', async () => {
+      const providerPath = '/tmp/StrapiDemo/src/providers/demo';
+      const upload = jest.fn();
+      // Virtual, so the lookup is case-sensitive on every filesystem.
+      jest.doMock(providerPath, () => ({ init: () => ({ upload, delete: jest.fn() }) }), {
+        virtual: true,
+      });
+
+      const provider = await registerProvider(providerPath);
+      await provider.upload({ name: 'a.png' });
+
+      expect(upload).toHaveBeenCalledTimes(1);
+    });
+
+    test.each(['LOCAL', 'Upload-Only-With-Undefined-Stream'])(
+      'still lowercases the provider name %s',
+      async (name) => {
+        await expect(registerProvider(name)).resolves.toBeDefined();
+      }
+    );
+  });
+
   describe('provider methods', () => {
     test('a method the provider declares as undefined is not exposed as a function', async () => {
       const emitWarning = jest.spyOn(process, 'emitWarning').mockImplementation(() => {});
