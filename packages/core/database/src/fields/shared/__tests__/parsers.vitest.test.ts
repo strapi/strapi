@@ -66,6 +66,23 @@ describe('field parsers', () => {
       expect(result.toISOString()).toBe('2024-06-15T10:00:00.000Z');
     });
 
+    // RFC 9557 suffixes, as produced by `Temporal.ZonedDateTime.prototype.toString()`
+    it.each([
+      ['2026-12-19T10:00:00+02:00[Europe/Chisinau]', '2026-12-19T08:00:00.000Z'],
+      ['2026-12-19T10:00:00-05:00[America/New_York]', '2026-12-19T15:00:00.000Z'],
+      ['2026-12-19T10:00:00.123+02:00[Europe/Chisinau][u-ca=gregory]', '2026-12-19T08:00:00.123Z'],
+      ['2026-12-19T10:00:00Z[UTC]', '2026-12-19T10:00:00.000Z'],
+    ])('uses the offset of a string with a time zone suffix (%s)', (input, expected) => {
+      expect(parseDateTimeOrTimestamp(input).toISOString()).toBe(expected);
+    });
+
+    it.each(['2026-12-19T10:00:00[Europe/Chisinau]', '2026-12-19[Europe/Chisinau]'])(
+      'throws InvalidDateTimeError for a time zone suffix without an offset (%s)',
+      (input) => {
+        expect(() => parseDateTimeOrTimestamp(input)).toThrow(InvalidDateTimeError);
+      }
+    );
+
     it('throws InvalidDateTimeError for invalid input', () => {
       expect(() => parseDateTimeOrTimestamp('not-a-datetime')).toThrow(InvalidDateTimeError);
     });
