@@ -3,8 +3,8 @@ import { removeConditionKeyFromData } from './removeConditionKeyFromData';
 
 interface RecursiveRecordOfBooleans extends Record<string, boolean | RecursiveRecordOfBooleans> {}
 
-const getCheckboxState = (dataObj: RecursiveRecordOfBooleans) => {
-  const dataWithoutCondition = removeConditionKeyFromData(dataObj);
+const getCheckboxState = (dataObj: RecursiveRecordOfBooleans, isField = false) => {
+  const dataWithoutCondition = isField ? dataObj : removeConditionKeyFromData(dataObj);
 
   const arrayOfValues = createArrayOfValues(dataWithoutCondition);
 

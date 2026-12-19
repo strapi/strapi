@@ -596,7 +596,13 @@ const reducer = (state: State, action: Action) =>
                 }
               }
             } else {
-              const updatedValue = updateValuesWithPermissions(objValue, value, checker);
+              const updatedValue = updateValuesWithPermissions(
+                objValue,
+                value,
+                checker,
+                [],
+                propertyName === 'fields'
+              );
 
               set(nextModifiedDataState, pathToDataToSet, updatedValue);
               if (value === true) {
@@ -747,6 +753,7 @@ const reducer = (state: State, action: Action) =>
           }
         }
 
+        const scopePath = actionId === undefined ? [] : pathToValue.slice(3);
         const permissionChecker =
           actionId === undefined
             ? createSubjectBulkPermissionChecker({
@@ -762,12 +769,19 @@ const reducer = (state: State, action: Action) =>
                 subject,
                 actionForm: get(nextModifiedDataState, pathToValue.slice(0, 3)),
                 scope: oldValues,
-                scopePath: pathToValue.slice(3),
+                scopePath,
                 value,
                 storedActionForm: getStoredForm(state, pathToValue.slice(0, 3)),
               });
 
-        const updatedValues = updateValuesWithPermissions(oldValues, value, permissionChecker);
+        // The checker already prepends scopePath. Keep leaf paths relative to the group.
+        const updatedValues = updateValuesWithPermissions(
+          oldValues,
+          value,
+          permissionChecker,
+          [],
+          scopePath[0] === 'properties' && scopePath[1] === 'fields'
+        );
 
         set(nextModifiedDataState, pathToValue, updatedValues);
 
