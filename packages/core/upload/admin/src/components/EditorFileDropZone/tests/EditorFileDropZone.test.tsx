@@ -131,6 +131,34 @@ describe('<EditorFileDropZone />', () => {
     expect(mockUploadFiles).not.toHaveBeenCalled();
   });
 
+  describe('with files the browser gives no mime', () => {
+    const typeless = (name: string) => new File(['x'], name, { type: '' });
+
+    it('uploads them, inserts the ones stored as images, and names the rest once', async () => {
+      const onFileUploaded = jest.fn();
+      const photo = asset(1, 'photo');
+      const notes = { ...asset(2, 'notes'), mime: 'application/pdf' } as AssetFile;
+      const sheet = { ...asset(3, 'sheet'), mime: 'text/csv' } as AssetFile;
+      mockUploadResolving([photo, notes, sheet]);
+      const { content } = renderZone(jest.fn(() => onFileUploaded));
+
+      fireEvent.drop(
+        content,
+        filesTransfer([typeless('photo'), typeless('notes'), typeless('sheet')])
+      );
+
+      expect(
+        await screen.findByText(
+          'notes, sheet were added to the Media Library, but this field only accepts images.'
+        )
+      ).toBeInTheDocument();
+      expect(mockUploadFiles.mock.calls[0][0].totalFiles).toBe(3);
+      expect(onFileUploaded).toHaveBeenCalledTimes(1);
+      expect(onFileUploaded).toHaveBeenCalledWith(photo);
+      expect(screen.queryByText(/You can't upload this type of file/)).not.toBeInTheDocument();
+    });
+  });
+
   it('refuses the drop without the permission to upload', () => {
     mockPermissions.canCreate = false;
     const { content, onDropFiles } = renderZone();
