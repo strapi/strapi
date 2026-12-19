@@ -10,6 +10,7 @@ import { ProviderError, ProviderTransferError } from '../../../errors/providers'
 import { VALID_TRANSFER_COMMANDS, ValidTransferCommand } from './constants';
 import { TransferMethod } from '../constants';
 import { createDiagnosticReporter } from '../../../utils/diagnostic';
+import { areLifecyclesHeld, disableLifecycles } from '../../../utils/lifecycles';
 import { stringifyTransferWebSocketPayload } from '../../../utils/transfer-websocket-json';
 
 type WSCallback = (client: WebSocket, request: IncomingMessage) => void;
@@ -127,8 +128,6 @@ export const handleWSUpgrade = (wss: WebSocketServer, ctx: Context, callback: WS
     }
 
     disableTimeouts();
-    strapi.db.lifecycles.disable();
-    strapi.log.info('[Data transfer] Disabling lifecycle hooks');
 
     // Create a connection between the client & the server
     wss.emit('connection', client, ctx.req);
@@ -154,6 +153,8 @@ export const handlerControllerFactory =
         const state: TransferState = { id: undefined };
         const messageUUIDs = new Set<string>();
         const diagnostics = createDiagnosticReporter();
+        const releaseLifecycles = disableLifecycles(strapi);
+        strapi.log.info('[Data transfer] Disabling lifecycle hooks');
 
         const cannotRespondHandler = (err: unknown) => {
           strapi?.log?.error(
@@ -352,8 +353,10 @@ export const handlerControllerFactory =
             cannotRespondHandler(err);
           } finally {
             resetTimeouts();
-            strapi.db.lifecycles.enable();
-            strapi.log.info('[Data transfer] Restoring lifecycle hooks');
+            releaseLifecycles();
+            if (!areLifecyclesHeld(strapi)) {
+              strapi.log.info('[Data transfer] Restoring lifecycle hooks');
+            }
           }
         });
         ws.on('error', async (...args) => {

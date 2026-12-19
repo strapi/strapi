@@ -46,6 +46,8 @@ class LocalStrapiDestinationProvider implements IDestinationProvider {
 
   #diagnostics?: IDiagnosticReporter;
 
+  #releaseLifecycles?: () => void;
+
   /**
    * The entities mapper is used to map old entities to their new IDs
    */
@@ -64,7 +66,7 @@ class LocalStrapiDestinationProvider implements IDestinationProvider {
     if (!this.strapi) {
       throw new ProviderInitializationError('Could not access local strapi');
     }
-    this.strapi.db.lifecycles.disable();
+    this.#releaseLifecycles = utils.lifecycles.disableLifecycles(this.strapi);
     this.transaction = utils.transaction.createTransaction(this.strapi);
   }
 
@@ -106,7 +108,8 @@ class LocalStrapiDestinationProvider implements IDestinationProvider {
       transaction?.end();
       await pending;
     } finally {
-      this.strapi.db.lifecycles.enable();
+      this.#releaseLifecycles?.();
+      this.#releaseLifecycles = undefined;
       // Basically `!== false` but more deterministic
       if (autoDestroy === undefined || autoDestroy === true) {
         await this.strapi?.destroy();

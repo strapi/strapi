@@ -33,6 +33,8 @@ class LocalStrapiSourceProvider implements ISourceProvider {
 
   #diagnostics?: IDiagnosticReporter;
 
+  #releaseLifecycles?: () => void;
+
   constructor(options: ILocalStrapiSourceProviderOptions) {
     this.options = options;
   }
@@ -47,7 +49,7 @@ class LocalStrapiSourceProvider implements ISourceProvider {
     await loadStreamDeps();
 
     this.strapi = await this.options.getStrapi();
-    this.strapi.db.lifecycles.disable();
+    this.#releaseLifecycles = utils.lifecycles.disableLifecycles(this.strapi);
   }
 
   #reportInfo(message: string) {
@@ -112,7 +114,8 @@ class LocalStrapiSourceProvider implements ISourceProvider {
 
     const { autoDestroy } = this.options;
     assertValidStrapi(this.strapi);
-    this.strapi.db.lifecycles.enable();
+    this.#releaseLifecycles?.();
+    this.#releaseLifecycles = undefined;
     // Basically `!== false` but more deterministic
     if (autoDestroy === undefined || autoDestroy === true) {
       await this.strapi?.destroy();
