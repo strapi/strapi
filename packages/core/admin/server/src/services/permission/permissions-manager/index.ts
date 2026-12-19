@@ -1,4 +1,4 @@
-import _, { cloneDeep, isPlainObject } from 'lodash';
+import { cloneDeep, isPlainObject } from 'lodash';
 
 import { subject as asSubject } from '@casl/ability';
 import createSanitizeHelpers from './sanitize';
@@ -24,7 +24,7 @@ export default ({ ability, action, model }: any) => ({
   },
 
   getQuery(queryAction = action) {
-    if (_.isUndefined(queryAction)) {
+    if (queryAction === undefined) {
       throw new Error('Action must be defined to build a permission query');
     }
 

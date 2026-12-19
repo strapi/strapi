@@ -125,7 +125,7 @@ function createSchemaBuilder({ components, contentTypes }: SchemaBuilderOptions)
         //   throw new errors.ApplicationError(`target: ${target} does not exist`);
         // }
 
-        if (_.isNil(targetAttribute)) {
+        if (targetAttribute == null) {
           return attr;
         }
 

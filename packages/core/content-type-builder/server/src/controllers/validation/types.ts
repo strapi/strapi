@@ -26,7 +26,7 @@ const maxLengthIsGreaterThanOrEqualToMinLength = {
   message: 'maxLength must be greater or equal to minLength',
   test(this: TestContext, value: unknown) {
     const { minLength } = this.parent;
-    return !(!_.isUndefined(minLength) && !_.isUndefined(value) && (value as number) < minLength);
+    return !(minLength !== undefined && value !== undefined && (value as number) < minLength);
   },
 };
 
@@ -81,7 +81,7 @@ const getTypeShape = (attribute: Schema.Attribute.AnyAttribute, { attributes }: 
             'cannot define a default UID if the targetField is set',
             function isValidDefaultUID(value) {
               const { targetField } = this.parent;
-              return !!(_.isNil(targetField) || _.isNil(value));
+              return !!(targetField == null || value == null);
             }
           )
           .test(
@@ -91,7 +91,7 @@ const getTypeShape = (attribute: Schema.Attribute.AnyAttribute, { attributes }: 
               const { regex } = this.parent;
 
               if (regex) {
-                return !_.isNil(value) && (value === '' || new RegExp(regex).test(value));
+                return value != null && (value === '' || new RegExp(regex).test(value));
               }
 
               return value === '' || UID_REGEX.test(value as string);

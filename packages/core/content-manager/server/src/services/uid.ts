@@ -44,7 +44,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
       contentTypeUID,
       field,
       value: slugify(
-        _.isFunction(defaultValue) ? defaultValue() : defaultValue || contentType.modelName,
+        typeof defaultValue === 'function' ? defaultValue() : defaultValue || contentType.modelName,
         options
       ),
       locale,

@@ -1,4 +1,3 @@
-import { isString } from 'lodash';
 import type { Visitor } from '../../traverse/factory';
 
 export default (restrictedFields: string[] | null = null): Visitor =>
@@ -10,7 +9,10 @@ export default (restrictedFields: string[] | null = null): Visitor =>
     }
 
     // Throw on invalid formats
-    if (!(Array.isArray(restrictedFields) && restrictedFields.every(isString))) {
+    if (!(
+      Array.isArray(restrictedFields) &&
+      restrictedFields.every((field) => typeof field === 'string')
+    )) {
       throw new TypeError(
         `Expected array of strings for restrictedFields but got "${typeof restrictedFields}"`
       );

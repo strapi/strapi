@@ -1,13 +1,5 @@
 import * as ts from 'typescript';
-import {
-  camelCase,
-  isBoolean,
-  isDate,
-  isNumber,
-  isString,
-  matchesProperty,
-  upperFirst,
-} from 'lodash';
+import { camelCase, matchesProperty, upperFirst } from 'lodash';
 
 import { compareEnglish } from '../compare';
 
@@ -93,11 +85,11 @@ export const toTypeLiteral = (data: any): any => {
     return factory.createLiteralTypeNode(ts.SyntaxKind.NullKeyword as any);
   }
 
-  if (isString(data)) {
+  if (typeof data === 'string') {
     return factory.createStringLiteral(data, true);
   }
 
-  if (isNumber(data)) {
+  if (typeof data === 'number') {
     return data < 0
       ? factory.createPrefixUnaryExpression(
           ts.SyntaxKind.MinusToken,
@@ -106,7 +98,7 @@ export const toTypeLiteral = (data: any): any => {
       : factory.createNumericLiteral(data);
   }
 
-  if (isBoolean(data)) {
+  if (typeof data === 'boolean') {
     return data ? factory.createTrue() : factory.createFalse();
   }
 
@@ -114,7 +106,7 @@ export const toTypeLiteral = (data: any): any => {
     return factory.createTupleTypeNode(data.map((item) => toTypeLiteral(item)));
   }
 
-  if (isDate(data)) {
+  if (data instanceof Date) {
     return factory.createStringLiteral(data.toISOString());
   }
 
