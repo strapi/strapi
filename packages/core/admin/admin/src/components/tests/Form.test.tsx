@@ -1,8 +1,9 @@
 import { act, fireEvent } from '@testing-library/react';
 import { render, renderHook, screen, waitFor } from '@tests/utils';
+import * as yup from 'yup';
 
 import { clearUnsavedChangesChecks, hasUnsavedChanges } from '../../utils/unsavedChangesRegistry';
-import { Blocker, Form, useField } from '../Form';
+import { Blocker, Form, useField, useForm } from '../Form';
 
 const createFormWrapper = (initialErrors: React.ComponentProps<typeof Form>['initialErrors']) =>
   function ({ children }: { children: React.ReactNode }) {
@@ -148,6 +149,56 @@ describe('useField hook', () => {
     });
 
     expect(result.current.value).toEqual(['first', 'third']);
+  });
+});
+
+describe('Form validation', () => {
+  const NameField = () => {
+    const field = useField<string>('name');
+
+    return (
+      <>
+        <input aria-label="Name" name="name" value={field.value ?? ''} onChange={field.onChange} />
+        {field.error && <span>{field.error}</span>}
+      </>
+    );
+  };
+
+  const ValidationActions = ({ onResult }: { onResult: (result: unknown) => void }) => {
+    const validate = useForm('ValidationActions', (state) => state.validate);
+
+    return (
+      <>
+        <button type="button" onClick={async () => onResult(await validate(true))}>
+          Validate with errors
+        </button>
+        <button type="button" onClick={async () => onResult(await validate(false))}>
+          Validate silently
+        </button>
+      </>
+    );
+  };
+
+  it('preserves displayed errors when validation does not set errors', async () => {
+    const onResult = jest.fn();
+    const validationSchema = yup.object({ name: yup.string().required('Name is required') });
+    const { user } = render(
+      <Form method="POST" initialValues={{ name: '' }} validationSchema={validationSchema}>
+        <NameField />
+        <ValidationActions onResult={onResult} />
+      </Form>
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Validate with errors' }));
+    expect(await screen.findByText('Name is required')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Validate silently' }));
+    expect(onResult).toHaveBeenLastCalledWith({ errors: { name: 'Name is required' } });
+    expect(screen.getByText('Name is required')).toBeInTheDocument();
+
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Ada');
+    await user.click(screen.getByRole('button', { name: 'Validate with errors' }));
+    await waitFor(() => expect(screen.queryByText('Name is required')).not.toBeInTheDocument());
   });
 });
 
