@@ -6,7 +6,13 @@ export {
   pageSchema,
   pageSizeSchema,
 } from './input-schemas';
-export { buildDataSchema, buildComponentInputSchema, attributeToInputSchema } from './data-schema';
+export {
+  buildDataSchema,
+  buildComponentInputSchema,
+  attributeToInputSchema,
+  getRequiredOnCreateFields,
+  type RequiredOnCreate,
+} from './data-schema';
 export {
   buildSortSchema,
   getScalarAttributeKeys,

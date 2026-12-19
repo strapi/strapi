@@ -33,6 +33,7 @@ import { PUBLISHED_AT_ATTRIBUTE_NAME } from '../../../constants/attributes';
 import { SINGLE_TYPES } from '../../../constants/collections';
 import { useDocumentRBAC } from '../../../features/DocumentRBAC';
 import { useDoc } from '../../../hooks/useDocument';
+import { useDocumentActionConfirm } from '../../../hooks/useDocumentActionConfirm';
 import { useDocumentActions } from '../../../hooks/useDocumentActions';
 import { useDocumentContext } from '../../../hooks/useDocumentContext';
 import { useOmitLockedSharedFieldsOnLocaleCreate } from '../../../hooks/useI18nFieldLock';
@@ -114,6 +115,7 @@ interface DialogOptions {
   bodyIcon?: 'danger' | 'default';
   variant?: ButtonProps['variant'];
   confirmLabel?: string;
+  loading?: ButtonProps['loading'];
   onConfirm?: () => void | Promise<void>;
   onCancel?: () => void | Promise<void>;
 }
@@ -585,7 +587,6 @@ const DocumentActionsMenu = ({
 interface DocumentActionConfirmDialogProps extends DialogOptions, Pick<Action, 'variant'> {
   onClose: () => void;
   isOpen: Dialog.Props['open'];
-  loading?: ButtonProps['loading'];
 }
 
 const DocumentActionConfirmDialog = ({
@@ -610,13 +611,7 @@ const DocumentActionConfirmDialog = ({
     onClose();
   };
 
-  const handleConfirm = async () => {
-    if (onConfirm) {
-      await onConfirm();
-    }
-
-    onClose();
-  };
+  const { handleConfirm, isPending } = useDocumentActionConfirm({ onConfirm, onClose, isOpen });
 
   const dialogBody = bodyIcon ? (
     <Flex direction="column" alignItems="stretch" gap={2}>
@@ -649,7 +644,12 @@ const DocumentActionConfirmDialog = ({
               })}
             </Button>
           </Dialog.Cancel>
-          <Button onClick={handleConfirm} variant={variant} fullWidth loading={loading}>
+          <Button
+            onClick={handleConfirm}
+            variant={variant}
+            fullWidth
+            loading={loading || isPending}
+          >
             {confirmLabel ??
               formatMessage({
                 id: 'app.components.Button.confirm',
@@ -1227,7 +1227,7 @@ const PublishAction: DocumentActionComponent = ({
                     {
                       id: getTranslation('popUpWarning.warning.has-draft-relations.message'),
                       defaultMessage:
-                        'This entry is related to {count, plural, one {# draft entry} other {# draft entries}}. {count, plural, one {That relation will not be included in the published version.} other {Those relations will not be included in the published version.}}',
+                        'This entry is related to {count, plural, one {# draft entry} other {# draft entries}}. {count, plural, one {That relation will not be included in the published version. Once that entry is published, you may need to republish this entry to include it.} other {Those relations will not be included in the published version. Once those entries are published, you may need to republish this entry to include them.}} To republish, first make a change to this entry.',
                     },
                     {
                       count: draftRelationCounts.unpublishedRelations,
@@ -1622,7 +1622,7 @@ const UnpublishAction: DocumentActionComponent = ({
   const { formatMessage } = useIntl();
   const { schema } = useDoc();
   const canPublish = useDocumentRBAC('UnpublishAction', ({ canPublish }) => canPublish);
-  const { unpublish } = useDocumentActions();
+  const { unpublish, isLoading } = useDocumentActions();
   const [{ query }] = useQueryParams();
   const params = React.useMemo(() => buildValidParams(query), [query]);
   const { toggleNotification } = useNotification();
@@ -1683,6 +1683,7 @@ const UnpublishAction: DocumentActionComponent = ({
     dialog: isDocumentModified
       ? {
           type: 'dialog',
+          loading: isLoading,
           title: formatMessage({
             id: 'app.components.ConfirmDialog.title',
             defaultMessage: 'Confirmation',
