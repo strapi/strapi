@@ -58,8 +58,14 @@ const createExtension = ({ strapi }: { strapi: Core.Strapi }) => {
         return typeof config === 'function' ? config({ strapi, nexus, typeRegistry }) : config;
       };
 
-      // Evaluate & merge every registered configuration object, then return the result
-      return configs.reduce((acc, configuration) => {
+      // Evaluate every registered configuration object, then merge resolvers and their
+      // configuration once at the end. Merging into a fresh object at each step copies
+      // everything merged so far again, which is quadratic in the number of configurations
+      // (at least one per content type).
+      const resolversList: object[] = [];
+      const resolversConfigList: object[] = [];
+
+      const state = configs.reduce((acc, configuration) => {
         const { types, typeDefs, resolvers, resolversConfig, plugins } =
           resolveConfig(configuration);
 
@@ -80,17 +86,24 @@ const createExtension = ({ strapi }: { strapi: Core.Strapi }) => {
 
         // Register resolvers
         if (typeof resolvers === 'object') {
-          acc.resolvers = merge({}, acc.resolvers, resolvers);
+          resolversList.push(resolvers);
         }
 
         // Register resolvers configuration
         if (typeof resolversConfig === 'object') {
           // TODO: smarter merge for auth, middlewares & policies
-          acc.resolversConfig = merge({}, resolversConfig, acc.resolversConfig);
+          resolversConfigList.push(resolversConfig);
         }
 
         return acc;
       }, getDefaultState());
+
+      // Resolvers: the last registration wins
+      state.resolvers = merge({}, state.resolvers, ...resolversList);
+      // Resolvers configuration: the first registration wins, so merge the list in reverse
+      state.resolversConfig = merge({}, ...resolversConfigList.reverse(), state.resolversConfig);
+
+      return state;
     },
   };
 };
