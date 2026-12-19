@@ -46,6 +46,7 @@ export interface DataManagerStateType {
   reservedNames: {
     models: string[];
     attributes: string[];
+    draftAndPublishAttributes?: string[];
   };
   isLoading: boolean;
   [key: string]: unknown;
@@ -61,6 +62,7 @@ const initialState: DataManagerStateType = {
   reservedNames: {
     models: [],
     attributes: [],
+    draftAndPublishAttributes: [],
   },
   isLoading: true,
 };

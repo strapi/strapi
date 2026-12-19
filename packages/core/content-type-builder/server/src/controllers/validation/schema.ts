@@ -657,15 +657,21 @@ const attributePropertiesSchema = (meta: SchemaMeta) => {
     .superRefine(maxLengthGreaterThanMinLength);
 };
 
-const createAttributeSchema = (meta: SchemaMeta) =>
-  z.object({
+const createAttributeSchema = (meta: SchemaMeta) => {
+  const isNameReserved =
+    meta.modelType === 'contentType'
+      ? (value: string) => contentTypes.isReservedAttributeName(value, { draftAndPublish: false })
+      : isReservedAttributeName;
+
+  return z.object({
     action: z.literal('create'),
     name: z
       .string()
       .regex(NAME_REGEX)
-      .refine((value) => !isReservedAttributeName(value), 'Attribute name is reserved'),
+      .refine((value) => !isNameReserved(value), 'Attribute name is reserved'),
     properties: attributePropertiesSchema(meta),
   });
+};
 
 const updateAttributeSchema = (meta: SchemaMeta) =>
   z.object({
