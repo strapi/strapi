@@ -1,12 +1,17 @@
+import path from 'node:path';
+
 import type { InlineConfig, UserConfig } from 'vite';
 
 import { getUserConfig } from '../core/config';
 import { ADMIN_VITE_DEDUPE_MODULES } from '../core/admin-vite-alias-modules';
-import { buildAdminViteResolveAliases } from '../core/admin-vite-aliases';
+import {
+  buildAdminViteResolveAliases,
+  getResolvableSingletonModules,
+} from '../core/admin-vite-aliases';
 import { collectAdminOptimizeDepsExclude } from '../core/admin-vite-optimize-exclude';
 import { isDesignSystemLinked } from '../core/linked-packages';
 import { loadStrapiMonorepo } from '../core/monorepo';
-import { getMonorepoAliases } from '../core/aliases';
+import { getMonorepoAliases, mergeMonorepoAliases } from '../core/aliases';
 import type { BuildContext } from '../create-build-context';
 import { buildFilesPlugin } from './plugins';
 
@@ -25,10 +30,16 @@ const resolveBaseConfig = async (ctx: BuildContext): Promise<InlineConfig> => {
   // its CJS entry, which emits "The CJS build of Vite's Node API is deprecated".
   // https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated
   const { default: react } = await import('@vitejs/plugin-react-swc');
+  // Imported dynamically, because the CJS build turns a static import into a require() of an
+  // ESM-only package, which Node before 22.12 cannot load
+  const { default: tailwindcss } = await import('@tailwindcss/vite');
 
   return {
     root: ctx.cwd,
     base: ctx.basePath,
+    // Public files are served by the strapi::public middleware at runtime, so they do not need to
+    // be copied into the admin build output.
+    publicDir: false,
     build: {
       emptyOutDir: false, // Rely on CLI to do this
       outDir: ctx.distDir,
@@ -47,7 +58,7 @@ const resolveBaseConfig = async (ctx: BuildContext): Promise<InlineConfig> => {
       // - The admin entry host (@strapi/strapi) MUST NOT be in optimizeDeps.exclude.
       // When design-system is linked (portal:, file:, yarn link), exclude from pre-bundling
       // so changes are reflected without clearing node_modules/.strapi/vite cache.
-      // Also skip pre-built ESM plugin UI libraries with React peers (see collectAdminOptimizeDepsExclude).
+      // Also skip allowlisted / opt-in pre-built ESM plugin UI kits (see collectAdminOptimizeDepsExclude).
       ...(optimizeDepsExclude.length > 0 && { exclude: optimizeDepsExclude }),
       include: [
         // pre-bundle React dependencies to avoid React duplicates,
@@ -73,10 +84,16 @@ const resolveBaseConfig = async (ctx: BuildContext): Promise<InlineConfig> => {
         'invariant',
         // UMD; without pre-bundling plugin chunks get empty namespace → "Prism is not defined" (#26964).
         'prismjs',
-        // Content-manager Blocks code editor side-effect-imports these; they expect global `Prism`.
-        // Must pre-bundle for all apps (not only monorepo examples) or fresh create-strapi-app
-        // projects blank-crash the admin (#25070, #26964).
-        'prismjs/components/*.js',
+        // Do NOT add `prismjs/components/*.js` to include. #26978 prebundled every language for
+        // all apps; combined with #27014's optimizeDeps contract, Vite evaluates those chunks in
+        // reverse import order so parents (e.g. basic before vbnet) load too late →
+        // `Cannot set properties of undefined (setting 'comment')` and a blank admin in develop.
+        // Keep `prismjs` only; let language components load as normal ESM side-effect imports.
+        // CodeMirror must be a single instance across design-system, lang-json and uiw or the
+        // JSON custom field crashes on instanceof checks. Pre-bundle for every build — dev and
+        // production — not only monorepo examples. Use the resolvable subset so include stays in
+        // lockstep with resolve.alias (an unresolvable singleton must not be forced into pre-bundling).
+        ...getResolvableSingletonModules(),
         /**
          * Pre-bundle other dependencies that would otherwise cause a page reload when imported.
          * See "performance" section: https://vite.dev/guide/dep-pre-bundling.html#the-why
@@ -97,12 +114,10 @@ const resolveBaseConfig = async (ctx: BuildContext): Promise<InlineConfig> => {
               'date-fns/formatISO',
               'highlight.js',
               'lodash/capitalize',
-              'lodash/fp',
               'lodash/groupBy',
               'lodash/has',
               'lodash/isNil',
               'lodash/locale',
-              'lodash/map',
               'lodash/mapValues',
               'lodash/pull',
               'lodash/size',
@@ -146,13 +161,13 @@ const resolveBaseConfig = async (ctx: BuildContext): Promise<InlineConfig> => {
       // where packages imported by plugins may not be resolvable from plugin chunks
       alias: buildAdminViteResolveAliases(),
     },
-    plugins: [react(), buildFilesPlugin(ctx)],
+    plugins: [tailwindcss(), react(), buildFilesPlugin(ctx)],
   };
 };
 
 const resolveProductionConfig = async (ctx: BuildContext): Promise<InlineConfig> => {
   const {
-    options: { minify, sourcemaps },
+    options: { minify, sourcemap },
   } = ctx;
 
   const baseConfig = await resolveBaseConfig(ctx);
@@ -165,10 +180,10 @@ const resolveProductionConfig = async (ctx: BuildContext): Promise<InlineConfig>
       ...baseConfig.build,
       assetsDir: '',
       minify,
-      sourcemap: sourcemaps,
+      sourcemap,
       rollupOptions: {
         input: {
-          strapi: ctx.entry,
+          strapi: path.join(ctx.runtimeDir, 'index.html'),
         },
       },
     },
@@ -184,10 +199,7 @@ const resolveDevelopmentConfig = async (ctx: BuildContext): Promise<InlineConfig
     mode: 'development',
     resolve: {
       ...baseConfig.resolve,
-      alias: {
-        ...baseConfig.resolve?.alias,
-        ...getMonorepoAliases({ monorepo }),
-      },
+      alias: mergeMonorepoAliases(buildAdminViteResolveAliases(), getMonorepoAliases({ monorepo })),
     },
     server: {
       cors: false,

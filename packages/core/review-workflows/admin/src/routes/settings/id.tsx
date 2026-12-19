@@ -19,6 +19,7 @@ import { useIntl } from 'react-intl';
 import { useNavigate, useParams } from 'react-router-dom';
 import * as yup from 'yup';
 
+import { InjectionZone } from '../../components/InjectionZone';
 import { LimitsModal } from '../../components/LimitsModal';
 import {
   CHARGEBEE_WORKFLOW_ENTITLEMENT_NAME,
@@ -240,7 +241,7 @@ const EditPage = () => {
           navigate(`../${res.data.id}`, { replace: true });
         }
       }
-    } catch (error) {
+    } catch {
       toggleNotification({
         type: 'danger',
         message: formatMessage({
@@ -271,11 +272,17 @@ const EditPage = () => {
         data.stages.some((newStage) => newStage.id === stage.id)
       );
 
-    if (meta && numberOfWorkflows && meta?.workflowCount > parseInt(numberOfWorkflows, 10)) {
+    if (
+      isCreatingWorkflow &&
+      meta &&
+      numberOfWorkflows &&
+      meta?.workflowCount >= parseInt(numberOfWorkflows, 10)
+    ) {
       /**
-       * If the current license has a limit, check if the total count of workflows
-       * exceeds that limit and display the limits modal instead of sending the
-       * update, because it would throw an API error.
+       * If the current license has a limit, check if creating a workflow would exceed it and
+       * display the limits modal instead of sending the request, because it would throw an API
+       * error. The workflow limit is enforced only on creation, so an existing workflow can still
+       * be updated above it.
        */
       setShowLimitModal('workflow');
 
@@ -307,8 +314,12 @@ const EditPage = () => {
    * If the current license has a limit:
    * check if the total count of workflows or stages exceeds that limit and display
    * the limits modal on page load. It can be closed by the user, but the
-   * API will throw an error in case they try to create a new workflow or update the
-   * stages.
+   * API will throw an error in case they try to create a new workflow or set more
+   * stages than the limit.
+   *
+   * The workflow limit is only checked on the create route, because it is enforced only on
+   * creation: an existing workflow can be updated above it, and checking it on the edit page
+   * would reopen the modal every time the workflows are refetched, e.g. after a successful save.
    *
    * If the current license does not have a limit (e.g. offline license):
    * do nothing (for now). In case they are trying to create the 201st workflow/ stage
@@ -317,7 +328,12 @@ const EditPage = () => {
    */
   React.useEffect(() => {
     if (!isLoadingWorkflow && !isLicenseLoading) {
-      if (meta && numberOfWorkflows && meta?.workflowCount > parseInt(numberOfWorkflows, 10)) {
+      if (
+        isCreatingWorkflow === true &&
+        meta &&
+        numberOfWorkflows &&
+        meta?.workflowCount > parseInt(numberOfWorkflows, 10)
+      ) {
         setShowLimitModal('workflow');
       } else if (
         currentWorkflow &&
@@ -330,6 +346,7 @@ const EditPage = () => {
     }
   }, [
     currentWorkflow,
+    isCreatingWorkflow,
     isLicenseLoading,
     isLoadingWorkflow,
     limits,
@@ -391,7 +408,7 @@ const EditPage = () => {
                     disabled={!modified || isSubmitting || values.stages.length === 0}
                     // if the confirm dialog is open the loading state is on
                     // the confirm button already
-                    loading={!Boolean(Object.keys(savePrompts).length > 0) && isSubmitting}
+                    loading={Object.keys(savePrompts).length === 0 && isSubmitting}
                     fullWidth
                   >
                     {formatMessage({
@@ -412,13 +429,14 @@ const EditPage = () => {
                 currentWorkflow?.name ||
                 formatMessage({
                   id: 'Settings.review-workflows.create.page.title',
-                  defaultMessage: 'Create Review Workflow',
+                  defaultMessage: 'Create workflow',
                 })
               }
             />
             <Layout.Root>
               <Flex alignItems="stretch" direction="column" gap={7}>
                 <WorkflowAttributes canUpdate={canUpdate || canCreate} />
+                <InjectionZone area="editView.informations" values={values} />
                 <Stages
                   canDelete={canDelete}
                   canUpdate={canUpdate || canCreate}
@@ -545,4 +563,4 @@ const ProtectedEditPage = () => {
   );
 };
 
-export { ProtectedEditPage };
+export { EditPage, ProtectedEditPage };

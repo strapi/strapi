@@ -34,8 +34,15 @@ const ALL_ATTRIBUTES = [
  * This list of attribute types impact the form either by hiding specific fields or having more that
  * should be tested separately.
  */
-const UNIQUE_ATTRIBUTES = ['richtext', 'blocks', 'dynamiczone', 'component', 'relation', 'json'];
-const BASIC_ATTRIBUTES = ALL_ATTRIBUTES.filter((type) => !UNIQUE_ATTRIBUTES.includes(type));
+const UNIQUE_ATTRIBUTES = new Set([
+  'richtext',
+  'blocks',
+  'dynamiczone',
+  'component',
+  'relation',
+  'json',
+]);
+const BASIC_ATTRIBUTES = ALL_ATTRIBUTES.filter((type) => !UNIQUE_ATTRIBUTES.has(type));
 
 describe('EditFieldForm', () => {
   type FieldData = ConfigurationFormData['layout'][number]['children'][number];
@@ -116,7 +123,7 @@ describe('EditFieldForm', () => {
       });
     });
 
-    it(`should hide all but the label and editable fields for the attribute type: component`, () => {
+    it(`should hide all but the label, description and editable fields for the attribute type: component`, () => {
       render({
         // @ts-expect-error - ignore the error as we are testing the form for each attribute type
         attribute: {
@@ -132,9 +139,9 @@ describe('EditFieldForm', () => {
       expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
 
       expect(screen.getByRole('textbox', { name: 'Label' })).toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: 'Description' })).toBeInTheDocument();
       expect(screen.getByRole('checkbox', { name: 'Editable' })).toBeInTheDocument();
 
-      expect(screen.queryByRole('textbox', { name: 'Description' })).not.toBeInTheDocument();
       expect(screen.queryByRole('combobox', { name: 'Size' })).not.toBeInTheDocument();
       expect(screen.queryByRole('textbox', { name: 'Placeholder' })).not.toBeInTheDocument();
     });

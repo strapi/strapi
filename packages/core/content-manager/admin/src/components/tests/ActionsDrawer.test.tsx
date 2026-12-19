@@ -2,6 +2,13 @@ import { render, screen, waitFor } from '@tests/utils';
 
 import { ActionsDrawer } from '../ActionsDrawer';
 
+const mockUseMeasure = jest.fn(() => [jest.fn(), { height: 0 }]);
+
+jest.mock('@strapi/design-system', () => ({
+  ...jest.requireActual('@strapi/design-system'),
+  useMeasure: () => mockUseMeasure(),
+}));
+
 describe('ActionsDrawer', () => {
   const defaultHeaderContent = <div>Header Content</div>;
   const defaultDrawerContent = <div>Drawer Children</div>;
@@ -15,6 +22,38 @@ describe('ActionsDrawer', () => {
       );
 
       expect(screen.getByText('Header Content')).toBeInTheDocument();
+    });
+
+    it('should reserve the full height of the fixed header', () => {
+      mockUseMeasure.mockReturnValueOnce([jest.fn(), { height: 180 }]);
+
+      render(
+        <ActionsDrawer.Root hasContent={false}>
+          <ActionsDrawer.Header>{defaultHeaderContent}</ActionsDrawer.Header>
+        </ActionsDrawer.Root>
+      );
+
+      expect(screen.getByTestId('actions-drawer-spacer')).toHaveStyle({ height: '180px' });
+    });
+
+    it('should keep tall injected header content inside a scrollable body', () => {
+      render(
+        <ActionsDrawer.Root hasContent={true}>
+          <ActionsDrawer.Header>
+            <div style={{ height: 1200 }}>Tall injected component</div>
+          </ActionsDrawer.Header>
+          <ActionsDrawer.Content>{defaultDrawerContent}</ActionsDrawer.Content>
+        </ActionsDrawer.Root>
+      );
+
+      const headerBody = screen.getByTestId('actions-drawer-header-body');
+
+      expect(headerBody).toContainElement(screen.getByText('Tall injected component'));
+      expect(headerBody).toHaveStyle({ overflowY: 'auto' });
+      // The toggle must stay reachable, so it must not scroll away with the injected content
+      expect(headerBody).not.toContainElement(
+        screen.getByRole('button', { name: 'Open more actions' })
+      );
     });
 
     it('should render drawer content when provided', () => {

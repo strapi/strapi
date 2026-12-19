@@ -1,17 +1,22 @@
 import { errors } from '@strapi/utils';
-import { renderHook, screen, server, waitFor } from '@tests/utils';
+import { act, renderHook, screen, server, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 
 import { mockData } from '../../../tests/mockData';
 import { useDocumentActions } from '../useDocumentActions';
 
+const mockUseAIAvailability = jest.fn(() => false);
+
 jest.mock('@strapi/admin/strapi-admin/ee', () => ({
   ...jest.requireActual('@strapi/admin/strapi-admin/ee'),
-  useGetAiFeatureConfigQuery: () => ({ data: undefined }),
-  useAIAvailability: () => false,
+  useAIAvailability: () => mockUseAIAvailability(),
 }));
 
 describe('useDocumentActions', () => {
+  beforeEach(() => {
+    mockUseAIAvailability.mockReturnValue(false);
+  });
+
   it('should return an object with the correct methods', async () => {
     const { result } = renderHook(() => useDocumentActions());
 
@@ -598,6 +603,74 @@ describe('useDocumentActions', () => {
   });
 
   describe('unpublish', () => {
+    it('reports loading until the unpublish request settles', async () => {
+      let releaseResponse!: () => void;
+      const pendingResponse = new Promise<void>((resolve) => {
+        releaseResponse = resolve;
+      });
+      server.use(
+        http.post('/content-manager/:collectionType/:uid/:id/actions/unpublish', async () => {
+          await pendingResponse;
+          return HttpResponse.json({ data: { documentId: '12345', publishedAt: null } });
+        })
+      );
+      const { result } = renderHook(() => useDocumentActions());
+      let operation!: ReturnType<typeof result.current.unpublish>;
+
+      act(() => {
+        operation = result.current.unpublish({
+          collectionType: 'collection-types',
+          model: mockData.contentManager.contentType,
+          documentId: '12345',
+        });
+      });
+      try {
+        await waitFor(() => expect(result.current.isLoading).toBe(true));
+      } finally {
+        releaseResponse();
+        await act(async () => {
+          await operation;
+        });
+      }
+
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+      await screen.findByText('Unpublished document');
+    });
+
+    it('retains the error notification and allows retrying a failed unpublish', async () => {
+      server.use(
+        http.post(
+          '/content-manager/:collectionType/:uid/:id/actions/unpublish',
+          () =>
+            HttpResponse.json(
+              { error: new errors.ApplicationError("Couldn't unpublish entry.") },
+              { status: 500 }
+            ),
+          { once: true }
+        )
+      );
+      const { result } = renderHook(() => useDocumentActions());
+      const params = {
+        collectionType: 'collection-types',
+        model: mockData.contentManager.contentType,
+        documentId: '12345',
+      };
+
+      await act(async () => {
+        expect(await result.current.unpublish(params)).toMatchObject({
+          error: { message: "Couldn't unpublish entry." },
+        });
+      });
+      await screen.findByText("Couldn't unpublish entry.");
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+      await act(async () => {
+        expect(await result.current.unpublish(params)).toMatchObject({ publishedAt: null });
+      });
+      await screen.findByText('Unpublished document');
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+    });
+
     it('should return the unpublished document when successful', async () => {
       const { result } = renderHook(() => useDocumentActions());
 
@@ -719,6 +792,34 @@ describe('useDocumentActions', () => {
       });
 
       await screen.findByText("Couldn't unpublish entries.");
+    });
+  });
+
+  describe('AI feature config', () => {
+    const getAiFeatureConfig = jest.fn(() =>
+      HttpResponse.json({ data: { isAiI18nConfigured: true } })
+    );
+
+    beforeEach(() => {
+      getAiFeatureConfig.mockClear();
+      mockUseAIAvailability.mockReturnValue(false);
+      server.use(http.get('/admin/ai-feature-config', getAiFeatureConfig));
+    });
+
+    it('should not request the AI feature config when AI is not available', async () => {
+      const { result } = renderHook(() => useDocumentActions());
+
+      await waitFor(() => expect(result.current.update).toEqual(expect.any(Function)));
+
+      expect(getAiFeatureConfig).not.toHaveBeenCalled();
+    });
+
+    it('should request the AI feature config when AI is available', async () => {
+      mockUseAIAvailability.mockReturnValue(true);
+
+      renderHook(() => useDocumentActions());
+
+      await waitFor(() => expect(getAiFeatureConfig).toHaveBeenCalled());
     });
   });
 });

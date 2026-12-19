@@ -1,6 +1,7 @@
 import { yup, validateYupSchema } from '@strapi/utils';
-import { isNil } from 'lodash/fp';
 import { getService } from '../../../utils';
+import { FILE_MODEL_UID } from '../../../constants';
+import { isIntegerId } from '../../../utils/integer-id';
 
 const focalPointSchema = yup
   .object({
@@ -19,7 +20,7 @@ const fileInfoSchema = yup.object({
     .strapiID()
     .nullable()
     .test('folder-exists', 'the folder does not exist', async (folderId) => {
-      if (isNil(folderId)) {
+      if (folderId == null) {
         return true;
       }
 
@@ -43,11 +44,36 @@ const validateUploadBody = (data = {}, isMulti = false) => {
   return validateYupSchema(schema, { strict: false })(data);
 };
 
-export { validateUploadBody };
+const uploadFileSchema = yup.object({
+  fileInfo: fileInfoSchema.shape({
+    copyOf: yup
+      .strapiID()
+      .nullable()
+      // A code the admin translates, as for `FileTooBig`
+      .test('file-exists', 'FileToCopyNotFound', async (fileId) => {
+        if (fileId == null) {
+          return true;
+        }
+
+        // Postgres refuses a query on an id that is not an integer
+        if (!isIntegerId(fileId)) {
+          return false;
+        }
+
+        const count = await strapi.db.query(FILE_MODEL_UID).count({ where: { id: fileId } });
+
+        return count > 0;
+      }),
+  }),
+});
+
+const validateUploadFileBody = (data = {}) =>
+  validateYupSchema(uploadFileSchema, { strict: false })(data);
+
+export { validateUploadBody, validateUploadFileBody };
 
 export type UploadBody =
-  | yup.InferType<typeof uploadSchema>
-  | yup.InferType<typeof multiUploadSchema>;
+  yup.InferType<typeof uploadSchema> | yup.InferType<typeof multiUploadSchema>;
 
 const bulkUpdatesSchema = yup.object({
   updates: yup

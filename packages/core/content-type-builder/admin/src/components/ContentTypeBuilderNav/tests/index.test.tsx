@@ -4,24 +4,30 @@ import { useState } from 'react';
 import { render, screen } from '@strapi/admin/strapi-admin/test';
 import { userEvent } from '@testing-library/user-event';
 
+import { CTBSessionProvider } from '../../CTBSession/ctbSession';
 import { useDataManager } from '../../DataManager/useDataManager';
+import { createEmptyContentStructure } from '../../DataManager/utils/contentStructure';
+import { useFormModalNavigation } from '../../FormModalNavigation/useFormModalNavigation';
 import { ContentTypeBuilderNav } from '../ContentTypeBuilderNav';
 
-import { mockData } from './mockData';
+import { mockFlatSections, mockFolderSections } from './mockData';
 
 import type { DataManagerContextValue } from '../../DataManager/DataManagerContext';
+import type { UID } from '@strapi/types';
 
 const mockSearchOnChange = jest.fn(); // Spy function
 
-jest.mock('../useContentTypeBuilderMenu.ts', () => {
+jest.mock('../hooks/useContentTypeBuilderMenu', () => {
   return {
     useContentTypeBuilderMenu: jest.fn(() => {
       const [searchValue, setSearchValue] = useState('');
 
       return {
-        menu: mockData,
+        flatSections: mockFlatSections,
+        folderSections: mockFolderSections,
         search: {
           value: searchValue,
+          clear: () => setSearchValue(''),
           onChange: (v: string) => {
             setSearchValue(v);
             mockSearchOnChange(v);
@@ -35,6 +41,7 @@ jest.mock('../useContentTypeBuilderMenu.ts', () => {
 const mockUndo = jest.fn();
 const mockRedo = jest.fn();
 const mockDiscardAllChanges = jest.fn();
+const mockDeleteFolderOnly = jest.fn();
 
 type DataManagerMockOptions = Partial<Omit<DataManagerContextValue, 'history'>> & {
   history?: Partial<DataManagerContextValue['history']>;
@@ -50,6 +57,11 @@ const mockDataManager = ({
   moveAttribute() {},
   addCustomFieldAttribute() {},
   editCustomFieldAttribute() {},
+  attributeRenameMigrationMode: 'prompt-before-save',
+  strictRelations: false,
+  async confirmAttributeRenameMigration() {
+    return true;
+  },
   addCreatedComponentToDynamicZone() {},
   createComponentSchema() {},
   createSchema() {},
@@ -78,7 +90,17 @@ const mockDataManager = ({
   async saveSchema() {},
   isModified: false,
   isSaving: false,
-  applyChange() {},
+  async applyChange() {
+    return true;
+  },
+  contentStructure: createEmptyContentStructure(),
+  createFolder() {},
+  renameFolder() {},
+  moveFolder() {},
+  deleteFolderOnly: mockDeleteFolderOnly,
+  deleteFolderAndContent() {},
+  assignContentTypeToFolder() {},
+  reorderFolderChildren() {},
   ...overrides,
   history: {
     canUndo: true,
@@ -99,20 +121,47 @@ jest.mock('../../DataManager/useDataManager.ts', () => {
 
 const mockedUseDataManager = jest.mocked(useDataManager);
 
-const App = <ContentTypeBuilderNav />;
+jest.mock('../../FormModalNavigation/useFormModalNavigation', () => ({
+  useFormModalNavigation: jest.fn(),
+}));
+
+const mockedUseFormModalNavigation = jest.mocked(useFormModalNavigation);
+
+const mockFormModalNavigation = (
+  state: Partial<ReturnType<typeof useFormModalNavigation>> = {}
+): ReturnType<typeof useFormModalNavigation> =>
+  ({
+    isOpen: true,
+    modalType: null,
+    ...state,
+  }) as ReturnType<typeof useFormModalNavigation>;
+
+const App = (
+  <CTBSessionProvider>
+    <ContentTypeBuilderNav />
+  </CTBSessionProvider>
+);
 
 describe('<ContentTypeBuilderNav />', () => {
   beforeEach(() => {
     mockUndo.mockClear();
     mockRedo.mockClear();
     mockDiscardAllChanges.mockClear();
+    mockDeleteFolderOnly.mockClear();
     mockedUseDataManager.mockImplementation(() => mockDataManager({ isModified: true }));
+    mockedUseFormModalNavigation.mockImplementation(() => mockFormModalNavigation());
 
     mockSearchOnChange.mockClear();
   });
 
   it('renders and matches the snapshot', () => {
     const { container } = render(App);
+
+    // Normalize hidden DnD instructions so formatting does not create snapshot-only whitespace.
+    // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access
+    container.querySelectorAll('[id^="DndDescribedBy"]').forEach((node) => {
+      node.textContent = node.textContent?.trim() ?? '';
+    });
 
     expect(container).toMatchSnapshot();
   });
@@ -176,6 +225,60 @@ describe('<ContentTypeBuilderNav />', () => {
       const saveButton = getByRole('button', { name: /save/i });
       expect(saveButton).toBeEnabled();
     });
+  });
+
+  it('blocks folder-only deletion from navigation when reparenting would collide by case', async () => {
+    const user = userEvent.setup();
+    const contentStructure = createEmptyContentStructure();
+    contentStructure.sections.collectionTypes.groups = [
+      {
+        id: 'grp_root',
+        name: 'Root',
+        parent: null,
+        status: 'UNCHANGED',
+        children: [
+          { type: 'group', id: 'grp_delete' },
+          { type: 'group', id: 'grp_existing' },
+        ],
+      },
+      {
+        id: 'grp_delete',
+        name: 'Delete',
+        parent: 'grp_root',
+        status: 'UNCHANGED',
+        children: [{ type: 'group', id: 'grp_child' }],
+      },
+      {
+        id: 'grp_child',
+        name: 'Blog',
+        parent: 'grp_delete',
+        status: 'UNCHANGED',
+        children: [],
+      },
+      {
+        id: 'grp_existing',
+        name: 'blog',
+        parent: 'grp_root',
+        status: 'UNCHANGED',
+        children: [],
+      },
+    ];
+    mockedUseDataManager.mockImplementation(() =>
+      mockDataManager({ contentStructure, deleteFolderOnly: mockDeleteFolderOnly })
+    );
+
+    render(App);
+
+    await user.click(screen.getByRole('button', { name: 'Actions for Delete' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete folder' }));
+
+    expect(
+      screen.getByText(
+        'This folder cannot be deleted because these folder names already exist in its destination: Blog.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Yes, delete' })).toBeDisabled();
+    expect(mockDeleteFolderOnly).not.toHaveBeenCalled();
   });
 
   describe('unde redo discardAllChanges', () => {
@@ -453,6 +556,89 @@ describe('<ContentTypeBuilderNav />', () => {
     });
   });
 
+  describe('undo redo keyboard shortcuts', () => {
+    it('should undo and redo the schema history when focus is outside editable fields', async () => {
+      const user = userEvent.setup();
+
+      render(App);
+
+      await user.keyboard('{Control>}z{/Control}');
+      expect(mockUndo).toHaveBeenCalledTimes(1);
+
+      await user.keyboard('{Control>}y{/Control}');
+      expect(mockRedo).toHaveBeenCalledTimes(1);
+    });
+
+    it('should keep native undo and redo when typing in an input', async () => {
+      const user = userEvent.setup();
+
+      render(
+        <>
+          {App}
+          <input aria-label="Field name" />
+        </>
+      );
+
+      const input = screen.getByRole('textbox', { name: 'Field name' });
+      const defaultPrevented: boolean[] = [];
+      // Registered after the component's listener, so it sees whether native undo was blocked.
+      const recordShortcut = (e: KeyboardEvent) => {
+        if (['z', 'Z', 'y'].includes(e.key)) {
+          defaultPrevented.push(e.defaultPrevented);
+        }
+      };
+      document.addEventListener('keydown', recordShortcut);
+
+      await user.type(input, 'title');
+      defaultPrevented.length = 0;
+      await user.keyboard('{Control>}z{/Control}');
+      await user.keyboard('{Meta>}z{/Meta}');
+      await user.keyboard('{Control>}{Shift>}z{/Shift}{/Control}');
+      await user.keyboard('{Control>}y{/Control}');
+
+      expect(mockUndo).not.toHaveBeenCalled();
+      expect(mockRedo).not.toHaveBeenCalled();
+      expect(defaultPrevented).toEqual([false, false, false, false]);
+
+      document.removeEventListener('keydown', recordShortcut);
+    });
+
+    it('should not touch the schema history while the form modal is open', async () => {
+      mockedUseFormModalNavigation.mockImplementation(() =>
+        mockFormModalNavigation({ isOpen: true, modalType: 'attribute' })
+      );
+      const user = userEvent.setup();
+
+      render(App);
+
+      await user.keyboard('{Control>}z{/Control}');
+      await user.keyboard('{Control>}y{/Control}');
+
+      expect(mockUndo).not.toHaveBeenCalled();
+      expect(mockRedo).not.toHaveBeenCalled();
+    });
+
+    it('should not touch the schema history while a dialog is open', async () => {
+      const user = userEvent.setup();
+
+      render(
+        <>
+          {App}
+          <div role="dialog">
+            <button type="button">Inside dialog</button>
+          </div>
+        </>
+      );
+
+      await user.click(screen.getByRole('button', { name: 'Inside dialog' }));
+      await user.keyboard('{Control>}z{/Control}');
+      await user.keyboard('{Control>}y{/Control}');
+
+      expect(mockUndo).not.toHaveBeenCalled();
+      expect(mockRedo).not.toHaveBeenCalled();
+    });
+  });
+
   describe('search', () => {
     it('should render the search input', () => {
       render(App);
@@ -487,6 +673,87 @@ describe('<ContentTypeBuilderNav />', () => {
 
       expect(input).toHaveValue('');
       expect(mockSearchOnChange).toHaveBeenCalledTimes(5);
+    });
+  });
+
+  describe('folder navigation', () => {
+    // A collection-types structure where "category" is nested inside a "Blog"
+    // folder and "address" is left at the section root.
+    const withBlogFolder = (): DataManagerContextValue['contentStructure'] => {
+      const structure = createEmptyContentStructure();
+
+      structure.sections.collectionTypes.groups = [
+        {
+          id: 'grp_blog',
+          name: 'Blog',
+          parent: null,
+          status: 'UNCHANGED',
+          children: [{ type: 'contentType', uid: 'api::category.category' as UID.ContentType }],
+        },
+      ];
+
+      return structure;
+    };
+
+    it('renders each folder section with its content-type links', () => {
+      render(App);
+
+      expect(screen.getByRole('link', { name: 'address' })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'category' })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Homepage' })).toBeInTheDocument();
+    });
+
+    it('nests a content type inside its folder', () => {
+      mockedUseDataManager.mockImplementation(() =>
+        mockDataManager({ isModified: true, contentStructure: withBlogFolder() })
+      );
+
+      render(App);
+
+      // The folder row exposes a toggle button labelled with the folder name.
+      expect(screen.getByRole('button', { name: 'Blog' })).toBeInTheDocument();
+      // Grouped and ungrouped content types both render.
+      expect(screen.getByRole('link', { name: 'category' })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'address' })).toBeInTheDocument();
+    });
+
+    it('collapses a folder, hiding its content types', async () => {
+      const user = userEvent.setup();
+
+      mockedUseDataManager.mockImplementation(() =>
+        mockDataManager({ isModified: true, contentStructure: withBlogFolder() })
+      );
+
+      render(App);
+
+      const folderToggle = screen.getByRole('button', { name: 'Blog' });
+      expect(folderToggle).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByRole('link', { name: 'category' })).toBeInTheDocument();
+
+      await user.click(folderToggle);
+
+      expect(screen.getByRole('button', { name: 'Blog' })).toHaveAttribute(
+        'aria-expanded',
+        'false'
+      );
+      // The nested content type is gone; the ungrouped one stays.
+      expect(screen.queryByRole('link', { name: 'category' })).not.toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'address' })).toBeInTheDocument();
+    });
+
+    it('filters the folder tree by the search value', async () => {
+      const user = userEvent.setup();
+
+      render(App);
+
+      expect(screen.getByRole('link', { name: 'address' })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'category' })).toBeInTheDocument();
+
+      const input = screen.getByRole('searchbox', { name: /search/i });
+      await user.type(input, 'address');
+
+      expect(screen.getByRole('link', { name: 'address' })).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'category' })).not.toBeInTheDocument();
     });
   });
 });

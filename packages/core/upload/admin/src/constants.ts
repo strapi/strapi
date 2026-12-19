@@ -1,4 +1,4 @@
-import { getTrad } from './utils';
+import { getTranslationKey } from './utils/translations';
 
 export const ASSET_SOURCES = {
   Url: 'url',
@@ -52,7 +52,7 @@ export const tableHeaders = [
     name: 'preview',
     key: 'preview',
     metadatas: {
-      label: { id: getTrad('list.table.header.preview'), defaultMessage: 'preview' },
+      label: { id: getTranslationKey('list.table.header.preview'), defaultMessage: 'preview' },
       isSortable: false,
     },
     type: 'image',
@@ -61,7 +61,7 @@ export const tableHeaders = [
     name: 'name',
     key: 'name',
     metadatas: {
-      label: { id: getTrad('list.table.header.name'), defaultMessage: 'name' },
+      label: { id: getTranslationKey('list.table.header.name'), defaultMessage: 'name' },
       isSortable: true,
     },
     type: 'text',
@@ -70,7 +70,7 @@ export const tableHeaders = [
     name: 'ext',
     key: 'extension',
     metadatas: {
-      label: { id: getTrad('list.table.header.ext'), defaultMessage: 'extension' },
+      label: { id: getTranslationKey('list.table.header.ext'), defaultMessage: 'extension' },
       isSortable: false,
     },
     type: 'ext',
@@ -79,7 +79,7 @@ export const tableHeaders = [
     name: 'size',
     key: 'size',
     metadatas: {
-      label: { id: getTrad('list.table.header.size'), defaultMessage: 'size' },
+      label: { id: getTranslationKey('list.table.header.size'), defaultMessage: 'size' },
       isSortable: false,
     },
     type: 'size',
@@ -88,7 +88,7 @@ export const tableHeaders = [
     name: 'createdAt',
     key: 'createdAt',
     metadatas: {
-      label: { id: getTrad('list.table.header.createdAt'), defaultMessage: 'created' },
+      label: { id: getTranslationKey('list.table.header.createdAt'), defaultMessage: 'created' },
       isSortable: true,
     },
     type: 'date',
@@ -97,7 +97,10 @@ export const tableHeaders = [
     name: 'updatedAt',
     key: 'updatedAt',
     metadatas: {
-      label: { id: getTrad('list.table.header.updatedAt'), defaultMessage: 'last update' },
+      label: {
+        id: getTranslationKey('list.table.header.updatedAt'),
+        defaultMessage: 'last update',
+      },
       isSortable: true,
     },
     type: 'date',
@@ -124,3 +127,14 @@ export const viewOptions = {
   GRID: 0,
   LIST: 1,
 };
+
+/**
+ * Hooks of the Media Library page, run with `runHookWaterfall`. Experimental: they can change in a
+ * minor release
+ */
+export const HOOKS = {
+  /** Mutates the headers of the table view: `{ displayedHeaders }` */
+  INJECT_COLUMN_IN_TABLE: 'Admin/MediaLibrary/pages/Assets/unstable_inject-column-in-table',
+  /** Mutates the filters plugins add to the toolbar: `{ displayedFilters }` */
+  INJECT_IN_FILTERS: 'Admin/MediaLibrary/pages/Assets/unstable_inject-in-filters',
+} as const;

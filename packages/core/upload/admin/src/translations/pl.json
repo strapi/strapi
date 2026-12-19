@@ -1,5 +1,5 @@
 {
-  "apiError.FileTooBig": "Przesłany plik przekracza maksymalny dozwolony rozmiar pliku.",
+  "apiError.FileTooBig": "Plik jest zbyt duży, aby go przesłać. Przekracza maksymalny rozmiar żądania dozwolony przez serwer.",
   "assets.uploaded": "{number, plural, one {# przesłany zasób} other {# przesłanych zasobów}} pomyślnie",
   "asset-details.title": "Szczegóły pliku",
   "asset-details.description": "Wyświetla informacje o pliku i jego metadane",
@@ -227,8 +227,6 @@
   "list.table.header.sort": "Sortuj według {label}",
   "list.table.content.empty-label": "To pole jest puste",
   "tabs.title": "W jaki sposób chcesz przesłać pliki?",
-  "window.confirm.close-modal.file": "Czy napewno? Twoje zmiany zostaną utracone.",
-  "window.confirm.close-modal.files": "Czy napewno? Masz pliki, które nie zostały jeszcze przesłane.",
   "config.back": "Wstecz",
   "config.subtitle": "Zdefiniuj ustawienia widoku biblioteki multimediów.",
   "config.entries.title": "Wpisy na stronę",

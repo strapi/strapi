@@ -55,10 +55,15 @@ export interface Secrets {
 export interface AuditLogs {
   enabled?: boolean;
   retentionDays?: number;
+  exportMaxRows?: number;
+  exportPartRows?: number;
 }
 
 export interface History {
   retentionDays?: number;
+  contentApi?: {
+    enabled?: boolean;
+  };
 }
 
 export interface ForgotPassword {

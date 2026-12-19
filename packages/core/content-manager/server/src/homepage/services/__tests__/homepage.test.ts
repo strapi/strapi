@@ -10,10 +10,73 @@ jest.mock('@strapi/utils', () => ({
   },
 }));
 
+// Mocks `strapi.service(uid)` for the admin services the homepage service reads
+const mockAdminServices = (services: Record<string, unknown>) =>
+  jest.fn((uid: string) =>
+    uid.startsWith('admin::') ? services[uid.slice('admin::'.length)] : undefined
+  );
+
 describe('homepage service', () => {
   afterEach(() => {
     jest.clearAllMocks();
     (strapiContentTypes.hasDraftAndPublish as jest.Mock).mockImplementation(() => false);
+  });
+
+  it('reads the admin permission service from the services registry, so extensions apply', async () => {
+    // The services registry returns the extended service; `strapi.admin.services` keeps the
+    // original one, because `extend()` writes only to the registry
+    const originalFindMany = jest.fn(async () => [{ subject: 'api::article.article' }]);
+    const extendedFindMany = jest.fn(async () => []);
+    const findConfigurations = jest.fn(async () => []);
+
+    const strapi = {
+      admin: { services: { permission: { findMany: originalFindMany } } },
+      service: mockAdminServices({ permission: { findMany: extendedFindMany } }),
+      contentTypes: {},
+      requestContext: {
+        get: jest.fn(() => ({ state: { user: { id: 1 }, userAbility: {} } })),
+      },
+      db: { query: jest.fn(() => ({ findMany: findConfigurations })) },
+      plugin: jest.fn(() => ({ service: jest.fn(() => ({ create: jest.fn() })) })),
+      documents: jest.fn(),
+    };
+
+    const service = createHomepageService({ strapi } as any);
+
+    const result = await service.queryLastDocuments({ sort: 'updatedAt:desc' });
+
+    expect(extendedFindMany).toHaveBeenCalledTimes(1);
+    expect(originalFindMany).not.toHaveBeenCalled();
+    expect(strapi.documents).not.toHaveBeenCalled();
+    expect(result).toEqual([]);
+  });
+
+  it('applies an admin permission extension registered after the homepage service exists', async () => {
+    // A `bootstrap` extension runs after routing created the homepage service
+    const originalFindMany = jest.fn(async () => [{ subject: 'api::article.article' }]);
+    const extendedFindMany = jest.fn(async () => []);
+    const adminServices: Record<string, unknown> = { permission: { findMany: originalFindMany } };
+
+    const strapi = {
+      service: mockAdminServices(adminServices),
+      contentTypes: {},
+      requestContext: {
+        get: jest.fn(() => ({ state: { user: { id: 1 }, userAbility: {} } })),
+      },
+      db: { query: jest.fn(() => ({ findMany: jest.fn(async () => []) })) },
+      plugin: jest.fn(() => ({ service: jest.fn(() => ({ create: jest.fn() })) })),
+      documents: jest.fn(),
+    };
+
+    const service = createHomepageService({ strapi } as any);
+
+    adminServices.permission = { findMany: extendedFindMany };
+
+    const result = await service.queryLastDocuments({ sort: 'updatedAt:desc' });
+
+    expect(extendedFindMany).toHaveBeenCalledTimes(1);
+    expect(originalFindMany).not.toHaveBeenCalled();
+    expect(result).toEqual([]);
   });
 
   describe('queryLastDocuments', () => {
@@ -66,18 +129,16 @@ describe('homepage service', () => {
       const warn = jest.fn();
 
       const strapi = {
-        admin: {
-          services: {
-            permission: {
-              findMany: jest.fn(async () => [
-                { subject: 'api::article.article' },
-                { subject: 'api::article.article' },
-                { subject: 'api::page.page' },
-                { subject: 'api::missing.missing' },
-              ]),
-            },
+        service: mockAdminServices({
+          permission: {
+            findMany: jest.fn(async () => [
+              { subject: 'api::article.article' },
+              { subject: 'api::article.article' },
+              { subject: 'api::page.page' },
+              { subject: 'api::missing.missing' },
+            ]),
           },
-        },
+        }),
         log: {
           warn,
         },
@@ -180,16 +241,14 @@ describe('homepage service', () => {
       const warn = jest.fn();
 
       const strapi = {
-        admin: {
-          services: {
-            permission: {
-              findMany: jest.fn(async () => [
-                { subject: 'api::article.article' },
-                { subject: 'api::missing.missing' },
-              ]),
-            },
+        service: mockAdminServices({
+          permission: {
+            findMany: jest.fn(async () => [
+              { subject: 'api::article.article' },
+              { subject: 'api::missing.missing' },
+            ]),
           },
-        },
+        }),
         log: {
           warn,
         },
@@ -247,6 +306,187 @@ describe('homepage service', () => {
       ]);
     });
 
+    it('returns updatedAt and publishedAt as ISO strings (not Date objects)', async () => {
+      /**
+       * Regression for https://github.com/strapi/strapi/issues/27013:
+       * wrapping timestamps in `Date` made JSON responses emit `{}` after spread/clone,
+       * which crashes RelativeTime (RangeError: Start Date is invalid).
+       */
+      (strapiContentTypes.hasDraftAndPublish as jest.Mock).mockImplementation(() => true);
+
+      const updatedAt = '2026-07-10T16:24:13.962Z';
+      const publishedAt = '2026-07-10T16:24:14.099Z';
+
+      const contentTypes = {
+        'api::article.article': {
+          uid: 'api::article.article',
+          info: { displayName: 'Article' },
+          kind: 'collectionType',
+          options: { draftAndPublish: true },
+          attributes: {},
+        },
+      };
+
+      const findArticleDocuments = jest.fn(async () => [
+        {
+          documentId: 'article-1',
+          title: 'Article 1',
+          updatedAt,
+          publishedAt,
+        },
+      ]);
+      const findConfigurations = jest.fn(async () => [
+        {
+          value: JSON.stringify({
+            uid: 'api::article.article',
+            settings: { mainField: 'title' },
+          }),
+        },
+      ]);
+
+      const strapi = {
+        service: mockAdminServices({
+          permission: {
+            findMany: jest.fn(async () => [{ subject: 'api::article.article' }]),
+          },
+        }),
+        contentTypes,
+        requestContext: {
+          get: jest.fn(() => ({
+            state: {
+              user: { id: 1 },
+              userAbility: {},
+            },
+          })),
+        },
+        db: {
+          query: jest.fn(() => ({
+            findMany: findConfigurations,
+          })),
+        },
+        plugin: jest.fn(() => ({
+          service: jest.fn(() => ({
+            create: jest.fn(() => ({
+              cannot: {
+                read: jest.fn(() => false),
+              },
+              sanitizedQuery: {
+                read: jest.fn(async (query: unknown) => query),
+              },
+            })),
+          })),
+        })),
+        contentType: jest.fn((uid: keyof typeof contentTypes) => contentTypes[uid]),
+        documents: jest.fn(() => ({
+          findMany: findArticleDocuments,
+        })),
+      };
+
+      const service = createHomepageService({ strapi } as any);
+
+      const result = await service.queryLastDocuments({ sort: 'publishedAt:desc' }, true);
+      const wire = JSON.parse(JSON.stringify(result));
+
+      expect(result).toHaveLength(1);
+      expect(typeof result[0].updatedAt).toBe('string');
+      expect(typeof result[0].publishedAt).toBe('string');
+      expect(result[0].updatedAt).toBe(updatedAt);
+      expect(result[0].publishedAt).toBe(publishedAt);
+      expect(wire[0].updatedAt).toBe(updatedAt);
+      expect(wire[0].publishedAt).toBe(publishedAt);
+      expect(wire[0].updatedAt).not.toEqual({});
+      expect(wire[0].publishedAt).not.toEqual({});
+    });
+
+    it('converts Date timestamps to ISO strings and keeps them after populate spread', async () => {
+      (strapiContentTypes.hasDraftAndPublish as jest.Mock).mockImplementation(() => true);
+
+      const updatedAt = new Date('2026-07-10T16:24:13.962Z');
+      const publishedAt = new Date('2026-07-10T16:24:14.099Z');
+
+      const contentTypes = {
+        'api::article.article': {
+          uid: 'api::article.article',
+          info: { displayName: 'Article' },
+          kind: 'collectionType',
+          options: { draftAndPublish: true },
+          attributes: {},
+        },
+      };
+
+      const findArticleDocuments = jest.fn(async () => [
+        {
+          documentId: 'article-1',
+          title: 'Article 1',
+          updatedAt,
+          publishedAt,
+        },
+      ]);
+      const findConfigurations = jest.fn(async () => [
+        {
+          value: JSON.stringify({
+            uid: 'api::article.article',
+            settings: { mainField: 'title' },
+          }),
+        },
+      ]);
+
+      const strapi = {
+        service: mockAdminServices({
+          permission: {
+            findMany: jest.fn(async () => [{ subject: 'api::article.article' }]),
+          },
+        }),
+        contentTypes,
+        requestContext: {
+          get: jest.fn(() => ({
+            state: {
+              user: { id: 1 },
+              userAbility: {},
+            },
+          })),
+        },
+        db: {
+          query: jest.fn(() => ({
+            findMany: findConfigurations,
+          })),
+        },
+        plugin: jest.fn(() => ({
+          service: jest.fn(() => ({
+            create: jest.fn(() => ({
+              cannot: {
+                read: jest.fn(() => false),
+              },
+              sanitizedQuery: {
+                read: jest.fn(async (query: unknown) => query),
+              },
+            })),
+          })),
+        })),
+        contentType: jest.fn((uid: keyof typeof contentTypes) => contentTypes[uid]),
+        documents: jest.fn(() => ({
+          findMany: findArticleDocuments,
+        })),
+      };
+
+      const service = createHomepageService({ strapi } as any);
+
+      const result = await service.queryLastDocuments(
+        { sort: 'publishedAt:desc', populate: ['updatedAt', 'publishedAt'] },
+        true
+      );
+      const wire = JSON.parse(JSON.stringify(result));
+
+      expect(typeof result[0].updatedAt).toBe('string');
+      expect(typeof result[0].publishedAt).toBe('string');
+      expect(result[0].updatedAt).toBe(updatedAt.toISOString());
+      expect(result[0].publishedAt).toBe(publishedAt.toISOString());
+      expect(wire[0].updatedAt).toBe(updatedAt.toISOString());
+      expect(wire[0].publishedAt).toBe(publishedAt.toISOString());
+      expect(wire[0].updatedAt).not.toEqual({});
+      expect(wire[0].publishedAt).not.toEqual({});
+    });
+
     it('excludes non-displayed content types from recent documents', async () => {
       const contentTypes = {
         'api::article.article': {
@@ -283,16 +523,14 @@ describe('homepage service', () => {
       ]);
 
       const strapi = {
-        admin: {
-          services: {
-            permission: {
-              findMany: jest.fn(async () => [
-                { subject: 'api::article.article' },
-                { subject: 'plugin::users-permissions.role' },
-              ]),
-            },
+        service: mockAdminServices({
+          permission: {
+            findMany: jest.fn(async () => [
+              { subject: 'api::article.article' },
+              { subject: 'plugin::users-permissions.role' },
+            ]),
           },
-        },
+        }),
         contentTypes,
         requestContext: {
           get: jest.fn(() => ({

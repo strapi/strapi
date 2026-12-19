@@ -2,7 +2,7 @@ import * as React from 'react';
 
 import { Box, Button, Flex, Grid, Typography, Link } from '@strapi/design-system';
 import omit from 'lodash/omit';
-import { useIntl, type MessageDescriptor } from 'react-intl';
+import { useIntl, type IntlShape, type MessageDescriptor, type PrimitiveType } from 'react-intl';
 import { NavLink, Navigate, useNavigate, useMatch, useLocation } from 'react-router-dom';
 import { styled } from 'styled-components';
 import * as yup from 'yup';
@@ -21,7 +21,6 @@ import { useNotification } from '../../../features/Notifications';
 import { useTracking } from '../../../features/Tracking';
 import { useAPIErrorHandler } from '../../../hooks/useAPIErrorHandler';
 import { LayoutContent, UnauthenticatedLayout } from '../../../layouts/UnauthenticatedLayout';
-import { login } from '../../../reducer';
 import {
   useGetRegistrationInfoQuery,
   useRegisterAdminMutation,
@@ -29,12 +28,27 @@ import {
 } from '../../../services/auth';
 import { isBaseQueryError } from '../../../utils/baseQuery';
 import { getOrCreateDeviceId } from '../../../utils/deviceId';
+import { establishAdminSession } from '../../../utils/establishAdminSession';
 import { getByteSize } from '../../../utils/strings';
 import { translatedErrors } from '../../../utils/translatedErrors';
 
+// Admin user `email`, `firstname` and `lastname` are stored as varchar(255)
+const USER_TEXT_MAX_LENGTH = 255;
+
+const maxLengthMessage = {
+  id: translatedErrors.maxLength.id,
+  defaultMessage: 'The value is too long (max: {max}).',
+  values: { max: USER_TEXT_MAX_LENGTH },
+};
+
 const REGISTER_USER_SCHEMA = yup.object().shape({
-  firstname: yup.string().trim().required(translatedErrors.required).nullable(),
-  lastname: yup.string().nullable(),
+  firstname: yup
+    .string()
+    .trim()
+    .max(USER_TEXT_MAX_LENGTH, maxLengthMessage)
+    .required(translatedErrors.required)
+    .nullable(),
+  lastname: yup.string().max(USER_TEXT_MAX_LENGTH, maxLengthMessage).nullable(),
   password: yup
     .string()
     .min(8, {
@@ -120,12 +134,13 @@ const REGISTER_ADMIN_SCHEMA = yup.object().shape({
   firstname: yup
     .string()
     .trim()
+    .max(USER_TEXT_MAX_LENGTH, maxLengthMessage)
     .required({
       id: translatedErrors.required.id,
       defaultMessage: 'Firstname is required',
     })
     .nullable(),
-  lastname: yup.string().nullable(),
+  lastname: yup.string().max(USER_TEXT_MAX_LENGTH, maxLengthMessage).nullable(),
   password: yup
     .string()
     .min(8, {
@@ -210,6 +225,7 @@ const REGISTER_ADMIN_SCHEMA = yup.object().shape({
       id: translatedErrors.lowercase.id,
       defaultMessage: 'Email must be lowercase',
     })
+    .max(USER_TEXT_MAX_LENGTH, maxLengthMessage)
     .required({
       id: translatedErrors.required.id,
       defaultMessage: 'Email is required',
@@ -235,10 +251,55 @@ const isRecord = (value: unknown): value is Record<string, unknown> => {
   return typeof value === 'object' && !Array.isArray(value) && value !== null;
 };
 
-const isMessageDescriptor = (value: unknown): value is MessageDescriptor => {
+/**
+ * Validation messages can carry the values needed to interpolate their placeholders, e.g.
+ * `components.Input.error.validation.minLength` ("The value is too short (min: {min}).").
+ */
+type TranslationMessage = MessageDescriptor & { values?: Record<string, PrimitiveType> };
+
+const isMessageDescriptor = (value: unknown): value is TranslationMessage => {
   return (
     isRecord(value) && typeof value.id === 'string' && typeof value.defaultMessage === 'string'
   );
+};
+
+/**
+ * @description Turns a yup validation message into a displayable string. The message can be a
+ * plain string, a descriptor, or a descriptor wrapped in `{ message }` / `{ errors: [] }`.
+ *
+ * `values` is forwarded to `formatMessage`, otherwise react-intl cannot interpolate placeholders
+ * such as the `{min}` of `components.Input.error.validation.minLength` and renders the raw
+ * pattern instead. See strapi/strapi#19030.
+ */
+export const formatValidationMessage = (
+  msg: unknown,
+  formatMessage: IntlShape['formatMessage']
+): string => {
+  const format = ({ values, ...message }: TranslationMessage) => formatMessage(message, values);
+
+  try {
+    if (msg === undefined || msg === null) return '';
+    if (typeof msg === 'string') return msg;
+    // Direct descriptor
+    if (isMessageDescriptor(msg)) return format(msg);
+    // Wrapped descriptor: { message: { id, defaultMessage } }
+    if (isRecord(msg) && isMessageDescriptor(msg.message)) {
+      return format(msg.message);
+    }
+    // errors array: [{ id, defaultMessage }]
+    if (isRecord(msg) && Array.isArray(msg.errors) && msg.errors.length > 0) {
+      const first = msg.errors[0];
+      if (typeof first === 'string') return first;
+      if (isMessageDescriptor(first)) return format(first);
+    }
+    // fallback to defaultMessage if present
+    if (isRecord(msg) && typeof msg.defaultMessage === 'string') {
+      return msg.defaultMessage;
+    }
+    return String(msg);
+  } catch {
+    return String(msg);
+  }
 };
 
 const Register = ({ hasAdmin }: RegisterProps) => {
@@ -258,9 +319,17 @@ const Register = ({ hasAdmin }: RegisterProps) => {
   const { setNpsSurveySettings } = useNpsSurveySettings();
 
   const registrationToken = query.get('registrationToken');
+  // Once registration succeeds the token is consumed. Skipping here stops the
+  // session reset from refetching registration-info and toasting that 400.
+  const [hasRegistered, setHasRegistered] = React.useState(false);
+  const pendingRegistrationRef = React.useRef<{
+    token: string;
+    news: boolean;
+    hasAdmin?: boolean;
+  } | null>(null);
 
   const { data: userInfo, error } = useGetRegistrationInfoQuery(registrationToken as string, {
-    skip: !registrationToken,
+    skip: !registrationToken || hasRegistered,
   });
 
   React.useEffect(() => {
@@ -278,9 +347,35 @@ const Register = ({ hasAdmin }: RegisterProps) => {
     }
   }, [error, formatAPIError, navigate, toggleNotification]);
 
+  const dispatch = useTypedDispatch();
+
+  // The reset re-renders subscribed queries before a setState in the submit
+  // handler is committed, so establish the session only after this skip has
+  // unsubscribed registration-info.
+  React.useEffect(() => {
+    const pending = pendingRegistrationRef.current;
+    if (!hasRegistered || !pending) {
+      return;
+    }
+
+    pendingRegistrationRef.current = null;
+    establishAdminSession(dispatch, { token: pending.token });
+
+    if (pending.news) {
+      // Only enable EE survey if user accepted the newsletter
+      setNpsSurveySettings((s) => ({ ...s, enabled: true }));
+
+      navigate({
+        pathname: '/usecase',
+        search: `?hasAdmin=${pending.hasAdmin}`,
+      });
+    } else {
+      navigate('/');
+    }
+  }, [dispatch, hasRegistered, navigate, setNpsSurveySettings]);
+
   const [registerAdmin] = useRegisterAdminMutation();
   const [registerUser] = useRegisterUserMutation();
-  const dispatch = useTypedDispatch();
 
   const handleRegisterAdmin = async (
     { news, ...body }: RegisterAdmin.Request['body'] & { news: boolean },
@@ -289,19 +384,8 @@ const Register = ({ hasAdmin }: RegisterProps) => {
     const res = await registerAdmin({ ...body, deviceId: getOrCreateDeviceId() });
 
     if ('data' in res) {
-      dispatch(login({ token: res.data.token }));
-
-      if (news) {
-        // Only enable EE survey if user accepted the newsletter
-        setNpsSurveySettings((s) => ({ ...s, enabled: true }));
-
-        navigate({
-          pathname: '/usecase',
-          search: `?hasAdmin=${true}`,
-        });
-      } else {
-        navigate('/');
-      }
+      pendingRegistrationRef.current = { token: res.data.token, news, hasAdmin: true };
+      setHasRegistered(true);
     } else {
       if (isBaseQueryError(res.error)) {
         trackUsage('didNotCreateFirstAdmin');
@@ -323,19 +407,8 @@ const Register = ({ hasAdmin }: RegisterProps) => {
     const res = await registerUser({ ...body, deviceId: getOrCreateDeviceId() });
 
     if ('data' in res) {
-      dispatch(login({ token: res.data.token }));
-
-      if (news) {
-        // Only enable EE survey if user accepted the newsletter
-        setNpsSurveySettings((s) => ({ ...s, enabled: true }));
-
-        navigate({
-          pathname: '/usecase',
-          search: `?hasAdmin=${hasAdmin}`,
-        });
-      } else {
-        navigate('/');
-      }
+      pendingRegistrationRef.current = { token: res.data.token, news, hasAdmin };
+      setHasRegistered(true);
     } else {
       if (isBaseQueryError(res.error)) {
         trackUsage('didNotCreateFirstAdmin');
@@ -431,36 +504,10 @@ const Register = ({ hasAdmin }: RegisterProps) => {
               }
             } catch (err) {
               if (err instanceof ValidationError) {
-                const formatDescriptor = (msg: unknown) => {
-                  try {
-                    if (msg === undefined || msg === null) return '';
-                    if (typeof msg === 'string') return msg;
-                    // Direct descriptor
-                    if (isMessageDescriptor(msg)) return formatMessage(msg);
-                    // Wrapped descriptor: { message: { id, defaultMessage } }
-                    if (isRecord(msg) && isMessageDescriptor(msg.message)) {
-                      return formatMessage(msg.message);
-                    }
-                    // errors array: [{ id, defaultMessage }]
-                    if (isRecord(msg) && Array.isArray(msg.errors) && msg.errors.length > 0) {
-                      const first = msg.errors[0];
-                      if (typeof first === 'string') return first;
-                      if (isMessageDescriptor(first)) return formatMessage(first);
-                    }
-                    // fallback to defaultMessage if present
-                    if (isRecord(msg) && typeof msg.defaultMessage === 'string') {
-                      return msg.defaultMessage;
-                    }
-                    return String(msg);
-                  } catch {
-                    return String(msg);
-                  }
-                };
-
                 const computed = err.inner.reduce<Record<string, string>>(
                   (acc, { message, path }) => {
                     if (!path) return acc;
-                    acc[path] = formatDescriptor(message);
+                    acc[path] = formatValidationMessage(message, formatMessage);
                     return acc;
                   },
                   {}

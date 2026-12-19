@@ -1,11 +1,11 @@
 /* eslint-disable @typescript-eslint/no-var-requires */
 import { dirname, join, resolve } from 'path';
 import { statSync, existsSync } from 'fs';
-import _ from 'lodash';
-import { get, pickBy, defaultsDeep, map, prop, pipe } from 'lodash/fp';
+import { createRequire } from 'module';
+import { defaultsDeep, get, pickBy } from 'lodash';
 import { strings } from '@strapi/utils';
 import type { Core } from '@strapi/types';
-import { getUserPluginsConfig } from './get-user-plugins-config';
+import { getUserPluginsConfig, PluginDeclaration } from './get-user-plugins-config';
 
 interface PluginMeta {
   enabled: boolean;
@@ -19,12 +19,6 @@ type PluginMetas = Record<string, PluginMeta>;
 interface PluginInfo {
   name: string;
   kind: string;
-}
-
-interface PluginDeclaration {
-  enabled: boolean;
-  resolve: string;
-  isModule: boolean;
 }
 
 /**
@@ -43,7 +37,7 @@ const INTERNAL_PLUGINS = [
   '@strapi/review-workflows',
 ];
 
-const isStrapiPlugin = (info: PluginInfo) => get('strapi.kind', info) === 'plugin';
+const isStrapiPlugin = (info: PluginInfo) => get(info, 'strapi.kind') === 'plugin';
 
 const validatePluginName = (pluginName: string) => {
   if (!strings.isKebabCase(pluginName)) {
@@ -51,7 +45,41 @@ const validatePluginName = (pluginName: string) => {
   }
 };
 
-const toDetailedDeclaration = (declaration: boolean | PluginDeclaration) => {
+/**
+ * A `require` anchored at the app root. The app's plugins are the app's dependencies, so they must
+ * be resolved from the app and not from this package: under isolated installs (e.g. pnpm's global
+ * virtual store) the app's dependencies are not visible from `@strapi/core`'s own location.
+ */
+const createAppRequire = (strapi: Core.Strapi) =>
+  createRequire(join(strapi.dirs.app.root, 'package.json'));
+
+/**
+ * Where to resolve the internal plugins from. `@strapi/core` does not depend on them:
+ * `@strapi/strapi` does, and the app depends on `@strapi/strapi`. So `@strapi/strapi` is
+ * resolved from the app, and the internal plugins from there. Apps that run `@strapi/core`
+ * without `@strapi/strapi` fall back to the working directory.
+ */
+const getInternalPluginsPaths = (appRequire: NodeRequire) => {
+  try {
+    return [appRequire.resolve('@strapi/strapi/package.json'), process.cwd()];
+  } catch {
+    return [process.cwd()];
+  }
+};
+
+const tryResolve = (appRequire: NodeRequire, request: string) => {
+  try {
+    return appRequire.resolve(request);
+  } catch {
+    return undefined;
+  }
+};
+
+const toDetailedDeclaration = (
+  strapi: Core.Strapi,
+  appRequire: NodeRequire,
+  declaration: boolean | PluginDeclaration
+) => {
   if (typeof declaration === 'boolean') {
     return { enabled: declaration };
   }
@@ -69,9 +97,18 @@ const toDetailedDeclaration = (declaration: boolean | PluginDeclaration) => {
        */
       pathToPlugin = join(declaration.resolve, '..');
     } else {
-      try {
-        pathToPlugin = dirname(require.resolve(declaration.resolve));
-      } catch (e) {
+      /**
+       * A relative `resolve` is the plugin folder itself, relative to the app root. It must not go
+       * through module resolution: that would land on the folder of the plugin's `main` file
+       * (e.g. `dist/server`) instead of the plugin folder.
+       */
+      const resolvedModule = declaration.resolve.startsWith('.')
+        ? undefined
+        : tryResolve(appRequire, declaration.resolve);
+
+      if (resolvedModule) {
+        pathToPlugin = dirname(resolvedModule);
+      } else {
         pathToPlugin = resolve(strapi.dirs.app.root, declaration.resolve);
 
         if (!existsSync(pathToPlugin) || !statSync(pathToPlugin).isDirectory()) {
@@ -88,20 +125,22 @@ const toDetailedDeclaration = (declaration: boolean | PluginDeclaration) => {
 
 export const getEnabledPlugins = async (strapi: Core.Strapi, { client } = { client: false }) => {
   const internalPlugins: PluginMetas = {};
+  const appRequire = createAppRequire(strapi);
+  const internalPluginsPaths = getInternalPluginsPaths(appRequire);
 
   for (const dep of INTERNAL_PLUGINS) {
     const packagePath = join(dep, 'package.json');
-
-    // NOTE: internal plugins should be resolved from the strapi package
-    const packageModulePath = require.resolve(packagePath, {
-      paths: [require.resolve('@strapi/strapi/package.json'), process.cwd()],
-    });
+    const packageModulePath = require.resolve(packagePath, { paths: internalPluginsPaths });
 
     const packageInfo = require(packageModulePath);
 
     validatePluginName(packageInfo.strapi.name);
     internalPlugins[packageInfo.strapi.name] = {
-      ...toDetailedDeclaration({ enabled: true, resolve: packageModulePath, isModule: client }),
+      ...toDetailedDeclaration(strapi, appRequire, {
+        enabled: true,
+        resolve: packageModulePath,
+        isModule: client,
+      }),
       info: packageInfo.strapi,
       packageInfo,
     };
@@ -114,7 +153,7 @@ export const getEnabledPlugins = async (strapi: Core.Strapi, { client } = { clie
     const packagePath = join(dep, 'package.json');
     let packageInfo;
     try {
-      packageInfo = require(packagePath);
+      packageInfo = appRequire(packagePath);
     } catch {
       continue;
     }
@@ -122,7 +161,11 @@ export const getEnabledPlugins = async (strapi: Core.Strapi, { client } = { clie
     if (isStrapiPlugin(packageInfo)) {
       validatePluginName(packageInfo.strapi.name);
       installedPlugins[packageInfo.strapi.name] = {
-        ...toDetailedDeclaration({ enabled: true, resolve: packagePath, isModule: client }),
+        ...toDetailedDeclaration(strapi, appRequire, {
+          enabled: true,
+          resolve: packagePath,
+          isModule: client,
+        }),
         info: {
           ...packageInfo.strapi,
           packageName: packageInfo.name,
@@ -135,11 +178,11 @@ export const getEnabledPlugins = async (strapi: Core.Strapi, { client } = { clie
   const declaredPlugins: PluginMetas = {};
   const userPluginsConfig = await getUserPluginsConfig();
 
-  _.forEach(userPluginsConfig, (declaration, pluginName) => {
+  for (const [pluginName, declaration] of Object.entries(userPluginsConfig)) {
     validatePluginName(pluginName);
 
     declaredPlugins[pluginName] = {
-      ...toDetailedDeclaration(declaration),
+      ...toDetailedDeclaration(strapi, appRequire, declaration),
       info: {},
     };
 
@@ -155,19 +198,23 @@ export const getEnabledPlugins = async (strapi: Core.Strapi, { client } = { clie
         declaredPlugins[pluginName].packageInfo = packageInfo;
       }
     }
-  });
+  }
 
-  const declaredPluginsResolves = map(prop('pathToPlugin'), declaredPlugins);
+  const declaredPluginsResolves = new Set(
+    Object.values(declaredPlugins).map((plugin) => plugin.pathToPlugin)
+  );
   const installedPluginsNotAlreadyUsed = pickBy(
-    (p) => !declaredPluginsResolves.includes(p.pathToPlugin),
-    installedPlugins
+    installedPlugins,
+    (p) => !declaredPluginsResolves.has(p.pathToPlugin)
   );
 
-  const enabledPlugins = pipe(
-    defaultsDeep(declaredPlugins),
-    defaultsDeep(installedPluginsNotAlreadyUsed),
-    pickBy((p: PluginMeta) => p.enabled)
-  )(internalPlugins);
+  const allPlugins: PluginMetas = defaultsDeep(
+    {},
+    internalPlugins,
+    declaredPlugins,
+    installedPluginsNotAlreadyUsed
+  );
+  const enabledPlugins: PluginMetas = pickBy(allPlugins, (plugin: PluginMeta) => plugin.enabled);
 
   return enabledPlugins;
 };

@@ -63,6 +63,10 @@ const LinkEllipsis = styled(Link)`
 
 const CustomRelationInput = (props: RelationsFieldProps) => {
   const { formatMessage } = useIntl();
+  const emptyLabel = formatMessage({
+    id: 'content-manager.containers.empty-label',
+    defaultMessage: 'Untitled',
+  });
   const field = useField<
     { results: RelationResult[]; meta: { missingCount: number } } | RelationResult[]
   >(props.name);
@@ -126,7 +130,7 @@ const CustomRelationInput = (props: RelationsFieldProps) => {
             // @ts-expect-error - targetModel does exist on the attribute. But it's not typed.
             const { targetModel } = props.attribute;
             const href = `../${COLLECTION_TYPES}/${targetModel}/${relationData.documentId}`;
-            const label = getRelationLabel(relationData, props.mainField);
+            const label = getRelationLabel(relationData, props.mainField, emptyLabel);
             const isAdminUserRelation = targetModel === 'admin::user';
 
             return (
@@ -272,6 +276,8 @@ type VersionInputRendererProps = DistributiveOmit<EditFieldLayout, 'size'> & {
    * @default false
    */
   shouldIgnoreRBAC?: boolean;
+  /** Passed down by component and dynamic zone layouts; not used here. */
+  size?: number;
 };
 
 /**
@@ -283,8 +289,12 @@ const getLabelAction = (labelAction: VersionInputRendererProps['labelAction']) =
     return labelAction;
   }
 
-  // TODO: find a better way to do this rather than access internals
-  const labelActionTitleId = labelAction.props.title.id;
+  // TODO: find a better way to do this rather than access internals.
+  // Shared-field lock actions can be stamped without a title; don't throw.
+  const labelActionTitleId = labelAction.props?.title?.id;
+  if (typeof labelActionTitleId !== 'string') {
+    return labelAction;
+  }
 
   if (labelActionTitleId === 'i18n.Field.localized') {
     return React.cloneElement(labelAction, {
@@ -352,6 +362,8 @@ const VersionInputRenderer = ({
   hint: providedHint,
   shouldIgnoreRBAC = false,
   labelAction,
+  // Not spread with the rest: design-system inputs have a `size` prop of their own.
+  size: _size,
   ...props
 }: VersionInputRendererProps) => {
   const customLabelAction = getLabelAction(labelAction);
@@ -389,6 +401,10 @@ const VersionInputRenderer = ({
   const {
     edit: { components: componentsLayout },
   } = useDocLayout();
+
+  // Pass field to Custom Fields for backward compatibility with value/onChange props
+  // (same contract as Edit View InputRenderer — see #21163 / #27137).
+  const field = useField(props.name);
 
   if (!visible) {
     return null;
@@ -444,6 +460,7 @@ const VersionInputRenderer = ({
       return (
         <CustomInput
           {...props}
+          {...field}
           // @ts-expect-error – TODO: fix this type error in the useLazyComponents hook.
           hint={hint}
           labelAction={customLabelAction}
@@ -581,10 +598,12 @@ const VersionInputRenderer = ({
     /**
      * Enumerations are a special case because they require options.
      */
-    case 'enumeration':
+    case 'enumeration': {
+      // `attribute` is only needed to build the options, not by the generic renderer.
+      const { attribute: _attribute, ...restEnumProps } = props;
       return (
         <FormInputRenderer
-          {...props}
+          {...restEnumProps}
           hint={hint}
           labelAction={customLabelAction}
           options={props.attribute.enum.map((value) => ({ value }))}
@@ -593,9 +612,10 @@ const VersionInputRenderer = ({
           disabled={fieldIsDisabled}
         />
       );
-    default:
+    }
+    default: {
       // These props are not needed for the generic form input renderer.
-      const { unique: _unique, mainField: _mainField, ...restProps } = props;
+      const { unique: _unique, mainField: _mainField, attribute: _attribute, ...restProps } = props;
       return (
         <FormInputRenderer
           {...restProps}
@@ -606,6 +626,7 @@ const VersionInputRenderer = ({
           disabled={fieldIsDisabled}
         />
       );
+    }
   }
 };
 
@@ -615,4 +636,9 @@ const attributeHasCustomFieldProperty = (
   'customField' in attribute && typeof attribute.customField === 'string';
 
 export type { VersionInputRendererProps };
-export { VersionInputRenderer, CustomRelationInput, resolveComponentRenderResources };
+export {
+  VersionInputRenderer,
+  CustomRelationInput,
+  getLabelAction,
+  resolveComponentRenderResources,
+};

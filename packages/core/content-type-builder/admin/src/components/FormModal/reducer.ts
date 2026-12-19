@@ -10,6 +10,7 @@ import { createComponentUid } from './utils/createUid';
 import { customFieldDefaultOptionsReducer } from './utils/customFieldDefaultOptionsReducer';
 import { shouldPluralizeName, shouldPluralizeTargetAttribute } from './utils/relations';
 
+import type { FolderSelection } from '../DataManager/utils/contentStructure';
 import type { Schema, Struct, UID } from '@strapi/types';
 import type { MessageDescriptor, PrimitiveType } from 'react-intl';
 
@@ -36,6 +37,7 @@ export type FormModalData = Record<string, unknown> & {
   displayName?: string;
   draftAndPublish?: boolean;
   enum?: string[];
+  folder?: FolderSelection;
   icon?: string;
   kind?: Struct.ContentTypeKind;
   multiple?: boolean;
@@ -70,6 +72,13 @@ export type State = {
   formErrors: Record<string, FormModalError>;
   modifiedData: FormModalData;
   initialData: FormModalData;
+  /**
+   * `modifiedData` as the form seeded it, before the user typed anything. Compare against this
+   * (not `initialData`) to tell whether the form has unsaved changes: create flows seed
+   * `modifiedData` with type defaults while `initialData` stays `{}`, and `initialData` must stay
+   * that way because rename handling (`getRenameStorageChange`) reads it.
+   */
+  pristineData: FormModalData;
   componentToCreate: ComponentToCreateData;
   isCreatingComponentWhileAddingAField: boolean;
 };
@@ -78,6 +87,7 @@ const initialState: State = {
   formErrors: {},
   modifiedData: {},
   initialData: {},
+  pristineData: {},
   componentToCreate: {},
   isCreatingComponentWhileAddingAField: false,
 };
@@ -172,6 +182,13 @@ const slice = createSlice({
         if (previousType !== undefined && ['date', 'datetime', 'time'].includes(previousType)) {
           // return obj.updateIn(keys, () => value).remove('default');
           delete state.modifiedData.default;
+        }
+      }
+
+      // If the user changes the content type kind (single vs. collecton), the folder selection becomes stale and should be deleted from the pending action.
+      if (keys.length === 1 && keys.includes('kind') && value !== obj.kind) {
+        if (obj.folder && 'targetGroupId' in obj.folder) {
+          delete state.modifiedData.folder;
         }
       }
 
@@ -313,14 +330,16 @@ const slice = createSlice({
       action: PayloadAction<ResetPropsAndSetFormForAddingAnExistingCompoPayload>
     ) => {
       const { options = {} } = action.payload;
+      const modifiedData = {
+        type: 'component',
+        repeatable: true,
+        ...options,
+      };
 
       return {
         ...initialState,
-        modifiedData: {
-          type: 'component',
-          repeatable: true,
-          ...options,
-        },
+        modifiedData,
+        pristineData: modifiedData,
       };
     },
     resetPropsAndSaveCurrentData: (
@@ -346,6 +365,8 @@ const slice = createSlice({
         component: createComponentUid(componentToCreate.displayName, componentToCreate.category),
       };
 
+      // `pristineData` stays `{}` on purpose: the component described in step 1 is only created
+      // when step 2 is submitted, so closing here would lose it.
       return {
         ...initialState,
         componentToCreate,
@@ -361,20 +382,28 @@ const slice = createSlice({
         componentToCreate: { type: 'component' as const },
       };
 
-      return { ...initialState, modifiedData: dataToSet };
+      return { ...initialState, modifiedData: dataToSet, pristineData: dataToSet };
     },
     setDataToEdit: (state, action: PayloadAction<SetDataToEditPayload>) => {
       const { data } = action.payload;
       state.modifiedData = data;
       state.initialData = data;
+      state.pristineData = data;
+      state.formErrors = {};
     },
     setAttributeDataSchema: (state, action: PayloadAction<SetAttributeDataSchemaPayload>) => {
       const { isEditing } = action.payload;
+
+      // The errors describe the data being replaced below, so they no longer apply. Leaving
+      // them behind surfaces the previous attempt's errors on a freshly picked, blank type.
+      // See https://github.com/strapi/strapi/issues/20947
+      state.formErrors = {};
 
       if (isEditing === true) {
         const { modifiedDataToSetForEditing } = action.payload;
         state.modifiedData = modifiedDataToSetForEditing;
         state.initialData = modifiedDataToSetForEditing;
+        state.pristineData = modifiedDataToSetForEditing;
 
         return;
       }
@@ -429,14 +458,18 @@ const slice = createSlice({
       }
 
       state.modifiedData = dataToSet;
+      state.pristineData = dataToSet;
     },
     setCustomFieldDataSchema: (state, action: PayloadAction<SetCustomFieldDataSchemaPayload>) => {
       const { payload } = action;
+
+      state.formErrors = {};
 
       if (payload.isEditing === true) {
         const { modifiedDataToSetForEditing } = action.payload;
         state.modifiedData = modifiedDataToSetForEditing;
         state.initialData = modifiedDataToSetForEditing;
+        state.pristineData = modifiedDataToSetForEditing;
 
         return;
       }
@@ -457,11 +490,15 @@ const slice = createSlice({
           set(state.modifiedData, name, defaultValue)
         );
       }
+
+      state.pristineData = state.modifiedData;
     },
     setDynamicZoneDataSchema: (state, action: PayloadAction<SetDynamicZoneDataSchemaPayload>) => {
       const { attributeToEdit } = action.payload;
       state.modifiedData = attributeToEdit;
       state.initialData = attributeToEdit;
+      state.pristineData = attributeToEdit;
+      state.formErrors = {};
     },
     setErrors: (state, action: PayloadAction<SetErrorsPayload>) => {
       state.formErrors = action.payload.errors;

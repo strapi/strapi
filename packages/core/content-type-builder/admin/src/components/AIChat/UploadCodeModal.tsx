@@ -1,4 +1,4 @@
-import { createContext, useContext, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
 
 import { Flex, Typography, Box } from '@strapi/design-system';
 import { Folder, FileZip } from '@strapi/icons';
@@ -36,17 +36,19 @@ export const UploadProjectToChatProvider = ({ children }: { children: React.Reac
   const [isCodeUploadOpen, setIsCodeUploadOpen] = useState(false);
   const [submitOnFinish, setSubmitOnFinish] = useState(false);
 
-  const openCodeUpload = (submitOnFinish?: boolean) => {
+  const openCodeUpload = useCallback((submitOnFinish?: boolean) => {
     setIsCodeUploadOpen(true);
     setSubmitOnFinish(submitOnFinish ?? false);
-  };
+  }, []);
 
-  const closeCodeUpload = () => setIsCodeUploadOpen(false);
+  const closeCodeUpload = useCallback(() => setIsCodeUploadOpen(false), []);
+  const contextValue = useMemo(
+    () => ({ isCodeUploadOpen, submitOnFinish, openCodeUpload, closeCodeUpload }),
+    [isCodeUploadOpen, submitOnFinish, openCodeUpload, closeCodeUpload]
+  );
 
   return (
-    <UploadProjectContext.Provider
-      value={{ isCodeUploadOpen, submitOnFinish, openCodeUpload, closeCodeUpload }}
-    >
+    <UploadProjectContext.Provider value={contextValue}>
       {isCodeUploadOpen && <UploadCodeModal />}
       {children}
     </UploadProjectContext.Provider>
@@ -423,11 +425,12 @@ export const UploadCodeModal = () => {
       title={t('chat.code-upload.header', 'Import code')}
       onCancel={handleCancel}
       onComplete={handleComplete}
+      hasUnsavedChanges={projectName !== null || projectAttachment !== null}
     >
       <StepModal.Step
         title={t('chat.code-upload.step1-title', 'Import code')}
         nextLabel={t('chat.code-upload.continue-button', 'Continue')}
-        cancelLabel={t('common.cancel', 'Cancel')}
+        cancelLabel={t('form.button.cancel', 'Cancel')}
         disableNext={!projectAttachment || isLoading}
         onNext={validateUploadStep}
       >
@@ -441,7 +444,7 @@ export const UploadCodeModal = () => {
 
       <StepModal.Step
         title={t('chat.code-upload.step2-title', 'Confirm')}
-        nextLabel={t('common.finish', 'Finish')}
+        nextLabel={t('form.button.finish', 'Finish')}
         backLabel={t('form.button.back', 'Back')}
         disableNext={!projectAttachment || isLoading}
       >

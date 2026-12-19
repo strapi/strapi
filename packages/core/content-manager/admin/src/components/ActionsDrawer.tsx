@@ -1,7 +1,7 @@
 import * as React from 'react';
 
 import { WIDTH_SIDE_NAVIGATION, createContext } from '@strapi/admin/strapi-admin';
-import { Portal, Flex, Box, ScrollArea, IconButton } from '@strapi/design-system';
+import { Portal, Flex, Box, ScrollArea, IconButton, useMeasure } from '@strapi/design-system';
 import { CaretDown, CaretUp } from '@strapi/icons';
 import { useIntl } from 'react-intl';
 import { styled } from 'styled-components';
@@ -25,6 +25,7 @@ interface ActionsDrawerContextValue {
   setIsOpen: React.Dispatch<React.SetStateAction<boolean>>;
   hasContent: boolean;
   hasSideNav: boolean;
+  headerRef: (element: HTMLDivElement) => void;
 }
 
 const [ActionsDrawerProvider, useActionsDrawer] = createContext<ActionsDrawerContextValue | null>(
@@ -100,6 +101,24 @@ const DrawerContentInner = styled(ScrollArea)<{ $isOpen: boolean }>`
     ${(props) => props.theme.motion.easings.easeInOutQuad};
   z-index: 1;
   pointer-events: auto;
+
+  /* Radix sets an inline display: table on this div, which lets long content overflow the drawer */
+  & > [data-radix-scroll-area-viewport] > div {
+    display: block !important;
+  }
+`;
+
+/**
+ * The header is always visible, so anything injected into it (e.g. `editView.right-links`)
+ * must not be able to grow past the viewport. Cap it and let it scroll on its own.
+ * Header (<= 20rem + padding) + open content (100vh - 25rem) always fits in 100vh.
+ */
+const DrawerHeaderBody = styled(Flex)`
+  max-height: min(40vh, 20rem);
+  overflow-x: hidden;
+  overflow-y: auto;
+  /* "safe" keeps the top of overflowing content reachable (plain "center" clips it). */
+  align-items: safe center;
 `;
 
 /* -------------------------------------------------------------------------------------------------
@@ -114,6 +133,7 @@ interface RootProps {
 
 const Root = ({ children, hasContent = false, hasSideNav = false }: RootProps) => {
   const [isOpen, setIsOpen] = React.useState(false);
+  const [headerRef, { height: headerHeight }] = useMeasure<HTMLDivElement>();
 
   // Close drawer when there's no content
   React.useEffect(() => {
@@ -128,7 +148,9 @@ const Root = ({ children, hasContent = false, hasSideNav = false }: RootProps) =
       setIsOpen={setIsOpen}
       hasContent={hasContent}
       hasSideNav={hasSideNav}
+      headerRef={headerRef}
     >
+      <Box height={`${headerHeight}px`} shrink={0} data-testid="actions-drawer-spacer" />
       <DrawerContainer $hasSideNav={hasSideNav} $isOpen={isOpen}>
         {children}
       </DrawerContainer>
@@ -174,6 +196,7 @@ const Header = ({ children }: HeaderProps) => {
   const isOpen = ctx?.isOpen ?? false;
   const hasContent = ctx?.hasContent ?? false;
   const setIsOpen = ctx?.setIsOpen;
+  const headerRef = ctx?.headerRef;
   const { formatMessage } = useIntl();
 
   const toggleOpen = () => {
@@ -181,7 +204,7 @@ const Header = ({ children }: HeaderProps) => {
   };
 
   return (
-    <DrawerContent background="neutral0">
+    <DrawerContent ref={headerRef} background="neutral0">
       <Flex
         paddingTop={3}
         paddingBottom={3}
@@ -192,9 +215,9 @@ const Header = ({ children }: HeaderProps) => {
         borderWidth={isOpen ? '1px 0' : '1px 0 0 0'}
         borderColor="neutral150"
       >
-        <Flex flex={1} gap={2} alignItems="center" overflow="hidden">
+        <DrawerHeaderBody flex={1} gap={2} data-testid="actions-drawer-header-body">
           {children}
-        </Flex>
+        </DrawerHeaderBody>
         {hasContent && (
           <ToggleButton
             onClick={toggleOpen}

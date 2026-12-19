@@ -11,6 +11,7 @@ import type {
 export { default as compileStrapi } from './compile';
 export * as factories from './factories';
 export * as ai from './ai';
+export { defineApp } from './define-app';
 
 export const createStrapi = (options: Partial<StrapiOptions> = {}): Core.Strapi => {
   const strapi = new Strapi({
@@ -46,7 +47,9 @@ declare module 'koa' {
     set query(obj: any);
   }
 
-  interface DefaultContextDelegatedResponse
-    extends ContextDelegatedResponseErrorMethods,
-      ContextDelegatedResponseSuccessMethods {}
+  // Keep Koa's context and response types in sync with the helpers registered at runtime in `koa.ts`.
+  // `BaseResponse` and `BaseContext` both extend `DefaultContextDelegatedResponse`, so augmenting it
+  // once covers `ctx.*` and `ctx.response.*`.
+  export interface DefaultContextDelegatedResponse
+    extends ContextDelegatedResponseErrorMethods, ContextDelegatedResponseSuccessMethods {}
 }

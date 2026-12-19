@@ -1,10 +1,11 @@
 import { yup } from '@strapi/utils';
-import _ from 'lodash';
-import { isEmpty, has, isNil, isArray } from 'lodash/fp';
+import _, { isEmpty, has } from 'lodash';
+
 import { getService } from '../utils';
 import actionDomain, { type Action } from '../domain/action';
 import { checkFieldsAreCorrectlyNested, checkFieldsDontHaveDuplicates } from './common-functions';
 import actions from '../domain/action/index';
+import constants from '../services/constants';
 
 const { actionFields } = actions;
 
@@ -12,13 +13,13 @@ const getActionFromProvider = (actionId: string) => {
   return getService('permission').actionProvider.get(actionId);
 };
 
-export const email = yup.string().email().lowercase();
+export const email = yup.string().email().lowercase().max(constants.USER_TEXT_MAX_LENGTH);
 
-export const firstname = yup.string().trim().min(1);
+export const firstname = yup.string().trim().min(1).max(constants.USER_TEXT_MAX_LENGTH);
 
-export const lastname = yup.string();
+export const lastname = yup.string().max(constants.USER_TEXT_MAX_LENGTH);
 
-export const username = yup.string().min(1);
+export const username = yup.string().min(1).max(constants.USER_TEXT_MAX_LENGTH);
 
 export const password = yup
   .string()
@@ -38,14 +39,6 @@ export const password = yup
   .matches(/\d/, '${path} must contain at least one number');
 
 export const roles = yup.array(yup.strapiID()).min(1);
-
-const isAPluginName = yup
-  .string()
-  .test('is-a-plugin-name', 'is not a plugin name', function checkPluginName(value) {
-    return [undefined, 'admin', ...Object.keys(strapi.plugins)].includes(value)
-      ? true
-      : this.createError({ path: this.path, message: `${this.path} is not an existing plugin` });
-  });
 
 export const arrayOfConditionNames = yup
   .array()
@@ -69,11 +62,11 @@ const checkNoDuplicatedPermissions = (permissions: unknown) =>
 const checkNilFields = (action: Action) =>
   function checkNilActionFields(fields: typeof actionFields) {
     // If the parent has no action field, then we ignore this test
-    if (isNil(action)) {
+    if (action == null) {
       return true;
     }
 
-    return actionDomain.appliesToProperty('fields', action) || isNil(fields);
+    return actionDomain.appliesToProperty('fields', action) || fields == null;
   };
 
 const fieldsPropertyValidation = (action: Action) =>
@@ -110,7 +103,7 @@ export const permission = yup
         'action is not an existing permission action',
         function checkActionValidity(actionId) {
           // If the action field is Nil, ignore the test and let the required check handle the error
-          if (isNil(actionId)) {
+          if (actionId == null) {
             return true;
           }
 
@@ -134,11 +127,11 @@ export const permission = yup
             return true;
           }
 
-          if (isNil(action.subjects)) {
-            return isNil(subject);
+          if (action.subjects == null) {
+            return subject == null;
           }
 
-          if (isArray(action.subjects) && !isNil(subject)) {
+          if (Array.isArray(action.subjects) && subject != null) {
             return action.subjects.includes(subject);
           }
 
@@ -154,9 +147,9 @@ export const permission = yup
         function checkPropertiesStructure(properties) {
           // @ts-expect-error yup types
           const action = getActionFromProvider(this.options.parent.action) as any;
-          const hasNoProperties = isEmpty(properties) || isNil(properties);
+          const hasNoProperties = isEmpty(properties) || properties == null;
 
-          if (!has('options.applyToProperties', action)) {
+          if (!has(action, 'options.applyToProperties')) {
             return hasNoProperties;
           }
 
@@ -166,7 +159,7 @@ export const permission = yup
 
           const { applyToProperties } = action.options;
 
-          if (!isArray(applyToProperties)) {
+          if (!Array.isArray(applyToProperties)) {
             return false;
           }
 
@@ -231,7 +224,6 @@ export default {
   username,
   password,
   roles,
-  isAPluginName,
   arrayOfConditionNames,
   permission,
   updatePermissions,

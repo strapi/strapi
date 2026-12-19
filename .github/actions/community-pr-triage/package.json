@@ -8,13 +8,13 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@actions/core": "^1.11.1",
-    "@actions/github": "^6.0.0",
+    "@actions/core": "^2.0.3",
+    "@actions/github": "^8.0.1",
     "@linear/sdk": "^37.0.0",
     "@notionhq/client": "^2.2.15"
   },
   "devDependencies": {
-    "@types/node": "20.19.41",
+    "@types/node": "22.20.0",
     "tsup": "^8.0.0",
     "typescript": "^5.4.0"
   }

@@ -9,6 +9,8 @@ import apiUploadFolder from './api-upload-folder';
 import extensions from './extensions';
 import { createAIMetadataService } from './ai-metadata';
 import { createAIMetadataJobsService } from './ai-metadata-jobs';
+import { createAIMetadataProviderService } from './ai-metadata-provider';
+import { createAssetReferencesService } from './asset-references';
 
 export const services = {
   provider,
@@ -22,4 +24,6 @@ export const services = {
   extensions,
   aiMetadata: createAIMetadataService,
   aiMetadataJobs: createAIMetadataJobsService,
+  aiMetadataProvider: createAIMetadataProviderService,
+  assetReferences: createAssetReferencesService,
 };
