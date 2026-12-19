@@ -19,6 +19,8 @@ The `strapi` CLI then shows the `strapi dep` commands.
 - Node.js and the package manager of the project (npm, Yarn or pnpm) on the `PATH` of a login shell.
 - A process manager that restarts Strapi, for example PM2 or systemd.
 
+On a new Ubuntu server, `strapi dep provision` installs all of this for you. See [Provision a server](#provision-a-server).
+
 ## Get started
 
 1. Create a deploy file. The command asks for the repository, the server and the restart command.
@@ -33,6 +35,61 @@ The `strapi` CLI then shows the `strapi dep` commands.
    ```bash
    npx strapi dep deploy
    ```
+
+## Provision a server
+
+`strapi dep provision` turns a new Ubuntu server (22.04 or newer) into one that runs Strapi. It connects as `root` with your SSH key, then:
+
+1. Updates and upgrades the packages, and installs git, rsync, build tools, Caddy and fail2ban.
+2. Turns off SSH password logins, if `root` has a key in `~/.ssh/authorized_keys`.
+3. Turns on the firewall, and allows SSH, HTTP and HTTPS.
+4. Creates the `deployer` user, with a sudo password and your SSH keys, and prints its public key. Add this key as a read-only deploy key of your git repository.
+5. Installs Node.js from NodeSource, and turns on Corepack for Yarn and pnpm.
+6. Installs PostgreSQL, MySQL or MariaDB, and creates a database and a user that can use only this database.
+7. Configures Caddy as an HTTPS reverse proxy for your domain. Caddy gets the certificate.
+8. Creates a systemd service that runs `npm run start` in the current release, and lets `deployer` restart it without a password.
+9. Creates `<deploy_path>/shared/.env` with new secrets and the database settings. If the file exists, it stays as it is.
+
+Configure the host for the provision and the deploys:
+
+```ts
+import { host } from '@strapi/deployer';
+
+host('production')
+  .setHostname('203.0.113.10')
+  .setRemoteUser('deployer')
+  .set('deploy_path', '~/strapi')
+  .set('domain', 'cms.example.com')
+  .set('db_type', 'postgresql')
+  .set('sudo_password', process.env.SUDO_PASSWORD)
+  .set('restart_command', 'sudo systemctl restart strapi');
+```
+
+Then provision the server and deploy:
+
+```bash
+SUDO_PASSWORD=… npx strapi dep provision
+npx strapi dep deploy
+```
+
+The provision asks for each option that you did not set. At the end of the questions, it prints the answers as code for your deploy file. You can run the provision again: each step checks what exists first. `~` in `deploy_path` is the home of `deployer`.
+
+| Option           | Default                    | What it does                                                                 |
+| ---------------- | -------------------------- | ---------------------------------------------------------------------------- |
+| `domain`         | asked                      | Domain that Caddy serves. Point its DNS to the server before the provision.  |
+| `db_type`        | asked                      | `postgresql`, `mysql`, `mariadb` or `none`. With `none`, Strapi uses SQLite. |
+| `db_name`        | asked, `strapi`            | Database name.                                                               |
+| `db_user`        | asked, `strapi`            | Database user.                                                               |
+| `db_password`    | from `shared/.env`, or new | Database password. If you give none, the provision generates one.            |
+| `sudo_password`  | asked                      | Password of `deployer` for sudo. Required to create the user.                |
+| `node_version`   | `22`                       | Major version of Node.js.                                                    |
+| `app_port`       | `1337`                     | Port that Strapi listens on, on `127.0.0.1` only.                            |
+| `service_name`   | `strapi`                   | Name of the systemd service.                                                 |
+| `provision_user` | `root`                     | User that the provision connects as.                                         |
+
+Each step is a task that you can run alone, for example `strapi dep provision:website`. `provision:ssh_copy_id` adds your public key to `deployer`. `logs:access`, `logs:caddy` and `logs:service` show the logs.
+
+Strapi runs behind Caddy, so tell it to trust the proxy. In `config/server.ts`, set `url: env('PUBLIC_URL')` and `proxy: true`. The provision puts `PUBLIC_URL` in `shared/.env`.
 
 ## Deploy file
 
@@ -101,6 +158,7 @@ Tasks, `run` and `config` accept a host selector, for example `stage=production`
 | `strapi dep rollback`        | Points `current` to the previous release.                  |
 | `strapi dep releases`        | Shows the releases.                                        |
 | `strapi dep deploy:unlock`   | Removes the deploy lock after an interrupted deploy.       |
+| `strapi dep provision`       | Sets up a new Ubuntu server to run Strapi.                 |
 | `strapi dep <task>`          | Runs any task, for example `strapi dep notify`.            |
 | `strapi dep run "<command>"` | Runs a shell command on the hosts, in the current release. |
 | `strapi dep ssh [host]`      | Opens a shell on a host, in the current release.           |

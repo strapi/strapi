@@ -68,7 +68,15 @@ export const buildSshArguments = async (host: Host): Promise<string[]> => {
  */
 export const getShell = async (host: Host): Promise<string[]> => {
   const defaultShell = host.isLocal ? 'bash -s' : 'bash -ls';
-  return splitCommandLine(await host.config.getOr<string>('shell', defaultShell));
+  const shell = splitCommandLine(await host.config.getOr<string>('shell', defaultShell));
+  const become = await host.config.getOr<string | undefined>('become', undefined);
+
+  // `become` runs the shell as another user through sudo, as Deployer does.
+  if (become && become !== (await host.getRemoteUser())) {
+    return ['sudo', '-H', '-u', become, ...shell];
+  }
+
+  return shell;
 };
 
 /**

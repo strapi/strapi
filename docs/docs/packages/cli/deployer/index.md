@@ -5,7 +5,7 @@ description: 'The strapi dep commands: zero-downtime deploys to your own servers
 package: '@strapi/deployer'
 status: draft
 review_notes:
-  - Written with phase 1 of the package (core engine, commands, Strapi recipe). Server provisioning comes in a later phase.
+  - Written with the core engine, the commands, the Strapi recipe and the provision recipe. Check the provision steps against a real server before you remove the status.
 ---
 
 ## Purpose
@@ -38,10 +38,12 @@ The package is optional. `@strapi/strapi` does not depend on it. A project insta
 
 ## Recipes
 
-Deployer has a recipe per framework. This package has one target, so the Strapi recipe loads automatically and users never import it. The code keeps two files, so the port stays easy to compare with Deployer:
+Deployer has a recipe per framework. This package has one target, so the Strapi recipe loads automatically and users never import it. The code keeps three files, so the port stays easy to compare with Deployer:
 
 - [`recipes/common.ts`](https://github.com/strapi/strapi/blob/develop/packages/cli/deployer/src/recipes/common.ts) is a port of Deployer's `recipe/common.php` and `recipe/deploy/*`. The layout on a host is `.dep/` (lock, release log, git mirror), `releases/<n>`, `shared/` and the `current` symlink. `deploy:lock` creates the lock file with `set -C` (noclobber), so two deploys cannot both take it. When a deploy fails, the fail hooks remove the lock only if this deploy took it, and mark the new release with `BAD_RELEASE` if it is not live. `deploy:symlink` adds each release that goes live to `.dep/published_releases`. A rollback only picks a release from that list, so a release that failed, even one interrupted before the fail hooks ran, is never a target. A host without the list (deployed by an earlier version) treats every release as published, and only `BAD_RELEASE` excludes a release. `deploy:lock` fails with an error, not a lock message, when it cannot create the lock file. `deploy:cleanup` never deletes the live release, and refuses a `keep_releases` that is not a whole number.
 - [`recipes/strapi.ts`](https://github.com/strapi/strapi/blob/develop/packages/cli/deployer/src/recipes/strapi.ts) registers the common flow, then adds `deps:install`, `strapi:build`, `strapi:check_env` and `strapi:restart`. It shares `.env`, `public/uploads` and `.tmp`. `.tmp` holds the default SQLite database, so it must survive each release. `restart_command` is required: the recipe does not pick a process manager. With `build_strategy: local`, `strapi:build_local` builds once on this machine and `strapi:update_code` uploads the release with rsync. Each host still installs its own `node_modules`, because native modules such as `sharp` are built for the system of the host.
+
+- [`recipes/provision.ts`](https://github.com/strapi/strapi/blob/develop/packages/cli/deployer/src/recipes/provision.ts) is a port of Deployer's `recipe/provision`. The Strapi recipe registers it, so `strapi dep provision` is always available. Every task first sets `remote_user` to `provision_user` (`root`). Deployer's PHP steps become Node.js steps: Node.js from NodeSource with Corepack, Caddy as a reverse proxy, a systemd service that runs `npm run start` in `current`, a sudoers rule that lets `deployer` restart only that service, and `shared/.env` with new secrets. [`recipes/provision/templates.ts`](https://github.com/strapi/strapi/blob/develop/packages/cli/deployer/src/recipes/provision/templates.ts) validates the options and renders each file and SQL script, without running commands. The unit tests cover it. Files go to the host through a quoted heredoc, so the shell expands nothing in them. Passwords use the `secret` run option, so they never show in the output.
 
 Deployer's contrib recipes (Slack, Cloudflare, Sentry and others) are not ported. The package README shows each one as a short task in the deploy file.
 
@@ -52,11 +54,13 @@ Deployer's contrib recipes (Slack, Cloudflare, Sentry and others) are not ported
 - Verbosity is `-V`, `-VV`, `-VVV`, because `strapi -v` prints the version.
 - The API is async: deploy files `await` `run()`, `get()`, `test()` and the other functions.
 - Deployer checks the lock and writes it in two commands, and its fail hook always removes the lock. This port takes the lock in one command, removes it on failure only when it holds it, and rolls back only to releases that went live.
+- The provision targets Node.js instead of PHP. It also fixes some Deployer behaviour: the firewall allows the port that `sshd -T` reports instead of port 22, SSH hardening goes in `sshd_config.d` and is checked with `sshd -t`, the database user gets rights on its own database only, and each database step connects as the provision user, so it also works alone.
+- `become(user)` and the `become` option run commands through `sudo -H -u <user>`, as in Deployer.
 - `commandSupportsOption` reads `--help` before `man`. Minimal Ubuntu images ship a `man` stub that exits with code 0 and hides the option.
 
 ## Tests
 
-- Unit tests (`*.vitest.test.ts`) cover the config, selectors, the task order, SSH arguments and the YAML format. [`deploy-localhost.vitest.test.ts`](https://github.com/strapi/strapi/blob/develop/packages/cli/deployer/src/__tests__/deploy-localhost.vitest.test.ts) runs the common recipe against localhost with a local git repository.
+- Unit tests (`*.vitest.test.ts`) cover the config, selectors, the task order, SSH arguments, the YAML format and the provision templates. [`deploy-localhost.vitest.test.ts`](https://github.com/strapi/strapi/blob/develop/packages/cli/deployer/src/__tests__/deploy-localhost.vitest.test.ts) runs the common recipe against localhost with a local git repository.
 - [`tests/cli/tests/deployer`](https://github.com/strapi/strapi/tree/develop/tests/cli/tests/deployer) runs `strapi dep` in a generated app.
 
 ## Related

@@ -16,6 +16,8 @@ export class Task {
 
   isHidden = false;
 
+  isVerbose = false;
+
   limitValue?: number;
 
   selector?: string;
@@ -77,6 +79,14 @@ export class Task {
    */
   hidden(hidden = true) {
     this.isHidden = hidden;
+    return this;
+  }
+
+  /**
+   * Prints the output of the task's commands as they run, at any verbosity.
+   */
+  verbose(verbose = true) {
+    this.isVerbose = verbose;
     return this;
   }
 

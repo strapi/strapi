@@ -7,6 +7,7 @@ export {
   askChoice,
   askConfirmation,
   askHiddenResponse,
+  become,
   before,
   cd,
   commandExist,
