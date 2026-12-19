@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
 import {
   documents,
   queryDb,
+  scaffoldComponent,
   scaffoldConfig,
   scaffoldContentType,
   stopAllServers,
@@ -31,6 +32,9 @@ import {
 const TARGET_UID: UID.ContentType = 'api::mcp-shape-target.mcp-shape-target';
 const SOURCE_UID: UID.ContentType = 'api::mcp-shape-source.mcp-shape-source';
 const LOCALIZED_UID: UID.ContentType = 'api::mcp-shape-localized.mcp-shape-localized';
+// Dynamic-zone component carrying a relation, so nested `populate` under `on` (the
+// canonical dynamic-zone/morph fragment shape) has something real to inline against.
+const HERO_UID: UID.Component = 'mcp-shape-blocks.hero';
 
 const CM_READ_ACTION = 'plugin::content-manager.explorer.read';
 
@@ -74,6 +78,14 @@ describe('MCP content-manager relation shaping (api)', () => {
     ctx = await setupApp({
       name: 'mcp-cm-shaping',
       scaffold(app) {
+        scaffoldComponent(app, {
+          uid: HERO_UID,
+          displayName: 'hero',
+          attributes: {
+            label: { type: 'string' },
+            author: { type: 'relation', relation: 'oneToOne', target: TARGET_UID },
+          },
+        });
         scaffoldContentType(app, {
           singularName: 'mcp-shape-target',
           pluralName: 'mcp-shape-targets',
@@ -95,6 +107,7 @@ describe('MCP content-manager relation shaping (api)', () => {
             // morphToMany is the runtime relation kind `relations.isAnyToMany` ignores — the
             // output schema used to declare a single object here while the runtime returns an array.
             morphTargets: { type: 'relation', relation: 'morphToMany' },
+            blocks: { type: 'dynamiczone', components: [HERO_UID] },
           },
         });
         scaffoldContentType(app, {
@@ -169,11 +182,12 @@ describe('MCP content-manager relation shaping (api)', () => {
     subject: string,
     // null → all fields permitted (admin "all fields" semantics)
     fields: string[] | null,
-    locales?: string[]
+    locales?: string[],
+    conditions: string[] = []
   ): AdminPermission => ({
     action: CM_READ_ACTION,
     subject,
-    conditions: [],
+    conditions,
     properties: { fields, ...(locales !== undefined ? { locales } : {}) },
   });
 
@@ -401,5 +415,381 @@ describe('MCP content-manager relation shaping (api)', () => {
         { documentId: document.documentId, locale: 'it', status: 'published' },
       ])
     );
+  });
+
+  // ---------------------------------------------------------------------------
+  // Explicit `populate` propagation (regression: populateFromQuery ignored the
+  // caller's `populate` and reduced it to {} before it ever reached the Document Service)
+  // ---------------------------------------------------------------------------
+
+  describe('explicit populate propagation', () => {
+    test('get tool inlines a relation named via an array populate spec', async () => {
+      const { source, target1 } = await seedSourceWithRelations();
+
+      const token = await createSourceReadToken();
+      await mcp.initializeSession(token.accessKey);
+
+      const response = await mcp.callTool(token.accessKey, 'get_mcp-shape-source', {
+        documentId: source.documentId,
+        populate: ['oneTarget'],
+      });
+
+      expectSuccessfulToolCall(response);
+      const data = response.result?.structuredContent?.data as Record<string, unknown>;
+      // Previously: populate reached the Document Service as `{}`, so oneTarget stayed an
+      // identity-only stub ({ documentId }) even though inlining was requested.
+      expect(data.oneTarget).toMatchObject({ documentId: target1.documentId, name: 'Target 1' });
+      // The token's TARGET_UID permission is restricted to ['name'] — secret must not leak.
+      expect(data.oneTarget).not.toHaveProperty('secret');
+    });
+
+    test('get tool inlines relations when populate is the "*" wildcard', async () => {
+      const { source, target1 } = await seedSourceWithRelations();
+
+      const token = await createSourceReadToken();
+      await mcp.initializeSession(token.accessKey);
+
+      const response = await mcp.callTool(token.accessKey, 'get_mcp-shape-source', {
+        documentId: source.documentId,
+        populate: '*',
+      });
+
+      expectSuccessfulToolCall(response);
+      const data = response.result?.structuredContent?.data as Record<string, unknown>;
+      expect(data.oneTarget).toMatchObject({ documentId: target1.documentId, name: 'Target 1' });
+    });
+
+    test('get tool honors a nested populate spec with per-relation fields', async () => {
+      const { source, target1 } = await seedSourceWithRelations();
+
+      const token = await createSourceReadToken();
+      await mcp.initializeSession(token.accessKey);
+
+      const response = await mcp.callTool(token.accessKey, 'get_mcp-shape-source', {
+        documentId: source.documentId,
+        populate: { oneTarget: { fields: ['name'] } },
+      });
+
+      expectSuccessfulToolCall(response);
+      const data = response.result?.structuredContent?.data as Record<string, unknown>;
+      expect(data.oneTarget).toMatchObject({ documentId: target1.documentId, name: 'Target 1' });
+    });
+
+    test('list tool inlines a relation named via an array populate spec', async () => {
+      const { source, target1 } = await seedSourceWithRelations();
+
+      const token = await createSourceReadToken();
+      await mcp.initializeSession(token.accessKey);
+
+      const response = await mcp.callTool(token.accessKey, 'list_mcp-shape-source', {
+        populate: ['oneTarget'],
+      });
+
+      expectSuccessfulToolCall(response);
+      const results = response.result?.structuredContent?.results as Array<Record<string, unknown>>;
+      const found = results.find((entry) => entry.documentId === source.documentId);
+      expect(found?.oneTarget).toMatchObject({ documentId: target1.documentId, name: 'Target 1' });
+    });
+
+    test('get tool still returns identity-only stubs when populate is omitted (default unchanged)', async () => {
+      const { source, target1 } = await seedSourceWithRelations();
+
+      const token = await createSourceReadToken();
+      await mcp.initializeSession(token.accessKey);
+
+      const response = await mcp.callTool(token.accessKey, 'get_mcp-shape-source', {
+        documentId: source.documentId,
+      });
+
+      expectSuccessfulToolCall(response);
+      const data = response.result?.structuredContent?.data as Record<string, unknown>;
+      expect(data.oneTarget).toEqual({ documentId: target1.documentId });
+    });
+
+    test('get tool falls back to an identity stub when the token has NO permission on the target type', async () => {
+      const { source, target1 } = await seedSourceWithRelations();
+
+      // Read is granted on the SOURCE type only — zero permission of any kind on TARGET_UID,
+      // as opposed to the field-restricted (['name']) token used elsewhere in this block.
+      const token = await createAdminToken([readPermission(SOURCE_UID, null)]);
+      await mcp.initializeSession(token.accessKey);
+
+      const response = await mcp.callTool(token.accessKey, 'get_mcp-shape-source', {
+        documentId: source.documentId,
+        populate: ['oneTarget'],
+      });
+
+      // Inlining is opt-in via `populate`, but createInlineRelationResolver's type-level
+      // `cannot.read()` check on the target type still gates it — no permission at all on
+      // TARGET_UID must degrade to the identity-only stub, not an error and not a partial leak.
+      expectSuccessfulToolCall(response);
+      const data = response.result?.structuredContent?.data as Record<string, unknown>;
+      expect(data.oneTarget).toEqual({ documentId: target1.documentId });
+
+      const serialized = JSON.stringify(response.result?.structuredContent);
+      expect(serialized).not.toContain('Target 1');
+      expect(serialized).not.toContain('SECRET-');
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Nested relation filters — scope-cut regression (relation-target field exposure)
+  // ---------------------------------------------------------------------------
+
+  describe('nested relation filters are rejected (scope cut)', () => {
+    test('filtering on a related entry field is rejected by input validation', async () => {
+      await seedSourceWithRelations();
+
+      const token = await createSourceReadToken();
+      await mcp.initializeSession(token.accessKey);
+
+      const response = await mcp.callTool(token.accessKey, 'list_mcp-shape-source', {
+        filters: { oneTarget: { secret: { $eq: 'SECRET-target-1' } } },
+      });
+
+      // Previously: the schema accepted this and returned the matching source, exposing
+      // the target's `secret` value through result membership even though the token's
+      // TARGET_UID permission never granted read access to `secret`.
+      expect(response.result?.isError).toBe(true);
+    });
+
+    test('filtering on a top-level scalar field still works', async () => {
+      const { source } = await seedSourceWithRelations();
+
+      const token = await createSourceReadToken();
+      await mcp.initializeSession(token.accessKey);
+
+      const response = await mcp.callTool(token.accessKey, 'list_mcp-shape-source', {
+        filters: { name: { $eq: 'Source' } },
+      });
+
+      expectSuccessfulToolCall(response);
+      const results = response.result?.structuredContent?.results as Array<Record<string, unknown>>;
+      expect(results.map((entry) => entry.documentId)).toContain(source.documentId);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Dynamic-zone / morph "on" fragments — regression for the inline-path matcher
+  // ---------------------------------------------------------------------------
+
+  describe('dynamic-zone "on" fragment inlining', () => {
+    const seedSourceWithDynamicZoneBlock = async () => {
+      const target = await documents<Document>(ctx.server, TARGET_UID, 'create', {
+        data: { name: 'Block Author', secret: 'SECRET-block-author' },
+      });
+
+      const source = await documents<Document>(ctx.server, SOURCE_UID, 'create', {
+        data: {
+          name: 'Source with block',
+          blocks: [{ __component: HERO_UID, label: 'Hero label', author: target.documentId }],
+        },
+      });
+
+      return { source, target };
+    };
+
+    test('get tool inlines a relation nested under a dynamic-zone "on" fragment', async () => {
+      const { source, target } = await seedSourceWithDynamicZoneBlock();
+
+      const token = await createSourceReadToken();
+      await mcp.initializeSession(token.accessKey);
+
+      const response = await mcp.callTool(token.accessKey, 'get_mcp-shape-source', {
+        documentId: source.documentId,
+        populate: { blocks: { on: { [HERO_UID]: { populate: ['author'] } } } },
+      });
+
+      expectSuccessfulToolCall(response);
+      const data = response.result?.structuredContent?.data as Record<string, unknown>;
+      const blocks = data.blocks as Array<Record<string, unknown>>;
+      expect(blocks).toHaveLength(1);
+      // Previously: the inline-path matcher only followed a direct `populate` key, never
+      // descending into `on` fragments, so `author` stayed an identity-only stub here.
+      expect(blocks[0].author).toMatchObject({
+        documentId: target.documentId,
+        name: 'Block Author',
+      });
+      expect(blocks[0].author).not.toHaveProperty('secret');
+    });
+
+    test('get tool never fetches the dynamic-zone relation when only "blocks" is populated', async () => {
+      const { source } = await seedSourceWithDynamicZoneBlock();
+
+      const token = await createSourceReadToken();
+      await mcp.initializeSession(token.accessKey);
+
+      // `populate: ['blocks']` populates the dynamic zone container itself, but does not
+      // reach into a component's own relations — a dynamic zone only accepts nested
+      // populate wrapped in `on` (disambiguating by component type), which is exactly
+      // what the "on fragment" test above exercises. Without it, the Document Service
+      // never fetches `author` at all, so it is absent, not merely an un-inlined stub.
+      const response = await mcp.callTool(token.accessKey, 'get_mcp-shape-source', {
+        documentId: source.documentId,
+        populate: ['blocks'],
+      });
+
+      expectSuccessfulToolCall(response);
+      const data = response.result?.structuredContent?.data as Record<string, unknown>;
+      const blocks = data.blocks as Array<Record<string, unknown>>;
+      expect(blocks).toHaveLength(1);
+      expect(blocks[0]).not.toHaveProperty('author');
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Explicit populate / fields vs. permission conditions and status
+  // ---------------------------------------------------------------------------
+
+  describe('explicit populate and fields keep the permission check and status intact', () => {
+    const IS_CREATOR = 'admin::is-creator';
+
+    const getAdminId = async () => {
+      const res = await rq.get('/admin/users/me');
+      expect(res.status).toBe(200);
+      return res.body.data.id as number;
+    };
+
+    const setCreator = (documentId: string, adminId: number) =>
+      queryDb(ctx.server, SOURCE_UID, 'update', {
+        where: { documentId },
+        data: { createdBy: adminId },
+      });
+
+    test('get tool lets an is-creator grant read its own document with an explicit populate', async () => {
+      const { source, target1 } = await seedSourceWithRelations();
+      await setCreator(source.documentId, await getAdminId());
+
+      const token = await createAdminToken([
+        readPermission(SOURCE_UID, null, undefined, [IS_CREATOR]),
+        readPermission(TARGET_UID, ['name']),
+      ]);
+      await mcp.initializeSession(token.accessKey);
+
+      // Previously: explicit populate skipped the populate-builder, so `createdBy` was not
+      // loaded and the is-creator condition denied the creator its own document.
+      for (const args of [
+        { populate: ['oneTarget'] },
+        { populate: ['oneTarget'], fields: ['name'] },
+        { populate: { oneTarget: { fields: ['name'] } } },
+      ]) {
+        const response = await mcp.callTool(token.accessKey, 'get_mcp-shape-source', {
+          documentId: source.documentId,
+          ...args,
+        });
+
+        expectSuccessfulToolCall(response);
+        const data = response.result?.structuredContent?.data as Record<string, unknown>;
+        expect(data.oneTarget).toMatchObject({ documentId: target1.documentId, name: 'Target 1' });
+        // createdBy was loaded for the check only: the response matches the request.
+        expect(data).not.toHaveProperty('createdBy');
+      }
+    });
+
+    test('get tool still denies an is-creator grant a document it did not create', async () => {
+      // Created without a creator: the is-creator condition cannot match.
+      const { source } = await seedSourceWithRelations();
+
+      const token = await createAdminToken([
+        readPermission(SOURCE_UID, null, undefined, [IS_CREATOR]),
+        readPermission(TARGET_UID, ['name']),
+      ]);
+      await mcp.initializeSession(token.accessKey);
+
+      const response = await mcp.callTool(token.accessKey, 'get_mcp-shape-source', {
+        documentId: source.documentId,
+        populate: ['oneTarget'],
+      });
+
+      expect(response.result?.isError).toBe(true);
+      expect(JSON.stringify(response.result)).not.toContain('Target 1');
+    });
+
+    test('fields keeps the computed status of a published, then edited document', async () => {
+      const localized = (
+        method: 'create' | 'update' | 'publish',
+        params: Record<string, unknown>
+      ) => documents<Document>(ctx.server, LOCALIZED_UID, method, params);
+
+      const document = await localized('create', { data: { title: 'v1' }, locale: 'en' });
+      await localized('publish', { documentId: document.documentId, locale: 'en' });
+      // Status 'modified' relies on draft.updatedAt > published.updatedAt — make the gap unambiguous.
+      await new Promise((resolve) => {
+        setTimeout(resolve, 50);
+      });
+      await localized('update', {
+        documentId: document.documentId,
+        locale: 'en',
+        data: { title: 'v2' },
+      });
+
+      const token = await createAdminToken([readPermission(LOCALIZED_UID, ['title'], ['en'])]);
+      await mcp.initializeSession(token.accessKey);
+
+      // Previously: `fields: ['title']` dropped publishedAt/updatedAt from the fetched rows, so
+      // the status computation treated the document as a draft.
+      const listResponse = await mcp.callTool(token.accessKey, 'list_mcp-shape-localized', {
+        locale: 'en',
+        fields: ['title'],
+      });
+      expectSuccessfulToolCall(listResponse);
+      const results = listResponse.result?.structuredContent?.results as Array<
+        Record<string, unknown>
+      >;
+      const listed = results.find((entry) => entry.documentId === document.documentId);
+      expect(listed).toMatchObject({ title: 'v2', status: 'modified' });
+      // Fetched for the status only: not part of the requested projection.
+      expect(listed).not.toHaveProperty('publishedAt');
+      expect(listed).not.toHaveProperty('updatedAt');
+
+      const getResponse = await mcp.callTool(token.accessKey, 'get_mcp-shape-localized', {
+        documentId: document.documentId,
+        locale: 'en',
+        fields: ['title'],
+      });
+      expectSuccessfulToolCall(getResponse);
+      const structured = getResponse.result?.structuredContent as
+        | {
+            data: Record<string, unknown>;
+            meta: { availableStatus: Array<Record<string, unknown>> };
+          }
+        | undefined;
+      expect(structured).toBeDefined();
+      const { data, meta } = structured!;
+      expect(data).toMatchObject({ title: 'v2', status: 'modified' });
+      expect(data).not.toHaveProperty('publishedAt');
+      expect(data).not.toHaveProperty('updatedAt');
+      // The other version is the published row, not a second draft.
+      expect(meta.availableStatus[0].publishedAt).not.toBeNull();
+    });
+
+    test('nested populate filters and sort are rejected for a field the role cannot read', async () => {
+      const { source } = await seedSourceWithRelations();
+
+      // The role can read the target's `name`, but not its `secret`.
+      const token = await createSourceReadToken();
+      await mcp.initializeSession(token.accessKey);
+
+      // Previously: nested filters/sort were checked against the SOURCE type's fields, so
+      // they could probe the target's `secret` through result membership or order.
+      for (const populate of [
+        { oneTarget: { filters: { secret: { $eq: 'SECRET-target-1' } } } },
+        { manyTargets: { sort: ['secret:asc'] } },
+        // Deeper: a dynamic-zone fragment's relation to the same target type.
+        {
+          blocks: {
+            on: { [HERO_UID]: { populate: { author: { filters: { secret: { $null: false } } } } } },
+          },
+        },
+      ]) {
+        const response = await mcp.callTool(token.accessKey, 'get_mcp-shape-source', {
+          documentId: source.documentId,
+          populate,
+        });
+
+        expect(response.result?.isError).toBe(true);
+        expect(JSON.stringify(response.result)).not.toContain('SECRET-');
+      }
+    });
   });
 });
