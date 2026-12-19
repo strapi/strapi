@@ -58,6 +58,43 @@ interface DevelopOptions extends CLIContext {
 // first start. A worker that failed before its server listened does not count.
 const RESTART_ENV = 'STRAPI_DEVELOP_RESTART';
 
+// Set by the primary on workers of a TypeScript project: the worker asks the primary to compile
+// instead of compiling itself. The primary outlives the workers, so it keeps what it parsed
+// (mostly the declaration files of the dependencies) from one compile to the next.
+const COMPILE_IN_PRIMARY_ENV = 'STRAPI_DEVELOP_COMPILE_IN_PRIMARY';
+
+type CompileRequest = { type: 'compile-ts' };
+type CompileResult = { type: 'compile-ts-result'; error?: string };
+
+const isCompileRequest = (message: unknown): message is CompileRequest =>
+  (message as CompileRequest | undefined)?.type === 'compile-ts';
+
+const isCompileResult = (message: unknown): message is CompileResult =>
+  (message as CompileResult | undefined)?.type === 'compile-ts-result';
+
+/**
+ * Compiles in the primary, with diagnostics. Rejects with the error the compile threw there.
+ */
+const compileInPrimary = () =>
+  new Promise<void>((resolve, reject) => {
+    const onMessage = (message: unknown) => {
+      if (!isCompileResult(message)) {
+        return;
+      }
+
+      process.off('message', onMessage);
+
+      if (message.error === undefined) {
+        resolve();
+      } else {
+        reject(new Error(message.error));
+      }
+    };
+
+    process.on('message', onMessage);
+    process.send!({ type: 'compile-ts' } satisfies CompileRequest);
+  });
+
 /**
  * `--open` opens the admin once per `strapi develop` session: restarted workers fall back to the
  * default behaviour. `--no-open` applies to every start.
@@ -88,16 +125,40 @@ const develop = async ({
       return;
     }
 
-    if (tsconfig?.config) {
+    // Kept for the whole session: a compile after the first one only parses the files that changed
+    const compiler = tsconfig?.config ? tsUtils().createCompiler() : undefined;
+    // Compiles one at a time: they all clean and write the same dist directory
+    let lastCompile: Promise<void> = Promise.resolve();
+
+    const compileTs = (ignoreDiagnostics: boolean) => {
+      const run = async () => {
+        await cleanupDistDirectory({
+          appDir: cwd,
+          distDir: tsconfig?.config?.options?.outDir,
+          logger,
+          timer,
+        });
+        await compiler!.compile(cwd, { configOptions: { ignoreDiagnostics } });
+      };
+
+      lastCompile = lastCompile.then(run, run);
+      return lastCompile;
+    };
+
+    const fork = (env: Record<string, string> = {}) => {
+      const workerEnv = compiler ? { ...env, [COMPILE_IN_PRIMARY_ENV]: 'true' } : env;
+
+      if (Object.keys(workerEnv).length > 0) {
+        cluster.fork(workerEnv);
+      } else {
+        cluster.fork();
+      }
+    };
+
+    if (compiler) {
       // Build without diagnostics in case schemas have changed
-      await cleanupDistDirectory({
-        appDir: cwd,
-        distDir: tsconfig?.config?.options?.outDir,
-        logger,
-        timer,
-      });
       try {
-        await tsUtils().compile(cwd, { configOptions: { ignoreDiagnostics: true } });
+        await compileTs(true);
       } catch (err: unknown) {
         logger.error(`Error during initial TypeScript compilation: ${(err as Error).message}`);
         // We don't return here because we want to attempt to start the server even if the initial compilation fails, as it can be fixed while the server is running
@@ -147,22 +208,27 @@ const develop = async ({
     let hasStarted = false;
 
     cluster.on('message', async (worker, message) => {
+      if (isCompileRequest(message)) {
+        let error: string | undefined;
+        try {
+          await compileTs(false);
+        } catch (err: unknown) {
+          error = err instanceof Error ? err.message : String(err);
+        }
+        worker.send({ type: 'compile-ts-result', error } satisfies CompileResult);
+        return;
+      }
+
       switch (message) {
         case 'started': {
           hasStarted = true;
           break;
         }
         case 'reload': {
-          if (tsconfig?.config) {
+          if (compiler) {
             try {
               // Build without diagnostics in case schemas have changed
-              await cleanupDistDirectory({
-                appDir: cwd,
-                distDir: tsconfig?.config?.options?.outDir,
-                logger,
-                timer,
-              });
-              await tsUtils().compile(cwd, { configOptions: { ignoreDiagnostics: true } });
+              await compileTs(true);
             } catch (err: unknown) {
               const message = err instanceof Error ? err.message : String(err);
               logger.error(`Error during TypeScript compilation on reload: ${message}`);
@@ -176,9 +242,9 @@ const develop = async ({
         case 'killed': {
           logger.debug('cluster has the killed message, forking the cluster');
           if (hasStarted) {
-            cluster.fork({ [RESTART_ENV]: 'true' });
+            fork({ [RESTART_ENV]: 'true' });
           } else {
-            cluster.fork();
+            fork();
           }
           break;
         }
@@ -191,7 +257,7 @@ const develop = async ({
       }
     });
 
-    cluster.fork();
+    fork();
   }
 
   if (cluster.isWorker) {
@@ -326,13 +392,17 @@ const develop = async ({
         timer.start('compilingTS');
         compilingTsSpinner.start();
 
-        await cleanupDistDirectory({
-          appDir: cwd,
-          distDir: tsconfig?.config?.options?.outDir,
-          logger,
-          timer,
-        });
-        await tsUtils().compile(cwd, { configOptions: { ignoreDiagnostics: false } });
+        if (process.env[COMPILE_IN_PRIMARY_ENV] === 'true' && process.send) {
+          await compileInPrimary();
+        } else {
+          await cleanupDistDirectory({
+            appDir: cwd,
+            distDir: tsconfig?.config?.options?.outDir,
+            logger,
+            timer,
+          });
+          await tsUtils().compile(cwd, { configOptions: { ignoreDiagnostics: false } });
+        }
 
         const compilingDuration = timer.end('compilingTS');
         compilingTsSpinner.text = `Compiling TS (${prettyTime(compilingDuration)})`;
