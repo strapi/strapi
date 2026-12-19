@@ -87,6 +87,7 @@ const createStrapiMock = ({
           },
           extensions: {
             signFileUrlsOnDocumentService: jest.fn(),
+            refreshBlocksImagesOnDocumentService: jest.fn(),
           },
           aiMetadataProvider: {
             hasProvider,
