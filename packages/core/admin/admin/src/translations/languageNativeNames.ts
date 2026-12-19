@@ -28,7 +28,7 @@ export const languageNativeNames = {
   pt: 'Português (Portugal)',
   ru: 'Русский',
   sk: 'Slovenčina',
-  sv: 'Swedish',
+  sv: 'Svenska',
   th: 'ไทย',
   tr: 'Türkçe',
   uk: 'Українська',
