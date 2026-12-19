@@ -1,6 +1,6 @@
 import { Command } from 'commander';
 
-import { commands as strapiCommands } from './commands';
+import { commands as strapiCommands, cloudCommands } from './commands';
 
 import { createLogger } from './utils/logger';
 import { loadTsConfig, type TsConfig } from './utils/tsconfig';
@@ -48,6 +48,22 @@ const createCLI = async (argv: string[], command = new Command()) => {
       if (subCommand) {
         command.addCommand(subCommand);
       }
+    } catch (e) {
+      console.error(`Failed to load command`, e);
+    }
+  }
+
+  // Cloud commands are only needed when the CLI doesn't run one of the commands above
+  const commandName = argv.slice(2).find((arg) => !arg.startsWith('-'));
+  const isStrapiCommand =
+    commandName !== undefined &&
+    command.commands.some(
+      (cmd) => cmd.name() === commandName || cmd.aliases().includes(commandName)
+    );
+
+  if (!isStrapiCommand) {
+    try {
+      await cloudCommands({ command, argv, ctx });
     } catch (e) {
       console.error(`Failed to load command`, e);
     }
