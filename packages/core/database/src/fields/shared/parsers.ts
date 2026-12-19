@@ -10,6 +10,8 @@ const isDate = (value: unknown): value is Date => {
 const DATE_REGEX = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/;
 const PARTIAL_DATE_REGEX = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])/g;
 const TIME_REGEX = /^(2[0-3]|[01][0-9]):([0-5][0-9]):([0-5][0-9])(\.[0-9]{1,3})?$/;
+// RFC 9557 annotations after the offset, e.g. `+02:00[Europe/Paris][u-ca=gregory]`
+const DATETIME_ANNOTATIONS_REGEX = /([T ][\d:.,]+(?:Z|[+-]\d{2}(?::?\d{2})?))(?:\[[^\]]+\])+$/i;
 
 export const parseDateTimeOrTimestamp = (value: unknown): Date => {
   if (isDate(value)) {
@@ -17,7 +19,8 @@ export const parseDateTimeOrTimestamp = (value: unknown): Date => {
   }
 
   try {
-    const date = dateFns.parseISO(toString(value));
+    // parseISO ignores the offset when an annotation follows it, so only keep the offset
+    const date = dateFns.parseISO(toString(value).replace(DATETIME_ANNOTATIONS_REGEX, '$1'));
     if (dateFns.isValid(date)) {
       return date;
     }
