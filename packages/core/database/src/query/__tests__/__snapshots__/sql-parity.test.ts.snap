@@ -115,7 +115,7 @@ exports[`SQL parity snapshot stream of a select 1`] = `
       "News",
       500,
     ],
-    "sql": "select distinct \`t0\`.*, \`t0\`.\`id\` from \`articles\` as \`t0\` left join \`articles_category_lnk\` as \`t1\` on \`t0\`.\`id\` = \`t1\`.\`article_id\` left join \`categories\` as \`t2\` on \`t1\`.\`category_id\` = \`t2\`.\`id\` where (\`t2\`.\`name\` = ?) limit ?",
+    "sql": "select distinct \`t0\`.\`id\`, \`t0\`.*, \`t0\`.\`id\` from \`articles\` as \`t0\` left join \`articles_category_lnk\` as \`t1\` on \`t0\`.\`id\` = \`t1\`.\`article_id\` left join \`categories\` as \`t2\` on \`t1\`.\`category_id\` = \`t2\`.\`id\` where (\`t2\`.\`name\` = ?) order by \`t0\`.\`id\` asc limit ?",
   },
   {
     "bindings": [
