@@ -9898,6 +9898,23 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@strapi/deployer@workspace:packages/cli/deployer":
+  version: 0.0.0-use.local
+  resolution: "@strapi/deployer@workspace:packages/cli/deployer"
+  dependencies:
+    "@types/node": "npm:22.20.0"
+    chalk: "npm:4.1.2"
+    commander: "npm:8.3.0"
+    esbuild: "npm:0.28.1"
+    esbuild-register: "npm:3.6.0"
+    eslint-config-custom: "npm:5.67.0"
+    tsconfig: "npm:5.67.0"
+    vitest: "catalog:"
+    vitest-config: "npm:5.67.0"
+    yaml: "npm:1.10.3"
+  languageName: unknown
+  linkType: soft
+
 "@strapi/design-system@npm:2.6.0":
   version: 2.6.0
   resolution: "@strapi/design-system@npm:2.6.0"
@@ -10670,10 +10687,14 @@ __metadata:
     yalc: "npm:1.0.0-pre.53"
     yup: "npm:0.32.9"
   peerDependencies:
+    "@strapi/deployer": ^5.0.0
     react: ^18.0.0
     react-dom: ^18.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
+  peerDependenciesMeta:
+    "@strapi/deployer":
+      optional: true
   bin:
     strapi: ./bin/strapi.js
   languageName: unknown

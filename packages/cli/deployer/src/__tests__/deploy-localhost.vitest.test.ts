@@ -1,0 +1,173 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import { localhost, set, task, before, run } from '../api';
+import { getDeployer, resetDeployer } from '../deployer';
+import { Master } from '../executor/master';
+import { Output } from '../output';
+import { loadCommonRecipe } from '../recipes';
+
+/**
+ * Runs the common recipe for real against localhost: a local git repository, a temporary
+ * deploy path, and the same shell commands a server would get over SSH.
+ */
+
+let root: string;
+let repo: string;
+let deployPath: string;
+let printed: string[];
+
+const git = (...args: string[]) =>
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
+    cwd: repo,
+    stdio: 'pipe',
+  });
+
+const commit = (file: string, content: string) => {
+  fs.writeFileSync(path.join(repo, file), content);
+  git('add', '.');
+  git('commit', '-m', `update ${file}`);
+};
+
+const setupDeployer = () => {
+  const deployer = resetDeployer();
+  printed = [];
+  deployer.output = new Output({
+    ansi: false,
+    write: (text) => printed.push(text),
+    writeError: (text) => printed.push(text),
+  });
+  deployer.interactive = false;
+
+  loadCommonRecipe();
+  set('repository', repo);
+  set('branch', 'main');
+  set('keep_releases', 2);
+  set('shared_files', ['.env']);
+  set('shared_dirs', ['public/uploads']);
+  set('writable_mode', 'skip');
+  localhost('local').setDeployPath(deployPath);
+
+  return deployer;
+};
+
+const deploy = async (command = 'deploy') => {
+  const deployer = getDeployer();
+  return new Master(deployer).run(command, [deployer.getHost('local')]);
+};
+
+const currentRelease = () => path.basename(fs.realpathSync(path.join(deployPath, 'current')));
+
+describe('deploy to localhost with the common recipe', () => {
+  beforeAll(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'strapi-deployer-test-'));
+    repo = path.join(root, 'repo');
+    deployPath = path.join(root, 'deploy');
+    fs.mkdirSync(repo);
+    git('init', '-b', 'main');
+    fs.mkdirSync(path.join(repo, 'public', 'uploads'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'public', 'uploads', 'logo.txt'), 'logo');
+    commit('index.js', 'v1');
+  });
+
+  afterAll(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  beforeEach(() => {
+    setupDeployer();
+  });
+
+  it('creates the first release, the shared files and the current symlink', async () => {
+    const result = await deploy();
+
+    expect(result, printed.join('')).toEqual({ ok: true });
+    expect(currentRelease()).toBe('1');
+    expect(fs.readFileSync(path.join(deployPath, 'current', 'index.js'), 'utf8')).toBe('v1');
+    expect(fs.readFileSync(path.join(deployPath, 'current', 'REVISION'), 'utf8').trim()).toMatch(
+      /^[0-9a-f]{40}$/
+    );
+
+    // Shared files and dirs are symlinks into shared/, which keeps the release content.
+    expect(fs.lstatSync(path.join(deployPath, 'current', '.env')).isSymbolicLink()).toBe(true);
+    expect(fs.existsSync(path.join(deployPath, 'shared', '.env'))).toBe(true);
+    expect(
+      fs.readFileSync(path.join(deployPath, 'shared', 'public', 'uploads', 'logo.txt'), 'utf8')
+    ).toBe('logo');
+
+    expect(fs.existsSync(path.join(deployPath, '.dep', 'deploy.lock'))).toBe(false);
+    expect(fs.existsSync(path.join(deployPath, 'release'))).toBe(false);
+    expect(printed.join('')).toContain('task deploy:symlink');
+  });
+
+  it('switches current to a new release and keeps shared data', async () => {
+    fs.writeFileSync(path.join(deployPath, 'shared', '.env'), 'SECRET=1');
+    commit('index.js', 'v2');
+
+    const result = await deploy();
+
+    expect(result, printed.join('')).toEqual({ ok: true });
+    expect(currentRelease()).toBe('2');
+    expect(fs.readFileSync(path.join(deployPath, 'current', 'index.js'), 'utf8')).toBe('v2');
+    expect(fs.readFileSync(path.join(deployPath, 'current', '.env'), 'utf8')).toBe('SECRET=1');
+  });
+
+  it('rolls back to the previous release and marks the bad one', async () => {
+    const result = await deploy('rollback');
+
+    expect(result, printed.join('')).toEqual({ ok: true });
+    expect(currentRelease()).toBe('1');
+    expect(fs.existsSync(path.join(deployPath, 'releases', '2', 'BAD_RELEASE'))).toBe(true);
+  });
+
+  it('keeps only keep_releases releases', async () => {
+    commit('index.js', 'v3');
+
+    const result = await deploy();
+
+    expect(result, printed.join('')).toEqual({ ok: true });
+    expect(currentRelease()).toBe('3');
+    expect(fs.readdirSync(path.join(deployPath, 'releases')).sort()).toEqual(['2', '3']);
+  });
+
+  it('runs deploy:failed and unlocks when a task fails, and leaves current as it was', async () => {
+    task('broken', async () => {
+      await run('exit 3');
+    });
+    before('deploy:symlink', 'broken');
+
+    const result = await deploy();
+
+    expect(result.ok).toBe(false);
+    expect(result.failedTask).toBe('broken');
+    expect(currentRelease()).toBe('3');
+    expect(fs.existsSync(path.join(deployPath, '.dep', 'deploy.lock'))).toBe(false);
+    expect(printed.join('')).toContain('task deploy:failed');
+  });
+
+  it('stops without running the fail hooks when someone else holds the lock', async () => {
+    fs.writeFileSync(path.join(deployPath, '.dep', 'deploy.lock'), 'alice');
+
+    const result = await deploy();
+
+    expect(result.ok).toBe(false);
+    expect(printed.join('')).toContain('Deploy locked by alice');
+    expect(printed.join('')).not.toContain('task deploy:failed');
+    expect(fs.readFileSync(path.join(deployPath, '.dep', 'deploy.lock'), 'utf8')).toBe('alice');
+
+    fs.rmSync(path.join(deployPath, '.dep', 'deploy.lock'));
+  });
+
+  it('lists releases with the current one marked', async () => {
+    const result = await deploy('releases');
+
+    expect(result, printed.join('')).toEqual({ ok: true });
+    const output = printed.join('');
+    expect(output).toMatch(/3 \(current\)/);
+    expect(output).toContain('main');
+  });
+});

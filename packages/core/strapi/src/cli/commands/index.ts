@@ -33,6 +33,7 @@ import { command as enterpriseCommand } from './enterprise';
 import exportCommand from './export/command';
 import importCommand from './import/command';
 import transferCommand from './transfer/command';
+import { deployerCommands } from './deployer';
 
 import { StrapiCommand } from '../types';
 
@@ -74,4 +75,9 @@ export const commands: StrapiCommand[] = [
    * Cloud
    */
   cloudCommands,
+  /**
+   * Deployer, when the project installed @strapi/deployer. Last, so it can skip loading the
+   * deploy file for the commands above.
+   */
+  deployerCommands,
 ];
