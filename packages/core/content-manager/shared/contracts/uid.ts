@@ -13,6 +13,10 @@ export declare namespace GenerateUID {
       contentTypeUID: string;
       data: Entity;
       field: string;
+      /**
+       * The document being edited, so its own published version does not make the value taken
+       */
+      documentId?: Data.DocumentID;
     };
     query: {
       locale?: string | null;

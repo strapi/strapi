@@ -10,7 +10,9 @@ import {
 
 export default {
   async generateUID(ctx: any) {
-    const { contentTypeUID, field, data } = await validateGenerateUIDInput(ctx.request.body);
+    const { contentTypeUID, field, data, documentId } = await validateGenerateUIDInput(
+      ctx.request.body
+    );
 
     const { query = {} } = ctx.request;
     const { locale } = await getDocumentLocaleAndStatus(query, contentTypeUID as UID.Schema);
@@ -20,7 +22,7 @@ export default {
     const uidService = getService('uid');
 
     ctx.body = {
-      data: await uidService.generateUIDField({ contentTypeUID, field, data, locale }),
+      data: await uidService.generateUIDField({ contentTypeUID, field, data, locale, documentId }),
     };
   },
 
@@ -47,7 +49,7 @@ export default {
     ctx.body = {
       isAvailable,
       suggestion: !isAvailable
-        ? await uidService.findUniqueUID({ contentTypeUID, field, value, locale })
+        ? await uidService.findUniqueUID({ contentTypeUID, field, value, locale, documentId })
         : null,
     };
   },

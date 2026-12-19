@@ -520,6 +520,72 @@ describe('Content Manager single types', () => {
           suggestion: null,
         });
       });
+
+      test('Generates the value for the document that published it', async () => {
+        const res = await rq({
+          url: `/content-manager/uid/generate`,
+          method: 'POST',
+          body: {
+            contentTypeUID: draftAndPublishUid,
+            field: 'slug',
+            data: { title: 'First post' },
+            documentId,
+          },
+        });
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body).toEqual({ data: 'first-post' });
+      });
+
+      test('Suggests a value only its own published version uses', async () => {
+        // This document published "news-1", then its draft moved to "news-x"
+        const own = await rq({
+          url: `/content-manager/collection-types/${draftAndPublishUid}`,
+          method: 'POST',
+          body: { title: 'News', slug: 'news-1' },
+        });
+        expect(own.statusCode).toBe(201);
+        const ownId = own.body.data.documentId;
+
+        const published = await rq({
+          url: `/content-manager/collection-types/${draftAndPublishUid}/${ownId}/actions/publish`,
+          method: 'POST',
+          body: {},
+        });
+        expect(published.statusCode).toBe(200);
+
+        const updated = await rq({
+          url: `/content-manager/collection-types/${draftAndPublishUid}/${ownId}`,
+          method: 'PUT',
+          body: { slug: 'news-x' },
+        });
+        expect(updated.statusCode).toBe(200);
+
+        // Another document uses "news"
+        const other = await rq({
+          url: `/content-manager/collection-types/${draftAndPublishUid}`,
+          method: 'POST',
+          body: { title: 'News', slug: 'news' },
+        });
+        expect(other.statusCode).toBe(201);
+
+        const res = await rq({
+          url: `/content-manager/uid/check-availability`,
+          method: 'POST',
+          body: {
+            contentTypeUID: draftAndPublishUid,
+            field: 'slug',
+            value: 'news',
+            documentId: ownId,
+          },
+        });
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body).toEqual({
+          isAvailable: false,
+          suggestion: 'news-1',
+        });
+      });
     });
   });
 });

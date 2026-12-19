@@ -9,11 +9,13 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
     field,
     data,
     locale,
+    documentId,
   }: {
     contentTypeUID: UID.ContentType;
     field: string;
     data: Record<string, any>;
     locale?: string;
+    documentId?: Data.DocumentID;
   }) {
     const contentType = strapi.contentTypes[contentTypeUID];
     const { attributes } = contentType;
@@ -37,6 +39,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
         field,
         value: targetSlug,
         locale,
+        documentId,
       });
     }
 
@@ -48,6 +51,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
         options
       ),
       locale,
+      documentId,
     });
   },
 
@@ -56,11 +60,13 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
     field,
     value,
     locale,
+    documentId,
   }: {
     contentTypeUID: UID.ContentType;
     field: string;
     value: string;
     locale?: string;
+    documentId?: Data.DocumentID;
   }) {
     // Look at drafts and published versions: publishing is refused when a published entry
     // already uses the value, so a value only held by a published version is not free either
@@ -70,6 +76,8 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
           strapi.documents(contentTypeUID).findMany({
             filters: {
               [field]: { $startsWith: value },
+              // The document being edited may keep the value its own published version uses
+              ...(status === 'published' && documentId ? { documentId: { $ne: documentId } } : {}),
             },
             locale,
             status,

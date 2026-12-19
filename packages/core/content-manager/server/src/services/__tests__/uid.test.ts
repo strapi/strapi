@@ -451,6 +451,74 @@ describe('Test uid service', () => {
 
       expect(uid).toBe('first-post-1');
     });
+
+    describe('When the document being edited published the uid', () => {
+      // One document: published with "first-post", draft renamed to "first-post-v2"
+      const documents = [
+        { documentId: 'doc-1', status: 'published', slug: 'first-post' },
+        { documentId: 'doc-1', status: 'draft', slug: 'first-post-v2' },
+      ];
+
+      const findMany = jest.fn(
+        async ({
+          filters,
+          status,
+        }: {
+          filters: { slug: { $startsWith: string }; documentId?: { $ne: string } };
+          status: string;
+        }) =>
+          documents.filter(
+            (doc) =>
+              doc.status === status &&
+              doc.slug.startsWith(filters.slug.$startsWith) &&
+              doc.documentId !== filters.documentId?.$ne
+          )
+      );
+
+      const strapi = {
+        ...baseStrapi,
+        contentTypes: {
+          'my-model': {
+            modelName: 'myTestModel',
+            attributes: {
+              title: { type: 'string' },
+              slug: { type: 'uid', targetField: 'title' },
+            },
+          },
+        },
+        documents() {
+          return {
+            findMany,
+          };
+        },
+      } as any;
+
+      test('Suggests the uid back to that document', async () => {
+        const uidService = uidServiceLoader({ strapi });
+
+        const uid = await uidService.findUniqueUID({
+          contentTypeUID: 'my-model',
+          field: 'slug',
+          value: 'first-post',
+          documentId: 'doc-1',
+        } as any);
+
+        expect(uid).toBe('first-post');
+      });
+
+      test('Generates the uid for that document', async () => {
+        const uidService = uidServiceLoader({ strapi });
+
+        const uid = await uidService.generateUIDField({
+          contentTypeUID: 'my-model',
+          field: 'slug',
+          data: { title: 'First post' },
+          documentId: 'doc-1',
+        } as any);
+
+        expect(uid).toBe('first-post');
+      });
+    });
   });
 
   describe('CheckUIDAvailability', () => {

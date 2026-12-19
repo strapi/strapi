@@ -20,6 +20,7 @@ const generateUIDInputSchema = z.object({
   contentTypeUID: z.string(),
   field: z.string(),
   data: z.looseObject({}),
+  documentId: z.string().optional(),
 });
 
 const createCheckUIDAvailabilityInputSchema = (regex?: string) => {
