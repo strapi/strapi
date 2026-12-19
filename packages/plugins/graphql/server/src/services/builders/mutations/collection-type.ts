@@ -123,9 +123,12 @@ export default ({ strapi }: Context) => {
       },
 
       async resolve(parent, args) {
-        const { documentId } = args;
+        const { documentId, ...restParams } = args;
 
-        await strapi.documents!(uid).delete({ documentId });
+        // Forward the remaining args (e.g. the `locale` arg the i18n plugin
+        // adds for localized content types), as create/update do. Dropping
+        // them deletes the default locale instead of the requested one.
+        await strapi.documents!(uid).delete({ documentId, ...restParams });
 
         return { documentId };
       },
