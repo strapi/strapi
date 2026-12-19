@@ -18,6 +18,7 @@ Stores uploaded files on the local filesystem in the `public/uploads/` directory
 - Reads `providerOptions` key: `sizeLimit` (optional, deprecated; moved to plugin config).
 - Stores files in `<strapi.dirs.static.public>/uploads/` with filename `<hash><ext>`; checks that the uploads folder exists on init.
 - URL set to `/<hash><ext>` (relative to public directory).
+- Syncs each written file and the uploads folder to disk before the write resolves, so the upload plugin saves the database row only once the file can survive a power loss. A failed sync rejects the write; when the folder can't be synced (Windows, some network filesystems, a folder Strapi can't read) only that step is skipped, with one logged warning except on Windows.
 - Supports both stream and buffer upload paths; replaces by writing new file first, then deleting old if the path changed (never leaves a gap).
 - Source: [github.com/strapi/strapi/tree/develop/packages/providers/upload-local](https://github.com/strapi/strapi/tree/develop/packages/providers/upload-local)
 
