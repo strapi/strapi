@@ -1,4 +1,7 @@
-import { createLocalStrapiSourceProvider } from '../../strapi/providers';
+import {
+  createLocalStrapiDestinationProvider,
+  createLocalStrapiSourceProvider,
+} from '../../strapi/providers';
 import { areLifecyclesHeld, disableLifecycles } from '../lifecycles';
 
 const createStrapi = () => {
@@ -104,5 +107,62 @@ describe('local source provider lifecycle hold', () => {
 
     expect(strapi.db.lifecycles.enable).not.toHaveBeenCalled();
     releaseSocket();
+  });
+
+  test('bootstrapping twice still leaves a single hold to release', async () => {
+    const strapi = createStrapi();
+    const provider = createLocalStrapiSourceProvider({
+      autoDestroy: false,
+      getStrapi: () => strapi,
+    });
+
+    await provider.bootstrap();
+    await provider.bootstrap();
+    await provider.close();
+
+    expect(strapi.db.lifecycles.enable).toHaveBeenCalledTimes(1);
+    expect(areLifecyclesHeld(strapi)).toBe(false);
+  });
+});
+
+describe('local destination provider lifecycle hold', () => {
+  const createDestinationStrapi = () => {
+    const strapi = createStrapi();
+    strapi.db.transaction = jest.fn(() => new Promise<never>(() => {}));
+
+    return strapi;
+  };
+
+  const createProvider = (strapi: any) =>
+    createLocalStrapiDestinationProvider({
+      autoDestroy: false,
+      getStrapi: async () => strapi,
+      strategy: 'restore',
+      restore: {},
+    });
+
+  test('bootstrapping twice still leaves a single hold to release', async () => {
+    const strapi = createDestinationStrapi();
+    const provider = createProvider(strapi);
+
+    await provider.bootstrap();
+    await provider.bootstrap();
+    provider.transaction = { end: () => true } as any;
+    await provider.close();
+
+    expect(strapi.db.lifecycles.enable).toHaveBeenCalledTimes(1);
+    expect(areLifecyclesHeld(strapi)).toBe(false);
+  });
+
+  test('releases its hold when close() finds no Strapi instance', async () => {
+    const strapi = createDestinationStrapi();
+    const provider = createProvider(strapi);
+
+    await provider.bootstrap();
+    provider.strapi = undefined;
+
+    await expect(provider.close()).rejects.toThrow('Strapi instance not found');
+    expect(strapi.db.lifecycles.enable).toHaveBeenCalledTimes(1);
+    expect(areLifecyclesHeld(strapi)).toBe(false);
   });
 });

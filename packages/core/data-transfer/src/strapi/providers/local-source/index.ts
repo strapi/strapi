@@ -49,7 +49,11 @@ class LocalStrapiSourceProvider implements ISourceProvider {
     await loadStreamDeps();
 
     this.strapi = await this.options.getStrapi();
+    // A provider keeps at most one hold, even if it is bootstrapped again. Take the new hold before
+    // releasing the old one so the lifecycles do not come back on in between.
+    const releasePrevious = this.#releaseLifecycles;
     this.#releaseLifecycles = utils.lifecycles.disableLifecycles(this.strapi);
+    releasePrevious?.();
   }
 
   #reportInfo(message: string) {
@@ -113,9 +117,9 @@ class LocalStrapiSourceProvider implements ISourceProvider {
     }
 
     const { autoDestroy } = this.options;
-    assertValidStrapi(this.strapi);
     this.#releaseLifecycles?.();
     this.#releaseLifecycles = undefined;
+    assertValidStrapi(this.strapi);
     // Basically `!== false` but more deterministic
     if (autoDestroy === undefined || autoDestroy === true) {
       await this.strapi?.destroy();
