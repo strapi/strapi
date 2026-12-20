@@ -45,8 +45,57 @@ const createAssignStageStrapiMock = (existingEntry: { id: number } | null) => {
   };
 };
 
+/**
+ * `findOne` takes one locale, as the document service does: it rejects a locale list.
+ * `findMany` takes a locale, a list of locales or `'*'`.
+ */
+const createPublishStrapiMock = (draftsByLocale: Record<string, { stage: { id: number } }>) => {
+  const findOne = vi.fn(async ({ locale }: { locale?: unknown }) => {
+    if (typeof locale !== 'string') {
+      throw new Error(`Invalid locale param ${String(locale)} provided`);
+    }
+
+    const draft = draftsByLocale[locale];
+    return draft ? { [ENTITY_STAGE_ATTRIBUTE]: draft.stage } : null;
+  });
+
+  const findMany = vi.fn(async ({ locale }: { locale?: string | string[] }) => {
+    const isRequested = (code: string) => {
+      if (locale === undefined || locale === '*') {
+        return true;
+      }
+
+      return Array.isArray(locale) ? locale.includes(code) : locale === code;
+    };
+
+    return Object.entries(draftsByLocale)
+      .filter(([code]) => isRequested(code))
+      .map(([, draft]) => ({ [ENTITY_STAGE_ATTRIBUTE]: draft.stage }));
+  });
+
+  const getAssignedWorkflow = vi
+    .fn()
+    .mockResolvedValue({ ...workflow, stageRequiredToPublish: reviewStage });
+
+  return {
+    findOne,
+    findMany,
+    strapi: {
+      documents: vi.fn(() => ({ findOne, findMany })),
+      plugin: vi.fn(() => ({ service: vi.fn(() => ({ getAssignedWorkflow })) })),
+    },
+  };
+};
+
+const createPublishContext = (locale?: string | string[]) => ({
+  action: 'publish',
+  contentType: { uid: UID },
+  params: { documentId: 'doc-1', locale },
+});
+
 describe('review-workflows document service middleware', () => {
-  const { assignStageOnCreate, handleStageOnUpdate } = documentServiceMiddlewareFactory();
+  const { assignStageOnCreate, handleStageOnUpdate, checkStageBeforePublish } =
+    documentServiceMiddlewareFactory();
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -192,6 +241,87 @@ describe('review-workflows document service middleware', () => {
       expect(result).toBe(updatedEntry);
       expect(next).toHaveBeenCalledTimes(1);
       expect(strapi.eventHub.emit).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('checkStageBeforePublish', () => {
+    test('publishes a locale that is at the required stage', async () => {
+      const mock = createPublishStrapiMock({
+        en: { stage: reviewStage },
+        fr: { stage: draftStage },
+      });
+      vi.stubGlobal('strapi', mock.strapi);
+      const next = vi.fn();
+
+      await checkStageBeforePublish(createPublishContext('en') as any, next);
+
+      expect(next).toHaveBeenCalledTimes(1);
+    });
+
+    test('refuses a locale that is not at the required stage', async () => {
+      const mock = createPublishStrapiMock({
+        en: { stage: reviewStage },
+        fr: { stage: draftStage },
+      });
+      vi.stubGlobal('strapi', mock.strapi);
+      const next = vi.fn();
+
+      await expect(
+        checkStageBeforePublish(createPublishContext('fr') as any, next)
+      ).rejects.toThrow('Entry is not at the required stage to publish');
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    test('publishes several locales that are all at the required stage', async () => {
+      const mock = createPublishStrapiMock({
+        en: { stage: reviewStage },
+        fr: { stage: reviewStage },
+        de: { stage: draftStage },
+      });
+      vi.stubGlobal('strapi', mock.strapi);
+      const next = vi.fn();
+
+      await checkStageBeforePublish(createPublishContext(['en', 'fr']) as any, next);
+
+      expect(next).toHaveBeenCalledTimes(1);
+    });
+
+    test('refuses several locales when one of them is not at the required stage', async () => {
+      const mock = createPublishStrapiMock({
+        en: { stage: reviewStage },
+        fr: { stage: draftStage },
+      });
+      vi.stubGlobal('strapi', mock.strapi);
+      const next = vi.fn();
+
+      await expect(
+        checkStageBeforePublish(createPublishContext(['en', 'fr']) as any, next)
+      ).rejects.toThrow('Entry is not at the required stage to publish');
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    test('checks every locale when all of them are published', async () => {
+      const mock = createPublishStrapiMock({
+        en: { stage: reviewStage },
+        fr: { stage: reviewStage },
+      });
+      vi.stubGlobal('strapi', mock.strapi);
+      const next = vi.fn();
+
+      await checkStageBeforePublish(createPublishContext('*') as any, next);
+
+      expect(next).toHaveBeenCalledTimes(1);
+    });
+
+    test('refuses a document that has no draft in the requested locale', async () => {
+      const mock = createPublishStrapiMock({ en: { stage: reviewStage } });
+      vi.stubGlobal('strapi', mock.strapi);
+      const next = vi.fn();
+
+      await expect(
+        checkStageBeforePublish(createPublishContext('fr') as any, next)
+      ).rejects.toThrow('Entry is not at the required stage to publish');
+      expect(next).not.toHaveBeenCalled();
     });
   });
 });
