@@ -102,9 +102,6 @@ export const parseOptionValues = (options: string[] = []): Record<string, unknow
   return values;
 };
 
-const describeSelection = (selector: string[]) =>
-  selector.length > 0 ? `"${selector.join(' ')}"` : 'the default selection';
-
 /**
  * Applies the output and interaction options, then picks the hosts for this run.
  */
@@ -124,6 +121,7 @@ export const prepareRun = async (
   }
 
   let hosts: Host[];
+  let description = 'the default selection';
 
   if (options.hosts) {
     hosts = options.hosts
@@ -132,8 +130,10 @@ export const prepareRun = async (
       .filter(Boolean)
       .map((alias) => deployer.getHost(alias));
   } else if (selector.length > 0) {
+    description = `"${selector.join(' ')}"`;
     hosts = selectHosts(all, selector);
   } else if (options.roles) {
+    description = `the roles "${options.roles}"`;
     hosts = selectHosts(
       all,
       options.roles.split(',').map((role) => `role=${role.trim()}`)
@@ -145,6 +145,7 @@ export const prepareRun = async (
     );
 
     if (defaultSelector) {
+      description = `the default selector "${defaultSelector}"`;
       hosts = selectHosts(all, defaultSelector);
     } else if (all.length === 1) {
       hosts = all;
@@ -165,7 +166,7 @@ export const prepareRun = async (
   }
 
   if (hosts.length === 0) {
-    throw new Error(`No host matches ${describeSelection(selector)}.`);
+    throw new Error(`No host matches ${description}.`);
   }
 
   const overrides = parseOptionValues(options.option);

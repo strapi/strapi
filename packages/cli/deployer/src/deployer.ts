@@ -35,6 +35,13 @@ export class Deployer {
   /** `fail('deploy', 'deploy:failed')`: task to run when the given task fails. */
   fail = new Map<string, string>();
 
+  /**
+   * Tasks to run on every host when a command stops on a GracefulShutdownError, such as a deploy
+   * that finds another deploy's lock. The common recipe uses it to remove the locks this run took
+   * on the other hosts.
+   */
+  cleanupOnStop = new Set<string>();
+
   /** Recipes and files already imported, so each one registers once. */
   imported = new Set<string>();
 

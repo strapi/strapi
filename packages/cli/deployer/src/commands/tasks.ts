@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 
 import { Command } from 'commander';
 import YAML from 'yaml';
@@ -142,10 +143,10 @@ export const createSshCommand = () =>
             ],
           ];
 
-      const cwd =
-        target.isLocal && directory
-          ? directory.replace(/^~(?=\/|$)/, process.env.HOME ?? '~')
-          : undefined;
+      // Before the first deploy the current release does not exist: open the shell where it is.
+      const localDirectory =
+        target.isLocal && directory ? directory.replace(/^~(?=\/|$)/, process.env.HOME ?? '~') : '';
+      const cwd = localDirectory && existsSync(localDirectory) ? localDirectory : undefined;
 
       await new Promise<void>((resolve, reject) => {
         const child = spawn(file, args, { stdio: 'inherit', cwd });

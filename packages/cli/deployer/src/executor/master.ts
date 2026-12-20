@@ -122,7 +122,9 @@ export class Master {
         this.report(errors);
 
         const graceful = errors.every((error) => error instanceof GracefulShutdownError);
-        if (!graceful) {
+        if (graceful) {
+          await this.runCleanup(hosts, options);
+        } else {
           await this.runFailHooks(command, task.name, hosts, options);
         }
 
@@ -138,6 +140,18 @@ export class Master {
       this.deployer.output.error(error.message);
       if (this.deployer.output.isVerbose(3) && error.stack) {
         this.deployer.output.debug(error.stack);
+      }
+    }
+  }
+
+  private async runCleanup(hosts: Host[], options: RunPlanOptions) {
+    for (const name of this.deployer.cleanupOnStop) {
+      if (!this.deployer.tasks.has(name)) {
+        continue;
+      }
+      for (const task of this.deployer.scriptManager.getTasks(name)) {
+        const errors = await this.runTask(task, hosts, options);
+        this.report(errors);
       }
     }
   }

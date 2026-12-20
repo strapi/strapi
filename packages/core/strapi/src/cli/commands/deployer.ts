@@ -11,7 +11,7 @@ interface DeployerModule {
 const major = (value: string) => value.split('.')[0];
 
 /**
- * Adds the `@strapi/deployer` commands (`strapi deploy`, `strapi rollback`, …) when the project
+ * Adds the `@strapi/deployer` commands (`strapi dep deploy`, `strapi dep rollback`, …) when the project
  * installed that package. @strapi/strapi does not depend on it, so it is resolved from the project.
  */
 export const deployerCommands: StrapiCommand = async ({ command, argv, ctx }) => {

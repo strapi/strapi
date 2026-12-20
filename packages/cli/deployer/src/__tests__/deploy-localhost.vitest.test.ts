@@ -5,7 +5,8 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { localhost, set, task, before, run } from '../api';
+import { localhost, set, task, before, run, cd, invoke } from '../api';
+import { RunError } from '../errors';
 import { parseKeepReleases } from '../recipes/common';
 import { getDeployer, resetDeployer } from '../deployer';
 import { Master } from '../executor/master';
@@ -170,10 +171,12 @@ describe('deploy to localhost with the common recipe', () => {
   });
 
   it('gives the lock to only one of two deploys that take it at the same time', async () => {
+    // Two hosts on the same path stand for two deploys in separate processes.
+    localhost('local-2').setDeployPath(deployPath);
     const deployer = getDeployer();
     const results = await Promise.all(
-      Array.from({ length: 2 }, () =>
-        new Master(deployer).run('deploy:lock', [deployer.getHost('local')])
+      ['local', 'local-2'].map((alias) =>
+        new Master(deployer).run('deploy:lock', [deployer.getHost(alias)])
       )
     );
 
@@ -240,6 +243,93 @@ describe('deploy to localhost with the common recipe', () => {
     fs.rmSync(path.join(deployPath, '.dep', 'deploy.lock'));
   });
 
+  it('removes the locks it took on other hosts when one host is locked', async () => {
+    const otherPath = path.join(root, 'deploy-other');
+    localhost('other').setDeployPath(otherPath);
+    fs.writeFileSync(path.join(deployPath, '.dep', 'deploy.lock'), 'alice');
+
+    const deployer = getDeployer();
+    const result = await new Master(deployer).run('deploy', [
+      deployer.getHost('local'),
+      deployer.getHost('other'),
+    ]);
+
+    expect(result.ok).toBe(false);
+    expect(printed.join('')).toContain('Deploy locked by alice');
+    expect(fs.existsSync(path.join(otherPath, '.dep', 'deploy.lock'))).toBe(false);
+    expect(fs.readFileSync(path.join(deployPath, '.dep', 'deploy.lock'), 'utf8')).toBe('alice');
+
+    fs.rmSync(path.join(deployPath, '.dep', 'deploy.lock'));
+    fs.rmSync(otherPath, { recursive: true, force: true });
+  });
+
+  it('reports a lock file it cannot create as an error, not as a lock', async () => {
+    getDeployer().getHost('local').setDeployPath(path.join(root, 'missing'));
+
+    const result = await deploy('deploy:lock');
+
+    expect(result.ok).toBe(false);
+    expect(printed.join('')).toContain('Could not create the lock file');
+    expect(printed.join('')).not.toContain('Deploy locked by');
+  });
+
+  it('rolls back on a host deployed before published_releases existed', async () => {
+    set('keep_releases', 5);
+    commit('index.js', 'v6');
+    expect(await deploy(), printed.join('')).toEqual({ ok: true });
+    expect(currentRelease()).toBe('6');
+
+    fs.rmSync(path.join(deployPath, '.dep', 'published_releases'));
+
+    // Release 5 is marked bad by the earlier rollback, so the candidate is 3.
+    expect(await deploy('rollback'), printed.join('')).toEqual({ ok: true });
+    expect(currentRelease()).toBe('3');
+  });
+
+  it('runs every inline hook of a task', async () => {
+    const ran: string[] = [];
+    task('target', async () => {
+      ran.push('target');
+    });
+    before('target', async () => {
+      ran.push('first');
+    });
+    before('target', async () => {
+      ran.push('second');
+    });
+
+    expect(await deploy('target'), printed.join('')).toEqual({ ok: true });
+    expect(ran).toEqual(['first', 'second', 'target']);
+  });
+
+  it('keeps the directory of the task that invokes another task', async () => {
+    let directory = '';
+    task('inner', async () => {
+      await cd(root);
+    });
+    task('outer', async () => {
+      await cd(deployPath);
+      await invoke('inner');
+      directory = await run('pwd -P');
+    });
+
+    expect(await deploy('outer'), printed.join('')).toEqual({ ok: true });
+    expect(directory).toBe(fs.realpathSync(deployPath));
+  });
+
+  it('stops the programs a command started when it times out', async () => {
+    task('slow', async () => {
+      await run('sleep 5; echo done', { timeout: 0.2 });
+    });
+
+    const started = Date.now();
+    const result = await deploy('slow');
+
+    expect(result.ok).toBe(false);
+    expect(printed.join('')).toContain('timed out');
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
   it('lists releases with the current one marked', async () => {
     const result = await deploy('releases');
 
@@ -261,5 +351,19 @@ describe('parseKeepReleases', () => {
     for (const value of ['ten', '', 0, 1.5, -2, null, undefined, Number.NaN]) {
       expect(() => parseKeepReleases(value)).toThrow('keep_releases');
     }
+  });
+});
+
+describe('RunError', () => {
+  it('shows the output when the error output is only whitespace', () => {
+    const error = new RunError({
+      host: 'local',
+      command: 'false',
+      exitCode: 1,
+      output: 'the real reason',
+      errorOutput: '\n  \n',
+    });
+
+    expect(error.message).toContain('the real reason');
   });
 });

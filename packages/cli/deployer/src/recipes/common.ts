@@ -202,12 +202,17 @@ export const registerCommonRecipe = () => {
   });
 
   // Releases that went live. A release that failed before deploy:symlink is not in the list.
-  set('published_releases', async (): Promise<string[]> =>
-    (await run(`cat ${PUBLISHED_FILE} 2>/dev/null || true`))
+  // A host deployed before this file existed has no list: every release counts as published,
+  // and BAD_RELEASE alone keeps a failed release out of a rollback.
+  set('published_releases', async (): Promise<string[]> => {
+    if (!(await test(`[ -f ${PUBLISHED_FILE} ]`))) {
+      return get<string[]>('releases_list');
+    }
+    return (await run(`cat ${PUBLISHED_FILE}`))
       .split('\n')
       .map((name) => name.trim())
-      .filter(Boolean)
-  );
+      .filter(Boolean);
+  });
 
   set('rollback_candidate', async () => {
     const current = path.posix.basename(await run('readlink {{current_path}}'));
@@ -261,8 +266,15 @@ export const registerCommonRecipe = () => {
     // With noclobber (set -C), creating the file fails if it exists, so two deploys can't both
     // take the lock.
     const result = await run(
-      `if ( set -C; echo ${user} > ${LOCK_FILE} ) 2>/dev/null; then echo +acquired; else echo +locked; fi`
+      `if ( set -C; echo ${user} > ${LOCK_FILE} ) 2>/dev/null; then echo +acquired; elif [ -f ${LOCK_FILE} ]; then echo +locked; else echo +error; fi`
     );
+    if (result === '+error') {
+      throw new Error(
+        await parse(
+          `Could not create the lock file ${LOCK_FILE}.\nCheck that the folder exists and that the deploy user can write to it.`
+        )
+      );
+    }
     if (result !== '+acquired') {
       const lockedBy = await run(`cat ${LOCK_FILE} 2>/dev/null || true`);
       throw new GracefulShutdownError(
@@ -637,6 +649,8 @@ export const registerCommonRecipe = () => {
   task('deploy', ['deploy:prepare', 'deploy:publish']);
 
   fail('deploy', 'deploy:failed');
+  // A deploy that stops on another deploy's lock removes the locks it took on the other hosts.
+  getDeployer().cleanupOnStop.add('deploy:unlock_if_held');
   after('deploy:failed', 'deploy:mark_failed_release');
   after('deploy:failed', 'deploy:unlock_if_held');
 

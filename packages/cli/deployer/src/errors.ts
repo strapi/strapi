@@ -46,7 +46,7 @@ export class RunError extends Error {
     const reason = details.timedOut
       ? 'timed out'
       : `exited with code ${details.exitCode === null ? 'unknown' : details.exitCode}`;
-    const lastOutput = (details.errorOutput || details.output).trim();
+    const lastOutput = details.errorOutput.trim() || details.output.trim();
     super(
       `[${details.host}] The command "${details.command}" ${reason}.${lastOutput ? `\n${lastOutput}` : ''}`
     );

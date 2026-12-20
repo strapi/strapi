@@ -184,12 +184,16 @@ export function task(name: string, body?: TaskBody | string[]): Task {
   return created;
 }
 
+// Gives each inline hook its own task, so a second hook on a target never replaces the first.
+let inlineHookCount = 0;
+
 const hookTask = (kind: 'before' | 'after' | 'fail', target: string, hook: string | TaskBody) => {
   if (typeof hook === 'string') {
     return hook;
   }
 
-  const name = `${kind}:${target}`;
+  inlineHookCount += 1;
+  const name = `${kind}:${target}:${inlineHookCount}`;
   task(name, hook).hidden();
   return name;
 };
@@ -227,14 +231,27 @@ export function fail(target: string, hook: string | TaskBody) {
 export async function invoke(name: string): Promise<void> {
   const deployer = getDeployer();
   const context = requireContext('invoke');
+  const { config } = context.host;
 
-  for (const item of deployer.scriptManager.getTasks(name)) {
-    if (item.selector && !matchesSelector(context.host, item.selector)) {
-      continue;
+  // A cd() in an invoked task must not change the directory of the task that invoked it.
+  const had = config.hasOwn('working_path');
+  const previous = config.getRaw('working_path');
+
+  try {
+    for (const item of deployer.scriptManager.getTasks(name)) {
+      if (item.selector && !matchesSelector(context.host, item.selector)) {
+        continue;
+      }
+
+      if (item.body) {
+        await deployer.context.run({ ...context, task: item.name }, () => item.body?.());
+      }
     }
-
-    if (item.body) {
-      await deployer.context.run({ ...context, task: item.name }, () => item.body?.());
+  } finally {
+    if (had) {
+      config.set('working_path', previous);
+    } else {
+      config.delete('working_path');
     }
   }
 }
