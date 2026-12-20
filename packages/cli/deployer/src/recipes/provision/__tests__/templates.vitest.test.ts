@@ -69,6 +69,20 @@ describe('validation', () => {
     }
   });
 
+  it('refuses passwords that dotenv would cut short in the unquoted .env file', () => {
+    for (const bad of ['abc#def', ' abc', 'abc ', '\tabc']) {
+      expect(() => assertPassword(bad, 'db_password')).toThrow('db_password');
+    }
+    expect(assertPassword('a b', 'db_password')).toBe('a b');
+  });
+
+  it('refuses a missing password instead of using the text "undefined"', () => {
+    // .set('sudo_password', process.env.SUDO_PASSWORD) with the variable unset, or YAML null.
+    for (const missing of [undefined, null, 42]) {
+      expect(() => assertPassword(missing, 'sudo_password')).toThrow('sudo_password');
+    }
+  });
+
   it('accepts absolute and home paths only', () => {
     expect(assertPath('~/strapi', 'deploy_path')).toBe('~/strapi');
     expect(assertPath('/var/www/cms', 'deploy_path')).toBe('/var/www/cms');
@@ -114,9 +128,21 @@ describe('database SQL', () => {
     const sql = postgresSetupSql('strapi', 'cms');
 
     expect(sql).toContain("IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'cms')");
-    expect(sql).toContain("ALTER ROLE cms WITH LOGIN PASSWORD '%secret%';");
-    expect(sql).toContain("SELECT 'CREATE DATABASE strapi OWNER cms' WHERE NOT EXISTS");
-    expect(sql).toContain('\\gexec');
+    expect(sql).toContain('CREATE ROLE "cms" LOGIN PASSWORD \'%secret%\';');
+    expect(sql).toContain('ALTER ROLE "cms" WITH LOGIN PASSWORD \'%secret%\';');
+    expect(sql).toContain('SELECT \'CREATE DATABASE "strapi" OWNER "cms"\' WHERE NOT EXISTS');
+    expect(sql).toMatch(/\)\\gexec$/);
+    expect(sql).not.toContain('\\\\gexec');
+  });
+
+  it('keeps the case of PostgreSQL names, so they match the .env file and a second run', () => {
+    const sql = postgresSetupSql('MyApp', 'user');
+
+    // The existence checks compare the exact names, and every statement quotes them.
+    expect(sql).toContain("WHERE rolname = 'user'");
+    expect(sql).toContain("WHERE datname = 'MyApp'");
+    expect(sql).not.toMatch(/ROLE user\b/);
+    expect(sql).toContain('CREATE DATABASE "MyApp" OWNER "user"');
   });
 });
 

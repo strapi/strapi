@@ -80,8 +80,8 @@ The provision asks for each option that you did not set. At the end of the quest
 | `db_type`        | asked                      | `postgresql`, `mysql`, `mariadb` or `none`. With `none`, Strapi uses SQLite. |
 | `db_name`        | asked, `strapi`            | Database name.                                                               |
 | `db_user`        | asked, `strapi`            | Database user.                                                               |
-| `db_password`    | from `shared/.env`, or new | Database password. If you give none, the provision generates one.            |
-| `sudo_password`  | asked                      | Password of `deployer` for sudo. Required to create the user.                |
+| `db_password`    | from `shared/.env`, or new | Database password. If you give none, the provision generates one. No `#`.    |
+| `sudo_password`  | asked                      | Password of `deployer` for sudo. Required to create the user. Must be set.   |
 | `node_version`   | `22`                       | Major version of Node.js.                                                    |
 | `app_port`       | `1337`                     | Port that Strapi listens on, on `127.0.0.1` only.                            |
 | `service_name`   | `strapi`                   | Name of the systemd service.                                                 |
@@ -163,7 +163,7 @@ Tasks, `run` and `config` accept a host selector, for example `stage=production`
 | `strapi dep run "<command>"` | Runs a shell command on the hosts, in the current release. |
 | `strapi dep ssh [host]`      | Opens a shell on a host, in the current release.           |
 | `strapi dep tree <task>`     | Shows the tasks that a task runs, with its hooks.          |
-| `strapi dep config`          | Shows the configuration of the hosts.                      |
+| `strapi dep config`          | Shows the configuration of the hosts. Hides passwords.     |
 | `strapi dep hosts`           | Lists the hosts.                                           |
 | `strapi dep list`            | Lists the tasks.                                           |
 | `strapi dep init`            | Creates a deploy file.                                     |

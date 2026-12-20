@@ -90,9 +90,15 @@ const PACKAGES = [
   'uuid-runtime',
 ];
 
-/** Every provision task connects as `provision_user` (root), as in Deployer. */
+/**
+ * Every provision task connects as `provision_user` (root), as in Deployer. It also runs as that
+ * user: a `become` option of the host (for example `deployer`) would otherwise wrap every command
+ * in `sudo -u deployer`. getShell adds no sudo when `become` equals the remote user.
+ */
 const asProvisionUser = async () => {
-  set('remote_user', await get<string>('provision_user'));
+  const user = await get<string>('provision_user');
+  set('remote_user', user);
+  set('become', user);
 };
 
 const apt = (args: string, options: RunOptions = {}) =>
@@ -250,8 +256,9 @@ export const registerProvisionRecipe = () => {
       });
     }
 
+    // Checks the passwords now, before any change to the server.
     for (const name of secrets) {
-      await get(name);
+      assertPassword(await get(name), name);
     }
 
     // Prints the answers as code, so the next provision needs no questions.
@@ -372,36 +379,45 @@ export const registerProvisionRecipe = () => {
     await asProvisionUser();
     const home = `/home/${DEPLOYER_USER}`;
 
+    // Only creating the user, its sudo rights and its password depend on whether it exists. The rest
+    // runs every time, so a user made outside this recipe (Ubuntu 22.04 and newer create homes
+    // with mode 750) or by a run that stopped halfway is completed. Each step is idempotent.
     if (await userExists()) {
       await info(`user ${DEPLOYER_USER} already exists`);
     } else {
-      const password = assertPassword(await get<string>('sudo_password'), 'sudo_password');
+      const password = assertPassword(await get('sudo_password'), 'sudo_password');
 
       await run(`useradd --create-home --shell /bin/bash ${DEPLOYER_USER}`);
       await run(`usermod -a -G sudo ${DEPLOYER_USER}`);
       await run('chpasswd <<< %secret%', {
         secret: escapeShellArg(`${DEPLOYER_USER}:${password}`),
       });
-      await run(`mkdir -p ${home}/.ssh`);
       await run(`touch ${home}/.sudo_as_admin_successful`);
       await run(
         `sed -i 's/#force_color_prompt=yes/force_color_prompt=yes/' ${home}/.bashrc || true`
       );
-
-      // The provision user's keys can also log in as the deployer user.
-      await run(`cp ~/.ssh/authorized_keys ${home}/.ssh/authorized_keys 2>/dev/null || true`);
-      await run(`touch ${home}/.ssh/authorized_keys`);
-
       await run(`chown -R ${DEPLOYER_USER}:${DEPLOYER_USER} ${home}`);
-      await run(`chmod 755 ${home}`);
-      await run(`chmod 700 ${home}/.ssh`);
-      await run(`chmod 600 ${home}/.ssh/authorized_keys`);
-
-      await run(`usermod -a -G www-data ${DEPLOYER_USER}`);
-      await run(`usermod -a -G caddy ${DEPLOYER_USER}`);
-      // Lets the logs:caddy and logs:service tasks read the journal without sudo.
-      await run(`usermod -a -G systemd-journal ${DEPLOYER_USER}`);
     }
+
+    await run(`mkdir -p ${home}/.ssh`);
+
+    // The provision user's keys can also log in as the deployer user. Keys already there stay.
+    await run(
+      `if [ ! -s ${home}/.ssh/authorized_keys ]; then cp ~/.ssh/authorized_keys ${home}/.ssh/authorized_keys 2>/dev/null || true; fi`
+    );
+    await run(`touch ${home}/.ssh/authorized_keys`);
+
+    await run(`chown -R ${DEPLOYER_USER}:${DEPLOYER_USER} ${home}/.ssh`);
+    await run(`chown ${DEPLOYER_USER}:${DEPLOYER_USER} ${home}`);
+    // Caddy reads the site's Caddyfile and logs under the home, so the home must be traversable.
+    await run(`chmod 755 ${home}`);
+    await run(`chmod 700 ${home}/.ssh`);
+    await run(`chmod 600 ${home}/.ssh/authorized_keys`);
+
+    await run(`usermod -a -G www-data ${DEPLOYER_USER}`);
+    await run(`usermod -a -G caddy ${DEPLOYER_USER}`);
+    // Lets the logs:caddy and logs:service tasks read the journal without sudo.
+    await run(`usermod -a -G systemd-journal ${DEPLOYER_USER}`);
 
     // A key for the deployer user, to add as a read-only deploy key of the git repository.
     const key = `${home}/.ssh/id_ed25519`;

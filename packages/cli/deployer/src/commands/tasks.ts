@@ -192,6 +192,10 @@ export const createTreeCommand = () =>
     })
   );
 
+/** Option names whose values `config` never resolves or prints, such as `db_password`. */
+export const isSecretOption = (key: string): boolean =>
+  /(^|_)(password|passphrase|secret|token)$/i.test(key);
+
 /**
  * `strapi dep config [selector...]`: shows the resolved config of each selected host.
  */
@@ -212,6 +216,12 @@ export const createConfigCommand = () =>
         const values: Record<string, unknown> = {};
         await deployer.context.run({ host }, async () => {
           for (const key of host.config.keys()) {
+            // Secret options are not resolved: a lazy one can ask for a password or read it
+            // from the server, and the output often ends up in a terminal log or CI log.
+            if (isSecretOption(key)) {
+              values[key] = '<hidden>';
+              continue;
+            }
             try {
               values[key] = await host.config.get(key);
             } catch (error) {

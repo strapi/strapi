@@ -105,13 +105,20 @@ export const assertPort = (value: string | number): number => {
 
 /**
  * Passwords go into SQL, a shell heredoc and the .env file, so a few characters are refused.
+ * The .env file holds values without quotes, and dotenv ends such a value at `#` and trims
+ * spaces, so `#` and spaces at either end are refused too. A missing value (for example an unset
+ * environment variable) is refused rather than turned into the text "undefined".
  */
-export const assertPassword = (value: string, option: string): string =>
-  value !== '' && !/['"\\\n\r`$]/.test(value)
+export const assertPassword = (value: unknown, option: string): string => {
+  if (typeof value !== 'string' || value === '') {
+    return fail(`The "${option}" option is not set. Give it a non-empty string.`);
+  }
+  return !/['"\\\n\r`$#]/.test(value) && value === value.trim()
     ? value
     : fail(
-        `The "${option}" option must not be empty or contain quotes, backslashes, "$", "\`" or line breaks.`
+        `The "${option}" option must not contain quotes, backslashes, "$", "\`", "#", line breaks, or spaces at either end.`
       );
+};
 
 /**
  * Turns `~/strapi` into `/home/deployer/strapi`. Provisioning runs as root, so `~` would
@@ -160,19 +167,22 @@ export const mysqlSetupSql = (name: string, user: string): string => {
 /**
  * SQL for psql that creates the PostgreSQL user and a database it owns. Owning the database lets
  * Strapi create tables in the public schema on PostgreSQL 15 and newer.
+ *
+ * The names are double-quoted, so PostgreSQL keeps their case (the .env file uses them as given)
+ * and accepts reserved words such as `user`. assertIdentifier allows no `"` in a name.
  */
 export const postgresSetupSql = (name: string, user: string): string =>
   [
     'DO $$',
     'BEGIN',
     `  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${user}') THEN`,
-    `    CREATE ROLE ${user} LOGIN PASSWORD '%secret%';`,
+    `    CREATE ROLE "${user}" LOGIN PASSWORD '%secret%';`,
     '  ELSE',
-    `    ALTER ROLE ${user} WITH LOGIN PASSWORD '%secret%';`,
+    `    ALTER ROLE "${user}" WITH LOGIN PASSWORD '%secret%';`,
     '  END IF;',
     'END',
     '$$;',
-    `SELECT 'CREATE DATABASE ${name} OWNER ${user}' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '${name}')\\gexec`,
+    `SELECT 'CREATE DATABASE "${name}" OWNER "${user}"' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '${name}')\\gexec`,
   ].join('\n');
 
 export interface CaddyfileOptions {
