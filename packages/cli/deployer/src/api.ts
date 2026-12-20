@@ -336,12 +336,15 @@ const execute = async (
 
   if ((result.exitCode !== 0 || result.timedOut) && !options.nothrow) {
     const connectionFailed = !local && result.exitCode === 255;
+    // The error message shows the output, so the secret is masked there too.
+    const mask = (text: string) =>
+      options.secret ? text.split(options.secret).join('****') : text;
     throw new RunError({
       host: alias,
       command: connectionFailed ? `ssh ${await target.connectionString()}` : displayed,
       exitCode: result.exitCode,
-      output: result.stdout,
-      errorOutput: result.stderr,
+      output: mask(result.stdout),
+      errorOutput: mask(result.stderr),
       timedOut: result.timedOut,
     });
   }

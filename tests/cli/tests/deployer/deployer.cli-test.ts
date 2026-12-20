@@ -103,6 +103,25 @@ describe('strapi dep', () => {
     expect(fs.readFileSync(deployFile(), 'utf8')).toContain('restart_command');
   });
 
+  it('writes the file given with -f, in the format of its extension', async () => {
+    const file = path.join(root, 'config', 'production.yml');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+
+    const result = await dep(
+      'init',
+      '--no-interaction',
+      '-f',
+      file,
+      '--repository',
+      repo,
+      '--host',
+      'cms.example.com'
+    );
+
+    expect(result.code, result.output).toBe(0);
+    expect(fs.readFileSync(file, 'utf8')).toContain('  cms.example.com:');
+  });
+
   it('deploys to localhost with the Strapi recipe, then rolls back', async () => {
     fs.writeFileSync(
       deployFile(),

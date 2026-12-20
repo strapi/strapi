@@ -9,6 +9,7 @@ import {
   fail,
   get,
   info,
+  invoke,
   parse,
   run,
   runLocally,
@@ -31,6 +32,22 @@ export interface ReleaseLogEntry {
 }
 
 const trimSlashes = (value: string) => value.replace(/^\/+|\/+$/g, '');
+
+const LOCK_FILE = '{{deploy_path}}/.dep/deploy.lock';
+const PUBLISHED_FILE = '{{deploy_path}}/.dep/published_releases';
+
+/**
+ * `keep_releases` as a number. Anything else would make the cleanup delete every release.
+ */
+export const parseKeepReleases = (value: unknown): number => {
+  const keep = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  if (typeof keep !== 'number' || !Number.isInteger(keep) || keep === 0 || keep < -1) {
+    throw new Error(
+      `The "keep_releases" option must be a whole number of 1 or more, or -1 to keep every release, not "${String(value)}".`
+    );
+  }
+  return keep;
+};
 
 /**
  * Port of Deployer's `recipe/common.php` and `recipe/deploy/*`: the zero-downtime release flow.
@@ -142,15 +159,17 @@ export const registerCommonRecipe = () => {
     if (!(await test(`[ -d ${releasesDir} ] && [ "$(ls -A ${releasesDir})" ]`))) {
       return [];
     }
-    const dirs = (await run(`cd ${releasesDir} && ls -1 -d */`))
-      .split('\n')
-      .map((dir) => dir.trim().replace(/\/$/, ''))
-      .filter(Boolean);
+    const dirs = new Set(
+      (await run(`cd ${releasesDir} && ls -1 -d */`))
+        .split('\n')
+        .map((dir) => dir.trim().replace(/\/$/, ''))
+        .filter(Boolean)
+    );
     const log = await get<ReleaseLogEntry[]>('releases_log');
     const names: string[] = [];
     for (const entry of [...log].reverse()) {
       const name = String(entry.release_name);
-      if (dirs.includes(name) && !names.includes(name)) {
+      if (dirs.has(name) && !names.includes(name)) {
         names.push(name);
       }
     }
@@ -182,12 +201,25 @@ export const registerCommonRecipe = () => {
     return `{{deploy_path}}/releases/${releases[1]}`;
   });
 
+  // Releases that went live. A release that failed before deploy:symlink is not in the list.
+  set('published_releases', async (): Promise<string[]> =>
+    (await run(`cat ${PUBLISHED_FILE} 2>/dev/null || true`))
+      .split('\n')
+      .map((name) => name.trim())
+      .filter(Boolean)
+  );
+
   set('rollback_candidate', async () => {
     const current = path.posix.basename(await run('readlink {{current_path}}'));
     const releases = await get<string[]>('releases_list');
+    const published = new Set(await get<string[]>('published_releases'));
     let found = false;
     for (const release of releases) {
-      if (found && !(await test(`[ -f {{deploy_path}}/releases/${release}/BAD_RELEASE ]`))) {
+      if (
+        found &&
+        published.has(release) &&
+        !(await test(`[ -f {{deploy_path}}/releases/${release}/BAD_RELEASE ]`))
+      ) {
         return release;
       }
       if (release === current) {
@@ -226,26 +258,55 @@ export const registerCommonRecipe = () => {
   desc('Locks deploy');
   task('deploy:lock', async () => {
     const user = escapeShellArg(await get<string>('user'));
-    const locked = await run(
-      `[ -f {{deploy_path}}/.dep/deploy.lock ] && echo +locked || echo ${user} > {{deploy_path}}/.dep/deploy.lock`
+    // With noclobber (set -C), creating the file fails if it exists, so two deploys can't both
+    // take the lock.
+    const result = await run(
+      `if ( set -C; echo ${user} > ${LOCK_FILE} ) 2>/dev/null; then echo +acquired; else echo +locked; fi`
     );
-    if (locked === '+locked') {
-      const lockedBy = await run('cat {{deploy_path}}/.dep/deploy.lock');
+    if (result !== '+acquired') {
+      const lockedBy = await run(`cat ${LOCK_FILE} 2>/dev/null || true`);
       throw new GracefulShutdownError(
-        `Deploy locked by ${lockedBy}.\nRun "strapi dep deploy:unlock" to unlock.`
+        `Deploy locked by ${lockedBy || 'another deploy'}.\nRun "strapi dep deploy:unlock" to unlock.`
       );
     }
+    set('deploy_lock_held', true);
   });
 
   desc('Unlocks deploy');
   task('deploy:unlock', async () => {
-    await run('rm -f {{deploy_path}}/.dep/deploy.lock');
+    await run(`rm -f ${LOCK_FILE}`);
+    set('deploy_lock_held', false);
   });
+
+  // A failed deploy removes the lock only if it took it. Otherwise it would remove the lock of
+  // another deploy that is still running.
+  task('deploy:unlock_if_held', async () => {
+    if (await get<boolean>('deploy_lock_held', false)) {
+      await invoke('deploy:unlock');
+    }
+  }).hidden();
+
+  // A release that failed is marked bad, so a later rollback never picks it.
+  task('deploy:mark_failed_release', async () => {
+    const created = await get<string>('deploy_created_release', '');
+    if (!created || !(await test(`[ -d {{deploy_path}}/releases/${created} ]`))) {
+      return;
+    }
+    const current = (await test('[ -h {{current_path}} ]'))
+      ? path.posix.basename(await run('readlink {{current_path}}'))
+      : '';
+    // A release that is live stays unmarked: the rollback compares against it.
+    if (created !== current) {
+      await run(
+        `echo ${escapeShellArg(`${timestamp()},${await get<string>('user')},failed`)} > {{deploy_path}}/releases/${created}/BAD_RELEASE`
+      );
+    }
+  }).hidden();
 
   desc('Checks if deploy is locked');
   task('deploy:is_locked', async () => {
-    if (await test('[ -f {{deploy_path}}/.dep/deploy.lock ]')) {
-      const lockedBy = await run('cat {{deploy_path}}/.dep/deploy.lock');
+    if (await test(`[ -f ${LOCK_FILE} ]`)) {
+      const lockedBy = await run(`cat ${LOCK_FILE}`);
       throw new GracefulShutdownError(`Deploy is locked by ${lockedBy}.`);
     }
     await info('deploy is unlocked');
@@ -277,6 +338,7 @@ export const registerCommonRecipe = () => {
 
     const releasePath = `{{deploy_path}}/releases/${releaseName}`;
     await run(`mkdir -p ${releasePath}`);
+    set('deploy_created_release', releaseName);
     await run(`{{bin/symlink}} ${releasePath} {{deploy_path}}/release`);
 
     const releases = await get<string[]>('releases_list');
@@ -486,6 +548,8 @@ export const registerCommonRecipe = () => {
 
   desc('Creates symlink to the release');
   task('deploy:symlink', async () => {
+    const releaseName = path.posix.basename(await run('readlink {{deploy_path}}/release'));
+
     if (await get<boolean>('use_atomic_symlink')) {
       await run('mv -T {{deploy_path}}/release {{current_path}}');
     } else {
@@ -493,13 +557,19 @@ export const registerCommonRecipe = () => {
       await run('cd {{deploy_path}} && {{bin/symlink}} {{release_path}} {{current_path}}');
       await run('cd {{deploy_path}} && rm release');
     }
+
+    // Only a release that went live can be a rollback target.
+    await run(`echo ${escapeShellArg(releaseName)} >> ${PUBLISHED_FILE}`);
   });
 
   desc('Cleans up old releases');
   task('deploy:cleanup', async () => {
     const releases = await get<string[]>('releases_list');
-    const keep = Number(await get<number>('keep_releases'));
+    const keep = parseKeepReleases(await get<unknown>('keep_releases'));
     const sudo = (await get<boolean>('cleanup_use_sudo')) ? 'sudo' : '';
+    const current = (await test('[ -h {{current_path}} ]'))
+      ? path.posix.basename(await run('readlink {{current_path}}'))
+      : '';
 
     await cd('{{deploy_path}}');
     // A failed deploy can leave a broken release symlink.
@@ -509,7 +579,11 @@ export const registerCommonRecipe = () => {
       return;
     }
 
-    for (const release of releases.slice(Math.max(keep, 1))) {
+    for (const release of releases.slice(keep)) {
+      // After a rollback, the live release can be older than the releases to keep.
+      if (release === current) {
+        continue;
+      }
       await run(`${sudo} rm -rf {{deploy_path}}/releases/${release}`);
     }
   });
@@ -563,7 +637,8 @@ export const registerCommonRecipe = () => {
   task('deploy', ['deploy:prepare', 'deploy:publish']);
 
   fail('deploy', 'deploy:failed');
-  after('deploy:failed', 'deploy:unlock');
+  after('deploy:failed', 'deploy:mark_failed_release');
+  after('deploy:failed', 'deploy:unlock_if_held');
 
   desc('Rolls back to the previous release');
   task('rollback', async () => {
@@ -603,6 +678,7 @@ export const registerCommonRecipe = () => {
     await cd('{{deploy_path}}');
     const log = await get<ReleaseLogEntry[]>('releases_log');
     const releases = await get<string[]>('releases_list');
+    const published = new Set(await get<string[]>('published_releases'));
     const current = (await test('[ -h {{current_path}} ]'))
       ? path.posix.basename(await run('readlink {{current_path}}'))
       : '';
@@ -618,6 +694,7 @@ export const registerCommonRecipe = () => {
       const notes: string[] = [];
       if (name === current) notes.push('current');
       if (await test(`[ -f releases/${name}/BAD_RELEASE ]`)) notes.push('bad');
+      else if (name !== current && !published.has(name)) notes.push('not published');
       const revision = (await test(`[ -f releases/${name}/REVISION ]`))
         ? (await run(`cat releases/${name}/REVISION`)).slice(0, 7)
         : '';

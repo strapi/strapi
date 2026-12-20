@@ -1,4 +1,4 @@
-import { parse as parseYaml } from 'yaml';
+import YAML from 'yaml';
 
 import {
   after,
@@ -86,8 +86,8 @@ type Step = () => Promise<unknown>;
 
 const compileStep = (taskName: string, step: YamlMap, index: number): Step | undefined => {
   const where = `tasks.${taskName}[${index}]`;
-  const known = [...MODIFIER_KEYS, ...RUN_OPTION_KEYS, ...ACTION_KEYS];
-  const unknown = Object.keys(step).filter((key) => !known.includes(key));
+  const known = new Set([...MODIFIER_KEYS, ...RUN_OPTION_KEYS, ...ACTION_KEYS]);
+  const unknown = Object.keys(step).filter((key) => !known.has(key));
   if (unknown.length > 0) {
     throw new ConfigError(`${where} has unknown keys: ${unknown.join(', ')}.`);
   }
@@ -224,7 +224,7 @@ const defineHooks = (kind: 'before' | 'after' | 'fail', hooks: unknown) => {
  * ```
  */
 export const loadYaml = (content: string, file: string, importFile: (name: string) => void) => {
-  const document: unknown = parseYaml(content);
+  const document: unknown = YAML.parse(content);
 
   if (document === null || document === undefined) {
     return;

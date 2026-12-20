@@ -93,7 +93,7 @@ To split tasks across files, load another file with `importFile('deploy/tasks.ts
 
 ## Commands
 
-All commands accept a host selector, for example `stage=production`, `role=web&stage=production` or a host alias. With no selector, the command uses the `default_selector` option, or the only host.
+Tasks, `run` and `config` accept a host selector, for example `stage=production`, `role=web&stage=production` or a host alias. With no selector, they use the `default_selector` option, or the only host. `ssh` takes one host alias. `tree`, `hosts`, `list` and `init` take no selector.
 
 | Command                      | What it does                                               |
 | ---------------------------- | ---------------------------------------------------------- |
@@ -110,18 +110,19 @@ All commands accept a host selector, for example `stage=production`, `role=web&s
 | `strapi dep list`            | Lists the tasks.                                           |
 | `strapi dep init`            | Creates a deploy file.                                     |
 
-Common options:
+Options:
 
-| Option                            | What it does                                            |
-| --------------------------------- | ------------------------------------------------------- |
-| `-o key=value`                    | Sets a configuration option for this run.               |
-| `--hosts a,b`                     | Runs on these host aliases.                             |
-| `--limit <n>`                     | Runs a task on at most `n` hosts at the same time.      |
-| `--plan`                          | Shows which tasks run on which hosts, and runs nothing. |
-| `--branch`, `--tag`, `--revision` | Deploys this git reference.                             |
-| `-f <file>`                       | Uses another deploy file.                               |
-| `-V`, `-VV`, `-VVV`               | Shows commands, then their output, then debug details.  |
-| `-n`                              | Asks no questions and uses the default answers.         |
+| Option                            | Commands                      | What it does                                            |
+| --------------------------------- | ----------------------------- | ------------------------------------------------------- |
+| `-f <file>`                       | all                           | Uses another deploy file. With `init`, writes it.       |
+| `-V`, `-VV`, `-VVV`               | all                           | Shows commands, then their output, then debug details.  |
+| `-n`                              | all                           | Asks no questions and uses the default answers.         |
+| `--no-ansi`                       | all                           | Turns off colours.                                      |
+| `-o key=value`                    | tasks, `run`, `ssh`, `config` | Sets a configuration option for this run.               |
+| `--hosts a,b`, `--roles a,b`      | tasks, `run`, `ssh`, `config` | Runs on these host aliases, or hosts with these roles.  |
+| `--limit <n>`                     | tasks, `run`, `ssh`, `config` | Runs a task on at most `n` hosts at the same time.      |
+| `--plan`                          | tasks                         | Shows which tasks run on which hosts, and runs nothing. |
+| `--branch`, `--tag`, `--revision` | tasks                         | Deploys this git reference.                             |
 
 `strapi deploy`, without `dep`, is the Strapi Cloud command.
 

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { Command } from 'commander';
-import { stringify } from 'yaml';
+import YAML from 'yaml';
 
 import { ask, askChoice } from '../api';
 import { getDeployer } from '../deployer';
@@ -28,7 +28,7 @@ const quote = (value: string) => `'${value.replace(/\\/g, '\\\\').replace(/'/g, 
  */
 export const renderDeployFile = (answers: InitAnswers): string => {
   if (answers.format === 'yaml') {
-    return stringify({
+    return YAML.stringify({
       config: {
         repository: answers.repository,
         keep_releases: 5,
@@ -94,8 +94,16 @@ interface InitOptions extends CommonOptions {
   interaction?: boolean;
 }
 
+const formatFromExtension = (file: string): InitFormat | undefined => {
+  const extension = path.extname(file).toLowerCase();
+  if (extension === '.yaml' || extension === '.yml') return 'yaml';
+  if (extension === '.ts') return 'ts';
+  if (['.js', '.cjs', '.mjs'].includes(extension)) return 'js';
+  return undefined;
+};
+
 /**
- * `strapi dep init`: writes a deploy file.
+ * `strapi dep init`: writes a deploy file, or the file given with -f.
  */
 export const createInitCommand = (cwd: string) => {
   const command = new Command('init')
@@ -113,13 +121,21 @@ export const createInitCommand = (cwd: string) => {
       const deployer = getDeployer();
       applyOutputOptions(deployer, options);
 
-      const existing = findDeployFile(cwd);
+      // With -f, init writes that file, and its extension gives the format.
+      const chosenFile = options.file ? path.resolve(cwd, options.file) : undefined;
+      let existing: string | undefined;
+      if (!chosenFile) {
+        existing = findDeployFile(cwd);
+      } else if (fs.existsSync(chosenFile)) {
+        existing = chosenFile;
+      }
       if (existing && !options.force) {
         throw new Error(`${path.basename(existing)} already exists. Use --force to overwrite it.`);
       }
 
       const name = readProjectName(cwd);
       const format = (options.format ??
+        (chosenFile ? formatFromExtension(chosenFile) : undefined) ??
         (await askChoice('Deploy file format', ['ts', 'js', 'yaml'], 'ts'))) as string;
 
       if (!['ts', 'js', 'yaml'].includes(format)) {
@@ -137,7 +153,8 @@ export const createInitCommand = (cwd: string) => {
           (await ask('Command that restarts Strapi', `pm2 reload ${name}`)),
       };
 
-      const file = path.join(cwd, format === 'yaml' ? 'deploy.yaml' : `deploy.${format}`);
+      const file =
+        chosenFile ?? path.join(cwd, format === 'yaml' ? 'deploy.yaml' : `deploy.${format}`);
       if (existing && existing !== file) {
         // The other file would still win the lookup, so refuse instead of deleting it.
         throw new Error(

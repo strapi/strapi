@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { localhost, set, task, before, run } from '../api';
+import { parseKeepReleases } from '../recipes/common';
 import { getDeployer, resetDeployer } from '../deployer';
 import { Master } from '../executor/master';
 import { Output } from '../output';
@@ -147,6 +148,83 @@ describe('deploy to localhost with the common recipe', () => {
     expect(currentRelease()).toBe('3');
     expect(fs.existsSync(path.join(deployPath, '.dep', 'deploy.lock'))).toBe(false);
     expect(printed.join('')).toContain('task deploy:failed');
+    // The failed release is marked, so a rollback never picks it.
+    expect(fs.existsSync(path.join(deployPath, 'releases', '4', 'BAD_RELEASE'))).toBe(true);
+  });
+
+  it('keeps the lock of another deploy when a deploy fails before taking the lock', async () => {
+    fs.writeFileSync(path.join(deployPath, '.dep', 'deploy.lock'), 'alice');
+    task('fail_early', async () => {
+      await run('exit 4');
+    });
+    before('deploy:lock', 'fail_early');
+
+    const result = await deploy();
+
+    expect(result.ok).toBe(false);
+    expect(result.failedTask).toBe('fail_early');
+    expect(printed.join('')).toContain('task deploy:failed');
+    expect(fs.readFileSync(path.join(deployPath, '.dep', 'deploy.lock'), 'utf8')).toBe('alice');
+
+    fs.rmSync(path.join(deployPath, '.dep', 'deploy.lock'));
+  });
+
+  it('gives the lock to only one of two deploys that take it at the same time', async () => {
+    const deployer = getDeployer();
+    const results = await Promise.all(
+      Array.from({ length: 2 }, () =>
+        new Master(deployer).run('deploy:lock', [deployer.getHost('local')])
+      )
+    );
+
+    expect(results.filter((result) => result.ok)).toHaveLength(1);
+    expect(printed.join('')).toContain('Deploy locked by');
+
+    fs.rmSync(path.join(deployPath, '.dep', 'deploy.lock'));
+  });
+
+  it('never rolls back to a release that did not go live', async () => {
+    set('keep_releases', 5);
+    commit('index.js', 'v5');
+    expect(await deploy(), printed.join('')).toEqual({ ok: true });
+    expect(currentRelease()).toBe('5');
+
+    // Without the marker, release 4 is still skipped: it never went live.
+    fs.rmSync(path.join(deployPath, 'releases', '4', 'BAD_RELEASE'));
+
+    expect(await deploy('rollback'), printed.join('')).toEqual({ ok: true });
+    expect(currentRelease()).toBe('3');
+  });
+
+  it('never deletes the live release, even when it is older than the releases to keep', async () => {
+    set('keep_releases', 1);
+
+    expect(await deploy('deploy:cleanup'), printed.join('')).toEqual({ ok: true });
+
+    expect(currentRelease()).toBe('3');
+    expect(fs.readdirSync(path.join(deployPath, 'releases')).sort()).toEqual(['3', '5']);
+  });
+
+  it('refuses a keep_releases that is not a number, and deletes nothing', async () => {
+    set('keep_releases', 'ten');
+
+    const result = await deploy('deploy:cleanup');
+
+    expect(result.ok).toBe(false);
+    expect(printed.join('')).toContain('"keep_releases" option must be a whole number');
+    expect(fs.readdirSync(path.join(deployPath, 'releases')).sort()).toEqual(['3', '5']);
+  });
+
+  it('masks the secret in the error of a failed command', async () => {
+    task('leak', async () => {
+      await run('echo "token is %secret%" >&2; exit 1', { secret: 'hunter2' });
+    });
+
+    const result = await deploy('leak');
+
+    expect(result.ok).toBe(false);
+    expect(printed.join('')).toContain('token is ****');
+    expect(printed.join('')).not.toContain('hunter2');
   });
 
   it('stops without running the fail hooks when someone else holds the lock', async () => {
@@ -169,5 +247,19 @@ describe('deploy to localhost with the common recipe', () => {
     const output = printed.join('');
     expect(output).toMatch(/3 \(current\)/);
     expect(output).toContain('main');
+  });
+});
+
+describe('parseKeepReleases', () => {
+  it('accepts whole numbers and -1', () => {
+    expect(parseKeepReleases(10)).toBe(10);
+    expect(parseKeepReleases('3')).toBe(3);
+    expect(parseKeepReleases(-1)).toBe(-1);
+  });
+
+  it('refuses values that would delete every release', () => {
+    for (const value of ['ten', '', 0, 1.5, -2, null, undefined, Number.NaN]) {
+      expect(() => parseKeepReleases(value)).toThrow('keep_releases');
+    }
   });
 });

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 
 import { Command } from 'commander';
-import { stringify } from 'yaml';
+import YAML from 'yaml';
 
 import { askChoice, run, test } from '../api';
 import { getDeployer } from '../deployer';
@@ -224,7 +224,7 @@ export const createConfigCommand = () =>
       if (options.format === 'json') {
         deployer.output.line(JSON.stringify(result, null, 2));
       } else if (options.format === 'yaml') {
-        deployer.output.line(stringify(result).trimEnd());
+        deployer.output.line(YAML.stringify(result).trimEnd());
       } else {
         throw new Error(`Unknown format "${options.format}": use yaml or json.`);
       }

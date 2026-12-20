@@ -45,11 +45,20 @@ const parseCondition = (text: string): Condition => {
 
 export const parseSelector = (selector: string | string[]): Condition[][] => {
   const parts = (Array.isArray(selector) ? selector : [selector])
+    // Spaces around `&`, `=` and `!=` belong to the condition, not between two selectors.
+    .map((part) => part.replace(/\s*&\s*/g, '&').replace(/\s*(!?=)\s*/g, '$1'))
     .flatMap((part) => part.split(/[\s,]+/))
     .map((part) => part.trim())
     .filter(Boolean);
 
-  return parts.map((part) => part.split('&').filter(Boolean).map(parseCondition));
+  return parts.map((part) => {
+    const conditions = part.split('&');
+    // An empty condition would match every host.
+    if (conditions.some((condition) => condition.trim() === '')) {
+      throw new Error(`The host selector "${part}" has an empty condition.`);
+    }
+    return conditions.map(parseCondition);
+  });
 };
 
 const matchesCondition = (host: Host, condition: Condition): boolean => {

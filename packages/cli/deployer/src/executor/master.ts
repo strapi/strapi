@@ -152,7 +152,7 @@ export class Master {
       .map((name) => this.deployer.fail.get(name))
       .filter((name): name is string => Boolean(name));
 
-    for (const name of [...new Set(names)]) {
+    for (const name of new Set(names)) {
       for (const task of this.deployer.scriptManager.getTasks(name)) {
         const errors = await this.runTask(task, hosts, options);
         this.report(errors);

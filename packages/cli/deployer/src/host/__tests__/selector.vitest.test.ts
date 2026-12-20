@@ -23,6 +23,19 @@ describe('selectors', () => {
     expect(selectHosts(all, 'stage=production&role=web')).toEqual([prod1]);
   });
 
+  it('allows spaces around & and =', () => {
+    const { all, prod1 } = makeHosts();
+    expect(selectHosts(all, 'stage=production & role=web')).toEqual([prod1]);
+    expect(selectHosts(all, 'stage = production &role= web')).toEqual([prod1]);
+    expect(selectHosts(all, 'stage != production').map((host) => host.alias)).toEqual(['beta']);
+  });
+
+  it('refuses a selector with an empty condition, which would match every host', () => {
+    const { all } = makeHosts();
+    expect(() => selectHosts(all, 'stage=production &')).toThrow('empty condition');
+    expect(() => selectHosts(all, 'stage=production&&role=web')).toThrow('empty condition');
+  });
+
   it('matches any of several selectors', () => {
     const { all, prod2, beta } = makeHosts();
     expect(selectHosts(all, ['role=worker', 'stage=beta'])).toEqual([prod2, beta]);

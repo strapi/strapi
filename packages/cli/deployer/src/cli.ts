@@ -71,7 +71,8 @@ export const buildStrapiDeployerCommands = async ({
   group.addCommand(createInitCommand(ctx.cwd));
   command.addCommand(group);
 
-  if (!runsGroup(argv)) {
+  // init writes the deploy file, so it never loads one.
+  if (!runsGroup(argv) || argv[3] === 'init') {
     return;
   }
 
@@ -86,7 +87,7 @@ export const buildStrapiDeployerCommands = async ({
 
   if (!file) {
     const name = argv[3];
-    if (name && name !== 'init' && !HELP.has(name)) {
+    if (name && !HELP.has(name)) {
       ctx.logger.error(
         'No deploy file found (deploy.ts, deploy.js or deploy.yaml). Run "strapi dep init" to create one.'
       );
