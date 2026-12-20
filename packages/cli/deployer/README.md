@@ -207,22 +207,54 @@ task('sentry:release', async () => {
 after('deploy:success', 'sentry:release');
 ```
 
-Run a database backup before each release goes live. This example uses PostgreSQL. It reads the database settings that Strapi uses from the shared `.env`, and keeps the dump in the shared directory.
+Run a database backup before each release goes live. This example uses PostgreSQL. It reads the database settings that Strapi uses from the shared `.env`, keeps the dump in the shared directory, and keeps the 10 newest dumps. If the dump fails, the deploy stops before the new release goes live.
 
 ```ts
 import { before, run, task } from '@strapi/deployer';
 
 task('db:backup', async () => {
-  await run('mkdir -p {{deploy_path}}/shared/backups');
+  const dir = '{{deploy_path}}/shared/backups';
+  const name = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
+  const file = `${dir}/${name}.sql.gz`;
+
+  await run(`mkdir -p ${dir}`);
   await run(
-    'set -a && . {{deploy_path}}/shared/.env && set +a && ' +
+    'set -a && . {{deploy_path}}/shared/.env && set +a && set -o pipefail && ' +
       'PGPASSWORD="$DATABASE_PASSWORD" pg_dump -h "$DATABASE_HOST" -p "$DATABASE_PORT" ' +
-      '-U "$DATABASE_USERNAME" "$DATABASE_NAME" | gzip > {{deploy_path}}/shared/backups/$(date +%Y%m%d%H%M%S).sql.gz'
+      `-U "$DATABASE_USERNAME" "$DATABASE_NAME" | gzip > ${file}.tmp && mv ${file}.tmp ${file} ` +
+      `|| { rm -f ${file}.tmp; exit 1; }`
   );
+  await run(`ls -1t ${dir}/*.sql.gz | tail -n +11 | xargs rm -f --`);
 });
 
 before('deploy:symlink', 'db:backup');
 ```
+
+For MySQL or MariaDB, replace the `pg_dump` command with `MYSQL_PWD="$DATABASE_PASSWORD" mysqldump -h "$DATABASE_HOST" -P "$DATABASE_PORT" -u "$DATABASE_USERNAME" "$DATABASE_NAME"`.
+
+Check that Strapi answers after the restart, and roll back if it does not. Strapi answers `/_health` with status 204 when it runs. The task reads the port from the shared `.env`, and tries for one minute.
+
+```ts
+import { after, invoke, run, task, warning } from '@strapi/deployer';
+
+task('strapi:health', async () => {
+  try {
+    await run(
+      'set -a && . {{deploy_path}}/shared/.env && set +a && ' +
+        'curl -fsS -o /dev/null --retry 30 --retry-delay 2 --retry-connrefused ' +
+        '"http://127.0.0.1:${PORT:-1337}/_health"'
+    );
+  } catch (error) {
+    await warning('Strapi does not answer: rolling back to the previous release');
+    await invoke('rollback');
+    throw error;
+  }
+});
+
+after('deploy:symlink', 'strapi:health');
+```
+
+The Strapi recipe restarts Strapi after `deploy:symlink`, so this check runs after the restart. The rollback also restarts Strapi. The deploy still fails, so you see the error.
 
 ## Licence
 
