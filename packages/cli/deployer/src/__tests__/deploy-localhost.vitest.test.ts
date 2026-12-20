@@ -230,6 +230,18 @@ describe('deploy to localhost with the common recipe', () => {
     expect(printed.join('')).not.toContain('hunter2');
   });
 
+  it('keeps hidden output out of the error of a failed command', async () => {
+    task('hidden_leak', async () => {
+      // The value is built by the shell, so it is only in the output, not in the command.
+      await run(`echo "DATABASE_PASSWORD=$(printf '%s%s' s3 cret)"; exit 1`, { hideOutput: true });
+    });
+
+    const result = await deploy('hidden_leak');
+
+    expect(result.ok).toBe(false);
+    expect(printed.join('')).not.toContain('s3cret');
+  });
+
   it('stops without running the fail hooks when someone else holds the lock', async () => {
     fs.writeFileSync(path.join(deployPath, '.dep', 'deploy.lock'), 'alice');
 
