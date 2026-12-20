@@ -138,7 +138,7 @@ describe('rendered files', () => {
     const unit = renderSystemdUnit({
       serviceName: 'strapi',
       domain: 'cms.example.com',
-      deployPath: '/home/deployer/strapi',
+      currentPath: '/home/deployer/strapi/current',
       npm: '/usr/bin/npm',
       nodeEnv: 'production',
     });

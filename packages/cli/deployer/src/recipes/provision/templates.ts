@@ -209,7 +209,8 @@ export const renderCaddyfile = ({ domain, deployPath, appPort }: CaddyfileOption
 export interface SystemdUnitOptions {
   serviceName: string;
   domain: string;
-  deployPath: string;
+  /** The resolved `current_path`: the symlink to the live release. */
+  currentPath: string;
   npm: string;
   nodeEnv: string;
   user?: string;
@@ -217,12 +218,12 @@ export interface SystemdUnitOptions {
 
 /**
  * A systemd service that runs `npm run start` in the current release. The working directory is
- * the `current` symlink, so a restart after a deploy starts the new release.
+ * the `current_path` symlink, so a restart after a deploy starts the new release.
  */
 export const renderSystemdUnit = ({
   serviceName,
   domain,
-  deployPath,
+  currentPath,
   npm,
   nodeEnv,
   user = DEPLOYER_USER,
@@ -237,7 +238,7 @@ Wants=network-online.target
 Type=simple
 User=${user}
 Group=${user}
-WorkingDirectory=${deployPath}/current
+WorkingDirectory=${currentPath}
 Environment=NODE_ENV=${nodeEnv}
 ExecStart=${npm} run start
 Restart=always

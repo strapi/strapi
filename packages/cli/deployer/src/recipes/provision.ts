@@ -576,7 +576,8 @@ export const registerProvisionRecipe = () => {
     const unit = renderSystemdUnit({
       serviceName,
       domain: assertDomain(await get<string>('domain')),
-      deployPath: await deployPath(),
+      // A custom current_path is where deploy:symlink points, so the service starts there.
+      currentPath: resolveDeployPath(assertPath(await get<string>('current_path'), 'current_path')),
       npm: await run('command -v npm'),
       nodeEnv: await get<string>('node_env', 'production'),
     });
