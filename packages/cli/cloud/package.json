@@ -72,7 +72,7 @@
     "yup": "0.32.9"
   },
   "devDependencies": {
-    "@types/cli-progress": "3.11.5",
+    "@types/cli-progress": "3.11.6",
     "@types/eventsource": "1.1.15",
     "@types/lodash": "^4.14.191",
     "@types/node": "22.20.0",
