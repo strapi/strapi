@@ -53,6 +53,7 @@ import { useAITranslationsAvailability } from '../hooks/useAITranslations';
 import { useI18n } from '../hooks/useI18n';
 import { useGetAILocalizationJobsByDocumentQuery } from '../services/aiLocalizationJobs';
 import { useLazyGetFillFromLocaleDataQuery } from '../services/fillFromLocale';
+import { useGetLocaleDraftsQuery } from '../services/localeDrafts';
 import { useGetLocalesQuery } from '../services/locales';
 import { useGetManyDraftRelationCountQuery } from '../services/relations';
 import { useGetSettingsQuery } from '../services/settings';
@@ -952,6 +953,7 @@ const BulkLocaleAction: DocumentActionComponent = ({
   const [selectedRows, setSelectedRows] = React.useState<Array<LocaleStatus & { id: string }>>([]);
   const [isDraftRelationConfirmationOpen, setIsDraftRelationConfirmationOpen] =
     React.useState<boolean>(false);
+  const [isModalOpen, setIsModalOpen] = React.useState(false);
 
   const { publishMany: publishManyAction, unpublishMany: unpublishManyAction } =
     useDocumentActions();
@@ -997,11 +999,12 @@ const BulkLocaleAction: DocumentActionComponent = ({
     },
   ];
 
-  // Extract the rows for the bulk locale publish modal and any validation
-  // errors per locale
-  const [rows, validationErrors] = React.useMemo<[LocaleStatus[], LocaleValidationErrors]>(() => {
+  const isBulkPublish = action === 'bulk-publish';
+
+  // Extract the rows for the bulk locale publish modal
+  const rows = React.useMemo<LocaleStatus[]>(() => {
     if (!document) {
-      return [[], {}];
+      return [];
     }
 
     const metaLocalizations = (meta?.availableLocales ?? []).map((locale) => ({
@@ -1057,21 +1060,44 @@ const BulkLocaleAction: DocumentActionComponent = ({
       });
     }
 
-    // Validate the current document locale only. Other locales have minimal
-    // data populated for performance reasons and will be validated server-side
-    // during the actual bulk publish operation.
-    const errors: LocaleValidationErrors = {};
-    if (document.locale) {
-      const validation = validate(document as Modules.Documents.AnyDocument);
-      if (validation !== null) {
-        errors[document.locale] = validation;
-      }
+    return locales;
+  }, [document, meta?.availableLocales]);
+
+  // The document only has minimal data for its other locales. Their drafts are
+  // loaded when the modal opens, to keep the edit view fast.
+  const localesToLoad = isBulkPublish
+    ? rows
+        .filter(({ locale, status }) => locale !== document?.locale && status !== 'published')
+        .map(({ locale }) => locale)
+    : [];
+  const { currentData: localeDrafts, isFetching: isLoadingDrafts } = useGetLocaleDraftsQuery(
+    isModalOpen && localesToLoad.length > 0
+      ? { collectionType, model, documentId, locales: localesToLoad }
+      : skipToken,
+    // The drafts can change between two openings of the modal
+    { refetchOnMountOrArgChange: true }
+  );
+
+  // Locales whose draft could not be loaded have no entry here, the server
+  // still validates them when they are published.
+  const validationErrors = React.useMemo<LocaleValidationErrors>(() => {
+    const drafts = { ...localeDrafts };
+
+    if (document?.locale) {
+      drafts[document.locale] = document as Modules.Documents.AnyDocument;
     }
 
-    return [locales, errors];
-  }, [document, meta?.availableLocales, validate]);
+    return Object.entries(drafts).reduce<LocaleValidationErrors>((errors, [locale, draft]) => {
+      const validation = validate(draft);
 
-  const isBulkPublish = action === 'bulk-publish';
+      if (validation !== null) {
+        errors[locale] = validation;
+      }
+
+      return errors;
+    }, {});
+  }, [document, localeDrafts, validate]);
+
   const localesForAction = selectedRows.reduce((acc: string[], selectedRow: LocaleStatus) => {
     const isValidLocale =
       // Validation errors are irrelevant if we are trying to unpublish
@@ -1222,8 +1248,10 @@ const BulkLocaleAction: DocumentActionComponent = ({
     icon: isBulkPublish ? <ListPlus /> : <Cross />,
     disabled: isOnPublishedTab || canPublish.length === 0,
     position: ['panel'],
+    onClick: () => setIsModalOpen(true),
     dialog: {
       type: 'modal',
+      onClose: () => setIsModalOpen(false),
       title: formatMessage({
         id: getTranslation(`CMEditViewBulkLocale.${isBulkPublish ? 'publish' : 'unpublish'}-title`),
         defaultMessage: `${isBulkPublish ? 'Publish' : 'Unpublish'} Multiple Locales`,
@@ -1241,6 +1269,7 @@ const BulkLocaleAction: DocumentActionComponent = ({
           >
             <BulkLocaleActionModal
               validationErrors={validationErrors}
+              loadingLocales={isLoadingDrafts ? localesToLoad : undefined}
               headers={headers}
               rows={rows}
               localesMetadata={localesMetadata as Locale[]}
@@ -1252,7 +1281,7 @@ const BulkLocaleAction: DocumentActionComponent = ({
       footer: () => (
         <Modal.Footer justifyContent="flex-end">
           <Button
-            loading={isDraftRelationsLoading}
+            loading={isDraftRelationsLoading || isLoadingDrafts}
             disabled={!hasPermission || localesForAction.length === 0}
             variant="default"
             onClick={handleAction}
