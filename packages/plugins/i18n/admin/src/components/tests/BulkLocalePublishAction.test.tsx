@@ -134,12 +134,15 @@ describe('BulkLocaleAction', () => {
     await waitFor(() => expect(requestedLocales.sort()).toEqual(['de', 'de', 'fr', 'fr']));
   });
 
-  it('leaves the check of a locale that cannot be loaded to the server', async () => {
+  it.each([
+    ['is refused', () => new HttpResponse(null, { status: 403 })],
+    ['fails', () => HttpResponse.error()],
+  ])('still checks the other locales when the request for one %s', async (_, respond) => {
     server.use(
       http.get('/content-manager/collection-types/:model/:documentId', ({ request }) =>
         new URL(request.url).searchParams.get('locale') === 'fr'
           ? HttpResponse.json({ data: { documentId: 'doc-1', headline: null }, meta: {} })
-          : new HttpResponse(null, { status: 403 })
+          : respond()
       )
     );
 
@@ -148,6 +151,31 @@ describe('BulkLocaleAction', () => {
 
     await waitFor(() => expect(getRow('fr')).toHaveTextContent(REQUIRED));
     expect(getRow('de')).toHaveTextContent('Ready to publish');
+  });
+
+  it('does not publish a locale before its draft is checked', async () => {
+    let sendDrafts = () => {};
+    const isReady = new Promise<void>((resolve) => {
+      sendDrafts = resolve;
+    });
+    server.use(
+      http.get('/content-manager/collection-types/:model/:documentId', async () => {
+        await isReady;
+
+        return HttpResponse.json({ data: { documentId: 'doc-1', headline: 'Title' }, meta: {} });
+      })
+    );
+
+    const { user } = render(<ActionButton action={BulkLocalePublishAction} />);
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Select fr' }));
+
+    expect(getRow('fr')).toHaveTextContent('Checking the required fields');
+    expect(screen.getByRole('button', { name: /Publish/ })).toBeDisabled();
+
+    sendDrafts();
+    await waitFor(() => expect(getRow('fr')).toHaveTextContent('Ready to publish'));
+    expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled();
   });
 
   it('does not load drafts to unpublish locales', async () => {

@@ -1077,6 +1077,7 @@ const BulkLocaleAction: DocumentActionComponent = ({
     // The drafts can change between two openings of the modal
     { refetchOnMountOrArgChange: true }
   );
+  const loadingLocales = isLoadingDrafts ? localesToLoad : [];
 
   // Locales whose draft could not be loaded have no entry here, the server
   // still validates them when they are published.
@@ -1101,7 +1102,10 @@ const BulkLocaleAction: DocumentActionComponent = ({
   const localesForAction = selectedRows.reduce((acc: string[], selectedRow: LocaleStatus) => {
     const isValidLocale =
       // Validation errors are irrelevant if we are trying to unpublish
-      !isBulkPublish || !Object.keys(validationErrors).includes(selectedRow.locale);
+      !isBulkPublish ||
+      (!Object.keys(validationErrors).includes(selectedRow.locale) &&
+        // Not validated yet
+        !loadingLocales.includes(selectedRow.locale));
 
     const shouldAddLocale = isBulkPublish
       ? selectedRow.status !== 'published' && isValidLocale
@@ -1269,7 +1273,7 @@ const BulkLocaleAction: DocumentActionComponent = ({
           >
             <BulkLocaleActionModal
               validationErrors={validationErrors}
-              loadingLocales={isLoadingDrafts ? localesToLoad : undefined}
+              loadingLocales={loadingLocales}
               headers={headers}
               rows={rows}
               localesMetadata={localesMetadata as Locale[]}
