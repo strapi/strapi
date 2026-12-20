@@ -6299,16 +6299,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@piwitests/reporter@npm:0.45.0":
-  version: 0.45.0
-  resolution: "@piwitests/reporter@npm:0.45.0"
+"@piwitests/reporter@npm:0.58.0":
+  version: 0.58.0
+  resolution: "@piwitests/reporter@npm:0.58.0"
   dependencies:
     form-data: "npm:^4.0.0"
   peerDependencies:
     "@playwright/test": ^1.61.1
   bin:
     piwi: dist/cli/index.js
-  checksum: 10c0/c4a44ca9e664e02a907241af5695cca3ad529fbf40615dd952aca5511bd0d1ff8f9ddca82d94ef1f88621da15f02f44a6cdf09c8571ea27a6cab90ae05b0130b
+  checksum: 10c0/bc2e8b39d999284660d8968cc4317eebf992977818d64e07173d7dec80414170cd623feffda5b7483b2db2853afee7b4bd2a67af44b0b50ce51cff1291169fe1
   languageName: node
   linkType: hard
 
@@ -10721,7 +10721,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@strapi/tests-e2e@workspace:tests/ui"
   dependencies:
-    "@piwitests/reporter": "npm:0.45.0"
+    "@piwitests/reporter": "npm:0.58.0"
     "@playwright/test": "npm:1.64.1"
     "@strapi/tests-shared": "workspace:*"
     "@types/node": "npm:22.20.0"
