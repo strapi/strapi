@@ -44,7 +44,9 @@ jobs:
             echo "::error::npm 11.5.1 or later is required, found $version"
             exit 1
           fi
-      - run: yarn
+      - run: yarn install --immutable
+        env:
+          YARN_ENABLE_SCRIPTS: 'false'
       - run: ./scripts/pre-publish.sh
         env:
           VERSION: '0.0.0-experimental.${{ github.sha }}'
