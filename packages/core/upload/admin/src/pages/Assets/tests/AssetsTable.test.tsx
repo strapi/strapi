@@ -400,13 +400,22 @@ describe('AssetsTable', () => {
       removeBadge();
     });
 
-    it('shows the badge right after the read-only lock in the asset and folder name cells', () => {
+    it('shows the badge on every asset and folder name cell, right after the read-only lock', () => {
       removeBadge = addItemBadge({ pluginId: 'demo', Component: DemoBadge });
 
       setup({
-        assets: [{ ...createMockAsset(1, 'image1.png'), readOnly: true }],
-        folders: [{ ...createMockFolder(7, 'Archive'), readOnly: true }],
+        assets: [
+          { ...createMockAsset(1, 'image1.png'), readOnly: true },
+          createMockAsset(2, 'image2.png'),
+        ],
+        folders: [
+          { ...createMockFolder(7, 'Archive'), readOnly: true },
+          createMockFolder(8, 'Drafts'),
+        ],
       });
+
+      expect(screen.getByText('demo file 2 image2.png')).toBeInTheDocument();
+      expect(screen.getByText('demo folder 8 Drafts')).toBeInTheDocument();
 
       const [folderLock, assetLock] = screen.getAllByRole('img', { name: 'Read-only' });
       // The lock has no wrapper of its own to query, so the test walks to the badge's sibling

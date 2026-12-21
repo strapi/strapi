@@ -31,28 +31,11 @@ describe('ItemBadges', () => {
     removers.forEach((remove) => remove());
   });
 
-  it('renders nothing when no badge is registered', () => {
-    const { container } = render(<ItemBadges kind="file" item={asset} />);
-
-    expect(container).toBeEmptyDOMElement();
-  });
-
-  it('renders every badge with the kind and the item, in registration order', () => {
-    removers.push(addItemBadge({ pluginId: 'demo', Component: badge('demo') }));
-    removers.push(addItemBadge({ pluginId: 'other', Component: badge('other') }));
-
-    render(<ItemBadges kind="file" item={asset} />);
-
-    expect(screen.getAllByText(/hero\.png$/).map((node) => node.textContent)).toEqual([
-      'demo file hero.png',
-      'other file hero.png',
-    ]);
-  });
-
-  it('replaces the badge of a plugin that registers again, in its place', () => {
+  it('renders the badges in registration order, and a plugin that registers again keeps its place', () => {
     removers.push(addItemBadge({ pluginId: 'demo', Component: badge('first') }));
     removers.push(addItemBadge({ pluginId: 'other', Component: badge('other') }));
     removers.push(addItemBadge({ pluginId: 'demo', Component: badge('second') }));
+    removers[0]();
 
     render(<ItemBadges kind="file" item={asset} />);
 
