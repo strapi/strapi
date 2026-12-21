@@ -328,6 +328,33 @@ export const isMigrationLockUnsupportedError = (error: unknown): boolean => {
   return UNSUPPORTED_LOCK_MESSAGE_PATTERN.test(formatErrorMessage(error));
 };
 
+const CONNECTION_LIMIT_MYSQL_CODES = new Set([
+  'ER_CON_COUNT_ERROR',
+  'ER_TOO_MANY_USER_CONNECTIONS',
+  'ER_USER_LIMIT_REACHED',
+]);
+
+const CONNECTION_LIMIT_MYSQL_ERRNOS = new Set([1040, 1203, 1226]);
+
+/**
+ * True when the database refused a new connection because of its connection limit
+ * (PostgreSQL `too_many_connections`, MySQL `max_connections` / `max_user_connections`).
+ * Used only when the lock connection could not be opened at all: at that point this
+ * instance holds nothing, so failing open matches `develop`.
+ */
+const isConnectionLimitError = (error: unknown): boolean => {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+
+  const dbError = error as { code?: unknown; errno?: unknown; sqlState?: unknown };
+  return (
+    (typeof dbError.code === 'string' && CONNECTION_LIMIT_MYSQL_CODES.has(dbError.code)) ||
+    (typeof dbError.errno === 'number' && CONNECTION_LIMIT_MYSQL_ERRNOS.has(dbError.errno)) ||
+    dbError.sqlState === '53300'
+  );
+};
+
 /**
  * Raised by a dialect `acquire` when the lock connection fails after this instance
  * has started waiting for another holder. This instance holds nothing at that point,
@@ -487,10 +514,14 @@ export const runWithPinnedConnectionLock = async <T>(
       }
 
       // Only fail open when the server/proxy explicitly indicates advisory locks are
-      // unsupported or denied (e.g. PXC strict mode, Galera, permission denied).
-      // Connection errors (e.g. connection-limit errors, ECONNRESET/ECONNREFUSED) are
-      // retried using the reconnect budget and then thrown instead of running unlocked.
-      if (!wasWaiting && acquiredRawConnection && isMigrationLockUnsupportedError(error)) {
+      // unsupported or denied (e.g. PXC strict mode, Galera, permission denied), or when
+      // the connection itself was refused by the connection limit before any holder was
+      // seen. Other connection errors (ECONNRESET/ECONNREFUSED, ...) are retried using
+      // the reconnect budget and then thrown instead of running unlocked.
+      const failOpenError = acquiredRawConnection
+        ? isMigrationLockUnsupportedError(error)
+        : isConnectionLimitError(error);
+      if (!wasWaiting && failOpenError) {
         if (allowUnlocked === false) {
           throw error;
         }

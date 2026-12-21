@@ -1479,6 +1479,81 @@ describe('MysqlDialect.withMigrationLock', () => {
     expect(fn).toHaveBeenCalledTimes(1);
   });
 
+  it('fails open with a warning when MySQL refuses the lock connection at the user connection limit before any holder was seen', async () => {
+    const connectError = Object.assign(
+      new Error('User has more than max_user_connections active connections'),
+      { code: 'ER_TOO_MANY_USER_CONNECTIONS', errno: 1203 }
+    );
+    const { db, client, logger } = createMockDb({
+      async acquireRawConnectionImpl() {
+        throw connectError;
+      },
+    });
+    const dialect = new MysqlDialect(db);
+    const fn = jest.fn().mockResolvedValue('ran-unlocked');
+
+    const result = await dialect.withMigrationLock('strapi_migrations', fn, {
+      pollIntervalMs: 1,
+      reconnectDelayMs: 1,
+    });
+
+    expect(result).toBe('ran-unlocked');
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(client.acquireRawConnection).toHaveBeenCalledTimes(1);
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('reconnecting'));
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('continuing without a distributed lock')
+    );
+  });
+
+  it('fails open with a warning when PostgreSQL refuses the lock connection with too_many_connections before any holder was seen', async () => {
+    const connectError = Object.assign(new Error('sorry, too many clients already'), {
+      sqlState: '53300',
+    });
+    const { db, client, logger } = createMockDb({
+      async acquireRawConnectionImpl() {
+        throw connectError;
+      },
+    });
+    const dialect = new PostgresDialect(db);
+    const fn = jest.fn().mockResolvedValue('ran-unlocked');
+
+    const result = await dialect.withMigrationLock('strapi_migrations', fn, {
+      pollIntervalMs: 1,
+      reconnectDelayMs: 1,
+    });
+
+    expect(result).toBe('ran-unlocked');
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(client.acquireRawConnection).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('continuing without a distributed lock')
+    );
+  });
+
+  it('retries and then throws when the lock connection cannot be opened for a non-limit connection error', async () => {
+    const { db, client, logger } = createMockDb({
+      async acquireRawConnectionImpl() {
+        throw new Error('connect ECONNREFUSED 10.0.0.5:3306');
+      },
+    });
+    const dialect = new MysqlDialect(db);
+    const fn = jest.fn().mockResolvedValue('ran-unlocked');
+
+    await expect(
+      dialect.withMigrationLock('strapi_migrations', fn, {
+        pollIntervalMs: 1,
+        reconnectDelayMs: 1,
+      })
+    ).rejects.toThrow('ECONNREFUSED');
+
+    expect(fn).not.toHaveBeenCalled();
+    expect(client.acquireRawConnection).toHaveBeenCalledTimes(6);
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('continuing without a distributed lock')
+    );
+  });
+
   it('clamps keepAliveIntervalMs to [1, 30000] so keepalive pings cannot be disabled or exceed wait_timeout', async () => {
     const { db, calls } = createMockDb({
       async onRaw(sql) {
