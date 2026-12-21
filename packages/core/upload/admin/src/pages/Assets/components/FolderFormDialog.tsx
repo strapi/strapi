@@ -9,7 +9,6 @@ import {
 import { Button, Field, Flex, Modal, TextInput } from '@strapi/design-system';
 import set from 'lodash/set';
 import { useIntl } from 'react-intl';
-import { styled } from 'styled-components';
 
 import { useTracking, MEDIA_LIBRARY_LOCATION } from '../../../hooks/useTracking';
 import { useCreateFolderMutation, useUpdateFolderMutation } from '../../../services/folders';
@@ -62,11 +61,6 @@ const splitPluginErrors = (error: ApiError, hasField: (pluginId: string) => bool
 
   return { onFields: Object.keys(onFields).length > 0 ? onFields : undefined, onName };
 };
-
-// A name-only form stays narrow. Fields that plugins add, such as side-by-side choices, need more room
-const StyledModalContent = styled(Modal.Content)<{ $hasPluginFields: boolean }>`
-  max-width: ${({ $hasPluginFields }) => ($hasPluginFields ? '64rem' : '51.6rem')};
-`;
 
 export const FolderFormDialog = (props: FolderFormDialogProps) => {
   const { open, parentFolderId, onClose, mode } = props;
@@ -216,10 +210,7 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
       onOpenChange={onClose}
       hasUnsavedChanges={name !== initialName || pluginValues !== undefined}
     >
-      <StyledModalContent
-        onOpenAutoFocus={handleOpenAutoFocus}
-        $hasPluginFields={pluginFields.length > 0}
-      >
+      <Modal.Content onOpenAutoFocus={handleOpenAutoFocus}>
         <Modal.Header>
           <Modal.Title>
             {props.mode === 'rename'
@@ -297,7 +288,7 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
             </Flex>
           </Modal.Footer>
         </form>
-      </StyledModalContent>
+      </Modal.Content>
     </UnsavedChangesModal>
   );
 };
