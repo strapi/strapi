@@ -81,7 +81,7 @@ export interface MigrationLockSettings {
   enabled?: boolean;
   /**
    * When `false`, fail startup instead of falling back to unlocked execution if the lock cannot
-   * be acquired on an unsupported topology or starved pool. Defaults to `true`.
+   * be acquired on an unsupported topology. Defaults to `true`.
    */
   allowUnlocked?: boolean;
   /**

@@ -11,10 +11,6 @@ export const DEFAULT_MYSQL_LOCK_KEEPALIVE_INTERVAL_MS = 30_000;
 export const DEFAULT_MYSQL_LOCK_WAIT_TIMEOUT_SECONDS = 90;
 export const DEFAULT_POSTGRES_LOCK_KEEPALIVE_INTERVAL_MS = 30_000;
 export const DEFAULT_MIGRATION_LOCK_KEEPALIVE_SHUTDOWN_GRACE_MS = 2_000;
-export const DEFAULT_MIGRATION_LOCK_POOL_PROBE_TIMEOUT_MS = 2_000;
-
-/** Probe attempts before the pool is considered starved (a slow probe is not starvation). */
-const POOL_PROBE_ATTEMPTS = 3;
 export const DEFAULT_MIGRATION_LOCK_MAX_RECONNECTS = 5;
 export const DEFAULT_MIGRATION_LOCK_RECONNECT_DELAY_MS = 1000;
 
@@ -133,7 +129,6 @@ export interface AdvisoryLockHandlers {
    */
   maxReconnects?: number;
   reconnectDelayMs?: number;
-  poolProbeTimeoutMs?: number;
   /**
    * Optional absolute deadline (ms since epoch) when an explicit timeoutSeconds
    * was requested, so mid-wait reconnects respect the timeout instead of sleeping
@@ -465,36 +460,8 @@ const UNSUPPORTED_LOCK_MYSQL_ERRNOS = new Set([1044, 1045, 1142, 1227, 1235, 130
 const UNSUPPORTED_LOCK_MESSAGE_PATTERN =
   /pxc_strict_mode|prohibits use of get_lock|galera|wsrep|advisory lock.*(not supported|unsupported)|(permission denied|access denied|command denied|insufficient privilege|does not exist|not supported|unsupported).*(get_lock|pg_try_advisory\w*|advisory lock)|(get_lock|pg_try_advisory\w*|advisory lock).*(denied|does not exist|not supported|unsupported)/i;
 
-const CONNECTION_LIMIT_MYSQL_CODES = new Set([
-  'ER_CON_COUNT_ERROR',
-  'ER_TOO_MANY_USER_CONNECTIONS',
-  'ER_USER_LIMIT_REACHED',
-]);
-
-const CONNECTION_LIMIT_MYSQL_ERRNOS = new Set([1040, 1203, 1226]);
-
-/**
- * True when the database refused a new connection because of its connection limit
- * (PostgreSQL `too_many_connections`, MySQL `max_connections` / `max_user_connections`).
- * Used only when the lock connection could not be opened at all: at that point this
- * instance holds nothing, so failing open matches `develop`.
- */
-const isConnectionLimitError = (error: unknown): boolean => {
-  if (!error || typeof error !== 'object') {
-    return false;
-  }
-
-  const dbError = error as { code?: unknown; errno?: unknown; sqlState?: unknown };
-  return (
-    (typeof dbError.code === 'string' &&
-      (CONNECTION_LIMIT_MYSQL_CODES.has(dbError.code) || dbError.code === '53300')) ||
-    (typeof dbError.errno === 'number' && CONNECTION_LIMIT_MYSQL_ERRNOS.has(dbError.errno)) ||
-    dbError.sqlState === '53300'
-  );
-};
-
 export const isMigrationLockUnsupportedError = (error: unknown): boolean => {
-  if (error instanceof MigrationLockUnsupportedError || isConnectionLimitError(error)) {
+  if (error instanceof MigrationLockUnsupportedError) {
     return true;
   }
 
@@ -517,41 +484,6 @@ export const isMigrationLockUnsupportedError = (error: unknown): boolean => {
   }
 
   return UNSUPPORTED_LOCK_MESSAGE_PATTERN.test(formatErrorMessage(error));
-};
-
-const isPoolAcquireTimeoutError = (error: unknown): boolean =>
-  /timeout acquiring a connection|pool is probably full/i.test(formatErrorMessage(error));
-
-type PoolProbeOutcome = 'ok' | 'starved' | 'failed';
-
-/**
- * Runs `SELECT 1` through the main pool. Returns 'starved' when it does not finish within
- * `timeoutMs` or the pool reports an acquire timeout. Any other error returns 'failed', so
- * the caller ignores it and fn() surfaces the real database error.
- */
-const runPoolProbe = async (db: Database, timeoutMs: number): Promise<PoolProbeOutcome> => {
-  const probe = Promise.resolve()
-    .then(() => db.connection.raw('SELECT 1'))
-    .then(
-      (): PoolProbeOutcome => 'ok',
-      (error: unknown): PoolProbeOutcome =>
-        isPoolAcquireTimeoutError(error) ? 'starved' : 'failed'
-    );
-
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      probe,
-      new Promise<PoolProbeOutcome>((resolve) => {
-        timer = setTimeout(() => resolve('starved'), timeoutMs);
-        timer.unref?.();
-      }),
-    ]);
-  } finally {
-    if (timer) {
-      clearTimeout(timer);
-    }
-  }
 };
 
 /**
@@ -643,7 +575,6 @@ export const runWithPinnedConnectionLock = async <T>(
     allowUnlocked = true,
     maxReconnects = DEFAULT_MIGRATION_LOCK_MAX_RECONNECTS,
     reconnectDelayMs = DEFAULT_MIGRATION_LOCK_RECONNECT_DELAY_MS,
-    poolProbeTimeoutMs = DEFAULT_MIGRATION_LOCK_POOL_PROBE_TIMEOUT_MS,
     deadlineMs,
     createTimeoutError,
   }: AdvisoryLockHandlers,
@@ -789,14 +720,11 @@ export const runWithPinnedConnectionLock = async <T>(
       }
 
       // Only fail open when the server/proxy explicitly indicates advisory locks are
-      // unsupported or denied (e.g. PXC strict mode, Galera, permission denied), or when
-      // the connection itself was refused by the connection limit before any holder was
-      // seen. Other connection errors (ECONNRESET/ECONNREFUSED, ...) are retried using
-      // the reconnect budget and then thrown instead of running unlocked.
-      const failOpenError = acquiredRawConnection
-        ? isMigrationLockUnsupportedError(error)
-        : isConnectionLimitError(error);
-      if (!wasWaiting && failOpenError) {
+      // unsupported or denied (e.g. PXC strict mode, Galera, permission denied) after
+      // opening the lock connection. Connection errors (including connection limits and
+      // transient network failures) are retried using the reconnect budget and then
+      // thrown instead of silently running unlocked.
+      if (!wasWaiting && acquiredRawConnection && isMigrationLockUnsupportedError(error)) {
         if (allowUnlocked === false) {
           throw error;
         }
@@ -841,48 +769,6 @@ export const runWithPinnedConnectionLock = async <T>(
 
   monitoringLock = true;
   enableSocketKeepAlive(conn);
-
-  // Probe the main pool before starting migrations: if holding the lock connection
-  // starves the pool (e.g. a transaction-mode pooler with default_pool_size = 1),
-  // release the lock before any migration runs and fall back to unlocked (or throw
-  // when allowUnlocked is false). A single slow probe (e.g. a cold pool opening a new
-  // TLS connection) is retried so it cannot release a healthy lock.
-  if (poolProbeTimeoutMs > 0 && typeof db.connection?.raw === 'function') {
-    let probeTimedOut = false;
-    for (let attempt = 1; attempt <= POOL_PROBE_ATTEMPTS; attempt += 1) {
-      const outcome = await runPoolProbe(db, poolProbeTimeoutMs);
-      if (outcome !== 'starved') {
-        probeTimedOut = false;
-        break;
-      }
-      probeTimedOut = true;
-    }
-
-    if (probeTimedOut) {
-      monitoringLock = false;
-      try {
-        await release(conn);
-      } catch (releaseError) {
-        db.logger?.warn(
-          `Failed to release migration lock "${lockName}" after pool probe timeout: ${formatErrorMessage(
-            releaseError
-          )}`
-        );
-      }
-      await disposeConnection();
-
-      if (allowUnlocked === false) {
-        throw new MigrationLockUnsupportedError(
-          `Cannot acquire migration lock "${lockName}": holding the lock connection starved the database connection pool (for example a transaction-mode pooler with default_pool_size = 1).`
-        );
-      }
-
-      db.logger?.warn(
-        `Migration lock "${lockName}" starved the database connection pool (for example a transaction-mode pooler with default_pool_size = 1); releasing the lock and continuing without a distributed lock.`
-      );
-      return fn();
-    }
-  }
 
   let keepAliveTimedOut = false;
   if (keepAlive && keepAlive.intervalMs > 0) {
