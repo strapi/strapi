@@ -93,7 +93,7 @@ const buildStrapi = () =>
     db: {
       dialect: { client: 'postgres' },
       transaction,
-      lifecycles: { enable: jest.fn(), disable: jest.fn() },
+      lifecycles: { runDisabled: (cb: () => unknown) => cb() },
     },
     destroy: jest.fn(),
   }) as unknown as Core.Strapi;

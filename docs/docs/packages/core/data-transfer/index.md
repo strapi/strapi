@@ -60,4 +60,4 @@ Before data flows, the engine compares the Strapi versions and the schemas of bo
 - [HTTP request path](../../../architecture/06-http-request-path.md): how the remote routes reach a controller.
 - [`@strapi/strapi`](../strapi/index.md): the `export`, `import` and `transfer` CLI commands.
 - [`@strapi/admin`](../admin/index.md): the runner routes and the transfer tokens.
-- [`@strapi/database`](../database/index.md): the local providers read and write through `strapi.db` and disable its lifecycles during a transfer.
+- [`@strapi/database`](../database/index.md): the local providers read and write through `strapi.db`. The local destination runs its writes with `strapi.db.lifecycles.runDisabled()`, so only the transfer's own writes skip the lifecycles.

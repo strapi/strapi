@@ -696,7 +696,7 @@ describe('Transfer engine', () => {
       );
     });
 
-    test('re-enables local Strapi lifecycles when stage validation fails', async () => {
+    test('rolls back and closes the local destination when stage validation fails', async () => {
       const validationError = new Error('invalid asset archive');
       const source = {
         ...completeSource,
@@ -704,8 +704,6 @@ describe('Transfer engine', () => {
         getSchemas: jest.fn().mockResolvedValue(null),
         validateStage: jest.fn().mockRejectedValue(validationError),
       };
-      const enableLifecycles = jest.fn();
-      const disableLifecycles = jest.fn();
       const rollback = jest.fn();
       const transaction = jest.fn(async (handler) => {
         await handler({ trx: {}, rollback });
@@ -724,10 +722,7 @@ describe('Transfer engine', () => {
         },
         db: {
           transaction,
-          lifecycles: {
-            enable: enableLifecycles,
-            disable: disableLifecycles,
-          },
+          lifecycles: { runDisabled: (cb: () => unknown) => cb() },
         },
         contentTypes: {},
         components: {},
@@ -738,6 +733,7 @@ describe('Transfer engine', () => {
         strategy: 'restore',
         restore: {},
       });
+      const closeDestination = jest.spyOn(destination, 'close');
       const engine = createTransferEngine(source, destination, {
         ...defaultOptions,
         versionStrategy: 'ignore',
@@ -746,12 +742,8 @@ describe('Transfer engine', () => {
 
       await expect(engine.transfer()).rejects.toThrow(validationError);
 
-      expect(disableLifecycles).toHaveBeenCalledTimes(1);
       expect(rollback).toHaveBeenCalledTimes(1);
-      expect(enableLifecycles).toHaveBeenCalledTimes(1);
-      expect(enableLifecycles.mock.invocationCallOrder[0]).toBeGreaterThan(
-        disableLifecycles.mock.invocationCallOrder[0]
-      );
+      expect(closeDestination).toHaveBeenCalledTimes(1);
     });
 
     test('reports but does not rethrow cleanup errors raised on the failure path', async () => {

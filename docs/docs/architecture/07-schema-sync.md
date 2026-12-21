@@ -140,7 +140,7 @@ The core handlers are in [`packages/core/core/src/migrations`](https://github.co
 
 The disable steps delete data that the new configuration does not allow. They run before the schema changes. The enable steps can need a column that sync adds, for example `first_published_at`, so they run after sync.
 
-The hooks do not disable database lifecycles. The D&P enable step goes through the Document Service, so the subscribers and middlewares that exist at that time run for each entry. Only the data-transfer package calls `strapi.db.lifecycles.disable()`.
+The hooks do not disable database lifecycles. The D&P enable step goes through the Document Service, so the subscribers and middlewares that exist at that time run for each entry. Only the data-transfer package disables them, for its own writes, with `strapi.db.lifecycles.runDisabled()`.
 
 Plugins also add handlers: i18n (`afterSync`, permissions of newly localized types), content-releases (both hooks, Enterprise Edition) and review-workflows (`afterSync` data migrations). Add handlers in `register`, because the hooks run before module `bootstrap`. See [Extension points](./04-extension-points.md#hooks-registry).
 
