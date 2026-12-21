@@ -4,7 +4,7 @@ import { WebSocket } from 'ws';
 import { once } from 'lodash';
 import type { Struct, Utils } from '@strapi/types';
 
-import { createDispatcher, connectToWebsocket, trimTrailingSlash } from '../utils';
+import { createDispatcher, connectToWebsocket, closeWebSocket, trimTrailingSlash } from '../utils';
 
 import type {
   IDestinationProvider,
@@ -406,26 +406,19 @@ class RemoteStrapiDestinationProvider implements IDestinationProvider {
   }
 
   async close() {
-    // Gracefully close the remote transfer process
-    if (this.transferID && this.dispatcher) {
-      await this.dispatcher.dispatchTransferAction('close');
+    try {
+      // Gracefully close the remote transfer process
+      if (this.transferID && this.dispatcher) {
+        await this.dispatcher.dispatchTransferAction('close');
 
-      await this.dispatcher.dispatchCommand({
-        command: 'end',
-        params: { transferID: this.transferID },
-      });
-    }
-
-    await new Promise<void>((resolve) => {
-      const { ws } = this;
-
-      if (!ws || ws.CLOSED) {
-        resolve();
-        return;
+        await this.dispatcher.dispatchCommand({
+          command: 'end',
+          params: { transferID: this.transferID },
+        });
       }
-
-      ws.on('close', () => resolve()).close();
-    });
+    } finally {
+      await closeWebSocket(this.ws);
+    }
   }
 
   getMetadata() {
