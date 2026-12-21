@@ -178,22 +178,29 @@ const LinkContent = React.forwardRef<HTMLAnchorElement, LinkContentProps>(
         link.rel === linkRel &&
         link.target === linkTarget);
 
+    const styledLink = (
+      <StyledLink
+        {...attributes}
+        ref={forwardedRef}
+        tag="a"
+        href={isValidBlocksLink(link.url) ? link.url : undefined}
+        rel={link.rel}
+        target={link.target}
+        onClick={disabled ? undefined : () => setPopoverOpen(true)}
+        color="primary600"
+      >
+        {children}
+      </StyledLink>
+    );
+
+    // A read-only link must not announce an edit dialog it cannot open
+    if (disabled) {
+      return styledLink;
+    }
+
     return (
       <Popover.Root open={popoverOpen}>
-        <Popover.Trigger>
-          <StyledLink
-            {...attributes}
-            ref={forwardedRef}
-            tag="a"
-            href={isValidBlocksLink(link.url) ? link.url : undefined}
-            rel={link.rel}
-            target={link.target}
-            onClick={disabled ? undefined : () => setPopoverOpen(true)}
-            color="primary600"
-          >
-            {children}
-          </StyledLink>
-        </Popover.Trigger>
+        <Popover.Trigger>{styledLink}</Popover.Trigger>
         <Popover.Content onPointerDownOutside={handleClose}>
           <Flex padding={4} direction="column" gap={4}>
             <Field.Root width={{ initial: '100%', medium: '368px' }}>

@@ -143,6 +143,51 @@ describe('Link', () => {
     expect(await screen.findByRole('button', { name: /Cancel/i })).toBeInTheDocument();
   });
 
+  const renderLinkInEditor = (disabled: boolean) =>
+    render(
+      linkBlocks.link.renderElement({
+        children: 'Some link',
+        element: {
+          type: 'link',
+          url: 'https://example.com',
+          rel: '',
+          target: '',
+          children: [{ type: 'text', text: 'Some link' }],
+        },
+        attributes: {
+          'data-slate-node': 'element',
+          ref: null,
+        },
+      }),
+      {
+        renderOptions: {
+          wrapper: ({ children }: { children: React.ReactNode }) => (
+            <Wrapper disabled={disabled}>{children}</Wrapper>
+          ),
+        },
+      }
+    );
+
+  it('marks an editable link as a popover trigger and opens the link editor', async () => {
+    const { user } = renderLinkInEditor(false);
+
+    const link = screen.getByRole('link', { name: 'Some link' });
+    expect(link).toHaveAttribute('aria-haspopup', 'dialog');
+
+    await user.click(link);
+    expect(await screen.findByPlaceholderText('Paste link')).toBeInTheDocument();
+  });
+
+  it('renders a read-only link as a plain link that opens nothing', async () => {
+    const { user } = renderLinkInEditor(true);
+
+    const link = screen.getByRole('link', { name: 'Some link' });
+    expect(link).not.toHaveAttribute('aria-haspopup');
+
+    await user.click(link);
+    expect(screen.queryByPlaceholderText('Paste link')).not.toBeInTheDocument();
+  });
+
   it('only enables save button in popover when content has changed', async () => {
     const { user } = render(
       linkBlocks.link.renderElement({

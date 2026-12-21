@@ -151,8 +151,20 @@ const renderPreview = async (updateFields: string[] | null, locale = 'en') => {
           contentType: {
             uid: MODEL,
             settings: { mainField: 'title' },
-            metadatas: {},
-            layouts: { list: [], edit: [] },
+            metadatas: {
+              content: {
+                edit: {
+                  label: 'content',
+                  description: '',
+                  placeholder: '',
+                  visible: true,
+                  editable: true,
+                },
+                list: { label: 'content', searchable: false, sortable: false },
+              },
+            },
+            // The side editor shows this layout when advanced preview is on
+            layouts: { list: [], edit: [[{ name: 'content', size: 12 }]] },
           },
           components: {},
         },
@@ -226,12 +238,19 @@ const doubleClickBlocks = async (blockIndex?: number) => {
   });
 };
 
+const originalGetBoundingClientRect = Range.prototype.getBoundingClientRect;
+
 describe('<InputPopover />', () => {
   beforeAll(() => {
     // jsdom's Range lacks getBoundingClientRect, which Slate needs when the popover selects a block
     Range.prototype.getBoundingClientRect = () => ({}) as DOMRect;
     // jsdom cannot focus a contenteditable, so report the editor as focused, as a browser does
     jest.spyOn(ReactEditor, 'isFocused').mockReturnValue(true);
+  });
+
+  afterAll(() => {
+    Range.prototype.getBoundingClientRect = originalGetBoundingClientRect;
+    jest.restoreAllMocks();
   });
 
   it('disables a field the user cannot update and lets them edit an allowed sibling', async () => {
@@ -280,6 +299,24 @@ describe('<InputPopover />', () => {
     expect(screen.queryByRole('textbox', { name: 'Link' })).not.toBeInTheDocument();
 
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('keeps a blocks field read-only in the side editor when the user cannot update it', async () => {
+    const { isEnabled } = window.strapi.features;
+    window.strapi.features.isEnabled = (feature?: string) => feature === 'cms-advanced-preview';
+
+    try {
+      const { user } = await renderPreview(['title']);
+
+      // The code language select reads the same disabled flag, but jsdom cannot focus the editor to show it
+      const editor = (await screen.findByText('const a = 1;')).closest('[data-slate-editor]');
+      expect(editor).toHaveAttribute('contenteditable', 'false');
+
+      await user.click(screen.getByText('the docs'));
+      expect(screen.queryByRole('textbox', { name: 'Link' })).not.toBeInTheDocument();
+    } finally {
+      window.strapi.features.isEnabled = isEnabled;
+    }
   });
 
   it('keeps a blocks field editable when the user can update it', async () => {
