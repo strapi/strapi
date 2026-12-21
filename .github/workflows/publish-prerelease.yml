@@ -1,13 +1,10 @@
 name: 'Publish Prerelease'
 
-# Publishes `0.0.0-experimental.<sha>` of every package with npm trusted publishing (OIDC):
-# no npm token is involved. Each package must trust this workflow file
-# (`publish-prerelease.yml`, repository `strapi/strapi`, publish allowed) in its npm settings.
 on:
   workflow_dispatch:
     inputs:
       dist-tag:
-        description: 'The tag you want to publish to NPM (not latest, next, beta, rc or legacy)'
+        description: 'The tag you want to publish to NPM'
         default: 'experimental'
 
 permissions:
@@ -28,24 +25,23 @@ jobs:
         run: |
           case "$DIST_TAG" in
             latest | next | beta | rc | legacy)
-              echo "::error::'$DIST_TAG' is a release dist-tag; experimental builds must not move it."
+              echo "::error::Dist-tag '$DIST_TAG' is not allowed"
               exit 1
               ;;
           esac
           if ! [[ "$DIST_TAG" =~ ^[a-z][a-z0-9-]*$ ]]; then
-            echo "::error::Dist-tag '$DIST_TAG' must start with a letter and use only a-z, 0-9 and '-'."
+            echo "::error::Invalid dist-tag '$DIST_TAG'"
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24
-      - name: Check npm supports trusted publishing
+      - name: Check npm version
         run: |
           version="$(npm --version)"
-          echo "npm $version"
           if [ "$(printf '%s\n' 11.5.1 "$version" | sort -V | head -n1)" != 11.5.1 ]; then
-            echo "::error::npm $version is too old for trusted publishing (needs 11.5.1 or later)."
+            echo "::error::npm 11.5.1 or later is required, found $version"
             exit 1
           fi
       - run: yarn
