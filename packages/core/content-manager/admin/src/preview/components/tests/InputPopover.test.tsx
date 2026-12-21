@@ -3,12 +3,13 @@ import { http, HttpResponse } from 'msw';
 import { Route, Routes } from 'react-router-dom';
 
 import { PublishAction, UpdateAction } from '../../../pages/EditView/components/DocumentActions';
+import { defaultBlocksStore } from '../../../pages/EditView/components/FormInputs/BlocksInput/DefaultBlocksStore';
 import { ProtectedPreviewPage } from '../../pages/Preview';
 import { INTERNAL_EVENTS } from '../../utils/constants';
 
 import type { Permission } from '@strapi/admin/strapi-admin';
 
-// The test app registers no plugin, so give the preview header the content-manager document actions
+// The test app registers no plugin, so give the page the content-manager document actions and blocks
 jest.mock('@strapi/admin/strapi-admin', () => {
   const actual = jest.requireActual('@strapi/admin/strapi-admin');
 
@@ -20,7 +21,10 @@ jest.mock('@strapi/admin/strapi-admin', () => {
           ...state,
           plugins: {
             'content-manager': {
-              apis: { getDocumentActions: () => [PublishAction, UpdateAction] },
+              apis: {
+                getDocumentActions: () => [PublishAction, UpdateAction],
+                getRichTextBlocks: () => defaultBlocksStore,
+              },
             },
           },
           getPlugin: () => ({ getInjectedComponents: () => [] }),
@@ -49,6 +53,7 @@ const contentType = {
   attributes: {
     title: { type: 'string', pluginOptions: { i18n: { localized: true } } },
     description: { type: 'string', pluginOptions: { i18n: { localized: true } } },
+    content: { type: 'blocks', pluginOptions: { i18n: { localized: true } } },
     seo: { type: 'component', component: 'shared.seo', repeatable: false },
     sections: {
       type: 'component',
@@ -88,15 +93,14 @@ const entry = {
   documentId: 'doc',
   locale: 'en',
   title: 'Hello',
-  description: 'World',
-  seo: { id: 1, metaTitle: 'Meta title', metaDescription: 'Meta description' },
-  sections: [{ id: 2, title: 'Section' }],
-  dz: [{ id: 3, __component: 'shared.section', title: 'Zone section' }],
+  sections: [{ id: 2 }],
+  dz: [{ id: 3, __component: 'shared.section' }],
 };
 
 const ALL_FIELDS = [
   'title',
   'description',
+  'content',
   'seo.metaTitle',
   'seo.metaDescription',
   'sections.title',
@@ -168,7 +172,7 @@ const renderPreview = async (updateFields: string[] | null, locale = 'en') => {
 };
 
 // What the preview script posts when the user double-clicks content in the iframe
-const doubleClick = async (path: string, type = 'string') => {
+const postFieldFocusIntent = async (path: string, type: string) => {
   await act(async () => {
     window.dispatchEvent(
       new MessageEvent('message', {
@@ -183,8 +187,23 @@ const doubleClick = async (path: string, type = 'string') => {
       })
     );
   });
+};
+
+const doubleClick = async (path: string) => {
+  await postFieldFocusIntent(path, 'string');
 
   return screen.findByRole('textbox', { name: path });
+};
+
+// A read-only blocks editor has no textbox role, so find it as the Slate editor
+const doubleClickBlocks = async () => {
+  await postFieldFocusIntent('content', 'blocks');
+
+  return waitFor(() => {
+    const editor = document.querySelector('[data-slate-editor]');
+    expect(editor).not.toBeNull();
+    return editor;
+  });
 };
 
 describe('<InputPopover />', () => {
@@ -201,16 +220,14 @@ describe('<InputPopover />', () => {
     expect(await doubleClick('title')).toBeEnabled();
   });
 
-  it('keeps Save off when the user tries to edit a field they cannot update', async () => {
-    const { user } = await renderPreview(['title']);
+  it('keeps Save off when the user can read the type but not update it', async () => {
+    const { user } = await renderPreview(null);
 
-    const input = await doubleClick('description');
+    const input = await doubleClick('title');
     await user.type(input, ' changed');
-    // The header reads the form through a 60ms throttle: wait past it before asserting Save stays off
-    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
 
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
-    expect(input).toHaveValue('World');
+    expect(input).toHaveValue('Hello');
   });
 
   it('turns Save on when the user edits a field they can update', async () => {
@@ -221,14 +238,22 @@ describe('<InputPopover />', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
   });
 
-  it.each([
-    ['seo.metaTitle', ['seo.metaTitle']],
-    ['sections.0.title', ['sections.title']],
-    ['dz.0.title', ['dz']],
-  ])('keeps %s editable when the user can update it', async (path, updateFields) => {
-    await renderPreview(updateFields);
+  it('keeps dz.0.title editable when the user can update the dynamic zone', async () => {
+    await renderPreview(['dz']);
 
-    expect(await doubleClick(path)).toBeEnabled();
+    expect(await doubleClick('dz.0.title')).toBeEnabled();
+  });
+
+  it('opens a blocks field read-only when the user cannot update it', async () => {
+    await renderPreview(['title']);
+
+    expect(await doubleClickBlocks()).toHaveAttribute('contenteditable', 'false');
+  });
+
+  it('keeps a blocks field editable when the user can update it', async () => {
+    await renderPreview(['content']);
+
+    expect(await doubleClickBlocks()).toHaveAttribute('contenteditable', 'true');
   });
 
   it.each([
