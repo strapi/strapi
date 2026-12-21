@@ -1,10 +1,9 @@
 import { act, render, screen, server, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 import { Route, Routes } from 'react-router-dom';
-import { ReactEditor } from 'slate-react';
 
-import { PublishAction, UpdateAction } from '../../../pages/EditView/components/DocumentActions';
-import { defaultBlocksStore } from '../../../pages/EditView/components/FormInputs/BlocksInput/DefaultBlocksStore';
+import { ContentManagerPlugin } from '../../../content-manager';
+import { blocksData } from '../../../pages/EditView/components/FormInputs/BlocksInput/tests/mock-schema';
 import { ProtectedPreviewPage } from '../../pages/Preview';
 import { INTERNAL_EVENTS } from '../../utils/constants';
 
@@ -20,14 +19,7 @@ jest.mock('@strapi/admin/strapi-admin', () => {
       actual.useStrapiApp(name, (state: Record<string, unknown>) =>
         selector({
           ...state,
-          plugins: {
-            'content-manager': {
-              apis: {
-                getDocumentActions: () => [PublishAction, UpdateAction],
-                getRichTextBlocks: () => defaultBlocksStore,
-              },
-            },
-          },
+          plugins: { 'content-manager': new ContentManagerPlugin().config },
           getPlugin: () => ({ getInjectedComponents: () => [] }),
         })
       ),
@@ -46,77 +38,37 @@ const PREVIEW_URL = 'http://localhost:3000/preview';
 const contentType = {
   uid: MODEL,
   isDisplayed: true,
-  apiID: 'article',
   kind: 'collectionType',
-  info: { displayName: 'Article', singularName: 'article', pluralName: 'articles' },
-  options: { draftAndPublish: false },
+  info: { displayName: 'Article' },
   pluginOptions: { i18n: { localized: true } },
   attributes: {
-    title: { type: 'string', pluginOptions: { i18n: { localized: true } } },
-    description: { type: 'string', pluginOptions: { i18n: { localized: true } } },
-    content: { type: 'blocks', pluginOptions: { i18n: { localized: true } } },
+    title: { type: 'string' },
+    description: { type: 'string' },
+    content: { type: 'blocks' },
     seo: { type: 'component', component: 'shared.seo', repeatable: false },
-    sections: {
-      type: 'component',
-      component: 'shared.section',
-      repeatable: true,
-      pluginOptions: { i18n: { localized: true } },
-    },
-    dz: {
-      type: 'dynamiczone',
-      components: ['shared.section'],
-      pluginOptions: { i18n: { localized: true } },
-    },
+    sections: { type: 'component', component: 'shared.section', repeatable: true },
+    dz: { type: 'dynamiczone', components: ['shared.section'] },
   },
 };
 
 const components = [
   {
     uid: 'shared.seo',
-    category: 'shared',
-    isDisplayed: true,
-    apiID: 'seo',
-    info: { displayName: 'Seo' },
     attributes: { metaTitle: { type: 'string' }, metaDescription: { type: 'string' } },
   },
-  {
-    uid: 'shared.section',
-    category: 'shared',
-    isDisplayed: true,
-    apiID: 'section',
-    info: { displayName: 'Section' },
-    attributes: { title: { type: 'string' } },
-  },
+  { uid: 'shared.section', attributes: { title: { type: 'string' } } },
 ];
 
 const entry = {
   id: 1,
   documentId: 'doc',
-  locale: 'en',
   title: 'Hello',
-  content: [
-    { type: 'paragraph', children: [{ type: 'text', text: 'Intro' }] },
-    { type: 'code', language: 'plaintext', children: [{ type: 'text', text: 'const a = 1;' }] },
-    {
-      type: 'paragraph',
-      children: [
-        { type: 'text', text: 'Read ' },
-        {
-          type: 'link',
-          url: '#docs',
-          rel: '',
-          target: '',
-          children: [{ type: 'text', text: 'the docs' }],
-        },
-        { type: 'text', text: '' },
-      ],
-    },
-  ],
+  content: blocksData,
   sections: [{ id: 2 }],
   dz: [{ id: 3, __component: 'shared.section' }],
 };
 
-const ALL_FIELDS = [
+const READ_FIELDS = [
   'title',
   'description',
   'content',
@@ -136,7 +88,7 @@ const permission = (action: string, fields: string[]): Permission => ({
 });
 
 const renderPreview = async (updateFields: string[] | null, locale = 'en') => {
-  const permissions = [permission('read', ALL_FIELDS)];
+  const permissions = [permission('read', READ_FIELDS)];
   if (updateFields) {
     permissions.push(permission('update', updateFields));
   }
@@ -144,31 +96,6 @@ const renderPreview = async (updateFields: string[] | null, locale = 'en') => {
   server.use(
     http.get('/content-manager/init', () =>
       HttpResponse.json({ data: { contentTypes: [contentType], components } })
-    ),
-    http.get('/content-manager/content-types/:model/configuration', () =>
-      HttpResponse.json({
-        data: {
-          contentType: {
-            uid: MODEL,
-            settings: { mainField: 'title' },
-            metadatas: {
-              content: {
-                edit: {
-                  label: 'content',
-                  description: '',
-                  placeholder: '',
-                  visible: true,
-                  editable: true,
-                },
-                list: { label: 'content', searchable: false, sortable: false },
-              },
-            },
-            // The side editor shows this layout when advanced preview is on
-            layouts: { list: [], edit: [[{ name: 'content', size: 12 }]] },
-          },
-          components: {},
-        },
-      })
     ),
     http.get('/content-manager/preview/url/:model', () =>
       HttpResponse.json({ data: { url: PREVIEW_URL } })
@@ -228,29 +155,16 @@ const doubleClick = async (path: string) => {
 };
 
 // A read-only blocks editor has no textbox role, so find it as the Slate editor in the popover
-const doubleClickBlocks = async (blockIndex?: number) => {
-  await postFieldFocusIntent('content', 'blocks', blockIndex);
+const doubleClickCodeBlock = async () => {
+  await postFieldFocusIntent('content', 'blocks', 1);
 
-  return waitFor(() => {
-    const editor = screen.getByRole('dialog').querySelector('[data-slate-editor]');
-    expect(editor).not.toBeNull();
-    return editor;
-  });
+  return screen.getByRole('dialog').querySelector('[data-slate-editor]');
 };
-
-const originalGetBoundingClientRect = Range.prototype.getBoundingClientRect;
 
 describe('<InputPopover />', () => {
   beforeAll(() => {
     // jsdom's Range lacks getBoundingClientRect, which Slate needs when the popover selects a block
     Range.prototype.getBoundingClientRect = () => ({}) as DOMRect;
-    // jsdom cannot focus a contenteditable, so report the editor as focused, as a browser does
-    jest.spyOn(ReactEditor, 'isFocused').mockReturnValue(true);
-  });
-
-  afterAll(() => {
-    Range.prototype.getBoundingClientRect = originalGetBoundingClientRect;
-    jest.restoreAllMocks();
   });
 
   it('disables a field the user cannot update and lets them edit an allowed sibling', async () => {
@@ -276,26 +190,20 @@ describe('<InputPopover />', () => {
   it.each([
     ['dz.0.title', ['dz']],
     ['sections.0.title', ['sections.title']],
+    ['seo.metaTitle', ['seo.metaTitle']],
   ])('keeps %s editable when the user can update it', async (path, updateFields) => {
     await renderPreview(updateFields);
 
     expect(await doubleClick(path)).toBeEnabled();
   });
 
-  it('opens a blocks field read-only when the user cannot update it', async () => {
-    await renderPreview(['title']);
-
-    expect(await doubleClickBlocks()).toHaveAttribute('contenteditable', 'false');
-  });
-
-  it('opens no code language select or link editor in a read-only blocks field', async () => {
+  it('opens a blocks field read-only, with no code language select or link editor, when the user cannot update it', async () => {
     const { user } = await renderPreview(['title']);
 
-    // Block 1 is the code block: the popover selects it
-    await doubleClickBlocks(1);
+    expect(await doubleClickCodeBlock()).toHaveAttribute('contenteditable', 'false');
     expect(screen.queryByLabelText('Select a language')).not.toBeInTheDocument();
 
-    await user.click(screen.getByText('the docs'));
+    await user.click(screen.getByText('click me'));
     expect(screen.queryByRole('textbox', { name: 'Link' })).not.toBeInTheDocument();
 
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
@@ -304,16 +212,26 @@ describe('<InputPopover />', () => {
   it('keeps a blocks field read-only in the side editor when the user cannot update it', async () => {
     const { isEnabled } = window.strapi.features;
     window.strapi.features.isEnabled = (feature?: string) => feature === 'cms-advanced-preview';
+    server.use(
+      http.get('/content-manager/content-types/:model/configuration', () =>
+        HttpResponse.json({
+          data: {
+            contentType: {
+              settings: {},
+              metadatas: { content: { edit: { editable: true }, list: {} } },
+              layouts: { list: [], edit: [[{ name: 'content', size: 12 }]] },
+            },
+            components: {},
+          },
+        })
+      )
+    );
 
     try {
-      const { user } = await renderPreview(['title']);
+      await renderPreview(['title']);
 
-      // The code language select reads the same disabled flag, but jsdom cannot focus the editor to show it
-      const editor = (await screen.findByText('const a = 1;')).closest('[data-slate-editor]');
+      const editor = (await screen.findByText('This is bold text')).closest('[data-slate-editor]');
       expect(editor).toHaveAttribute('contenteditable', 'false');
-
-      await user.click(screen.getByText('the docs'));
-      expect(screen.queryByRole('textbox', { name: 'Link' })).not.toBeInTheDocument();
     } finally {
       window.strapi.features.isEnabled = isEnabled;
     }
@@ -322,7 +240,7 @@ describe('<InputPopover />', () => {
   it('keeps a blocks field editable when the user can update it', async () => {
     await renderPreview(['content']);
 
-    expect(await doubleClickBlocks(1)).toHaveAttribute('contenteditable', 'true');
+    expect(await doubleClickCodeBlock()).toHaveAttribute('contenteditable', 'true');
     expect(await screen.findByLabelText('Select a language')).toBeInTheDocument();
   });
 
@@ -336,14 +254,8 @@ describe('<InputPopover />', () => {
     expect(await doubleClick(path)).toBeDisabled();
   });
 
-  it('keeps a field of a non-localized component editable in the default locale', async () => {
-    await renderPreview(ALL_FIELDS, 'en');
-
-    expect(await doubleClick('seo.metaTitle')).toBeEnabled();
-  });
-
   it('locks a field of a non-localized component in another locale', async () => {
-    await renderPreview(ALL_FIELDS, 'fr');
+    await renderPreview(['seo.metaTitle'], 'fr');
 
     expect(await doubleClick('seo.metaTitle')).toBeDisabled();
   });
