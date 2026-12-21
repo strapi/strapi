@@ -111,7 +111,7 @@
     "resolve.exports": "2.0.4",
     "semver": "7.8.6",
     "typescript": "5.9.3",
-    "undici": "8.14.1",
+    "undici": "8.13.0",
     "yup": "0.32.9",
     "zod": "4.6.7"
   },

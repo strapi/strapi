@@ -81,7 +81,7 @@
     "prompts": "2.4.2",
     "semver": "7.8.6",
     "simple-git": "4.3.0",
-    "undici": "8.14.1"
+    "undici": "8.13.0"
   },
   "devDependencies": {
     "@strapi/types": "5.67.0",
