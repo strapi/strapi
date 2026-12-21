@@ -44,6 +44,7 @@ interface Category {
   documentId: Data.DocumentID;
   locale: string;
   updatedAt: string;
+  publishedAt: string | null;
   nonLocalized: string | null;
   nonLocalizedCompo: Compo;
   nonLocalizedRepeatableCompo: Compo[];
@@ -1111,6 +1112,87 @@ describe('i18n', () => {
         });
 
         expect((await findRow(documentId, 'en', 'draft')).nonLocalized).toBe('changed');
+      });
+    });
+
+    describe('Updating a locale with status published', () => {
+      const sharedValuesByRow = async (documentId: Data.DocumentID) => {
+        const rows = await queryDb<Category[]>(ctx.server, CATEGORY_UID, 'findMany', {
+          where: { documentId },
+          populate: ['nonLocalizedCompo'],
+        });
+
+        return Object.fromEntries(
+          rows.map((row) => [
+            `${row.locale} ${row.publishedAt ? 'published' : 'draft'}`,
+            [row.nonLocalized, row.nonLocalizedCompo?.name],
+          ])
+        );
+      };
+
+      test('syncs a shared change to the other locales drafts, so publishing them keeps it', async () => {
+        const { documentId } = await documents<Category>(ctx.server, CATEGORY_UID, 'create', {
+          locale: 'en',
+          data: {
+            name: 'status published en',
+            nonLocalized: 'before',
+            nonLocalizedCompo: { name: 'before' },
+          },
+          status: 'published',
+        });
+        await documents(ctx.server, CATEGORY_UID, 'update', {
+          documentId,
+          locale: 'fr',
+          data: { name: 'status published fr' },
+          status: 'published',
+        });
+
+        await documents(ctx.server, CATEGORY_UID, 'update', {
+          documentId,
+          locale: 'fr',
+          data: { nonLocalized: 'after', nonLocalizedCompo: { name: 'after' } },
+          status: 'published',
+        });
+
+        const after = ['after', 'after'];
+
+        expect(await sharedValuesByRow(documentId)).toEqual({
+          'en draft': after,
+          'en published': after,
+          'fr draft': after,
+          'fr published': after,
+        });
+
+        await documents(ctx.server, CATEGORY_UID, 'publish', { documentId, locale: 'en' });
+
+        expect(await sharedValuesByRow(documentId)).toEqual({
+          'en draft': after,
+          'en published': after,
+          'fr draft': after,
+          'fr published': after,
+        });
+      });
+
+      test('syncs the draft of a new locale and keeps the published values it inherits', async () => {
+        const { documentId } = await documents<Category>(ctx.server, CATEGORY_UID, 'create', {
+          locale: 'en',
+          data: { name: 'new locale published en', nonLocalized: 'live' },
+          status: 'published',
+        });
+
+        await documents(ctx.server, CATEGORY_UID, 'update', {
+          documentId,
+          locale: 'fr',
+          data: { name: 'new locale published fr', nonLocalized: 'edited' },
+          status: 'published',
+        });
+
+        const rows = await sharedValuesByRow(documentId);
+
+        expect(rows['en draft'][0]).toBe('edited');
+        expect(rows['fr draft'][0]).toBe('edited');
+        expect(rows['en published'][0]).toBe('live');
+        expect(rows['fr published'][0]).toBe('live');
       });
     });
 

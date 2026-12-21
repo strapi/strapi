@@ -42,47 +42,62 @@ const registerModelsHooks = () => {
     // Unscoped findOne can pick a published sibling while we write a draft (or
     // the reverse), which makes i18n sync overwrite the other tree.
     const localeParam = 'locale' in context.params ? context.params.locale : undefined;
+    const statusParam = 'status' in context.params ? context.params.status : undefined;
+    const hasDraftAndPublish = contentTypesUtils.hasDraftAndPublish(schema);
     const defaultLocale = await getService('locales').getDefaultLocale();
-    const originalWhere = getOriginalNonLocalizedLookup({
-      documentId:
-        'documentId' in context.params && typeof context.params.documentId === 'string'
-          ? context.params.documentId
-          : undefined,
-      locale: localeParam,
-      action: context.action,
-      status: 'status' in context.params ? context.params.status : undefined,
-      hasDraftAndPublish: contentTypesUtils.hasDraftAndPublish(schema),
-      defaultLocale,
-    });
 
-    let originalData = originalWhere
-      ? await strapi.db.query(schema.uid).findOne({
-          where: originalWhere,
-          populate: attributesToPopulate,
-        })
-      : null;
-
-    // A new locale has no row yet, and the document service fills it from a
-    // sibling. Compare that sibling so the copied values do not count as a
-    // change that rewrites every other locale.
-    if (!originalData) {
-      const siblingLookups = getSiblingNonLocalizedLookups({
-        original: originalWhere,
+    const findOriginalData = async (status: unknown) => {
+      const originalWhere = getOriginalNonLocalizedLookup({
+        documentId:
+          'documentId' in context.params && typeof context.params.documentId === 'string'
+            ? context.params.documentId
+            : undefined,
         locale: localeParam,
+        action: context.action,
+        status,
+        hasDraftAndPublish,
         defaultLocale,
       });
 
-      for (const where of siblingLookups) {
-        originalData = await strapi.db.query(schema.uid).findOne({
-          where,
-          populate: attributesToPopulate,
+      let originalData = originalWhere
+        ? await strapi.db.query(schema.uid).findOne({
+            where: originalWhere,
+            populate: attributesToPopulate,
+          })
+        : null;
+
+      // A new locale has no row yet, and the document service fills it from a
+      // sibling. Compare that sibling so the copied values do not count as a
+      // change that rewrites every other locale.
+      if (!originalData) {
+        const siblingLookups = getSiblingNonLocalizedLookups({
+          original: originalWhere,
+          locale: localeParam,
+          defaultLocale,
         });
 
-        if (originalData) {
-          break;
+        for (const where of siblingLookups) {
+          originalData = await strapi.db.query(schema.uid).findOne({
+            where,
+            populate: attributesToPopulate,
+          });
+
+          if (originalData) {
+            break;
+          }
         }
       }
-    }
+
+      return originalData;
+    };
+
+    // `update` with `status: 'published'` saves the draft, then publishes it: rows of both
+    // statuses change, and each status syncs to the other locales' rows of that status.
+    const writesDraftAndPublished =
+      hasDraftAndPublish && context.action === 'update' && statusParam === 'published';
+
+    const originalData = await findOriginalData(statusParam);
+    const originalDraftData = writesDraftAndPublished ? await findOriginalData('draft') : null;
 
     // Get the result of the document service action
     const result = (await next()) as any;
@@ -106,33 +121,56 @@ const registerModelsHooks = () => {
     });
 
     const getModel = (modelUid: UID.Schema) => strapi.getModel(modelUid);
-    const originalFields = toComparableNonLocalizedData(
-      schema,
-      copyNonLocalizedAttributes(schema, originalData),
-      getModel,
-      originalData?.locale
-    );
-    const currentFields = toComparableNonLocalizedData(
-      schema,
-      copyNonLocalizedAttributes(schema, populatedResult),
-      getModel,
-      populatedResult?.locale
-    );
 
-    // Only sync the non-localized fields that changed. A locale can keep its own value of a field
-    // the sync left alone there, and copying it back when another field is saved would overwrite
-    // the other locales.
-    const changedAttributes = Object.keys(currentFields).filter((key) => {
-      return !originalData || !isEqual(currentFields[key], originalFields[key]);
-    });
-
-    if (changedAttributes.length > 0) {
-      await getService('localizations').syncNonLocalizedAttributes(
-        populatedResult,
+    const syncChangedAttributes = async (
+      original: Record<string, any> | null,
+      written: Record<string, any> | null
+    ) => {
+      const originalFields = toComparableNonLocalizedData(
         schema,
-        changedAttributes
+        copyNonLocalizedAttributes(schema, original),
+        getModel,
+        original?.locale
       );
+      const currentFields = toComparableNonLocalizedData(
+        schema,
+        copyNonLocalizedAttributes(schema, written),
+        getModel,
+        written?.locale
+      );
+
+      // Only sync the non-localized fields that changed. A locale can keep its own value of a field
+      // the sync left alone there, and copying it back when another field is saved would overwrite
+      // the other locales.
+      const changedAttributes = Object.keys(currentFields).filter((key) => {
+        return !original || !isEqual(currentFields[key], originalFields[key]);
+      });
+
+      if (changedAttributes.length > 0) {
+        await getService('localizations').syncNonLocalizedAttributes(
+          written,
+          schema,
+          changedAttributes
+        );
+      }
+    };
+
+    if (writesDraftAndPublished && populatedResult) {
+      const populatedDraft = await strapi.db.query(schema.uid).findOne({
+        where: {
+          documentId: populatedResult.documentId,
+          locale: populatedResult.locale,
+          publishedAt: null,
+        },
+        populate: attributesToPopulate,
+      });
+
+      if (populatedDraft) {
+        await syncChangedAttributes(originalDraftData, populatedDraft);
+      }
     }
+
+    await syncChangedAttributes(originalData, populatedResult);
 
     return result;
   });
