@@ -9,6 +9,7 @@ export const DEFAULT_MYSQL_LOCK_KEEPALIVE_INTERVAL_MS = 30_000;
 export const DEFAULT_MYSQL_LOCK_WAIT_TIMEOUT_SECONDS = 90;
 export const DEFAULT_POSTGRES_LOCK_KEEPALIVE_INTERVAL_MS = 30_000;
 export const DEFAULT_MIGRATION_LOCK_KEEPALIVE_SHUTDOWN_GRACE_MS = 2_000;
+export const DEFAULT_MIGRATION_LOCK_POOL_PROBE_TIMEOUT_MS = 2_000;
 export const DEFAULT_MIGRATION_LOCK_MAX_RECONNECTS = 5;
 export const DEFAULT_MIGRATION_LOCK_RECONNECT_DELAY_MS = 1000;
 
@@ -119,6 +120,7 @@ export interface AdvisoryLockHandlers {
    */
   maxReconnects?: number;
   reconnectDelayMs?: number;
+  poolProbeTimeoutMs?: number;
   /**
    * Optional absolute deadline (ms since epoch) when an explicit timeoutSeconds
    * was requested, so mid-wait reconnects respect the timeout instead of sleeping
@@ -415,6 +417,7 @@ export const runWithPinnedConnectionLock = async <T>(
     allowUnlocked = true,
     maxReconnects = DEFAULT_MIGRATION_LOCK_MAX_RECONNECTS,
     reconnectDelayMs = DEFAULT_MIGRATION_LOCK_RECONNECT_DELAY_MS,
+    poolProbeTimeoutMs = DEFAULT_MIGRATION_LOCK_POOL_PROBE_TIMEOUT_MS,
     deadlineMs,
     createTimeoutError,
   }: AdvisoryLockHandlers,
@@ -524,6 +527,62 @@ export const runWithPinnedConnectionLock = async <T>(
       }
 
       throw error;
+    }
+  }
+
+  // Probe the main pool before starting migrations: if holding the lock connection
+  // starves the pool (e.g. a transaction-mode pooler with default_pool_size = 1),
+  // release the lock before any migration runs and fall back to unlocked (or throw
+  // when allowUnlocked is false).
+  if (lockAcquired && poolProbeTimeoutMs > 0 && typeof db.connection?.raw === 'function') {
+    const probeTimeoutSentinel = Symbol('pool-probe-timeout');
+    let probeTimedOut = false;
+    try {
+      const probePromise = Promise.resolve(db.connection.raw('SELECT 1'));
+      probePromise.catch(() => undefined);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const raceResult = await Promise.race([
+          probePromise,
+          new Promise<typeof probeTimeoutSentinel>((resolve) => {
+            timer = setTimeout(() => resolve(probeTimeoutSentinel), poolProbeTimeoutMs);
+            timer.unref?.();
+          }),
+        ]);
+        if (raceResult === probeTimeoutSentinel) {
+          probeTimedOut = true;
+        }
+      } finally {
+        if (timer) {
+          clearTimeout(timer);
+        }
+      }
+    } catch {
+      // Non-timeout probe errors are ignored so fn() surfaces the real database error.
+    }
+
+    if (probeTimedOut) {
+      try {
+        await release(conn);
+      } catch (releaseError) {
+        db.logger?.warn(
+          `Failed to release migration lock "${lockName}" after pool probe timeout: ${formatErrorMessage(
+            releaseError
+          )}`
+        );
+      }
+      await disposeConnection();
+
+      if (allowUnlocked === false) {
+        throw new Error(
+          `Cannot acquire migration lock "${lockName}": holding the lock connection starved the database connection pool (for example a transaction-mode pooler with default_pool_size = 1).`
+        );
+      }
+
+      db.logger?.warn(
+        `Migration lock "${lockName}" starved the database connection pool (for example a transaction-mode pooler with default_pool_size = 1); releasing the lock and continuing without a distributed lock.`
+      );
+      return fn();
     }
   }
 

@@ -504,6 +504,66 @@ describe('migration lock helpers', () => {
     expect(emitterConn.listenerCount('end')).toBe(0);
     expect(emitterConn.listenerCount('close')).toBe(0);
   });
+
+  it('releases the lock and falls back to unlocked when the pre-migration pool probe times out', async () => {
+    const { db, client, rawConn, logger } = createMockDb();
+    (db.connection as unknown as { raw: jest.Mock }).raw = jest.fn(
+      () =>
+        new Promise(() => {
+          // simulates a transaction-mode pooler with default_pool_size = 1
+        })
+    );
+    const release = jest.fn().mockResolvedValue(undefined);
+
+    const result = await runWithPinnedConnectionLock(
+      db,
+      {
+        lockName: 'strapi_migrations',
+        acquire: async () => true,
+        release,
+        poolProbeTimeoutMs: 15,
+      },
+      async () => 'ran-unlocked'
+    );
+
+    expect(result).toBe('ran-unlocked');
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledWith(rawConn);
+    expect(client.destroyRawConnection).toHaveBeenCalledWith(rawConn);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('starved the database connection pool')
+    );
+  });
+
+  it('throws when the pre-migration pool probe times out and allowUnlocked is false', async () => {
+    const { db, client, rawConn } = createMockDb();
+    (db.connection as unknown as { raw: jest.Mock }).raw = jest.fn(
+      () =>
+        new Promise(() => {
+          // simulates a transaction-mode pooler with default_pool_size = 1
+        })
+    );
+    const release = jest.fn().mockResolvedValue(undefined);
+    const fn = jest.fn().mockResolvedValue('should-not-run');
+
+    await expect(
+      runWithPinnedConnectionLock(
+        db,
+        {
+          lockName: 'strapi_migrations',
+          acquire: async () => true,
+          release,
+          allowUnlocked: false,
+          poolProbeTimeoutMs: 15,
+        },
+        fn
+      )
+    ).rejects.toThrow('starved the database connection pool');
+
+    expect(fn).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledWith(rawConn);
+    expect(client.destroyRawConnection).toHaveBeenCalledWith(rawConn);
+  });
 });
 
 describe('PostgresDialect.withMigrationLock', () => {
