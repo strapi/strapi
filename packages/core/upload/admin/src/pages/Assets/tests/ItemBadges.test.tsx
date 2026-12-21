@@ -87,7 +87,7 @@ describe('ItemBadges', () => {
     expect(() => addItemBadge(input)).toThrow(/pluginId/);
   });
 
-  it.each([undefined, null, 'span'])('rejects %p as a Component', (Component) => {
+  it.each([undefined, null, 'span', {}])('rejects %p as a Component', (Component) => {
     // The api is called from plugin JavaScript, so the input is not checked by the type system
     const input = { pluginId: 'demo', Component } as unknown as Parameters<typeof addItemBadge>[0];
 

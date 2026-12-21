@@ -10,6 +10,8 @@ interface ItemBadge {
 
 let badges: ItemBadge[] = [];
 
+const typeOf = (value: unknown) => (value === null ? 'null' : typeof value);
+
 /**
  * Registers a badge that plugins show next to the name of each file and folder
  * Registering the same pluginId again replaces the badge; the returned function removes it
@@ -19,14 +21,13 @@ export const addItemBadge = (badge: ItemBadge): (() => void) => {
 
   if (typeof pluginId !== 'string' || !pluginId) {
     throw new Error(
-      `Expected the \`pluginId\` passed to \`unstable_addItemBadge\` to be a non-empty string, but received ${String(pluginId)}`
+      `Expected the \`pluginId\` passed to \`unstable_addItemBadge\` to be a non-empty string, but received ${typeOf(pluginId)}`
     );
   }
 
-  // `React.memo` and `React.forwardRef` components are objects
-  if (typeof Component !== 'function' && (typeof Component !== 'object' || Component === null)) {
+  if (typeof Component !== 'function') {
     throw new Error(
-      `Expected the \`Component\` passed to \`unstable_addItemBadge\` to be a React component, but received ${String(Component)}`
+      `Expected the \`Component\` passed to \`unstable_addItemBadge\` to be a React component, but received ${typeOf(Component)}`
     );
   }
 

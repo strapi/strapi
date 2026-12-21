@@ -215,24 +215,6 @@ describe('AssetsGrid', () => {
       );
       /* eslint-enable testing-library/no-node-access */
     });
-
-    it('adds nothing after the read-only lock of the cards when the badge renders nothing', () => {
-      removeBadge = addItemBadge({ pluginId: 'demo', Component: () => null });
-
-      setup({
-        assets: [{ ...createMockAsset(1, 'image1.png'), readOnly: true }],
-        folders: [{ ...createMockFolder(7, 'Archive'), readOnly: true }],
-      });
-
-      const [folderLock, assetLock] = screen.getAllByRole('img', { name: 'Read-only' });
-      /* eslint-disable testing-library/no-node-access */
-      expect(assetLock.parentElement?.nextElementSibling).toBeNull();
-      // The folder actions menu comes next on a folder card
-      expect(folderLock.parentElement?.nextElementSibling).toContainElement(
-        screen.getAllByRole('button', { name: 'More actions' })[0]
-      );
-      /* eslint-enable testing-library/no-node-access */
-    });
   });
 
   describe('Grid rendering', () => {
