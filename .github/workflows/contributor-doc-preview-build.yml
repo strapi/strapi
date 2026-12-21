@@ -44,17 +44,13 @@ jobs:
         run: yarn build
 
       - name: Prepare preview artifact
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           mkdir -p "$RUNNER_TEMP/preview"
           cp -R build "$RUNNER_TEMP/preview/site"
-          echo "$PR_NUMBER" > "$RUNNER_TEMP/preview/pr-number"
 
       - name: Upload preview artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: contributor-doc-preview
           path: ${{ runner.temp }}/preview
-          include-hidden-files: true
           retention-days: 7
