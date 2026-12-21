@@ -130,7 +130,7 @@ For a list of all available endpoints please refer to the [detailed backend desi
 
 ### Plugin information
 
-Other plugins can show their own components on the list and edit pages, and in the stage select of an entry, with the injection zones of the `review-workflows` admin plugin, as in the Content Manager. The zones were added for Spaces. `listView.informations` and `editView.informations` are in the public documentation (plugin admin injection zones); `entry.stageOption` is not yet: treat it as unstable, its name and props may change.
+Other plugins can show their own components on the list and edit pages, with the injection zones of the `review-workflows` admin plugin, as in the Content Manager. The zones are in the public documentation (plugin admin injection zones).
 
 ```ts
 bootstrap(app) {
@@ -142,15 +142,13 @@ bootstrap(app) {
 }
 ```
 
-| Area                    | Where                                                                                | Props                                                                                                       |
-| ----------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| `listView.informations` | Above the workflow list                                                              | `workflows`: the workflows of the list                                                                      |
-| `editView.informations` | Between the workflow settings and the stages, on edit and create                     | `values`: the workflow as edited, saved or not (`name`, `stages`, `contentTypes`, `stageRequiredToPublish`) |
-| `entry.stageOption`     | In the Content Manager, after the name of each stage in the stage select of an entry | `stage`: the stage as listed, with `canTransitionTo` (`false` when the user cannot move the entry to it)    |
+| Area                    | Where                                                            | Props                                                                                                       |
+| ----------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `listView.informations` | Above the workflow list                                          | `workflows`: the workflows of the list                                                                      |
+| `editView.informations` | Between the workflow settings and the stages, on edit and create | `values`: the workflow as edited, saved or not (`name`, `stages`, `contentTypes`, `stageRequiredToPublish`) |
 
 - A component returns `null` to show nothing. Components show in the order plugins added them.
 - `injectComponent` takes components without required props, as in the Content Manager: in TypeScript, type the props as optional.
 - The zones are for information: treat `values` as read-only and never change it (it is the form state), core passes no callback to change the workflow, and nothing a plugin shows blocks the save.
-- An `entry.stageOption` component sits in a line of text: return inline content, such as a `span`. It cannot enable a disabled stage, and the server refuses a move to it anyway. A disabled option cannot be focused, so what it shows there is not read to keyboard and screen reader users.
 - `values.stageRequiredToPublish` is a string: the id of a saved stage, the `__temp_key__` of a new one, or `''` for "Any stage".
 - Each stage in `values.stages` has `fromPermissions` ("Roles that can change from this stage") and `toPermissions` ("Roles that can move content to this stage"), lists of permissions as edited, each with `role` (the role id) and `action`. A new stage has no `id` yet; the form keys stages by `__temp_key__`.

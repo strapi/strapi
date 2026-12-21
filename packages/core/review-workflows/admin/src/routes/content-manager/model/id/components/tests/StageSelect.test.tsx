@@ -3,7 +3,6 @@ import { render as renderRTL, waitFor, server, screen } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 import { Route, Routes } from 'react-router-dom';
 
-import { INJECTION_ZONES } from '../../../../../../components/InjectionZone';
 import { StageSelect } from '../StageSelect';
 
 const defaultDocument = {
@@ -26,21 +25,6 @@ jest.mock('@strapi/content-manager/strapi-admin', () => ({
   },
 }));
 
-const mockReviewWorkflowsPlugin = {
-  getInjectedComponents: (container: 'entry', block: 'stageOption') =>
-    INJECTION_ZONES[container][block],
-};
-
-jest.mock('@strapi/admin/strapi-admin', () => ({
-  ...jest.requireActual('@strapi/admin/strapi-admin'),
-  useStrapiApp: jest.fn((_name, getter) =>
-    getter({
-      getPlugin: (pluginId: string) =>
-        pluginId === 'review-workflows' ? mockReviewWorkflowsPlugin : undefined,
-    })
-  ),
-}));
-
 const respondWithStages = (data: Array<{ id: number; name: string; canTransitionTo: boolean }>) =>
   server.use(
     http.get(
@@ -56,7 +40,6 @@ const respondWithStages = (data: Array<{ id: number; name: string; canTransition
 
 afterEach(() => {
   useDocumentMock.mockReturnValue(defaultDocument);
-  INJECTION_ZONES.entry.stageOption.length = 0;
 });
 
 describe('StageSelect', () => {
@@ -129,28 +112,6 @@ describe('StageSelect', () => {
     screen.getAllByRole('option').forEach((option) => {
       expect(option).toHaveAttribute('aria-disabled', 'true');
     });
-  });
-
-  it('shows what plugins add to each stage of the list', async () => {
-    respondWithStages([
-      { id: 2, name: 'Stage 2', canTransitionTo: true },
-      { id: 3, name: 'Stage 3', canTransitionTo: false },
-    ]);
-    INJECTION_ZONES.entry.stageOption.push({
-      name: 'reason',
-      Component: ({ stage }: { stage?: { name: string; canTransitionTo: boolean } }) =>
-        stage?.canTransitionTo ? null : <span>{`No role for ${stage?.name}`}</span>,
-    });
-
-    const { user } = render();
-
-    await waitForElementToBeRemoved(() => screen.queryByTestId('loader'));
-    await user.click(screen.getByRole('combobox'));
-
-    expect(screen.getByRole('option', { name: /Stage 3/ })).toHaveTextContent(
-      'No role for Stage 3'
-    );
-    expect(screen.getByRole('option', { name: 'Stage 2' })).toHaveTextContent(/^Stage 2$/);
   });
 
   it("renders the select as disabled with a hint, if there aren't any stages", async () => {

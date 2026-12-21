@@ -19,7 +19,6 @@ import { useParams } from 'react-router-dom';
 import { styled } from 'styled-components';
 
 import { GetStages, Stage } from '../../../../../../../shared/contracts/review-workflows';
-import { InjectionZone } from '../../../../../components/InjectionZone';
 import { LimitsModal, LimitsModalProps } from '../../../../../components/LimitsModal';
 import { CHARGEBEE_STAGES_PER_WORKFLOW_ENTITLEMENT_NAME } from '../../../../../constants';
 import { useGetStagesQuery, useUpdateStageMutation } from '../../../../../services/content-manager';
@@ -107,8 +106,7 @@ const Select = ({
       }}
       {...props}
     >
-      {stages.map((stage) => {
-        const { id, color, name, canTransitionTo } = stage;
+      {stages.map(({ id, color, name, canTransitionTo }) => {
         const { themeColorName } = getStageColorByHex(color) ?? {};
 
         return (
@@ -128,10 +126,7 @@ const Select = ({
             value={id}
             textValue={name}
           >
-            <Flex tag="span" justifyContent="space-between" gap={2}>
-              <Typography textColor={canTransitionTo ? undefined : 'neutral500'}>{name}</Typography>
-              <InjectionZone area="entry.stageOption" stage={stage} />
-            </Flex>
+            <Typography textColor={canTransitionTo ? undefined : 'neutral500'}>{name}</Typography>
           </StageOption>
         );
       })}
