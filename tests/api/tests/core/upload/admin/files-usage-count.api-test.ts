@@ -50,6 +50,11 @@ const restricted = (code: string, permissions: AdminPermission[]) => ({
 const USERS = {
   // Can't read any entry in the Content Manager
   uploadOnly: restricted('usage-count-upload-only', [UPLOAD_READ]),
+  // Can only read the files they uploaded, like the default Author role
+  owner: restricted('usage-count-owner', [
+    { ...UPLOAD_READ, conditions: ['admin::is-creator'] },
+    { ...UPLOAD_READ, action: 'plugin::upload.assets.create' },
+  ]),
   noUpload: restricted('usage-count-no-upload', [
     {
       action: 'plugin::content-manager.explorer.read',
@@ -121,6 +126,7 @@ afterAll(stopAllServers);
 describe('Upload admin API - files usage count', () => {
   let rq: Rq;
   let uploadOnlyRq: Rq;
+  let ownerRq: Rq;
   let noUploadRq: Rq;
 
   // file name -> file id
@@ -142,8 +148,8 @@ describe('Upload admin API - files usage count', () => {
     folders[name] = res.body.data.id;
   };
 
-  const upload = async (name: string, folder: string | null = null) => {
-    const res = await rq({
+  const upload = async (name: string, folder: string | null = null, request = rq) => {
+    const res = await request({
       method: 'POST',
       url: '/upload',
       formData: {
@@ -174,14 +180,18 @@ describe('Upload admin API - files usage count', () => {
   beforeAll(async () => {
     rq = asRq(await createAdminClient(ctx.server, SUPER_ADMIN));
     uploadOnlyRq = asRq(await createAdminClient(ctx.server, USERS.uploadOnly.user));
+    ownerRq = asRq(await createAdminClient(ctx.server, USERS.owner.user));
     noUploadRq = asRq(await createAdminClient(ctx.server, USERS.noUpload.user));
 
     await setFutureFlag(true);
 
-    // /a (a1, /a/b (b1, b2)), /empty (e1)
+    // /a (a1, /a/b (b1, b2)), /empty (e1), /owned (owned), /mixed (/mixed/sub (mine, theirs))
     await createFolder('a');
     await createFolder('b', 'a');
     await createFolder('empty');
+    await createFolder('owned');
+    await createFolder('mixed');
+    await createFolder('sub', 'mixed');
 
     for (const name of ['shared.jpg', 'unused.jpg', 'other.jpg', 'seo.jpg', 'filler.jpg']) {
       await upload(name);
@@ -191,6 +201,9 @@ describe('Upload admin API - files usage count', () => {
     await upload('b1.jpg', 'b');
     await upload('b2.jpg', 'b');
     await upload('e1.jpg', 'empty');
+    await upload('owned.jpg', 'owned', ownerRq);
+    await upload('mine.jpg', 'sub', ownerRq);
+    await upload('theirs.jpg', 'sub');
 
     // Alpha: published in en with the file in its required cover, and a fr draft using it in its
     // gallery
@@ -248,6 +261,10 @@ describe('Upload admin API - files usage count', () => {
     await documents(ctx.server, SECRET_UID, 'create', {
       data: { title: 'Epsilon', attachment: files['a1.jpg'] },
     });
+
+    await documents(ctx.server, SECRET_UID, 'create', {
+      data: { title: 'Eta', attachment: files['owned.jpg'] },
+    });
   });
 
   test('returns 404 when the future flag is off', async () => {
@@ -297,6 +314,29 @@ describe('Upload admin API - files usage count', () => {
       expect(res.body.error.name).toBe('ValidationError');
     }
   );
+
+  test.each([
+    { fileIds: Array.from({ length: 5001 }, (_, index) => index + 1) },
+    { folderIds: Array.from({ length: 501 }, (_, index) => index + 1) },
+  ])('returns 400 for a selection above the limits', async (body) => {
+    const res = await rq({ method: 'POST', url: '/upload/files/usage-count', body });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error.name).toBe('ValidationError');
+  });
+
+  test('accepts ids sent as strings, like the bulk delete', async () => {
+    const res = await rq({
+      method: 'POST',
+      url: '/upload/files/usage-count',
+      body: { fileIds: [String(files['shared.jpg'])], folderIds: [String(folders.a)] },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual(
+      (await countUsage(rq, { files: ['shared.jpg'], folders: ['a'] })).body
+    );
+  });
 
   test('returns zeros for an empty selection', async () => {
     const res = await rq({ method: 'POST', url: '/upload/files/usage-count', body: {} });
@@ -438,6 +478,56 @@ describe('Upload admin API - files usage count', () => {
       total: 4,
       published: 3,
       requiredField: 2,
+    });
+  });
+
+  // Root files uploaded before folders existed (v4.3) have no folder path
+  test('counts a file without a folder path along with a folder', async () => {
+    const setFolderPath = (folderPath: string | null) =>
+      runInServer(ctx.server, 'files-usage-count', 'setFolderPath', {
+        id: files['shared.jpg'],
+        folderPath,
+      });
+
+    await setFolderPath(null);
+
+    try {
+      const res = await countUsage(rq, { files: ['shared.jpg'], folders: ['a'] });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body.meta.counts).toMatchObject({ assets: 4, usedAssets: 3 });
+    } finally {
+      await setFolderPath('/');
+    }
+  });
+
+  describe('with an upload read permission limited to the files of the user', () => {
+    test('counts their own files, directly and through a folder', async () => {
+      const res = await countUsage(ownerRq, { files: ['mine.jpg'], folders: ['owned'] });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body.data).toEqual({
+        files: [usage('mine.jpg', 0)],
+        folders: [
+          { id: folders.owned, assets: 1, documents: 1, usedFiles: [usage('owned.jpg', 1)] },
+        ],
+      });
+    });
+
+    test.each([
+      { selection: { files: ['shared.jpg'] }, reason: 'the file of another user' },
+      { selection: { files: ['mine.jpg', 'shared.jpg'] }, reason: 'files of both users' },
+      { selection: { folders: ['a'] }, reason: 'a folder of files of another user' },
+      { selection: { folders: ['mixed'] }, reason: 'a folder with one in a subfolder' },
+      { selection: { files: ['mine.jpg'], folders: ['owned', 'mixed'] }, reason: 'a mix of all' },
+    ])('returns 403 for $reason', async ({ selection }) => {
+      const res = await countUsage(ownerRq, selection);
+
+      expect(res.statusCode).toBe(403);
+      expect(res.body).toEqual({
+        data: null,
+        error: { status: 403, name: 'ForbiddenError', message: 'Forbidden', details: {} },
+      });
     });
   });
 
