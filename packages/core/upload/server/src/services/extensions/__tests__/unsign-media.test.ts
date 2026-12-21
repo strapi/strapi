@@ -1,6 +1,6 @@
 import type { UID } from '@strapi/types';
 import extensions from '..';
-import { unsignEntityMedia } from '../utils';
+import { signEntityMedia, unsignEntityMedia } from '../utils';
 import { getService } from '../../../utils';
 
 jest.mock('../../../utils');
@@ -214,6 +214,55 @@ describe('Upload | extensions | unsign media', () => {
           `<a href='${BUCKET_URL}/doc_abc123.pdf'>doc</a>\n` +
           '<img src="https://example.com/x.png?w=1">'
       );
+    });
+
+    test('strips the signature from raw html urls whose params are separated by &amp;', async () => {
+      // An HTML editor serializes `&` as `&amp;`, so that is what the form sends back
+      const data = {
+        richtext: `<img src="${BUCKET_URL}/photo_abc123.png?X-Amz-Signature=old&amp;X-Amz-Expires=900" width="200">`,
+      };
+
+      const result: any = await unsignEntityMedia(data, modelUID);
+
+      expect(result.richtext).toBe(`<img src="${BUCKET_URL}/photo_abc123.png" width="200">`);
+    });
+
+    test('keeps the other params of a raw html url and writes them back with &amp;', async () => {
+      const data = {
+        richtext: `<a href="${BUCKET_URL}/doc_abc123.pdf?width=200&amp;X-Amz-Signature=old&amp;X-Amz-Expires=900&amp;h=1">doc</a>`,
+      };
+
+      const result: any = await unsignEntityMedia(data, modelUID);
+
+      expect(result.richtext).toBe(
+        `<a href="${BUCKET_URL}/doc_abc123.pdf?width=200&amp;h=1">doc</a>`
+      );
+    });
+
+    test('leaves an external raw html url with &amp; byte for byte, even when the provider signs anything', async () => {
+      jest
+        .mocked(getService)
+        .mockImplementation(() => ({ signFileUrls: createSignFileUrls(() => true) }) as any);
+
+      const data = { richtext: '<a href="https://example.com/v?a=1&amp;b=2">video</a>' };
+
+      const result: any = await unsignEntityMedia(data, modelUID);
+
+      expect(result.richtext).toBe('<a href="https://example.com/v?a=1&amp;b=2">video</a>');
+    });
+
+    test('cleans a row polluted by an earlier save the next time the entry is saved', async () => {
+      // What the database holds after a save sent `&amp;`: only the first param was stripped
+      const polluted = {
+        richtext: `<img src="${BUCKET_URL}/photo_abc123.png?amp;X-Amz-Content-Sha256=UNSIGNED&amp;X-Amz-Signature=old">`,
+      };
+
+      const read: any = await signEntityMedia(polluted, modelUID);
+      // An HTML editor serializes `&` as `&amp;` before the form sends the value back
+      const sent = { richtext: read.richtext.replace(/&(?!amp;)/g, '&amp;') };
+      const result: any = await unsignEntityMedia(sent, modelUID);
+
+      expect(result.richtext).toBe(`<img src="${BUCKET_URL}/photo_abc123.png">`);
     });
 
     test('strips the signature from a blocks image, its formats and drops isUrlSigned', async () => {
