@@ -123,9 +123,9 @@ export async function getDatabaseInfos(
 }
 
 const sqlClientModule = {
-  mysql: { mysql2: '3.20.0' },
-  postgres: { pg: '8.20.0' },
-  sqlite: { 'better-sqlite3': '12.11.1' },
+  mysql: { mysql2: '3.27.0' },
+  postgres: { pg: '8.23.1' },
+  sqlite: { 'better-sqlite3': '13.2.0' },
 };
 
 export function addDatabaseDependencies(scope: Scope) {

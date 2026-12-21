@@ -48,7 +48,7 @@
   },
   "dependencies": {
     "@strapi/utils": "5.67.0",
-    "fs-extra": "11.3.4"
+    "fs-extra": "11.4.1"
   },
   "devDependencies": {
     "@strapi/types": "5.67.0",
