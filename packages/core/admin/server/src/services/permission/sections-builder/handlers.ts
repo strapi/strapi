@@ -7,10 +7,23 @@ import {
   isNotInSubjects,
   resolveContentType,
   isOfKind,
+  isHiddenFromContentManager,
+  getHiddenRelationTargets,
 } from './utils';
 import type { Action } from '../../../domain/action';
 
 const { isVisibleAttribute } = contentTypes;
+
+const READ_ACTION_ID = 'plugin::content-manager.explorer.read';
+
+/**
+ * The hidden content types the Roles editor lists for this action: for Read, the hidden types
+ * that a visible relation points at (a role needs Read on them to see their label in the relation).
+ * No other action lists a hidden type, and neither does a hidden type that nothing visible points
+ * at (e.g. admin::session): they stay valid explorer.read subjects for super admin only (#26844).
+ */
+const getListedHiddenUids = (actionId: string) =>
+  actionId === READ_ACTION_ID ? getHiddenRelationTargets(strapi) : new Set<string>();
 
 export type ContentTypesSection = {
   actions: Action[];
@@ -75,14 +88,12 @@ const contentTypesBase = ({
   const { displayName, actionId, subjects, options } = action;
 
   // Strip non-displayed content types so they don't appear as configurable subjects
-  // in the roles UI (e.g. plugin::users-permissions.role).
-  const allContentTypes = strapi.contentTypes as Record<string, any>;
+  // in the roles UI, except the hidden relation targets for Read (see getListedHiddenUids).
+  const listedHiddenUids = getListedHiddenUids(actionId);
   const filteredSubjects = subjects?.filter(
     (uid) =>
-      (
-        allContentTypes[uid as string]?.pluginOptions?.['content-manager'] as
-          { visible?: boolean } | undefined
-      )?.visible !== false
+      !isHiddenFromContentManager(strapi.contentTypes[uid as Internal.UID.ContentType]) ||
+      listedHiddenUids.has(uid as string)
   );
 
   section.actions.push({
@@ -107,6 +118,8 @@ const subjectsHandlerFor =
       return;
     }
 
+    const listedHiddenUids = getListedHiddenUids(action.actionId);
+
     const newSubjects = subjects
       // Ignore already added subjects
       .filter(isNotInSubjects(contentTypesSection.subjects))
@@ -114,14 +127,12 @@ const subjectsHandlerFor =
       .map(resolveContentType)
       // Only keep specific kind of content-types
       .filter(isOfKind(kind))
-      // Exclude content types hidden from the content manager (e.g. plugin::users-permissions.role).
+      // Exclude content types hidden from the content manager.
       // Those types are valid explorer.read subjects so that super admin can read relation targets,
-      // but they should not appear as configurable permissions in the roles UI.
-      .filter(
-        (ct) =>
-          (ct?.pluginOptions?.['content-manager'] as { visible?: boolean } | undefined)?.visible !==
-          false
-      )
+      // but they should not appear as configurable permissions in the roles UI. The exception is
+      // a hidden type that a visible relation points at, for Read only (e.g. the role of
+      // plugin::users-permissions.user): a role needs Read on it to see the label of the relation.
+      .filter((ct) => !isHiddenFromContentManager(ct) || listedHiddenUids.has(ct.uid))
       // Transform the content-types into section's subjects
       .map(toSubjectTemplate);
 
