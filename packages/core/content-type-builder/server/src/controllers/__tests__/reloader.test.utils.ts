@@ -42,8 +42,13 @@ export const createReloader = () => {
   return { reload, send };
 };
 
-// Controllers schedule the reload in a `setImmediate` after a successful write
-export const flushReload = () =>
-  new Promise((resolve) => {
+// Controllers schedule the reload in a `setImmediate` after a successful write, then
+// wait for the telemetry event to settle. The second tick lets that promise chain run.
+export const flushReload = async () => {
+  await new Promise((resolve) => {
     setImmediate(resolve);
   });
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+};
