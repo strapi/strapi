@@ -22,7 +22,11 @@ const version = (overrides: Partial<ReferencingVersion>): ReferencingVersion => 
   ...overrides,
 });
 
-const file = (id: number, folderPath = '/') => ({ id, name: `file-${id}.jpg`, folderPath });
+const file = (id: number, folderPath: string | null = '/') => ({
+  id,
+  name: `file-${id}.jpg`,
+  folderPath,
+});
 
 const build = (
   versions: ReferencingVersion[],
@@ -181,6 +185,16 @@ describe('buildUsageCounts', () => {
     ]);
     expect(data.folders[0]).toMatchObject({ documents: 1 });
     // `/10` is not inside `/1`
+    expect(meta.counts).toMatchObject({ assets: 4, usedAssets: 1, total: 1 });
+  });
+
+  test('counts a file without a folder path as a root file, outside the selected folders', () => {
+    const { data, meta } = build([version({ fileIds: [1] })], {
+      files: [file(1, null)],
+      folders: [{ id: 4, path: '/1', assets: 3, files: [] }],
+    });
+
+    expect(data.files).toEqual([{ id: 1, name: 'file-1.jpg', documents: 1 }]);
     expect(meta.counts).toMatchObject({ assets: 4, usedAssets: 1, total: 1 });
   });
 

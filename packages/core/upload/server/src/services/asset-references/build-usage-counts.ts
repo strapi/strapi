@@ -3,7 +3,12 @@ import type { Data } from '@strapi/types';
 import type { FileUsageCount, GetFilesUsageCount } from '../../../../shared/contracts/files';
 import type { ReferencingVersion } from './build-references-page';
 
-type SelectedFile = { id: Data.ID; name: string; folderPath: string };
+type SelectedFile = {
+  id: Data.ID;
+  name: string;
+  /** `null` for the root files uploaded before folders existed (v4.3) */
+  folderPath: string | null;
+};
 
 type SelectedFolder = {
   id: Data.ID;
@@ -21,9 +26,9 @@ type BuildUsageCountsOptions = {
   folders: SelectedFolder[];
 };
 
-/** Whether a folder path is the given folder or one of its subfolders */
-const isInFolder = (folderPath: string, path: string) =>
-  folderPath === path || folderPath.startsWith(`${path}/`);
+/** Whether a folder path is the given folder or one of its subfolders; `null` is the root */
+const isInFolder = (folderPath: string | null, path: string) =>
+  folderPath !== null && (folderPath === path || folderPath.startsWith(`${path}/`));
 
 /**
  * Counts the documents that use the selected files and folders, from the versions referencing
