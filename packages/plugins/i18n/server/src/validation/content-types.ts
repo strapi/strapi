@@ -8,7 +8,13 @@ const validateGetNonLocalizedAttributesSchema = z
   })
   .strict()
   .superRefine((data, ctx) => {
-    const isSingleType = strapi.contentType(data.model as any)?.kind === 'singleType';
+    let kind: string | undefined;
+    try {
+      kind = strapi.contentType(data.model as any)?.kind;
+    } catch {
+      kind = undefined;
+    }
+    const isSingleType = kind === 'singleType';
     if (!isSingleType && (data.id === undefined || data.id === null)) {
       ctx.addIssue({
         code: 'custom',
