@@ -259,7 +259,9 @@ export declare namespace GetFilesUsageCount {
   export interface Request {
     body: {
       fileIds?: Data.ID[];
+      /** At most 5000; numeric strings are accepted */
       folderIds?: Data.ID[];
+      /** At most 500; numeric strings are accepted */
     };
   }
 
