@@ -140,6 +140,25 @@ app.registerHook(
 - A header named like a core column renders the core cell. A header without a `name` or a `label`, or with a name already shown, is skipped, and a `cellFormatter` that is not a function leaves the cell empty.
 - Plugin columns show in the table view from the desktop breakpoint, like the dates. The grid view and the asset picker do not show them.
 
+### Item badges
+
+A plugin shows a badge next to the name of each file and folder with `app.getPlugin('upload').apis.unstable_addItemBadge({ pluginId, Component })`, from its `register` or `bootstrap`. Code: [`ItemBadges.tsx`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/pages/Assets/components/ItemBadges.tsx).
+
+```tsx
+const removeBadge = app.getPlugin('upload').apis.unstable_addItemBadge({
+  pluginId: 'demo',
+  Component: ({ kind, item }: unstable_MediaLibraryItemBadgeProps) =>
+    kind === 'file' && item.mime === 'application/pdf' ? <PdfIcon aria-label="PDF" /> : null,
+});
+```
+
+- `Component` gets `{ kind: 'file', item }` or `{ kind: 'folder', item }`. The item is the one already in the list, so a badge sends no request per card. The type is exported from `@strapi/upload/strapi-admin` as `unstable_MediaLibraryItemBadgeProps`.
+- The badge renders after the name and the read-only lock, on each asset and folder card of the grid and in the name cell of the table view. This applies on the Media Library page and in the media picker.
+- Badges of several plugins render in the order they were registered. A call with the same `pluginId` replaces the earlier badge. The call returns a function that removes the badge.
+- A `Component` that returns `null` shows nothing and leaves no gap.
+- The plugin owns the size of the badge, its tooltip and its accessible name. Keep it at icon size: a card can be 200 px wide.
+- The `unstable_` prefix means the API can change in a minor release. The API has no runtime checks: only the types constrain `pluginId` and `Component`.
+
 ## Releases list
 
 The Releases list page (`@strapi/content-releases`) has two hooks of the same kind as the Media Library ones. The plugin creates them in its `register` on every edition, so `registerHook` never throws, even where the page itself is not available. Register handlers from the plugin's `bootstrap`. Their names are in `HOOKS` in [`packages/core/content-releases/admin/src/constants.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/content-releases/admin/src/constants.ts). The page and the Media Library run them with the same internal helpers, [`usePluginListExtensions`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/hooks/usePluginListExtensions.ts), so the checks and the console warnings are the same. The types are exported from `@strapi/content-releases/strapi-admin`: `unstable_InjectReleasesColumnsArgs`, `unstable_InjectReleasesFiltersArgs` and `unstable_ReleasesTableHeader`.
