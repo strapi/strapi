@@ -10,6 +10,7 @@ import { HOOKS, PERMISSIONS } from './constants';
 import { MediaLibraryDialog } from './legacy/components/MediaLibraryDialog/MediaLibraryDialog';
 import { MediaLibraryInput as LegacyMediaLibraryInput } from './legacy/components/MediaLibraryInput/MediaLibraryInput';
 import { prefixPluginTranslations } from './legacy/utils/prefixPluginTranslations';
+import { addItemBadge } from './pages/Assets/components/ItemBadges';
 import { pluginId } from './pluginId';
 import { uploadProgressReducer } from './store/uploadProgress';
 import { getTranslationKey } from './utils/translations';
@@ -115,6 +116,7 @@ const admin: Plugin.Config.AdminInput = {
     app.registerPlugin({
       id: pluginId,
       name,
+      apis: { unstable_addItemBadge: addItemBadge },
     });
   },
   async registerTrads({ locales }: { locales: string[] }) {
@@ -146,6 +148,7 @@ export type {
   MediaLibraryTableHeader as unstable_MediaLibraryTableHeader,
 } from './pages/Assets/hooks/useListExtensions';
 export type { MixedItem as unstable_MediaLibraryTableItem } from './pages/Assets/utils/mergeMixedList';
+export type { ItemBadgeProps as unstable_MediaLibraryItemBadgeProps } from './pages/Assets/components/ItemBadges';
 
 // eslint-disable-next-line import/no-default-export
 export default admin;

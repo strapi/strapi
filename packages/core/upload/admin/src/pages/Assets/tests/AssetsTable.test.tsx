@@ -5,6 +5,7 @@ import { http, HttpResponse } from 'msw';
 import { HOOKS } from '../../../constants';
 import { AssetsTable } from '../components/AssetsTable';
 import { BulkActionsBar } from '../components/BulkActionsBar';
+import { addItemBadge, type ItemBadgeProps } from '../components/ItemBadges';
 import { ASSET_DETAILS_TRIGGER_SELECTOR, ASSET_ITEM_CONTROL_SELECTOR } from '../constants';
 import { AssetSelectionProvider } from '../hooks/useAssetSelection';
 import { ListSettingsProvider } from '../hooks/useListSettings';
@@ -386,6 +387,52 @@ describe('AssetsTable', () => {
 
       expect(screen.queryByText('Space')).not.toBeInTheDocument();
       expect(screen.queryByText('space of a asset')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Plugin badges', () => {
+    const DemoBadge = ({ kind, item }: ItemBadgeProps) => (
+      <span>{`demo ${kind} ${item.id} ${item.name}`}</span>
+    );
+    let removeBadge: () => void;
+
+    afterEach(() => {
+      removeBadge();
+    });
+
+    it('shows the badge right after the read-only lock in the asset and folder name cells', () => {
+      removeBadge = addItemBadge({ pluginId: 'demo', Component: DemoBadge });
+
+      setup({
+        assets: [{ ...createMockAsset(1, 'image1.png'), readOnly: true }],
+        folders: [{ ...createMockFolder(7, 'Archive'), readOnly: true }],
+      });
+
+      const [folderLock, assetLock] = screen.getAllByRole('img', { name: 'Read-only' });
+      // The lock has no wrapper of its own to query, so the test walks to the badge's sibling
+      /* eslint-disable testing-library/no-node-access */
+      expect(screen.getByText('demo file 1 image1.png').previousElementSibling).toContainElement(
+        assetLock
+      );
+      expect(screen.getByText('demo folder 7 Archive').previousElementSibling).toContainElement(
+        folderLock
+      );
+      /* eslint-enable testing-library/no-node-access */
+    });
+
+    it('adds nothing after the read-only lock in the name cells when the badge renders nothing', () => {
+      removeBadge = addItemBadge({ pluginId: 'demo', Component: () => null });
+
+      setup({
+        assets: [{ ...createMockAsset(1, 'image1.png'), readOnly: true }],
+        folders: [{ ...createMockFolder(7, 'Archive'), readOnly: true }],
+      });
+
+      const [folderLock, assetLock] = screen.getAllByRole('img', { name: 'Read-only' });
+      /* eslint-disable testing-library/no-node-access */
+      expect(assetLock.parentElement?.nextElementSibling).toBeNull();
+      expect(folderLock.parentElement?.nextElementSibling).toBeNull();
+      /* eslint-enable testing-library/no-node-access */
     });
   });
 

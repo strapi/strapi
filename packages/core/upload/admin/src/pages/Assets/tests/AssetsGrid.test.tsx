@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@tests/utils';
 
 import { AssetsGrid } from '../components/AssetsGrid';
 import { BulkActionsBar } from '../components/BulkActionsBar';
+import { addItemBadge, type ItemBadgeProps } from '../components/ItemBadges';
 import { ASSET_DETAILS_TRIGGER_SELECTOR, ASSET_ITEM_CONTROL_SELECTOR } from '../constants';
 import { AssetSelectionProvider } from '../hooks/useAssetSelection';
 
@@ -182,6 +183,55 @@ describe('AssetsGrid', () => {
         .join('\n');
 
       expect(css).toContain('isolation:isolate');
+    });
+  });
+
+  describe('Plugin badges', () => {
+    const DemoBadge = ({ kind, item }: ItemBadgeProps) => (
+      <span>{`demo ${kind} ${item.id} ${item.name}`}</span>
+    );
+    let removeBadge: () => void;
+
+    afterEach(() => {
+      removeBadge();
+    });
+
+    it('shows the badge right after the read-only lock of asset and folder cards', () => {
+      removeBadge = addItemBadge({ pluginId: 'demo', Component: DemoBadge });
+
+      setup({
+        assets: [{ ...createMockAsset(1, 'image1.png'), readOnly: true }],
+        folders: [{ ...createMockFolder(7, 'Archive'), readOnly: true }],
+      });
+
+      const [folderLock, assetLock] = screen.getAllByRole('img', { name: 'Read-only' });
+      // The lock has no wrapper of its own to query, so the test walks to the badge's sibling
+      /* eslint-disable testing-library/no-node-access */
+      expect(screen.getByText('demo file 1 image1.png').previousElementSibling).toContainElement(
+        assetLock
+      );
+      expect(screen.getByText('demo folder 7 Archive').previousElementSibling).toContainElement(
+        folderLock
+      );
+      /* eslint-enable testing-library/no-node-access */
+    });
+
+    it('adds nothing after the read-only lock of the cards when the badge renders nothing', () => {
+      removeBadge = addItemBadge({ pluginId: 'demo', Component: () => null });
+
+      setup({
+        assets: [{ ...createMockAsset(1, 'image1.png'), readOnly: true }],
+        folders: [{ ...createMockFolder(7, 'Archive'), readOnly: true }],
+      });
+
+      const [folderLock, assetLock] = screen.getAllByRole('img', { name: 'Read-only' });
+      /* eslint-disable testing-library/no-node-access */
+      expect(assetLock.parentElement?.nextElementSibling).toBeNull();
+      // The folder actions menu comes next on a folder card
+      expect(folderLock.parentElement?.nextElementSibling).toContainElement(
+        screen.getAllByRole('button', { name: 'More actions' })[0]
+      );
+      /* eslint-enable testing-library/no-node-access */
     });
   });
 

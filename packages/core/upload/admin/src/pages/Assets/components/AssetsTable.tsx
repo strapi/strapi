@@ -37,6 +37,7 @@ import { AssetActionsMenu } from './AssetActionsMenu';
 import { useAssetsDndOptional } from './Dnd/AssetsDndProvider';
 import { useFileDraggable, useFolderDraggableDroppable } from './Dnd/useAssetDnd';
 import { FolderActionsMenu } from './FolderActionsMenu';
+import { ItemBadges } from './ItemBadges';
 import { useItemContextMenuTrigger } from './ItemContextMenu';
 import { ReadOnlyIndicator } from './ReadOnlyIndicator';
 
@@ -424,6 +425,7 @@ const AssetRow = ({ asset, columns, orderedItemKeys, onAssetItemClick }: AssetRo
                   </TruncatedText>
                 </NameButton>
                 <ReadOnlyIndicator readOnly={asset.readOnly} reason={asset.readOnlyReason} />
+                <ItemBadges kind="file" item={asset} />
               </Flex>
               {!isDesktop && (
                 <Typography textColor="neutral600" variant="pi">
@@ -623,6 +625,7 @@ const FolderRow = ({ folder, columns, orderedItemKeys }: FolderRowProps) => {
             {folder.name}
           </TruncatedText>
           <ReadOnlyIndicator readOnly={folder.readOnly} reason={folder.readOnlyReason} />
+          <ItemBadges kind="folder" item={folder} />
         </Flex>
       </NameTd>
       {columns.map(({ name, cellFormatter }) => (
