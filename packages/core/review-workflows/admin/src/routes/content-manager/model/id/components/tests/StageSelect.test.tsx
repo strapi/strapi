@@ -43,8 +43,8 @@ afterEach(() => {
 });
 
 describe('StageSelect', () => {
-  const render = () =>
-    renderRTL(<StageSelect />, {
+  const render = ({ isCompact }: { isCompact?: boolean } = {}) =>
+    renderRTL(<StageSelect isCompact={isCompact} />, {
       renderOptions: {
         wrapper: ({ children }) => {
           return (
@@ -69,6 +69,7 @@ describe('StageSelect', () => {
     await user.click(screen.getByRole('combobox'));
 
     expect(screen.getAllByRole('option')).toHaveLength(2);
+    expect(screen.queryByText(/You do not have/)).not.toBeInTheDocument();
   });
 
   it('shows the stages the user cannot move to as disabled, with a hint', async () => {
@@ -91,6 +92,23 @@ describe('StageSelect', () => {
     expect(screen.getByRole('option', { name: 'Stage 3' })).toHaveAttribute(
       'aria-disabled',
       'true'
+    );
+  });
+
+  it('describes the select with the hint in the compact select', async () => {
+    respondWithStages([
+      { id: 2, name: 'Stage 2', canTransitionTo: true },
+      { id: 3, name: 'Stage 3', canTransitionTo: false },
+    ]);
+
+    render({ isCompact: true });
+
+    await waitForElementToBeRemoved(() => screen.queryByTestId('loader'));
+
+    await waitFor(() =>
+      expect(screen.getByRole('combobox')).toHaveAccessibleDescription(
+        'You do not have a role that can move entries to Stage 3.'
+      )
     );
   });
 
@@ -272,6 +290,32 @@ describe('StageSelect', () => {
         'You have reached the limit of stages for this workflow in your plan'
       );
       expect(updateStage).not.toHaveBeenCalled();
+    });
+
+    it('counts only the stages the user can move to against the stage limit', async () => {
+      serveLicenseLimits({ numberOfWorkflows: '200', stagesPerWorkflow: '1' });
+      respondWithStages([
+        { id: 2, name: 'Stage 2', canTransitionTo: true },
+        { id: 3, name: 'Stage 3', canTransitionTo: false },
+      ]);
+      const updateStage = jest.fn();
+      server.use(
+        http.put('/review-workflows/content-manager/:collectionType/:contentType/:id/stage', () => {
+          updateStage();
+          return HttpResponse.json({ data: { id: 12345 } });
+        })
+      );
+
+      const { user } = render();
+
+      await waitForElementToBeRemoved(() => screen.queryByTestId('loader'));
+      await user.click(await screen.findByRole('combobox'));
+      await user.click(screen.getByRole('option', { name: 'Stage 2' }));
+
+      await waitFor(() => expect(updateStage).toHaveBeenCalled());
+      expect(
+        screen.queryByText('You have reached the limit of stages for this workflow in your plan')
+      ).not.toBeInTheDocument();
     });
   });
 });

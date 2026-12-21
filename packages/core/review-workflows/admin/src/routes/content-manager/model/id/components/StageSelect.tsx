@@ -313,10 +313,11 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
     return (
       <>
         <Tooltip label={reviewStageHint}>
-          <Field.Root name={STAGE_ATTRIBUTE_NAME} id={STAGE_ATTRIBUTE_NAME}>
+          <Field.Root hint={reviewStageHint} name={STAGE_ATTRIBUTE_NAME} id={STAGE_ATTRIBUTE_NAME}>
             <>
               <VisuallyHidden>
                 <Field.Label>{reviewStageLabel}</Field.Label>
+                <Field.Hint />
               </VisuallyHidden>
               <Select
                 stages={stages}

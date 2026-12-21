@@ -10,14 +10,18 @@ const { stagesService, workflowsService, stagePermissionsService } = vi.hoisted(
   stagesService: {
     find: vi.fn(),
     findById: vi.fn(),
+    updateEntity: vi.fn(),
   },
   workflowsService: {
     count: vi.fn(),
     getAssignedWorkflow: vi.fn(),
+    assertContentTypeBelongsToWorkflow: vi.fn(),
+    assertStageBelongsToWorkflow: vi.fn(),
   },
   stagePermissionsService: {
     can: vi.fn(),
     canTransitionToStageWithPermissions: vi.fn(),
+    canTransitionToStage: vi.fn(),
   },
 }));
 
@@ -124,6 +128,29 @@ describe('review-workflows stages controller', () => {
 
       expect(ctx.notFound).toHaveBeenCalled();
       expect(ctx.body).toBeUndefined();
+    });
+  });
+
+  describe('updateEntity', () => {
+    it('refuses a stage the user cannot move entries to', async () => {
+      findOneDocument.mockResolvedValue({ documentId: 'abc', strapi_stage: { id: 10 } });
+      stagePermissionsService.can.mockReturnValue(true);
+      workflowsService.assertContentTypeBelongsToWorkflow.mockResolvedValue({ id: 1 });
+      stagePermissionsService.canTransitionToStage.mockResolvedValue(false);
+      const ctx = createCtx({
+        params: { model_uid: 'api::article.article', id: 'abc' },
+        request: { body: { data: { id: 11 } }, query: {} },
+        // Like Koa, stop the handler
+        throw: vi.fn((status: number) => {
+          throw new Error(String(status));
+        }),
+      });
+
+      await expect(stagesController.updateEntity(ctx)).rejects.toThrow('403');
+
+      expect(ctx.throw).toHaveBeenCalledWith(403, 'Forbidden stage transition');
+      expect(stagePermissionsService.canTransitionToStage).toHaveBeenCalledWith(11);
+      expect(stagesService.updateEntity).not.toHaveBeenCalled();
     });
   });
 

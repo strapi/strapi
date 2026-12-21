@@ -143,7 +143,7 @@ export default {
   },
 
   /**
-   * List the stages of the entity's workflow, other than its current stage, that a user may move it to.
+   * List the other stages of the entity's workflow, each with `canTransitionTo`.
    * Without the "from" permission on the current stage, the list is empty. Otherwise it has every
    * other stage, in workflow order, with `canTransitionTo` false when no role of the user has the
    * "to" permission on it. The stages come without their permissions.
