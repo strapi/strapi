@@ -9,7 +9,8 @@ import type { Logger } from '@strapi/logger';
 import type { Modules } from '@strapi/types';
 import WorkerQueue from './worker-queue';
 import type { EventHub } from './event-hub';
-import type { Fetch } from '../utils/fetch';
+import { createProxyDispatcher, type Fetch } from '../utils/fetch';
+import { getNodeEnvProxy } from '../utils/env-proxy';
 import {
   createCheckingDispatcher,
   createDestinationChecker,
@@ -52,17 +53,6 @@ const MAX_CHECKED_REDIRECTS = 5;
 
 // The most redirects fetch follows itself, used when Strapi follows them with redirects: 'follow'
 const MAX_REDIRECTS = 20;
-
-/**
- * Whether Node's fetch sends requests through the HTTP_PROXY and HTTPS_PROXY environment variables
- */
-const usesNodeEnvProxy = () => {
-  const { env, execArgv } = process;
-  const hasProxy = Boolean(env.HTTP_PROXY || env.http_proxy || env.HTTPS_PROXY || env.https_proxy);
-  const flags = [...execArgv, ...(env.NODE_OPTIONS ?? '').split(/\s+/)];
-
-  return hasProxy && (env.NODE_USE_ENV_PROXY === '1' || flags.includes('--use-env-proxy'));
-};
 
 // Fetch drops these when a redirect turns a request into a GET without a body
 const BODY_HEADERS = [
@@ -146,6 +136,9 @@ class WebhookRunner {
   private destinationChecker: DestinationChecker;
 
   private checkingDispatcher?: Fetch['dispatcher'];
+
+  // One dispatcher per proxy of Node's proxy support (NODE_USE_ENV_PROXY)
+  private envProxyDispatchers = new Map<string, Fetch['dispatcher']>();
 
   constructor({
     eventHub,
@@ -272,17 +265,27 @@ class WebhookRunner {
       return this.fetch(url, init);
     }
 
+    const proxy = this.getProxy(url);
+
     // With a proxy, the proxy resolves the hostname and opens the connection, so the address can
     // only be checked beforehand, from here, as a best effort. The proxy is what controls where
     // requests can go in that setup.
-    if (this.isProxied()) {
+    if (proxy) {
       const blocked = await this.destinationChecker.checkUrl(url);
 
       if (blocked) {
         throw new DestinationBlockedError(blocked);
       }
 
-      return this.fetch(url, init);
+      if (proxy === 'server') {
+        return this.fetch(url, init);
+      }
+
+      // Sent through the proxy chosen here, rather than left to Node, so that a request this
+      // decides is direct can never leave without the connection check
+      const proxiedInit = { ...init, dispatcher: this.getEnvProxyDispatcher(proxy) };
+
+      return this.fetch(url, proxiedInit as unknown as RequestInit);
     }
 
     this.checkingDispatcher ??= createCheckingDispatcher(this.destinationChecker);
@@ -295,11 +298,27 @@ class WebhookRunner {
   }
 
   /**
-   * Whether requests go through a proxy: `server.proxy.fetch` or `server.proxy.global`, or Node's
-   * own proxy support, which webhooks keep using when a check replaces the dispatcher.
+   * The proxy a request to `url` goes through: 'server' for `server.proxy.fetch` or
+   * `server.proxy.global`, which every request uses, the proxy URL when Node's own proxy support
+   * (NODE_USE_ENV_PROXY) would route this URL through one, or undefined for a direct connection.
    */
-  private isProxied() {
-    return this.fetch.dispatcher !== undefined || usesNodeEnvProxy();
+  private getProxy(url: URL | string): 'server' | string | undefined {
+    if (this.fetch.dispatcher !== undefined) {
+      return 'server';
+    }
+
+    return getNodeEnvProxy(new URL(url));
+  }
+
+  private getEnvProxyDispatcher(proxy: string) {
+    let dispatcher = this.envProxyDispatchers.get(proxy);
+
+    if (!dispatcher) {
+      dispatcher = createProxyDispatcher(proxy);
+      this.envProxyDispatchers.set(proxy, dispatcher);
+    }
+
+    return dispatcher;
   }
 
   /**
@@ -314,7 +333,8 @@ class WebhookRunner {
     // can't happen when the connection opens
     const followsRedirects =
       this.destinationChecker.isActive &&
-      (redirects === 'check' || (redirects === 'follow' && checkOnSend && this.isProxied()));
+      (redirects === 'check' ||
+        (redirects === 'follow' && checkOnSend && this.getProxy(url) !== undefined));
 
     if (!followsRedirects) {
       return this.request(

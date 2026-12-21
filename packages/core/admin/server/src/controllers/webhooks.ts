@@ -57,9 +57,10 @@ const updateWebhookValidator = webhookValidator.shape({
 type ContentTypeEvents = Modules.WebhookStore.Webhook['contentTypeEvents'];
 
 /**
- * Applies the destination checks turned on in `server.webhooks.destinationChecks`. They are all
- * off by default, so any URL is accepted unless an operator turns one on. The details name the
- * option that blocks the URL, which the admin uses to show a translated message.
+ * Applies the destination checks in `server.webhooks.destinationChecks`. In production the three
+ * block options are on by default; elsewhere every check is off unless an operator turns it on.
+ * The details name the option that blocks the URL, which the admin uses to show a translated
+ * message.
  */
 const validateDestination = async (url: string) => {
   const blocked = await strapi.get('webhookRunner').checkDestination(url);

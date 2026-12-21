@@ -48,6 +48,14 @@ const withoutContentLength = (
   return { ...init, headers };
 };
 
+/**
+ * A dispatcher for Node's built-in fetch that sends requests through a proxy. Node's built-in
+ * fetch runs its own bundled undici, which may still use the legacy (v1) dispatcher handler API
+ * that undici 8 removed. Dispatcher1Wrapper bridges both APIs.
+ */
+export const createProxyDispatcher = (proxy: ConstructorParameters<typeof ProxyAgent>[0]) =>
+  new Dispatcher1Wrapper(new ProxyAgent(proxy));
+
 // Create a wrapper for Node's Fetch API that applies a global proxy
 export const createStrapiFetch = (strapi: Core.Strapi, options?: StrapiFetchOptions): Fetch => {
   const { logs = true } = options ?? {};
@@ -76,9 +84,7 @@ export const createStrapiFetch = (strapi: Core.Strapi, options?: StrapiFetchOpti
     if (logs) {
       strapi.log.info(`Using proxy for Fetch requests: ${proxy}`);
     }
-    // Node's built-in fetch runs its own bundled undici, which may still use the legacy (v1)
-    // dispatcher handler API that undici 8 removed. Dispatcher1Wrapper bridges both APIs.
-    strapiFetch.dispatcher = new Dispatcher1Wrapper(new ProxyAgent(proxy));
+    strapiFetch.dispatcher = createProxyDispatcher(proxy);
   }
 
   return strapiFetch;

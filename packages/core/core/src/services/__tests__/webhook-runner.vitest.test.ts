@@ -734,11 +734,7 @@ describe('Destination checks', () => {
 
     runner.add(createWebhook({ url: `http://127.0.0.1:${port}/hook` }));
     await eventHub.emit('entry.create', { model: 'article', uid: ARTICLE_UID, entry: { id: 1 } });
-    await new Promise((done) => {
-      setTimeout(done, 50);
-    });
-
-    expect(logger.warn).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(logger.warn).toHaveBeenCalledTimes(1));
     expect(logger.error).not.toHaveBeenCalled();
     expect(received).toEqual([]);
   });
@@ -980,13 +976,43 @@ describe('Destination checks', () => {
             name: 'ApplicationError',
           });
           await expect(run('/hook', 'hook.test')).resolves.toEqual({ statusCode: 200 });
-          // No dispatcher of its own, so the request still goes through Node's proxy
+          // Sent through a dispatcher for that proxy, so the request still goes through it
           expect(fetch.mock.calls).toHaveLength(1);
-          expect(fetch.mock.calls[0]).not.toHaveProperty('1.dispatcher');
+          expect(fetch.mock.calls[0]).toHaveProperty('1.dispatcher');
         } finally {
           vi.unstubAllEnvs();
         }
       });
+
+      // NO_PROXY or a proxy for the other scheme only: Node connects directly, so the connection
+      // is checked, even when the address changes after an earlier lookup
+      test.each([
+        ['HTTPS_PROXY only', { HTTPS_PROXY: 'http://proxy.test:3128' }],
+        ['NO_PROXY', { HTTP_PROXY: 'http://proxy.test:3128', NO_PROXY: 'localhost' }],
+      ])(
+        "checks the connection of a request Node's proxy support sends directly (%s)",
+        async (_, env) => {
+          Object.entries(env).forEach(([name, value]) => vi.stubEnv(name, value));
+          vi.stubEnv('NODE_USE_ENV_PROXY', '1');
+          // A public address when looked up ahead of the request, loopback when connecting
+          lookup.mockImplementation((async (_hostname: string, options?: dns.LookupOptions) =>
+            options?.hints === undefined
+              ? [{ address: '93.184.216.34', family: 4 }]
+              : [{ address: '127.0.0.1', family: 4 }]) as unknown as typeof dns.promises.lookup);
+
+          try {
+            const { run } = setupRunner({ blockLoopback: true, checkOnSend: true });
+
+            await expect(run('/hook', `localhost:${port}`)).rejects.toMatchObject({
+              name: 'ApplicationError',
+              message: expect.stringContaining('localhost resolves to 127.0.0.1'),
+            });
+            expect(received).toEqual([]);
+          } finally {
+            vi.unstubAllEnvs();
+          }
+        }
+      );
     });
   });
 });
