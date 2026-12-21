@@ -1,66 +1,110 @@
-import { render, screen } from '@tests/utils';
+import { act, render, screen, server, waitFor } from '@tests/utils';
+import { http, HttpResponse } from 'msw';
+import { Route, Routes } from 'react-router-dom';
 
-import { DocumentRBAC, useDocumentRBAC } from '../../../features/DocumentRBAC';
-import { useShouldLockNonLocalizedField } from '../../../hooks/useI18nFieldLock';
-import { InputPopover } from '../InputPopover';
+import { PublishAction, UpdateAction } from '../../../pages/EditView/components/DocumentActions';
+import { ProtectedPreviewPage } from '../../pages/Preview';
+import { INTERNAL_EVENTS } from '../../utils/constants';
 
 import type { Permission } from '@strapi/admin/strapi-admin';
-import type { Schema } from '@strapi/types';
+
+// The test app registers no plugin, so give the preview header the content-manager document actions
+jest.mock('@strapi/admin/strapi-admin', () => {
+  const actual = jest.requireActual('@strapi/admin/strapi-admin');
+
+  return {
+    ...actual,
+    useStrapiApp: (name: string, selector: (state: Record<string, unknown>) => unknown) =>
+      actual.useStrapiApp(name, (state: Record<string, unknown>) =>
+        selector({
+          ...state,
+          plugins: {
+            'content-manager': {
+              apis: { getDocumentActions: () => [PublishAction, UpdateAction] },
+            },
+          },
+          getPlugin: () => ({ getInjectedComponents: () => [] }),
+        })
+      ),
+  };
+});
+
+// The page's focus trap throws while the page loads, as nothing is focusable yet
+jest.mock('@strapi/design-system', () => ({
+  ...jest.requireActual('@strapi/design-system'),
+  FocusTrap: ({ children }: { children: React.ReactNode }) => children,
+}));
 
 const MODEL = 'api::article.article';
+const PREVIEW_URL = 'http://localhost:3000/preview';
 
-const schema = {
+const contentType = {
+  uid: MODEL,
+  isDisplayed: true,
+  apiID: 'article',
+  kind: 'collectionType',
+  info: { displayName: 'Article', singularName: 'article', pluralName: 'articles' },
+  options: { draftAndPublish: false },
+  pluginOptions: { i18n: { localized: true } },
   attributes: {
-    title: { type: 'string' },
-    description: { type: 'text' },
-    content: { type: 'blocks' },
+    title: { type: 'string', pluginOptions: { i18n: { localized: true } } },
+    description: { type: 'string', pluginOptions: { i18n: { localized: true } } },
     seo: { type: 'component', component: 'shared.seo', repeatable: false },
-    sections: { type: 'component', component: 'shared.section', repeatable: true },
-    dz: { type: 'dynamiczone', components: ['shared.section'] },
+    sections: {
+      type: 'component',
+      component: 'shared.section',
+      repeatable: true,
+      pluginOptions: { i18n: { localized: true } },
+    },
+    dz: {
+      type: 'dynamiczone',
+      components: ['shared.section'],
+      pluginOptions: { i18n: { localized: true } },
+    },
   },
 };
 
-const attributes: Record<string, Schema.Attribute.AnyAttribute> = {
-  title: { type: 'string' },
-  description: { type: 'text' },
-  content: { type: 'blocks' },
-  'seo.metaTitle': { type: 'string' },
-  'seo.metaDescription': { type: 'string' },
-  'sections.0.title': { type: 'string' },
-  'dz.0.title': { type: 'string' },
+const components = [
+  {
+    uid: 'shared.seo',
+    category: 'shared',
+    isDisplayed: true,
+    apiID: 'seo',
+    info: { displayName: 'Seo' },
+    attributes: { metaTitle: { type: 'string' }, metaDescription: { type: 'string' } },
+  },
+  {
+    uid: 'shared.section',
+    category: 'shared',
+    isDisplayed: true,
+    apiID: 'section',
+    info: { displayName: 'Section' },
+    attributes: { title: { type: 'string' } },
+  },
+];
+
+const entry = {
+  id: 1,
+  documentId: 'doc',
+  locale: 'en',
+  title: 'Hello',
+  description: 'World',
+  seo: { id: 1, metaTitle: 'Meta title', metaDescription: 'Meta description' },
+  sections: [{ id: 2, title: 'Section' }],
+  dz: [{ id: 3, __component: 'shared.section', title: 'Zone section' }],
 };
 
-let popoverPath = 'title';
+const ALL_FIELDS = [
+  'title',
+  'description',
+  'seo.metaTitle',
+  'seo.metaDescription',
+  'sections.title',
+  'dz',
+];
 
-jest.mock('../../pages/Preview', () => ({
-  usePreviewContext: (_name: string, selector: (state: unknown) => unknown) =>
-    selector({
-      iframeRef: { current: { src: 'http://localhost:3000', getBoundingClientRect: () => ({}) } },
-      popoverField: {
-        path: popoverPath,
-        attribute: attributes[popoverPath],
-        position: { width: 0, height: 0, top: 0, left: 0 },
-        blockIndex: popoverPath === 'content' ? 0 : null,
-      },
-      setPopoverField: jest.fn(),
-      document: { documentId: 'doc' },
-      schema,
-      components: {},
-    }),
-}));
-
-jest.mock('../../../pages/EditView/components/InputRenderer', () => ({
-  InputRenderer: ({ name, disabled }: { name: string; disabled: boolean }) => (
-    <span>{`${name} ${disabled ? 'disabled' : 'editable'}`}</span>
-  ),
-}));
-
-jest.mock('../../../hooks/useI18nFieldLock', () => ({
-  useShouldLockNonLocalizedField: jest.fn(() => false),
-}));
-
-const permission = (id: number, action: string, fields: string[]): Permission => ({
-  id,
+const permission = (action: string, fields: string[]): Permission => ({
+  id: action,
   action: `plugin::content-manager.explorer.${action}`,
   actionParameters: {},
   subject: MODEL,
@@ -68,84 +112,144 @@ const permission = (id: number, action: string, fields: string[]): Permission =>
   conditions: [],
 });
 
-const ALL_FIELDS = [
-  'title',
-  'description',
-  'content',
-  'seo.metaTitle',
-  'seo.metaDescription',
-  'sections.title',
-  'dz',
-];
-
-const RBACReady = () =>
-  useDocumentRBAC('test', (rbac) => rbac.isLoading) ? null : <span>permissions ready</span>;
-
-const renderPopover = async (path: string, updateFields: string[] | null) => {
-  popoverPath = path;
-  const permissions = [permission(1, 'read', ALL_FIELDS)];
+const renderPreview = async (updateFields: string[] | null, locale = 'en') => {
+  const permissions = [permission('read', ALL_FIELDS)];
   if (updateFields) {
-    permissions.push(permission(2, 'update', updateFields));
+    permissions.push(permission('update', updateFields));
   }
 
-  render(
-    <DocumentRBAC model={MODEL} permissions={permissions}>
-      <RBACReady />
-      {/* The mocked InputRenderer is the only reader of the document response */}
-      <InputPopover
-        documentResponse={{} as Parameters<typeof InputPopover>[0]['documentResponse']}
-      />
-    </DocumentRBAC>,
-    { providerOptions: { permissions: () => permissions } }
+  server.use(
+    http.get('/content-manager/init', () =>
+      HttpResponse.json({ data: { contentTypes: [contentType], components } })
+    ),
+    http.get('/content-manager/content-types/:model/configuration', () =>
+      HttpResponse.json({
+        data: {
+          contentType: {
+            uid: MODEL,
+            settings: { mainField: 'title' },
+            metadatas: {},
+            layouts: { list: [], edit: [] },
+          },
+          components: {},
+        },
+      })
+    ),
+    http.get('/content-manager/preview/url/:model', () =>
+      HttpResponse.json({ data: { url: PREVIEW_URL } })
+    ),
+    http.get('/content-manager/collection-types/:model/:id', () =>
+      HttpResponse.json({
+        data: { ...entry, locale },
+        // The default locale has an entry, so a secondary locale locks shared fields
+        meta: { availableLocales: [{ locale: 'en' }], availableStatus: [], defaultLocale: 'en' },
+      })
+    )
   );
-  // Every field is disabled while permissions load, so assert only once they have
-  await screen.findByText('permissions ready');
+
+  const result = render(
+    <Routes>
+      <Route
+        path="/content-manager/:collectionType/:slug/:id/preview"
+        element={<ProtectedPreviewPage />}
+      />
+    </Routes>,
+    {
+      initialEntries: [
+        `/content-manager/collection-types/${MODEL}/doc/preview?plugins[i18n][locale]=${locale}`,
+      ],
+      providerOptions: { permissions: () => permissions },
+    }
+  );
+
+  await screen.findByRole('button', { name: 'Save' });
+
+  return result;
+};
+
+// What the preview script posts when the user double-clicks content in the iframe
+const doubleClick = async (path: string, type = 'string') => {
+  await act(async () => {
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        origin: new URL(PREVIEW_URL).origin,
+        data: {
+          type: INTERNAL_EVENTS.STRAPI_FIELD_FOCUS_INTENT,
+          payload: {
+            path: `path=${path}&type=${type}&documentId=doc&model=${MODEL}`,
+            position: { width: 10, height: 10, top: 0, left: 0 },
+          },
+        },
+      })
+    );
+  });
+
+  return screen.findByRole('textbox', { name: path });
 };
 
 describe('<InputPopover />', () => {
-  beforeEach(() => {
-    jest.mocked(useShouldLockNonLocalizedField).mockReturnValue(false);
+  it('opens the field disabled when the user can read the type but not update it', async () => {
+    await renderPreview(null);
+
+    expect(await doubleClick('title')).toBeDisabled();
   });
 
-  it('disables the field when the user can read the type but not update it', async () => {
-    await renderPopover('title', null);
+  it('disables a field the user cannot update and keeps an allowed sibling editable', async () => {
+    await renderPreview(['title']);
 
-    expect(screen.getByText('title disabled')).toBeInTheDocument();
+    expect(await doubleClick('description')).toBeDisabled();
+    expect(await doubleClick('title')).toBeEnabled();
   });
 
-  it('disables only the fields the user cannot update', async () => {
-    await renderPopover('description', ['title']);
+  it('keeps Save off when the user tries to edit a field they cannot update', async () => {
+    const { user } = await renderPreview(['title']);
 
-    expect(screen.getByText('description disabled')).toBeInTheDocument();
+    const input = await doubleClick('description');
+    await user.type(input, ' changed');
+    // The header reads the form through a 60ms throttle: wait past it before asserting Save stays off
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(input).toHaveValue('World');
+  });
+
+  it('turns Save on when the user edits a field they can update', async () => {
+    const { user } = await renderPreview(['title']);
+
+    await user.type(await doubleClick('title'), ' changed');
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
   });
 
   it.each([
-    ['title', ALL_FIELDS],
-    ['content', ['content']],
     ['seo.metaTitle', ['seo.metaTitle']],
     ['sections.0.title', ['sections.title']],
     ['dz.0.title', ['dz']],
   ])('keeps %s editable when the user can update it', async (path, updateFields) => {
-    await renderPopover(path, updateFields);
+    await renderPreview(updateFields);
 
-    expect(screen.getByText(`${path} editable`)).toBeInTheDocument();
+    expect(await doubleClick(path)).toBeEnabled();
   });
 
   it.each([
-    ['content', ['title']],
     ['seo.metaDescription', ['seo.metaTitle']],
     ['sections.0.title', ['title']],
     ['dz.0.title', ['title']],
   ])('disables %s when the user cannot update it', async (path, updateFields) => {
-    await renderPopover(path, updateFields);
+    await renderPreview(updateFields);
 
-    expect(screen.getByText(`${path} disabled`)).toBeInTheDocument();
+    expect(await doubleClick(path)).toBeDisabled();
   });
 
-  it('keeps the lock of non-localized fields when the user can update them', async () => {
-    jest.mocked(useShouldLockNonLocalizedField).mockReturnValue(true);
-    await renderPopover('title', ALL_FIELDS);
+  it('keeps a field of a non-localized component editable in the default locale', async () => {
+    await renderPreview(ALL_FIELDS, 'en');
 
-    expect(screen.getByText('title disabled')).toBeInTheDocument();
+    expect(await doubleClick('seo.metaTitle')).toBeEnabled();
+  });
+
+  it('locks a field of a non-localized component in another locale', async () => {
+    await renderPreview(ALL_FIELDS, 'fr');
+
+    expect(await doubleClick('seo.metaTitle')).toBeDisabled();
   });
 });
