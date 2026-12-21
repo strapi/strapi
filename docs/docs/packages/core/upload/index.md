@@ -45,6 +45,22 @@ The admin reads them in `admin/src/utils/getUploadTooLargeError.ts`. It treats a
 
 `register` calls `warnOnSizeLimitMismatch` (`server/src/size-limit-warning.ts`). It logs one warning when `sizeLimit` is higher than the body parser limit, because files between the two are rejected by the body parser. It compares the effective values, so it stays quiet when both are at their defaults (1 GB and 200 MiB), which have always been in that state. A `sizeLimit` or `maxFileSize` set explicitly to its default cannot be told apart from an unset one, so that pair stays quiet too.
 
+### File types
+
+The file changes shape as it moves through the upload flow. Each phase has its own type in `server/src/types.ts`:
+
+- `InputFile`: a multipart part parsed by formidable, or a file fetched from a URL. Its content is in a temporary file at `filepath`, and `size` is in bytes.
+- `UploadableFile`: the file after `enhanceAndValidateFile`. It has a `name`, `hash`, `ext` and `mime`, its `size` is in kilobytes, and `getStream()` reads it. Thumbnails and responsive formats are uploadable files too.
+- `Providers.Upload.ProviderFile` and `Providers.Upload.StoredProviderFile` (from `@strapi/types`): what the provider receives before and after it stores the file. An uploadable file is passed as a provider file.
+- `FileEntity`: a row of `plugin::upload.file`. `FileFormat` is one entry of its `formats`.
+- `SignableFile`: what `signFileUrls` accepts. Besides file entities, it signs files built from bare URLs found in rich text, which only have `url`, `hash`, `ext` and `provider`.
+
+`File` is a deprecated alias of `FileEntity`.
+
+`getProvider()` in `server/src/utils` returns `strapi.plugin('upload').provider` typed as `UploadProvider`: the provider instance with the defaults of `checkFileSize`, `getSignedUrl` and `isPrivate`.
+
+The MIME type validation in `server/src/utils/mime-validation.ts` still accepts any object, because it also reads legacy file shapes. The `File` type in `shared/contracts/files.ts` is the file as the admin API returns it, and is separate from `FileEntity`.
+
 ### MIME type validation
 
 `server/src/utils/mime-validation.ts` decides whether a file is accepted. It compares the declared type, the type from the file extension and the type detected from the content against the `allowedTypes` and `deniedTypes` lists. See [MIME type validation](./01-backend/01-mime-validation.md).

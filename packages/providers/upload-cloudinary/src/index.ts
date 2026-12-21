@@ -1,29 +1,7 @@
-import type { ReadStream } from 'node:fs';
 import { v2 as cloudinary, ConfigOptions, UploadApiOptions } from 'cloudinary';
 import intoStream from 'into-stream';
 import * as utils from '@strapi/utils';
 import type { Providers } from '@strapi/types';
-
-interface File {
-  name: string;
-  alternativeText?: string;
-  caption?: string;
-  width?: number;
-  height?: number;
-  formats?: Record<string, unknown>;
-  hash: string;
-  ext?: string;
-  mime: string;
-  size: number;
-  sizeInBytes: number;
-  url: string;
-  previewUrl?: string;
-  path?: string;
-  provider?: string;
-  provider_metadata?: Record<string, unknown>;
-  stream?: ReadStream;
-  buffer?: Buffer;
-}
 
 // The Cloudinary resource type a file of this mime type gets: audio is stored as `video`.
 const getResourceKind = (mime: string | undefined) => {
@@ -43,7 +21,7 @@ const providerModule = {
     // `pinnedConfig` comes after the caller options, so they cannot override it. A `folder: undefined`
     // there removes the folder, which also drops a folder set from `file.path`.
     const upload = (
-      file: File,
+      file: Providers.Upload.ProviderFile,
       customConfig = {},
       pinnedConfig: Partial<UploadApiOptions> = {}
     ): Promise<void> => {
@@ -137,8 +115,8 @@ const providerModule = {
     };
 
     const replace = async (
-      newFile: File,
-      oldFile: File,
+      newFile: Providers.Upload.ProviderFile,
+      oldFile: Providers.Upload.StoredProviderFile,
       options: Partial<UploadApiOptions> | null = {}
     ): Promise<void> => {
       // A `null` options argument counts as no options.
@@ -233,23 +211,27 @@ const providerModule = {
     };
 
     return {
-      uploadStream(file: File, customConfig = {}) {
+      uploadStream(file: Providers.Upload.ProviderFile, customConfig = {}) {
         return upload(file, customConfig);
       },
-      upload(file: File, customConfig = {}) {
+      upload(file: Providers.Upload.ProviderFile, customConfig = {}) {
         return upload(file, customConfig);
       },
       replaceStream(
-        newFile: File,
-        oldFile: File,
+        newFile: Providers.Upload.ProviderFile,
+        oldFile: Providers.Upload.StoredProviderFile,
         customConfig: Partial<UploadApiOptions> | null = {}
       ) {
         return replace(newFile, oldFile, customConfig);
       },
-      replace(newFile: File, oldFile: File, customConfig: Partial<UploadApiOptions> | null = {}) {
+      replace(
+        newFile: Providers.Upload.ProviderFile,
+        oldFile: Providers.Upload.StoredProviderFile,
+        customConfig: Partial<UploadApiOptions> | null = {}
+      ) {
         return replace(newFile, oldFile, customConfig);
       },
-      async delete(file: File, customConfig = {}) {
+      async delete(file: Providers.Upload.StoredProviderFile, customConfig = {}) {
         try {
           const {
             resource_type: resourceType,
