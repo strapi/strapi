@@ -10,6 +10,6 @@ Contact: https://github.com/strapi/strapi/security/advisories/new
 Contact: mailto:security@strapi.io
 Expires: 2027-05-20T00:00:00.000Z
 Preferred-Languages: en
-Canonical: https://strapi.io/.well-known/security.txt
+Canonical: https://raw.githubusercontent.com/strapi/strapi/main/.well-known/security.txt
 Policy: https://github.com/strapi/strapi/blob/main/SECURITY.md
 Acknowledgments: https://github.com/strapi/strapi/security/advisories
