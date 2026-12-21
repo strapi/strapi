@@ -226,10 +226,12 @@ const signUrl = async (url: string, cache: SignCache) => (await signIfOwned(url,
  * and a URL it changed is written back encoded. A URL it left alone is returned
  * as it was written, so links to other sites are never rewritten.
  *
- * Only `&amp;` is decoded. Numeric forms such as `&#38;` or `&#x26;` are left as they are.
+ * Only the spellings of `&` are decoded: `&amp;`, `&#38;` and `&#x26;`. Another
+ * character reference is left as text, and a signed URL that holds one is not
+ * rewritten correctly. Editors write `&amp;`.
  */
 const mapHtmlAttributeUrl = async (value: string, mapUrl: (url: string) => Promise<string>) => {
-  const url = value.replace(/&amp;/g, '&');
+  const url = value.replace(/&(?:amp|AMP|#0*38|#[xX]0*26);/g, '&');
   const mapped = await mapUrl(url);
 
   return mapped === url ? value : mapped.replace(/&/g, '&amp;');

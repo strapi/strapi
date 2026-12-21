@@ -239,6 +239,26 @@ describe('Upload | extensions | unsign media', () => {
       );
     });
 
+    test('decodes every spelling of & in a raw html url it rewrites', async () => {
+      const data = {
+        richtext: `<img src="${BUCKET_URL}/photo_abc123.png?X-Amz-Signature=old&amp;width=200&#38;h=1&#x26;w=2&#038;z=3">`,
+      };
+
+      const result: any = await unsignEntityMedia(data, modelUID);
+
+      expect(result.richtext).toBe(
+        `<img src="${BUCKET_URL}/photo_abc123.png?width=200&amp;h=1&amp;w=2&amp;z=3">`
+      );
+    });
+
+    test('keeps the spelling of & in a raw html url it does not rewrite', async () => {
+      const richtext = `<img src="${BUCKET_URL}/photo_abc123.png?width=200&#38;h=1&#x26;w=2">`;
+
+      const result: any = await unsignEntityMedia({ richtext }, modelUID);
+
+      expect(result.richtext).toBe(richtext);
+    });
+
     test('leaves an external raw html url with &amp; byte for byte, even when the provider signs anything', async () => {
       jest
         .mocked(getService)
