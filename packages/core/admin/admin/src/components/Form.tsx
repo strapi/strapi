@@ -605,6 +605,12 @@ const getZodFormErrors = (err: z.ZodError): FormErrors => {
 
   for (const issue of err.issues) {
     const path = issue.path.join('.');
+    if (!path) {
+      if (!('' in errors)) {
+        errors = { ...errors, '': issue.message };
+      }
+      continue;
+    }
     if (!getIn(errors, path)) {
       errors = setIn(errors, path, issue.message);
     }
