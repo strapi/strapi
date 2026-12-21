@@ -8,7 +8,6 @@ import {
 } from '@strapi/admin/strapi-admin';
 import { Button, Field, Flex, Modal, TextInput } from '@strapi/design-system';
 import { useIntl } from 'react-intl';
-import { styled } from 'styled-components';
 
 import { useTracking, MEDIA_LIBRARY_LOCATION } from '../../../hooks/useTracking';
 import { useCreateFolderMutation, useUpdateFolderMutation } from '../../../services/folders';
@@ -29,10 +28,6 @@ type FolderFormDialogProps = FolderFormDialogBaseProps &
   );
 
 type PluginValues = Record<string, unknown>;
-
-const StyledModalContent = styled(Modal.Content)`
-  max-width: 51.6rem;
-`;
 
 export const FolderFormDialog = (props: FolderFormDialogProps) => {
   const { open, parentFolderId, onClose, mode } = props;
@@ -182,7 +177,7 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
       onOpenChange={onClose}
       hasUnsavedChanges={name !== initialName || pluginValues !== undefined}
     >
-      <StyledModalContent onOpenAutoFocus={handleOpenAutoFocus}>
+      <Modal.Content onOpenAutoFocus={handleOpenAutoFocus}>
         <Modal.Header>
           <Modal.Title>
             {props.mode === 'rename'
@@ -260,7 +255,7 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
             </Flex>
           </Modal.Footer>
         </form>
-      </StyledModalContent>
+      </Modal.Content>
     </UnsavedChangesModal>
   );
 };
