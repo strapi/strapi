@@ -263,6 +263,7 @@ export default class PostgresDialect extends Dialect {
         },
         keepAlive: {
           intervalMs: keepAliveIntervalMs,
+          timeoutMs: 110_000,
           ping: async (conn) => {
             // Use SHOW (not SELECT 1) so the keepalive never takes a snapshot that
             // could block CREATE INDEX CONCURRENTLY in user migrations.

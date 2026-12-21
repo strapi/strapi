@@ -1166,6 +1166,42 @@ describe('MysqlDialect.withMigrationLock', () => {
     }
   );
 
+  it('keeps the lock healthy when MySQL keepalive IS_USED_LOCK ownership check returns 1', async () => {
+    const { db, calls, logger, rawConn } = createMockDb({
+      async onRaw(sql) {
+        if (sql.includes('SELECT DATABASE()')) {
+          return [[{ db: 'strapi_db' }], []];
+        }
+        if (sql.includes('GET_LOCK')) {
+          return [[{ acquired: 1, read_only: 0 }], []];
+        }
+        if (sql.includes('IS_USED_LOCK')) {
+          return [[{ held: 1 }], []];
+        }
+        return [[{ released: 1 }], []];
+      },
+    });
+    const dialect = new MysqlDialect(db);
+    const expectedLockName = getMysqlLockName('strapi_db', 'strapi_migrations');
+
+    const result = await dialect.withMigrationLock(
+      'strapi_migrations',
+      async () => {
+        await sleep(25);
+        return 'done';
+      },
+      { keepAliveIntervalMs: 5 }
+    );
+
+    expect(result).toBe('done');
+    expect(calls).toContainEqual({
+      sql: 'SELECT IS_USED_LOCK(?) = CONNECTION_ID() AS held',
+      bindings: [expectedLockName],
+      conn: rawConn,
+    });
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
   it('ignores errors from SHOW STATUS wsrep_cluster_size and still acquires the lock', async () => {
     const { db } = createMockDb({
       async onRaw(sql) {

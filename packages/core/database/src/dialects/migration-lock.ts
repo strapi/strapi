@@ -277,6 +277,7 @@ const UNSUPPORTED_LOCK_SQL_STATES = new Set([
   '42501', // PostgreSQL insufficient_privilege
   '0A000', // PostgreSQL feature_not_supported
   '42883', // PostgreSQL undefined_function
+  '53300', // PostgreSQL too_many_connections (only fail-open when no holder was seen)
 ]);
 
 const UNSUPPORTED_LOCK_MYSQL_CODES = new Set([
@@ -287,12 +288,17 @@ const UNSUPPORTED_LOCK_MYSQL_CODES = new Set([
   'ER_NOT_SUPPORTED_YET',
   'ER_SP_DOES_NOT_EXIST',
   'ER_PROCACCESS_DENIED_ERROR',
+  'ER_CON_COUNT_ERROR',
+  'ER_TOO_MANY_USER_CONNECTIONS',
+  'ER_USER_LIMIT_REACHED',
 ]);
 
-const UNSUPPORTED_LOCK_MYSQL_ERRNOS = new Set([1044, 1045, 1142, 1227, 1235, 1305, 1370]);
+const UNSUPPORTED_LOCK_MYSQL_ERRNOS = new Set([
+  1040, 1044, 1045, 1142, 1203, 1226, 1227, 1235, 1305, 1370,
+]);
 
 const UNSUPPORTED_LOCK_MESSAGE_PATTERN =
-  /pxc_strict_mode|prohibits use of get_lock|galera|wsrep|feature not supported|not supported|unsupported|permission denied|access denied|insufficient privilege|command denied|does not exist|unknown function/i;
+  /pxc_strict_mode|prohibits use of get_lock|galera|wsrep|advisory lock.*(not supported|unsupported)|(permission denied|access denied|command denied|insufficient privilege|does not exist|not supported|unsupported).*(get_lock|pg_try_advisory\w*|advisory lock)|(get_lock|pg_try_advisory\w*|advisory lock).*(denied|does not exist|not supported|unsupported)/i;
 
 export const isMigrationLockUnsupportedError = (error: unknown): boolean => {
   if (error instanceof MigrationLockUnsupportedError) {
@@ -495,7 +501,7 @@ export const runWithPinnedConnectionLock = async <T>(
         return fn();
       }
 
-      if (deadlineMs !== undefined && Date.now() >= deadlineMs) {
+      if (wasWaiting && deadlineMs !== undefined && Date.now() >= deadlineMs) {
         throw (
           createTimeoutError?.() ??
           new MigrationLockTimeoutError(

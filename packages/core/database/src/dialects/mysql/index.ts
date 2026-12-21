@@ -269,7 +269,7 @@ export default class MysqlDialect extends Dialect {
                   mysqlLockName,
                 ])
                 .connection(conn)) as [
-                Array<{ acquired?: unknown; read_only?: unknown }> | undefined
+                Array<{ acquired?: unknown; read_only?: unknown }> | undefined,
               ];
 
               const rawValue = rows?.[0]?.acquired;
@@ -342,6 +342,7 @@ export default class MysqlDialect extends Dialect {
         },
         keepAlive: {
           intervalMs: keepAliveIntervalMs,
+          timeoutMs: 80_000,
           ping: async (conn) => {
             const [rows] = (await this.db.connection
               .raw('SELECT IS_USED_LOCK(?) = CONNECTION_ID() AS held', [mysqlLockName])
