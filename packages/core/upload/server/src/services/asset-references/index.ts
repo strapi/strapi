@@ -2,7 +2,7 @@ import { async, contentTypes as contentTypesUtils, errors } from '@strapi/utils'
 
 import type { Core, Data, Schema, UID } from '@strapi/types';
 
-import { FILE_MODEL_UID, FOLDER_MODEL_UID } from '../../constants';
+import { ACTIONS, FILE_MODEL_UID, FOLDER_MODEL_UID } from '../../constants';
 import { getService } from '../../utils';
 import { buildReferencesPage } from './build-references-page';
 import { buildUsageCounts } from './build-usage-counts';
@@ -28,6 +28,12 @@ type Owner = {
   path: string;
   requiredField: boolean;
   fileId: Data.ID;
+};
+
+type FindUsageCountsOptions = {
+  fileIds: Data.ID[];
+  folderIds: Data.ID[];
+  userAbility: unknown;
 };
 
 type FindReferencesPageOptions = Pick<
@@ -444,6 +450,38 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
   };
 
   /**
+   * Creates a function that throws a `ForbiddenError` unless the user can read all the `expected`
+   * files matching `where`, applying the conditions of the upload read permission (`is-creator`…)
+   * in the database. It runs no query for a user whose permission has no condition.
+   */
+  const createFilesReadGuard = (userAbility: unknown) => {
+    const pm = strapi.service('admin::permission').createPermissionsManager({
+      ability: userAbility,
+      action: ACTIONS.read,
+      model: FILE_MODEL_UID,
+    });
+
+    if (!pm.isAllowed) {
+      throw new errors.ForbiddenError();
+    }
+
+    const { filters: conditions } = pm.addPermissionsQueryTo({});
+    const isConditional = Object.keys(conditions ?? {}).length > 0;
+
+    return async (where: object, expected: number) => {
+      if (!isConditional || expected === 0) return;
+
+      const readable = await strapi.db
+        .query(FILE_MODEL_UID)
+        .count({ where: { $and: [where, conditions] } });
+
+      if (readable !== expected) {
+        throw new errors.ForbiddenError();
+      }
+    };
+  };
+
+  /**
    * Every entry version (draft or published, in any locale) that references one of the files
    * through a media attribute, directly or through components and dynamic zones, whatever the
    * permissions of the user.
@@ -541,20 +579,22 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
 
     /**
      * How many documents use the selected files and the files of the selected folders (subfolders
-     * included), whatever the permissions of the user. Throws a `ValidationError` listing the ids
-     * of the files and folders that don't exist.
+     * included). Every document counts, whatever the user can read, but all the files must be
+     * readable: throws a `ForbiddenError` otherwise, and a `ValidationError` listing the ids of the
+     * files and folders that don't exist.
      *
      * Folders are counted in the database; only the files that are used are loaded.
      */
-    async findUsageCounts({ fileIds, folderIds }: { fileIds: Data.ID[]; folderIds: Data.ID[] }) {
-      const fileRows: { id: Data.ID; name: string; folderPath: string }[] = await findInBatches(
-        fileIds,
-        (batch) =>
+    async findUsageCounts({ fileIds, folderIds, userAbility }: FindUsageCountsOptions) {
+      const assertCanReadFiles = createFilesReadGuard(userAbility);
+
+      const fileRows: { id: Data.ID; name: string; folderPath: string | null }[] =
+        await findInBatches(fileIds, (batch) =>
           strapi.db.query(FILE_MODEL_UID).findMany({
             select: ['id', 'name', 'folderPath'],
             where: { id: { $in: batch } },
           })
-      );
+        );
       const folderRows: { id: Data.ID; path: string }[] = await findInBatches(folderIds, (batch) =>
         strapi.db.query(FOLDER_MODEL_UID).findMany({
           select: ['id', 'path'],
@@ -572,6 +612,11 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
         });
       }
 
+      await findInBatches(fileIds, async (batch) => {
+        await assertCanReadFiles({ id: { $in: batch } }, batch.length);
+        return [];
+      });
+
       // In the order of the request
       const byId = <T extends { id: Data.ID }>(rows: T[]) =>
         new Map(rows.map((row) => [String(row.id), row]));
@@ -581,18 +626,20 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
 
       const folders: BuildUsageCountsOptions['folders'] = await async.map(
         folderIds.map((id) => foldersById.get(String(id))!),
-        async ({ id, path }: { id: Data.ID; path: string }) => ({
-          id,
-          path,
-          assets: await strapi.db.query(FILE_MODEL_UID).count({ where: inFolder(path) }),
-          files: await strapi.db.query(FILE_MODEL_UID).findMany({
+        async ({ id, path }: { id: Data.ID; path: string }) => {
+          const assets = await strapi.db.query(FILE_MODEL_UID).count({ where: inFolder(path) });
+          await assertCanReadFiles(inFolder(path), assets);
+
+          const usedFiles = await strapi.db.query(FILE_MODEL_UID).findMany({
             select: ['id', 'name'],
             where: {
               $and: [inFolder(path), { id: { $in: getService('file').getUsedFileIdsSubquery() } }],
             },
             orderBy: { id: 'asc' },
-          }),
-        }),
+          });
+
+          return { id, path, assets, files: usedFiles };
+        },
         { concurrency: 1 } // one folder at a time, see BATCH_CONCURRENCY
       );
 

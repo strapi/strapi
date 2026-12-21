@@ -253,15 +253,16 @@ export interface FileUsageCount {
  * POST /upload/files/usage-count - Count the documents that use a selection of files and folders
  *
  * Documents are counted once, whatever their versions and locales, and whatever the read
- * permissions of the user. A folder counts the files of all its subfolders.
+ * permissions of the user. A folder counts the files of all its subfolders. A selection holding a
+ * file the user cannot read, directly or through a folder, is refused with a 403.
  */
 export declare namespace GetFilesUsageCount {
   export interface Request {
     body: {
-      fileIds?: Data.ID[];
       /** At most 5000; numeric strings are accepted */
-      folderIds?: Data.ID[];
+      fileIds?: Data.ID[];
       /** At most 500; numeric strings are accepted */
+      folderIds?: Data.ID[];
     };
   }
 
@@ -288,7 +289,7 @@ export declare namespace GetFilesUsageCount {
        */
       counts: Record<'assets' | 'usedAssets' | 'total' | 'published' | 'requiredField', number>;
     };
-    error?: errors.ApplicationError | errors.ValidationError;
+    error?: errors.ApplicationError | errors.ValidationError | errors.ForbiddenError;
   }
 }
 

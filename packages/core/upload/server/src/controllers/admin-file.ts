@@ -125,16 +125,18 @@ export default {
    *
    * How many documents use a selection of files and folders, before it is deleted. A POST, as the
    * selection can hold thousands of ids. The counts include the documents the user cannot read,
-   * without telling anything else about them.
+   * without telling anything else about them. Selecting a file the user cannot read, directly or
+   * through a folder, is a 403, like deleting the selection would be.
    */
   async findUsageCounts(ctx: Context) {
     if (!strapi.features.future.isEnabled(ASSET_USAGE_FUTURE_FLAG)) {
       return ctx.notFound();
     }
 
+    const { userAbility } = ctx.state;
     const selection = await validateFindUsageCountsBody(ctx.request.body ?? {});
 
-    ctx.body = await getService('assetReferences').findUsageCounts(selection);
+    ctx.body = await getService('assetReferences').findUsageCounts({ ...selection, userAbility });
   },
 
   async destroy(ctx: Context) {
