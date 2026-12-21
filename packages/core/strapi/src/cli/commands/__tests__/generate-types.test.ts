@@ -16,11 +16,12 @@ jest.mock('@strapi/core', () => ({
 }));
 
 describe('ts:generate-types', () => {
-  let app: { destroy: jest.Mock };
+  // `config.get` returns undefined: typescript.strictTypes is off
+  let app: { destroy: jest.Mock; config: { get: () => undefined } };
 
   beforeEach(() => {
     mockGenerate.mockReset();
-    app = { destroy: jest.fn() };
+    app = { destroy: jest.fn(), config: { get: () => undefined } };
     jest.mocked(createStrapi).mockReturnValue({ register: jest.fn(async () => app) } as never);
   });
 

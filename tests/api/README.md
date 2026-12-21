@@ -235,6 +235,10 @@ What follows explains how the migrated tests relate to the old ones.
   `tests/api/tests/<path>/<name>.api-test.ts`, in TypeScript (`tests/api/core/database/db.test.api.js`
   → `tests/api/tests/core/database/db.api-test.ts`). Server scripts go in a `server/` folder next
   to it.
+  One exception: `tests/api/tests/strict-types/` groups the tests that compare service results
+  with their strict types across domains, because they share one compiler-based comparison
+  (`utils/shapes.ts`) and their TypeScript probes are compiled into server scripts
+  (`utils/probe-script.ts`).
 - **Moved, not rewritten**: a migrated test keeps its name, intent and assertions. What changes
   is how it reaches Strapi: the app from `setupApp`, the schema from scaffolders, data from the
   seed plan or `queryDb`, requests through the clients, everything else through a server
