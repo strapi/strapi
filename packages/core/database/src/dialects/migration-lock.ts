@@ -10,6 +10,9 @@ export const DEFAULT_MYSQL_LOCK_WAIT_TIMEOUT_SECONDS = 90;
 export const DEFAULT_POSTGRES_LOCK_KEEPALIVE_INTERVAL_MS = 30_000;
 export const DEFAULT_MIGRATION_LOCK_KEEPALIVE_SHUTDOWN_GRACE_MS = 2_000;
 export const DEFAULT_MIGRATION_LOCK_POOL_PROBE_TIMEOUT_MS = 2_000;
+
+/** Probe attempts before the pool is considered starved (a slow probe is not starvation). */
+const POOL_PROBE_ATTEMPTS = 3;
 export const DEFAULT_MIGRATION_LOCK_MAX_RECONNECTS = 5;
 export const DEFAULT_MIGRATION_LOCK_RECONNECT_DELAY_MS = 1000;
 
@@ -355,6 +358,41 @@ const isConnectionLimitError = (error: unknown): boolean => {
   );
 };
 
+const isPoolAcquireTimeoutError = (error: unknown): boolean =>
+  /timeout acquiring a connection|pool is probably full/i.test(formatErrorMessage(error));
+
+type PoolProbeOutcome = 'ok' | 'starved' | 'failed';
+
+/**
+ * Runs `SELECT 1` through the main pool. Returns 'starved' when it does not finish within
+ * `timeoutMs` or the pool reports an acquire timeout. Any other error returns 'failed', so
+ * the caller ignores it and fn() surfaces the real database error.
+ */
+const runPoolProbe = async (db: Database, timeoutMs: number): Promise<PoolProbeOutcome> => {
+  const probe = Promise.resolve()
+    .then(() => db.connection.raw('SELECT 1'))
+    .then(
+      (): PoolProbeOutcome => 'ok',
+      (error: unknown): PoolProbeOutcome =>
+        isPoolAcquireTimeoutError(error) ? 'starved' : 'failed'
+    );
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      probe,
+      new Promise<PoolProbeOutcome>((resolve) => {
+        timer = setTimeout(() => resolve('starved'), timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
+};
+
 /**
  * Raised by a dialect `acquire` when the lock connection fails after this instance
  * has started waiting for another holder. This instance holds nothing at that point,
@@ -564,32 +602,17 @@ export const runWithPinnedConnectionLock = async <T>(
   // Probe the main pool before starting migrations: if holding the lock connection
   // starves the pool (e.g. a transaction-mode pooler with default_pool_size = 1),
   // release the lock before any migration runs and fall back to unlocked (or throw
-  // when allowUnlocked is false).
+  // when allowUnlocked is false). A single slow probe (e.g. a cold pool opening a new
+  // TLS connection) is retried so it cannot release a healthy lock.
   if (lockAcquired && poolProbeTimeoutMs > 0 && typeof db.connection?.raw === 'function') {
-    const probeTimeoutSentinel = Symbol('pool-probe-timeout');
     let probeTimedOut = false;
-    try {
-      const probePromise = Promise.resolve(db.connection.raw('SELECT 1'));
-      probePromise.catch(() => undefined);
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        const raceResult = await Promise.race([
-          probePromise,
-          new Promise<typeof probeTimeoutSentinel>((resolve) => {
-            timer = setTimeout(() => resolve(probeTimeoutSentinel), poolProbeTimeoutMs);
-            timer.unref?.();
-          }),
-        ]);
-        if (raceResult === probeTimeoutSentinel) {
-          probeTimedOut = true;
-        }
-      } finally {
-        if (timer) {
-          clearTimeout(timer);
-        }
+    for (let attempt = 1; attempt <= POOL_PROBE_ATTEMPTS; attempt += 1) {
+      const outcome = await runPoolProbe(db, poolProbeTimeoutMs);
+      if (outcome !== 'starved') {
+        probeTimedOut = false;
+        break;
       }
-    } catch {
-      // Non-timeout probe errors are ignored so fn() surfaces the real database error.
+      probeTimedOut = true;
     }
 
     if (probeTimedOut) {

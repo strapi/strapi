@@ -505,6 +505,82 @@ describe('migration lock helpers', () => {
     expect(emitterConn.listenerCount('close')).toBe(0);
   });
 
+  it('keeps the lock when one pool probe is slow and a retry succeeds (cold pool)', async () => {
+    const { db, logger } = createMockDb();
+    let probes = 0;
+    const raw = jest.fn(() => {
+      probes += 1;
+      return probes === 1 ? new Promise(() => {}) : Promise.resolve([]);
+    });
+    (db.connection as unknown as { raw: jest.Mock }).raw = raw;
+    const release = jest.fn().mockResolvedValue(undefined);
+
+    const result = await runWithPinnedConnectionLock(
+      db,
+      {
+        lockName: 'strapi_migrations',
+        acquire: async () => true,
+        release,
+        poolProbeTimeoutMs: 15,
+      },
+      async () => 'ran-locked'
+    );
+
+    expect(result).toBe('ran-locked');
+    expect(raw).toHaveBeenCalledTimes(2);
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('starved'));
+  });
+
+  it('treats a pool acquire timeout as starvation and falls back without waiting for the probe timeout', async () => {
+    const { db, logger } = createMockDb();
+    const raw = jest.fn(() =>
+      Promise.reject(new Error('Knex: Timeout acquiring a connection. The pool is probably full.'))
+    );
+    (db.connection as unknown as { raw: jest.Mock }).raw = raw;
+    const release = jest.fn().mockResolvedValue(undefined);
+    const fn = jest.fn().mockResolvedValue('ran-unlocked');
+
+    const result = await runWithPinnedConnectionLock(
+      db,
+      {
+        lockName: 'strapi_migrations',
+        acquire: async () => true,
+        release,
+        poolProbeTimeoutMs: 60_000,
+      },
+      fn
+    );
+
+    expect(result).toBe('ran-unlocked');
+    expect(raw).toHaveBeenCalledTimes(3);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('starved the database connection pool')
+    );
+  });
+
+  it('does not treat a non-timeout pool probe error as starvation', async () => {
+    const { db, logger } = createMockDb();
+    const raw = jest.fn(() => Promise.reject(new Error('connection terminated unexpectedly')));
+    (db.connection as unknown as { raw: jest.Mock }).raw = raw;
+    const release = jest.fn().mockResolvedValue(undefined);
+
+    const result = await runWithPinnedConnectionLock(
+      db,
+      {
+        lockName: 'strapi_migrations',
+        acquire: async () => true,
+        release,
+        poolProbeTimeoutMs: 60_000,
+      },
+      async () => 'ran-locked'
+    );
+
+    expect(result).toBe('ran-locked');
+    expect(raw).toHaveBeenCalledTimes(1);
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('starved'));
+  });
+
   it('releases the lock and falls back to unlocked when the pre-migration pool probe times out', async () => {
     const { db, client, rawConn, logger } = createMockDb();
     (db.connection as unknown as { raw: jest.Mock }).raw = jest.fn(
