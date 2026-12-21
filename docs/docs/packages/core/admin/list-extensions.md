@@ -1,6 +1,6 @@
 ---
 title: List columns and filters
-description: 'The hooks a plugin registers to add columns and filters to the API tokens, roles, users and audit logs lists, the Media Library and the Releases list.'
+description: 'The hooks a plugin registers to add columns and filters to the API tokens, roles, users and audit logs lists, the Media Library and the Releases list, and the API that adds badges to Media Library items.'
 status: draft
 review_notes:
   - New hooks, written with the code; needs a maintainer review.
@@ -163,7 +163,7 @@ const removeBadge = addItemBadge({
 
 - `Component` gets `{ kind: 'file', item }` or `{ kind: 'folder', item }`. The item is the one already in the list, so a badge sends no request per card. The types are exported from `@strapi/upload/strapi-admin`: `unstable_MediaLibraryItemBadgeProps` for the props, and `unstable_AddMediaLibraryItemBadge` for the function in `apis`.
 - The badge renders after the name and the read-only lock, on each asset and folder card of the grid and in the name cell of the table view. This applies on the Media Library page and in the media picker.
-- Badges of several plugins render in the order they were registered. A call with the same `pluginId` replaces the earlier badge. The call returns a function that removes the badge.
+- Badges of several plugins render in the order they were registered. A call with the same `pluginId` replaces the earlier badge. The call returns a function that removes the badge. Add badges from `register` or `bootstrap`: the list reads the badges when it renders, so a badge added or removed later shows at the next render.
 - A `Component` that returns `null` shows nothing and leaves no gap.
 - The plugin owns the size of the badge, its tooltip and its accessible name. Keep it at icon size: a card can be 200 px wide.
 - The `unstable_` prefix means the API can change in a minor release. The API has no runtime checks: only the types constrain `pluginId` and `Component`.
