@@ -44,6 +44,8 @@ describe('Schema controller', () => {
     mockUpdateSchema.mockResolvedValue(undefined);
     global.strapi = {
       reload: Object.assign(jest.fn(), { isWatching: true, isReloading: false }),
+      contentTypes: {},
+      telemetry: { send: jest.fn().mockResolvedValue(true) },
     } as unknown as typeof global.strapi;
   });
 

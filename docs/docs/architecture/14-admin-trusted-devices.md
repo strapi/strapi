@@ -97,7 +97,7 @@ unkeyed sha256: it never matches, is deleted the first time it is presented, and
 code and may trust the device again. Such rows are not removed at boot; until presented they still
 appear in the device list. This is what revokes a trust on a
 password change made while the future flag was off, when no lifecycle ran to revoke it (see
-[Cascades](#cascades)); `tests-next/api/tests/core/admin/admin-mfa-flag-toggle.api-test.ts` covers it across
+[Cascades](#cascades)); `tests/api/tests/core/admin/admin-mfa-flag-toggle.api-test.ts` covers it across
 three boots.
 
 On success the row's `lastUsedAt` is stamped, an audit-only `trusted_device_used` notice is
@@ -164,5 +164,5 @@ security of the flow depends on the sweep having run.
 - Admin panel: `pages/Profile/TwoFactorSection.tsx`,
   `pages/Settings/pages/Security/components/TrustedDevicesCard.tsx`,
   `pages/Settings/pages/Users/components/TwoFactorPanel.tsx`
-- Tests: `tests-next/api/tests/core/admin/admin-mfa-trusted-devices.api-test.ts`,
-  `tests-next/ui/tests/admin/mfa-trusted-devices.ui-test.ts`
+- Tests: `tests/api/tests/core/admin/admin-mfa-trusted-devices.api-test.ts`,
+  `tests/ui/tests/admin/mfa-trusted-devices.ui-test.ts`

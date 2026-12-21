@@ -16,8 +16,7 @@ packages/utils/      # Shared tooling: logger, eslint-config, tsconfig, vitest-c
 packages/cli/        # CLI tools: create-strapi-app, cloud-cli
 examples/            # Dev sandboxes only — not published, not for production fixes
 docs/                # Contributor docs site (contributor.strapi.io); package docs mirror packages/ under docs/docs/packages/
-tests-next/          # New test suites being built (Test Infrastructure Overhaul), renamed tests/ at cutover:
-                     #   shared/ (@strapi/tests-shared), ui/ (@strapi/tests-e2e, *.ui-test.ts),
+tests/               # Test suites: shared/ (@strapi/tests-shared), ui/ (@strapi/tests-e2e, *.ui-test.ts),
                      #   api/ (@strapi/tests-api, *.api-test.ts), cli/ (@strapi/tests-cli, *.cli-test.ts)
                      #   migration/ (@strapi/tests-migration, v4 → v5 upgrade of examples/complex, CI migration_v5)
 ```
@@ -122,7 +121,7 @@ yarn nx build @strapi/admin   # single package
 
 ## Testing
 
-Every new API or E2E test goes in `tests-next/`: to write or review one, use the `test-suites` skill.
+Every new API, E2E or CLI test goes in `tests/`: to write or review one, use the `test-suites` skill.
 
 ### Unit tests (fastest — run first)
 
@@ -151,7 +150,7 @@ yarn test:ts                 # all packages + front + back
 
 ### API integration tests
 
-API integration tests live in `tests-next/api/tests/`, one folder per domain (`*.api-test.ts`, Vitest, one app per test file). Run `yarn build` first: the generated apps run the workspace packages from their `dist`. CI runs them in the `tests_next_api` job. See [tests-next/api/README.md](tests-next/api/README.md) for the rest.
+API integration tests live in `tests/api/tests/`, one folder per domain (`*.api-test.ts`, Vitest, one app per test file). Run `yarn build` first: the generated apps run the workspace packages from their `dist`. CI runs them in the `tests_api` job. See [tests/api/README.md](tests/api/README.md) for the rest.
 
 ```bash
 yarn workspace @strapi/tests-api test                                     # SQLite
@@ -163,7 +162,7 @@ STRAPI_TEST_EDITION=ee STRAPI_LICENSE=… yarn workspace @strapi/tests-api test 
 
 ### CLI tests
 
-CLI tests live in `tests-next/cli/` (Vitest, `*.cli-test.ts`). Run `yarn build` first: the generated apps run the workspace packages from their `dist`.
+CLI tests live in `tests/cli/tests/` (Vitest, `*.cli-test.ts`). Run `yarn build` first: the generated apps run the workspace packages from their `dist`. CI runs them in the `tests_cli` job. See [tests/cli/README.md](tests/cli/README.md) for the rest.
 
 ```bash
 yarn nx run @strapi/tests-cli:test                            # SQLite
@@ -173,7 +172,7 @@ TESTS_DATABASE=mysql yarn nx run @strapi/tests-cli:test
 
 ### E2E tests (Playwright)
 
-E2E tests live in `tests-next/ui/tests/`, one folder per domain (`*.ui-test.ts`). Run `yarn build` first. CI runs them in the `tests_next_ui` job. See [tests-next/ui/README.md](tests-next/ui/README.md) for the rest.
+E2E tests live in `tests/ui/tests/`, one folder per domain (`*.ui-test.ts`). Run `yarn build` first. CI runs them in the `tests_ui` job. See [tests/ui/README.md](tests/ui/README.md) for the rest.
 
 ```bash
 yarn playwright install chromium webkit                                   # once per Playwright version
@@ -185,7 +184,7 @@ STRAPI_TEST_EDITION=ee STRAPI_LICENSE=… yarn nx run @strapi/tests-e2e:test  # 
 
 ### EE toggles
 
-- `STRAPI_TEST_EDITION=ee` with `STRAPI_LICENSE`: runs the `tests-next` suites as Enterprise
+- `STRAPI_TEST_EDITION=ee` with `STRAPI_LICENSE`: runs the `tests/` suites as Enterprise
 
 ### Pre-PR checklist
 
@@ -195,7 +194,7 @@ All tests must pass before merging. Run at minimum:
 yarn test:unit && yarn test:front && yarn test:ts && yarn lint && yarn prettier:check
 ```
 
-E2E (`yarn nx run @strapi/tests-e2e:test`) is slow; CI runs it (`tests_next_ui`) on every PR that changes packages, tests or CI files.
+E2E (`yarn nx run @strapi/tests-e2e:test`) is slow; CI runs it (`tests_ui`) on every PR that changes packages, tests or CI files.
 
 **When to add or update tests:** Always for bug fixes (reproduce the bug first). For features, add tests when they cover meaningful behaviour — not just to hit coverage numbers. When changing existing behaviour, update the affected tests to match.
 
@@ -264,8 +263,8 @@ yarn prettier:check # check only
 
 ## Notes for Agents
 
-- **`examples/`** apps are sandboxes only — use them to reproduce and test fixes, never commit changes to them unless specifically asked to do so. **Exception:** `examples/complex` is the **migration test fixture** (schemas, seeds, `validate-migration.js`, DB tooling); CI runs `migration_v5` against it via `tests-next/migration/`. It may relocate under `tests-next/migration/` in the future.
-- **Workspace deps** — internal `packages/` deps reference each other with pinned semver versions (e.g. `"5.42.0"`), not `workspace:*`. The `workspace:*` protocol is only used in `examples/` apps, the private `tests-next/*` test workspaces (never published, so they follow the workspace instead of a release version), and some root devDeps.
+- **`examples/`** apps are sandboxes only — use them to reproduce and test fixes, never commit changes to them unless specifically asked to do so. **Exception:** `examples/complex` is the **migration test fixture** (schemas, seeds, `validate-migration.js`, DB tooling); CI runs `migration_v5` against it via `tests/migration/`. It may relocate under `tests/migration/` in the future.
+- **Workspace deps** — internal `packages/` deps reference each other with pinned semver versions (e.g. `"5.42.0"`), not `workspace:*`. The `workspace:*` protocol is only used in `examples/` apps, the private `tests/*` test workspaces (never published, so they follow the workspace instead of a release version), and some root devDeps.
 - **Entity Service is deprecated** — always use the Document Service (`strapi.documents`) for content operations.
 - **Lifecycle phases** — `strapi.isLoaded` becomes `true` only when `load()` finishes, so it is `false` in every `register` and `bootstrap` function. Services and plugins are available from `register` on, but `strapi.db.query()`, `strapi.documents(uid)` methods and `strapi.store` work only from `strapi.db.init()` on (see the "Ready from" table of the page below). Query the database from a `bootstrap` function or later, never from `register`: models exist after `strapi.db.init()` and tables after `strapi.db.schema.sync()`, both early in the bootstrap phase. See [docs/docs/architecture/02-server-lifecycle.md](docs/docs/architecture/02-server-lifecycle.md).
 - **Contributor docs** — Knowledge about how internals work lives in `docs/docs/packages/<repo path>/` (one folder per package, mirrors `packages/`) and `docs/docs/architecture/` (topics that cross packages). Read the page of a package before you change it. When you change behavior that a page describes, update the page or set `status: needs-review` in its frontmatter with a `review_notes` item. See [docs/AGENTS.md](docs/AGENTS.md) and the `contributor-docs` skill.

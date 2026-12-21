@@ -82,7 +82,7 @@ and a database that throws on any two-factor model.
 
 The flag is read when the server starts. A test or script that turns it on must do so before the
 register phase: the API suites write it to the app's config before boot (`scaffoldMfa` in
-`tests-next/api/tests/core/admin/utils/mfa.ts`); setting it in a `bootstrap` hook is too late for
+`tests/api/tests/core/admin/utils/mfa.ts`); setting it in a `bootstrap` hook is too late for
 the routes and the policy.
 
 **The kill switch gates requests.** With the flag on but `admin.auth.mfa.enabled: false`, the
@@ -599,7 +599,7 @@ whatever the policy says) goes with the rest of the state to callers holding
 a user's rows go with the user even while the flag is off and the `admin::user` lifecycles that
 purge them are not subscribed. The schema builder creates the keys from each model's
 `foreignKeys`. On SQLite the cascade needs `PRAGMA foreign_keys`, which the dialect turns on for
-every connection; `tests-next/api/tests/core/admin/admin-mfa-models.api-test.ts` deletes a user and a role
+every connection; `tests/api/tests/core/admin/admin-mfa-models.api-test.ts` deletes a user and a role
 row directly and checks the cascade. `purgeUser` still deletes the rows on a user delete with the
 flag on, so the delete does not depend on the database enforcing the keys.
 
@@ -850,15 +850,15 @@ Admin panel:
 
 ## Tests
 
-| Kind           | Location                                                                                                                                                                                                                                                                                                           |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Unit (server)  | `packages/core/admin/server/src/services/__tests__/mfa.vitest.test.ts`, `mfa-step-up.vitest.test.ts`, `controllers/__tests__/mfa.vitest.test.ts`                                                                                                                                                                   |
-| Unit (admin)   | `packages/core/admin/admin/src/**/tests/` beside each component                                                                                                                                                                                                                                                    |
-| API            | `tests-next/api/tests/core/admin/admin-mfa-*.api-test.ts`: TOTP, step-up (`admin-mfa-reauth`), enforcement, trusted devices, passkeys (incl. real cryptography), throttling, concurrency, models, credential changes, admin API token refusals and eviction (`admin-mfa-session-guards`), flag off and flag switch |
-| E2E            | `tests-next/ui/tests/admin/mfa-{totp,enforcement,trusted-devices,passkeys}.ui-test.ts`, on the `admin-mfa` app variant                                                                                                                                                                                             |
-| Shared helpers | `tests-next/shared/src/totp.ts` (independent TOTP generation, both suites), `tests-next/ui/fixtures/mfa.ts` and the page objects of `tests-next/ui/pages` (ui), `tests-next/api/tests/core/admin/utils/{mfa,software-authenticator}.ts` (API)                                                                      |
+| Kind           | Location                                                                                                                                                                                                                                                                                                      |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unit (server)  | `packages/core/admin/server/src/services/__tests__/mfa.vitest.test.ts`, `mfa-step-up.vitest.test.ts`, `controllers/__tests__/mfa.vitest.test.ts`                                                                                                                                                              |
+| Unit (admin)   | `packages/core/admin/admin/src/**/tests/` beside each component                                                                                                                                                                                                                                               |
+| API            | `tests/api/tests/core/admin/admin-mfa-*.api-test.ts`: TOTP, step-up (`admin-mfa-reauth`), enforcement, trusted devices, passkeys (incl. real cryptography), throttling, concurrency, models, credential changes, admin API token refusals and eviction (`admin-mfa-session-guards`), flag off and flag switch |
+| E2E            | `tests/ui/tests/admin/mfa-{totp,enforcement,trusted-devices,passkeys}.ui-test.ts`, on the `admin-mfa` app variant                                                                                                                                                                                             |
+| Shared helpers | `tests/shared/src/totp.ts` (independent TOTP generation, both suites), `tests/ui/fixtures/mfa.ts` and the page objects of `tests/ui/pages` (ui), `tests/api/tests/core/admin/utils/{mfa,software-authenticator}.ts` (API)                                                                                     |
 
-The ui specs run on the `admin-mfa` app variant of `tests-next/ui` (`setup/app-variants.ts`), whose
+The ui specs run on the `admin-mfa` app variant of `tests/ui` (`setup/app-variants.ts`), whose
 config turns the future flag on. The flag is baked into the admin bundle at build time, so the
 variant has an admin build of its own, which the first worker that needs it builds. The specs drive
 through the panel what they are about and set up the rest over the admin API (`enrolTotp`,
@@ -868,7 +868,7 @@ leaves the current step free: no spec waits for the next step, and recovery code
 spec needs more codes than that. The passkey spec opens the panel on `localhost`; see
 [Passkeys](./15-admin-passkeys.md).
 
-The API suites (`tests-next/api`) run one app per file, and the flag is off unless the suite
+The API suites (`tests/api`) run one app per file, and the flag is off unless the suite
 turns it on. Every `admin-mfa-*` API suite turns it on in its app's config before boot
 (`setupMfaApp` in `utils/mfa.ts`), except `admin-mfa-flag-off.api-test.ts`, which pins it off and
 checks that nothing of the feature is registered, and `admin-mfa-flag-toggle.api-test.ts`, which

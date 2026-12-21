@@ -316,7 +316,7 @@ administrator clears them. Turning the organisation setting off keeps them.
 ## Testing
 
 Chromium's CDP virtual authenticator is what makes an e2e passkey journey possible, so
-`tests-next/ui/tests/admin/mfa-passkeys.ui-test.ts` is **Chromium-only by design**; on the webkit
+`tests/ui/tests/admin/mfa-passkeys.ui-test.ts` is **Chromium-only by design**; on the webkit
 project its tests are explicit skips with a reason, not failures.
 
 The ui app needs no relying-party config. Its servers listen on `127.0.0.1` in `develop`, and in
@@ -332,8 +332,8 @@ use `role="gridcell"`, not `cell`.
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Unit (server) | `packages/core/admin/server/src/services/__tests__/mfa-passkeys-rp.vitest.test.ts` (relying-party resolution) and the passkey blocks of `__tests__/mfa.vitest.test.ts` |
 | Unit (admin)  | `pages/Profile/tests/Passkeys.test.tsx`, `utils/tests/webauthn.test.ts`, `pages/Settings/pages/Security/components/tests/PasskeysCard.test.tsx`                        |
-| API           | `tests-next/api/tests/core/admin/admin-mfa-passkeys.api-test.ts`, `admin-mfa-passkey-crypto.api-test.ts`                                                               |
-| E2E           | `tests-next/ui/tests/admin/mfa-passkeys.ui-test.ts`                                                                                                                    |
+| API           | `tests/api/tests/core/admin/admin-mfa-passkeys.api-test.ts`, `admin-mfa-passkey-crypto.api-test.ts`                                                                    |
+| E2E           | `tests/ui/tests/admin/mfa-passkeys.ui-test.ts`                                                                                                                         |
 
 ## Key files
 

@@ -109,7 +109,7 @@
     "pkg-up": "3.1.0",
     "qs": "6.17.0",
     "resolve.exports": "2.0.2",
-    "semver": "7.7.4",
+    "semver": "7.8.6",
     "typescript": "5.9.3",
     "undici": "8.13.0",
     "yup": "0.32.9",

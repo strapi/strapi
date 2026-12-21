@@ -72,21 +72,21 @@ Gate where they are registered, not inside each handler:
   naming the flag (`mfa/query.ts`), so a missed check fails clearly.
 
 The routes are registered after the register phase and before the bootstrap phase, so a flag
-must be on before register. The API suites (`tests-next/api`) set it in the app's config before
+must be on before register. The API suites (`tests/api`) set it in the app's config before
 boot: `scaffoldConfig(app, 'features', { future: { <flag>: true } })`. A server script's
 `register` hook runs after the core plugins registered, which is too late for their routes.
 
 A test that needs the flag in different states over one database restarts its server with the
 config changed in between (`server.restart({ beforeStart })`, then `scaffoldConfig`). Each boot is
 its own process, so nothing a previous boot loaded, such as a plugin's router callbacks, carries
-over: `tests-next/api/tests/core/admin/admin-mfa-flag-toggle.api-test.ts` does this.
+over: `tests/api/tests/core/admin/admin-mfa-flag-toggle.api-test.ts` does this.
 
-The ui suites (`tests-next/ui`) get a flag through an app variant. `strapi build` bakes the flags
+The ui suites (`tests/ui`) get a flag through an app variant. `strapi build` bakes the flags
 into the admin bundle, so a variant (`APP_VARIANTS` in
-[`setup/app-variants.ts`](https://github.com/strapi/strapi/blob/develop/tests-next/ui/setup/app-variants.ts))
+[`setup/app-variants.ts`](https://github.com/strapi/strapi/blob/develop/tests/ui/setup/app-variants.ts))
 scaffolds the features config and gets an admin build of its own. A spec file opts in with
 `test.use({ appVariant: 'admin-mfa', requires: { future: ['unstableAdminMfa'] } })`. See the
-[ui README](https://github.com/strapi/strapi/blob/develop/tests-next/ui/README.md).
+[ui README](https://github.com/strapi/strapi/blob/develop/tests/ui/README.md).
 
 A CLI command is registered before the application configuration can be read, so it cannot be
 left out when the flag is off. Check the flag right after the application loads and exit with an
