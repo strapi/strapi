@@ -140,12 +140,13 @@ const CodeBlock = styled.pre`
 `;
 
 const CodeEditor = (props: RenderElementProps) => {
-  const { editor } = useBlocksEditorContext('ImageDialog');
+  const { editor, disabled } = useBlocksEditorContext('ImageDialog');
   const editorIsFocused = useFocused();
   const imageIsSelected = useSelected();
   const { formatMessage } = useIntl();
   const [isSelectOpen, setIsSelectOpen] = React.useState(false);
-  const shouldDisplayLanguageSelect = (editorIsFocused && imageIsSelected) || isSelectOpen;
+  const shouldDisplayLanguageSelect =
+    !disabled && ((editorIsFocused && imageIsSelected) || isSelectOpen);
 
   return (
     <Box position="relative" width="100%">

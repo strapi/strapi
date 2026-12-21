@@ -111,7 +111,7 @@ interface LinkContentProps extends RenderElementProps {
 const LinkContent = React.forwardRef<HTMLAnchorElement, LinkContentProps>(
   ({ link, children, attributes }, forwardedRef) => {
     const { formatMessage } = useIntl();
-    const { editor } = useBlocksEditorContext('Link');
+    const { editor, disabled } = useBlocksEditorContext('Link');
     const path = ReactEditor.findPath(editor, link);
     const [popoverOpen, setPopoverOpen] = React.useState(
       editor.lastInsertedLinkPath ? Path.equals(path, editor.lastInsertedLinkPath) : false
@@ -188,7 +188,7 @@ const LinkContent = React.forwardRef<HTMLAnchorElement, LinkContentProps>(
             href={isValidBlocksLink(link.url) ? link.url : undefined}
             rel={link.rel}
             target={link.target}
-            onClick={() => setPopoverOpen(true)}
+            onClick={disabled ? undefined : () => setPopoverOpen(true)}
             color="primary600"
           >
             {children}

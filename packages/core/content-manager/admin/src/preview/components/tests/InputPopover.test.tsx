@@ -1,6 +1,7 @@
 import { act, render, screen, server, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 import { Route, Routes } from 'react-router-dom';
+import { ReactEditor } from 'slate-react';
 
 import { PublishAction, UpdateAction } from '../../../pages/EditView/components/DocumentActions';
 import { defaultBlocksStore } from '../../../pages/EditView/components/FormInputs/BlocksInput/DefaultBlocksStore';
@@ -93,6 +94,24 @@ const entry = {
   documentId: 'doc',
   locale: 'en',
   title: 'Hello',
+  content: [
+    { type: 'paragraph', children: [{ type: 'text', text: 'Intro' }] },
+    { type: 'code', language: 'plaintext', children: [{ type: 'text', text: 'const a = 1;' }] },
+    {
+      type: 'paragraph',
+      children: [
+        { type: 'text', text: 'Read ' },
+        {
+          type: 'link',
+          url: '#docs',
+          rel: '',
+          target: '',
+          children: [{ type: 'text', text: 'the docs' }],
+        },
+        { type: 'text', text: '' },
+      ],
+    },
+  ],
   sections: [{ id: 2 }],
   dz: [{ id: 3, __component: 'shared.section' }],
 };
@@ -172,7 +191,7 @@ const renderPreview = async (updateFields: string[] | null, locale = 'en') => {
 };
 
 // What the preview script posts when the user double-clicks content in the iframe
-const postFieldFocusIntent = async (path: string, type: string) => {
+const postFieldFocusIntent = async (path: string, type: string, blockIndex?: number) => {
   await act(async () => {
     window.dispatchEvent(
       new MessageEvent('message', {
@@ -182,6 +201,7 @@ const postFieldFocusIntent = async (path: string, type: string) => {
           payload: {
             path: `path=${path}&type=${type}&documentId=doc&model=${MODEL}`,
             position: { width: 10, height: 10, top: 0, left: 0 },
+            blockIndex,
           },
         },
       })
@@ -195,53 +215,52 @@ const doubleClick = async (path: string) => {
   return screen.findByRole('textbox', { name: path });
 };
 
-// A read-only blocks editor has no textbox role, so find it as the Slate editor
-const doubleClickBlocks = async () => {
-  await postFieldFocusIntent('content', 'blocks');
+// A read-only blocks editor has no textbox role, so find it as the Slate editor in the popover
+const doubleClickBlocks = async (blockIndex?: number) => {
+  await postFieldFocusIntent('content', 'blocks', blockIndex);
 
   return waitFor(() => {
-    const editor = document.querySelector('[data-slate-editor]');
+    const editor = screen.getByRole('dialog').querySelector('[data-slate-editor]');
     expect(editor).not.toBeNull();
     return editor;
   });
 };
 
 describe('<InputPopover />', () => {
-  it('opens the field disabled when the user can read the type but not update it', async () => {
-    await renderPreview(null);
-
-    expect(await doubleClick('title')).toBeDisabled();
+  beforeAll(() => {
+    // jsdom's Range lacks getBoundingClientRect, which Slate needs when the popover selects a block
+    Range.prototype.getBoundingClientRect = () => ({}) as DOMRect;
+    // jsdom cannot focus a contenteditable, so report the editor as focused, as a browser does
+    jest.spyOn(ReactEditor, 'isFocused').mockReturnValue(true);
   });
 
-  it('disables a field the user cannot update and keeps an allowed sibling editable', async () => {
-    await renderPreview(['title']);
+  it('disables a field the user cannot update and lets them edit an allowed sibling', async () => {
+    const { user } = await renderPreview(['title']);
 
     expect(await doubleClick('description')).toBeDisabled();
-    expect(await doubleClick('title')).toBeEnabled();
+    await user.type(await doubleClick('title'), ' changed');
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
   });
 
-  it('keeps Save off when the user can read the type but not update it', async () => {
+  it('opens the field disabled and keeps Save off when the user can read the type but not update it', async () => {
     const { user } = await renderPreview(null);
 
     const input = await doubleClick('title');
+    expect(input).toBeDisabled();
     await user.type(input, ' changed');
 
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(input).toHaveValue('Hello');
   });
 
-  it('turns Save on when the user edits a field they can update', async () => {
-    const { user } = await renderPreview(['title']);
+  it.each([
+    ['dz.0.title', ['dz']],
+    ['sections.0.title', ['sections.title']],
+  ])('keeps %s editable when the user can update it', async (path, updateFields) => {
+    await renderPreview(updateFields);
 
-    await user.type(await doubleClick('title'), ' changed');
-
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
-  });
-
-  it('keeps dz.0.title editable when the user can update the dynamic zone', async () => {
-    await renderPreview(['dz']);
-
-    expect(await doubleClick('dz.0.title')).toBeEnabled();
+    expect(await doubleClick(path)).toBeEnabled();
   });
 
   it('opens a blocks field read-only when the user cannot update it', async () => {
@@ -250,10 +269,24 @@ describe('<InputPopover />', () => {
     expect(await doubleClickBlocks()).toHaveAttribute('contenteditable', 'false');
   });
 
+  it('opens no code language select or link editor in a read-only blocks field', async () => {
+    const { user } = await renderPreview(['title']);
+
+    // Block 1 is the code block: the popover selects it
+    await doubleClickBlocks(1);
+    expect(screen.queryByLabelText('Select a language')).not.toBeInTheDocument();
+
+    await user.click(screen.getByText('the docs'));
+    expect(screen.queryByRole('textbox', { name: 'Link' })).not.toBeInTheDocument();
+
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
   it('keeps a blocks field editable when the user can update it', async () => {
     await renderPreview(['content']);
 
-    expect(await doubleClickBlocks()).toHaveAttribute('contenteditable', 'true');
+    expect(await doubleClickBlocks(1)).toHaveAttribute('contenteditable', 'true');
+    expect(await screen.findByLabelText('Select a language')).toBeInTheDocument();
   });
 
   it.each([

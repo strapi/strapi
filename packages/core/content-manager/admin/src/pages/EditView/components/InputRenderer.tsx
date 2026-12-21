@@ -84,6 +84,7 @@ const BaseInputRenderer = ({
   const isInDynamicZone = useDynamicZone('isInDynamicZone', (state) => state.isInDynamicZone);
   const isInPreviewPopover = useHasInputPopoverParent();
   const blockIndex = usePreviewPopoverBlockIndex();
+  // The preview popover applies the update permission itself, in InputPopover
   const shouldIgnorePermissions = isInDynamicZone || isInPreviewPopover;
   const componentLevel = useComponent('InputRenderer', (state) => state.level);
 
