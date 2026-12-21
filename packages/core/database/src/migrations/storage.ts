@@ -1,4 +1,5 @@
 import type { Database } from '..';
+import { createTableIfMissing } from '../utils/create-table-if-missing';
 
 export interface Options {
   db: Database;
@@ -10,30 +11,12 @@ export const createStorage = (opts: Options) => {
 
   const hasMigrationTable = () => db.getSchemaConnection().hasTable(tableName);
 
-  const createMigrationTable = async () => {
-    try {
-      await db.getSchemaConnection().createTable(tableName, (table) => {
-        table.increments('id');
-        table.string('name');
-        table.datetime('time', { useTz: false });
-      });
-    } catch (error) {
-      // Two instances booting against an empty database can race between hasTable() and
-      // createTable(). If the table now exists, another instance created it concurrently.
-      let exists = false;
-      try {
-        exists = await hasMigrationTable();
-      } catch {
-        // Preserve the original table-creation error if the existence probe also fails.
-      }
-
-      if (exists) {
-        return;
-      }
-
-      throw error;
-    }
-  };
+  const createMigrationTable = () =>
+    createTableIfMissing(db, tableName, (table) => {
+      table.increments('id');
+      table.string('name');
+      table.datetime('time', { useTz: false });
+    });
 
   return {
     async logMigration({ name }: { name: string }) {

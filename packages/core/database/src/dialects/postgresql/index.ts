@@ -4,15 +4,14 @@ import * as errors from '../../errors';
 import type { Database } from '../..';
 import Dialect from '../dialect';
 import {
-  DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS,
-  DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS,
   DEFAULT_POSTGRES_LOCK_KEEPALIVE_INTERVAL_MS,
   MigrationLockConnectionLostError,
   MigrationLockTimeoutError,
   MigrationLockUnsupportedError,
+  createMigrationLockWaiter,
   getPostgresAdvisoryLockKeys,
+  normalizeMigrationLockOptions,
   runWithPinnedConnectionLock,
-  sleep,
   type MigrationLockOptions,
 } from '../migration-lock';
 import PostgresqlSchemaInspector from './schema-inspector';
@@ -109,28 +108,8 @@ export default class PostgresDialect extends Dialect {
     fn: () => Promise<T>,
     options?: MigrationLockOptions
   ): Promise<T> {
-    const rawTimeoutSeconds = options?.timeoutSeconds;
-    const timeoutSeconds =
-      typeof rawTimeoutSeconds === 'number' && Number.isFinite(rawTimeoutSeconds)
-        ? Math.max(0, rawTimeoutSeconds)
-        : undefined;
-    const rawPollIntervalMs = options?.pollIntervalMs ?? DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS;
-    const pollIntervalMs =
-      typeof rawPollIntervalMs === 'number' && Number.isFinite(rawPollIntervalMs)
-        ? Math.max(0, Math.floor(rawPollIntervalMs))
-        : DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS;
-    const rawWaitLogIntervalMs =
-      options?.waitLogIntervalMs ?? DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS;
-    const waitLogIntervalMs =
-      typeof rawWaitLogIntervalMs === 'number' && Number.isFinite(rawWaitLogIntervalMs)
-        ? Math.max(0, Math.floor(rawWaitLogIntervalMs))
-        : DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS;
-    const rawKeepAliveIntervalMs =
-      options?.keepAliveIntervalMs ?? DEFAULT_POSTGRES_LOCK_KEEPALIVE_INTERVAL_MS;
-    const keepAliveIntervalMs =
-      typeof rawKeepAliveIntervalMs === 'number' && Number.isFinite(rawKeepAliveIntervalMs)
-        ? Math.max(0, Math.floor(rawKeepAliveIntervalMs))
-        : DEFAULT_POSTGRES_LOCK_KEEPALIVE_INTERVAL_MS;
+    const { timeoutSeconds, pollIntervalMs, waitLogIntervalMs, keepAliveIntervalMs } =
+      normalizeMigrationLockOptions(options, DEFAULT_POSTGRES_LOCK_KEEPALIVE_INTERVAL_MS);
     const schema = this.db.getSchemaName?.() || 'public';
     const [key1, key2] = getPostgresAdvisoryLockKeys(`strapi:${schema}:${lockName}`);
 
@@ -152,13 +131,14 @@ export default class PostgresDialect extends Dialect {
 
     // The wait belongs to the whole acquisition, not to one connection: a reconnect
     // keeps the same deadline and log cadence.
-    const waitStartedAt = Date.now();
-    let waitDeadline = Number.POSITIVE_INFINITY;
-    if (timeoutSeconds !== undefined) {
-      waitDeadline = timeoutSeconds <= 0 ? 0 : waitStartedAt + timeoutSeconds * 1000;
-    }
-    let nextLogAt =
-      waitLogIntervalMs > 0 ? waitStartedAt + waitLogIntervalMs : Number.POSITIVE_INFINITY;
+    const waiter = createMigrationLockWaiter({
+      db: this.db,
+      dialectName: 'PostgreSQL',
+      lockName,
+      timeoutSeconds,
+      pollIntervalMs,
+      waitLogIntervalMs,
+    });
     // Once another instance has been seen holding the lock, a connection error means the
     // connection was lost while waiting, not that advisory locks are unsupported.
     let sawWaiting = false;
@@ -167,15 +147,10 @@ export default class PostgresDialect extends Dialect {
       this.db,
       {
         lockName,
+        allowUnlocked: options?.allowUnlocked,
         reconnectDelayMs: options?.reconnectDelayMs,
-        deadlineMs: timeoutSeconds !== undefined ? waitDeadline : undefined,
-        createTimeoutError:
-          timeoutSeconds !== undefined
-            ? () =>
-                new MigrationLockTimeoutError(
-                  `Timed out after ${timeoutSeconds}s waiting for PostgreSQL migration lock "${lockName}"`
-                )
-            : undefined,
+        deadlineMs: waiter.deadlineMs,
+        createTimeoutError: waiter.createTimeoutError,
         acquire: async (conn, hooks) => {
           let inTransaction = false;
 
@@ -207,8 +182,8 @@ export default class PostgresDialect extends Dialect {
                 break;
               }
 
-              // Anything other than an explicit `false` (NULL, a string, a missing row)
-              // is unexpected. Throw so the fail-open path handles it instead of
+              // Anything other than an explicit boolean `false` (NULL, a string, a missing
+              // row) is unexpected. Throw so the fail-open path handles it instead of
               // silently treating it as "held by someone else" and polling forever.
               if (acquired !== false) {
                 throw new MigrationLockUnsupportedError(
@@ -225,26 +200,7 @@ export default class PostgresDialect extends Dialect {
               inTransaction = false;
               hooks.onWaiting();
 
-              const now = Date.now();
-              if (timeoutSeconds !== undefined && (timeoutSeconds <= 0 || now >= waitDeadline)) {
-                throw new MigrationLockTimeoutError(
-                  `Timed out after ${timeoutSeconds}s waiting for PostgreSQL migration lock "${lockName}"`
-                );
-              }
-
-              if (now >= nextLogAt) {
-                const waitedSeconds = Math.floor((now - waitStartedAt) / 1000);
-                this.db.logger?.info(
-                  `Waiting for PostgreSQL migration lock "${lockName}" (${waitedSeconds}s elapsed)...`
-                );
-                nextLogAt = now + waitLogIntervalMs;
-              }
-
-              const sleepMs =
-                timeoutSeconds === undefined
-                  ? pollIntervalMs
-                  : Math.min(pollIntervalMs, Math.max(0, waitDeadline - now));
-              await sleep(sleepMs);
+              await waiter.waitForNextPoll();
             }
           } catch (error) {
             if (inTransaction) {
@@ -255,7 +211,11 @@ export default class PostgresDialect extends Dialect {
               }
             }
 
-            if (sawWaiting && !(error instanceof MigrationLockTimeoutError)) {
+            if (
+              sawWaiting &&
+              !(error instanceof MigrationLockTimeoutError) &&
+              !(error instanceof MigrationLockUnsupportedError)
+            ) {
               throw new MigrationLockConnectionLostError(lockName, error);
             }
             throw error;

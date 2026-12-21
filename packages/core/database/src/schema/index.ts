@@ -5,7 +5,12 @@ import createSchemaDiff from './diff';
 import createSchemaStorage from './storage';
 import { metadataToSchema } from './schema';
 import { createRenameHelpers } from './rename-helpers';
-import { assertMigrationLockHeld, runWithSyncMigrationLock } from '../dialects/migration-lock';
+import {
+  SYNC_MIGRATION_LOCK_NAME,
+  assertMigrationLockHeld,
+  isMigrationLockEnabled,
+  runWithSyncMigrationLock,
+} from '../dialects/migration-lock';
 
 import type { Schema, SchemaDiff } from './types';
 import type { RenameHelpers } from './rename-helpers';
@@ -102,12 +107,12 @@ export const createSchemaProvider = (db: Database): SchemaProvider => {
       });
 
       if (status === 'CHANGED') {
-        assertMigrationLockHeld(db, 'strapi_migrations');
+        assertMigrationLockHeld(db, SYNC_MIGRATION_LOCK_NAME);
         await this.builder.updateSchema(diff);
       }
 
       await this.schemaStorage.add(this.schema);
-      assertMigrationLockHeld(db, 'strapi_migrations');
+      assertMigrationLockHeld(db, SYNC_MIGRATION_LOCK_NAME);
 
       return status;
     },
@@ -117,24 +122,29 @@ export const createSchemaProvider = (db: Database): SchemaProvider => {
     // TODO: Allow keeping extra indexes / extra tables / extra columns (globally or on a per table basis)
     async sync(): Promise<SchemaDiff['status']> {
       return db.runInPhase('schema sync', async () => {
-        const hash = await this.schemaStorage.hashSchema(this.schema);
+        let cachedHash: string | undefined;
+        const getHash = () => {
+          cachedHash ??= this.schemaStorage.hashSchema(this.schema);
+          return cachedHash;
+        };
 
-        // Fast-path steady-state boots: avoid opening a lock connection when
-        // no migrations are pending and the persisted schema hash matches.
-        if (!(await db.migrations.shouldRun())) {
+        // When migration locking is enabled, fast-path steady-state boots so we avoid
+        // opening a lock connection when no migrations are pending and the persisted
+        // schema hash already matches.
+        if (isMigrationLockEnabled(db) && !(await db.migrations.shouldRun())) {
           const oldSchema = await this.schemaStorage.read();
-          if (oldSchema && oldSchema.hash === hash) {
+          if (oldSchema && oldSchema.hash === getHash()) {
             debug('Schema unchanged');
             return 'UNCHANGED';
           }
         }
 
-        return runWithSyncMigrationLock(db, 'strapi_migrations', async () => {
+        return runWithSyncMigrationLock(db, SYNC_MIGRATION_LOCK_NAME, async () => {
           if (await db.migrations.shouldRun()) {
             debug('Found migrations to run');
             await db.migrations.up();
 
-            assertMigrationLockHeld(db, 'strapi_migrations');
+            assertMigrationLockHeld(db, SYNC_MIGRATION_LOCK_NAME);
             return this.syncSchema();
           }
 
@@ -145,7 +155,7 @@ export const createSchemaProvider = (db: Database): SchemaProvider => {
             return this.syncSchema();
           }
 
-          if (oldSchema.hash !== hash) {
+          if (oldSchema.hash !== getHash()) {
             debug('Schema changed');
 
             return this.syncSchema();

@@ -7,12 +7,20 @@ describe('schema.sync locking', () => {
     onMigrationsUp?: () => Promise<void>;
     onUpdateSchema?: () => Promise<void>;
     withMigrationLock?: <T>(name: string, fn: () => Promise<T>) => Promise<T>;
+    migrationLock?:
+      | boolean
+      | { enabled?: boolean; allowUnlocked?: boolean; timeoutSeconds?: number };
   }) => {
     const withMigrationLock = jest.fn(
       opts?.withMigrationLock ?? (async (_name: string, fn: () => Promise<unknown>) => fn())
     );
 
     const db: any = {
+      config: {
+        settings: {
+          migrationLock: opts && 'migrationLock' in opts ? opts.migrationLock : true,
+        },
+      },
       metadata: new Map(),
       runInPhase: jest.fn(async (_phase: string, fn: () => Promise<unknown>) => fn()),
       dialect: {
@@ -131,5 +139,23 @@ describe('schema.sync locking', () => {
     expect(lockA).toHaveBeenCalledTimes(1);
     expect(lockB).toHaveBeenCalledTimes(1);
     expect(providerB.syncSchema).not.toHaveBeenCalled();
+  });
+
+  it('skips locking and avoids duplicate shouldRun/read calls when settings.migrationLock is off (default)', async () => {
+    const { db, withMigrationLock } = createMockDb({
+      migrationLock: undefined,
+      hasPendingMigrations: () => false,
+      storedHash: () => 'stale-hash',
+    });
+
+    const provider = createSchemaProvider(db);
+    provider.syncSchema = jest.fn(async () => 'CHANGED');
+
+    const status = await provider.sync();
+
+    expect(status).toBe('CHANGED');
+    expect(withMigrationLock).not.toHaveBeenCalled();
+    expect(db.migrations.shouldRun).toHaveBeenCalledTimes(1);
+    expect(provider.syncSchema).toHaveBeenCalledTimes(1);
   });
 });

@@ -3,6 +3,8 @@ import crypto from 'node:crypto';
 
 import type { Database } from '..';
 
+export const SYNC_MIGRATION_LOCK_NAME = 'strapi_migrations';
+
 export const DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS = 250;
 export const DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS = 30_000;
 export const DEFAULT_MYSQL_LOCK_KEEPALIVE_INTERVAL_MS = 30_000;
@@ -48,6 +50,11 @@ export class MigrationLockUnsupportedError extends Error {
 
 export interface MigrationLockOptions {
   /**
+   * When `false`, non-timeout lock acquisition errors (unsupported topology, pool starvation)
+   * throw instead of falling back to unlocked execution. Defaults to `true`.
+   */
+  allowUnlocked?: boolean;
+  /**
    * Maximum time in seconds to wait when another instance actively holds the lock.
    * When omitted, waits indefinitely (logging periodically) until the lock is released.
    */
@@ -75,7 +82,10 @@ interface KnexLockClient {
  * `undefined` when it can. A waiting instance holds its connection for the whole
  * wait, so the lock must never take a connection from the Knex pool.
  */
-const getUnsupportedLockReason = (client: KnexLockClient): string | undefined => {
+const getUnsupportedLockReason = (client: KnexLockClient | undefined): string | undefined => {
+  if (!client) {
+    return 'the database client is unavailable';
+  }
   if (Boolean(client.config?.connectionPool) || client._ownsPool === false) {
     return 'an external connection pool is configured';
   }
@@ -150,16 +160,165 @@ export const assertMigrationLockHeld = (db: Database, lockName: string): void =>
   activeLockStorage.getStore()?.get(db)?.get(lockName)?.();
 };
 
+const resolveMigrationLockOptions = (
+  db: Database
+): { enabled: false } | { enabled: true; options: MigrationLockOptions } => {
+  const setting = db.config?.settings?.migrationLock;
+
+  if (!setting) {
+    return { enabled: false };
+  }
+
+  if (setting === true) {
+    return { enabled: true, options: {} };
+  }
+
+  if (setting.enabled === false) {
+    return { enabled: false };
+  }
+
+  const options: MigrationLockOptions = {};
+  if (setting.allowUnlocked !== undefined) {
+    options.allowUnlocked = setting.allowUnlocked;
+  }
+  if (setting.timeoutSeconds !== undefined) {
+    options.timeoutSeconds = setting.timeoutSeconds;
+  }
+
+  return { enabled: true, options };
+};
+
+export const isMigrationLockEnabled = (db: Database): boolean =>
+  resolveMigrationLockOptions(db).enabled;
+
+export interface NormalizedMigrationLockOptions {
+  timeoutSeconds: number | undefined;
+  pollIntervalMs: number;
+  waitLogIntervalMs: number;
+  keepAliveIntervalMs: number;
+}
+
+export const normalizeMigrationLockOptions = (
+  options: MigrationLockOptions | undefined,
+  defaultKeepAliveIntervalMs: number,
+  {
+    minKeepAliveIntervalMs = 0,
+    maxKeepAliveIntervalMs,
+  }: { minKeepAliveIntervalMs?: number; maxKeepAliveIntervalMs?: number } = {}
+): NormalizedMigrationLockOptions => {
+  const rawTimeoutSeconds = options?.timeoutSeconds;
+  const timeoutSeconds =
+    typeof rawTimeoutSeconds === 'number' && Number.isFinite(rawTimeoutSeconds)
+      ? Math.max(0, rawTimeoutSeconds)
+      : undefined;
+  const rawPollIntervalMs = options?.pollIntervalMs ?? DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS;
+  const pollIntervalMs =
+    typeof rawPollIntervalMs === 'number' && Number.isFinite(rawPollIntervalMs)
+      ? Math.max(0, Math.floor(rawPollIntervalMs))
+      : DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS;
+  const rawWaitLogIntervalMs =
+    options?.waitLogIntervalMs ?? DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS;
+  const waitLogIntervalMs =
+    typeof rawWaitLogIntervalMs === 'number' && Number.isFinite(rawWaitLogIntervalMs)
+      ? Math.max(0, Math.floor(rawWaitLogIntervalMs))
+      : DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS;
+  const rawKeepAliveIntervalMs = options?.keepAliveIntervalMs ?? defaultKeepAliveIntervalMs;
+  let keepAliveIntervalMs =
+    typeof rawKeepAliveIntervalMs === 'number' && Number.isFinite(rawKeepAliveIntervalMs)
+      ? Math.max(minKeepAliveIntervalMs, Math.floor(rawKeepAliveIntervalMs))
+      : defaultKeepAliveIntervalMs;
+  if (maxKeepAliveIntervalMs !== undefined && keepAliveIntervalMs > 0) {
+    keepAliveIntervalMs = Math.min(keepAliveIntervalMs, maxKeepAliveIntervalMs);
+  }
+
+  return { timeoutSeconds, pollIntervalMs, waitLogIntervalMs, keepAliveIntervalMs };
+};
+
+export interface MigrationLockWaiter {
+  deadlineMs: number | undefined;
+  createTimeoutError: (() => MigrationLockTimeoutError) | undefined;
+  waitForNextPoll: () => Promise<void>;
+}
+
+/**
+ * Tracks wait-deadline checks, periodic wait logging, and bounded polling sleeps
+ * shared by PostgreSQL and MySQL dialect lock acquisition loops.
+ */
+export const createMigrationLockWaiter = ({
+  db,
+  dialectName,
+  lockName,
+  timeoutSeconds,
+  pollIntervalMs,
+  waitLogIntervalMs,
+}: {
+  db: Database;
+  dialectName: string;
+  lockName: string;
+  timeoutSeconds: number | undefined;
+  pollIntervalMs: number;
+  waitLogIntervalMs: number;
+}): MigrationLockWaiter => {
+  const waitStartedAt = Date.now();
+  let waitDeadline = Number.POSITIVE_INFINITY;
+  if (timeoutSeconds !== undefined) {
+    waitDeadline = timeoutSeconds <= 0 ? 0 : waitStartedAt + timeoutSeconds * 1000;
+  }
+  let nextLogAt =
+    waitLogIntervalMs > 0 ? waitStartedAt + waitLogIntervalMs : Number.POSITIVE_INFINITY;
+
+  const createTimeoutError =
+    timeoutSeconds !== undefined
+      ? () =>
+          new MigrationLockTimeoutError(
+            `Timed out after ${timeoutSeconds}s waiting for ${dialectName} migration lock "${lockName}"`
+          )
+      : undefined;
+
+  return {
+    deadlineMs: timeoutSeconds !== undefined ? waitDeadline : undefined,
+    createTimeoutError,
+    async waitForNextPoll() {
+      const now = Date.now();
+      if (now >= waitDeadline) {
+        throw createTimeoutError!();
+      }
+
+      if (now >= nextLogAt) {
+        const waitedSeconds = Math.floor((now - waitStartedAt) / 1000);
+        db.logger?.info(
+          `Waiting for ${dialectName} migration lock "${lockName}" (${waitedSeconds}s elapsed)...`
+        );
+        nextLogAt = now + waitLogIntervalMs;
+      }
+
+      const sleepMs =
+        timeoutSeconds === undefined
+          ? pollIntervalMs
+          : Math.min(pollIntervalMs, Math.max(0, waitDeadline - now));
+      await sleep(sleepMs);
+    },
+  };
+};
+
 /**
  * Runs `fn` while holding the dialect migration lock and marks `(db, lockName)`
  * in AsyncLocalStorage so nested migration provider calls within `schema.sync()`
  * reuse the outer lock instead of opening a second lock connection.
+ *
+ * No-op (runs `fn` directly without locking) when `db.config.settings.migrationLock`
+ * is falsy or `{ enabled: false }`.
  */
 export const runWithSyncMigrationLock = async <T>(
   db: Database,
   lockName: string,
   fn: () => Promise<T>
 ): Promise<T> => {
+  const lockConfig = resolveMigrationLockOptions(db);
+  if (!lockConfig.enabled) {
+    return fn();
+  }
+
   if (isInsideSyncMigrationLock(db, lockName)) {
     return fn();
   }
@@ -180,7 +339,7 @@ export const runWithSyncMigrationLock = async <T>(
   };
 
   if (db.dialect?.withMigrationLock) {
-    return db.dialect.withMigrationLock(lockName, runInsideScope);
+    return db.dialect.withMigrationLock(lockName, runInsideScope, lockConfig.options);
   }
 
   return runInsideScope();
@@ -237,6 +396,13 @@ const forceDestroyRawSocket = (conn: unknown): void => {
   }
 };
 
+class OperationTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'OperationTimeoutError';
+  }
+}
+
 const runWithTimeout = async <T>(
   promise: Promise<T>,
   timeoutMs: number,
@@ -251,7 +417,7 @@ const runWithTimeout = async <T>(
       promise,
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => {
-          reject(new Error(timeoutMessage));
+          reject(new OperationTimeoutError(timeoutMessage));
         }, timeoutMs);
         timer.unref?.();
       }),
@@ -282,7 +448,6 @@ const UNSUPPORTED_LOCK_SQL_STATES = new Set([
   '42501', // PostgreSQL insufficient_privilege
   '0A000', // PostgreSQL feature_not_supported
   '42883', // PostgreSQL undefined_function
-  '53300', // PostgreSQL too_many_connections (only fail-open when no holder was seen)
 ]);
 
 const UNSUPPORTED_LOCK_MYSQL_CODES = new Set([
@@ -293,43 +458,12 @@ const UNSUPPORTED_LOCK_MYSQL_CODES = new Set([
   'ER_NOT_SUPPORTED_YET',
   'ER_SP_DOES_NOT_EXIST',
   'ER_PROCACCESS_DENIED_ERROR',
-  'ER_CON_COUNT_ERROR',
-  'ER_TOO_MANY_USER_CONNECTIONS',
-  'ER_USER_LIMIT_REACHED',
 ]);
 
-const UNSUPPORTED_LOCK_MYSQL_ERRNOS = new Set([
-  1040, 1044, 1045, 1142, 1203, 1226, 1227, 1235, 1305, 1370,
-]);
+const UNSUPPORTED_LOCK_MYSQL_ERRNOS = new Set([1044, 1045, 1142, 1227, 1235, 1305, 1370]);
 
 const UNSUPPORTED_LOCK_MESSAGE_PATTERN =
   /pxc_strict_mode|prohibits use of get_lock|galera|wsrep|advisory lock.*(not supported|unsupported)|(permission denied|access denied|command denied|insufficient privilege|does not exist|not supported|unsupported).*(get_lock|pg_try_advisory\w*|advisory lock)|(get_lock|pg_try_advisory\w*|advisory lock).*(denied|does not exist|not supported|unsupported)/i;
-
-export const isMigrationLockUnsupportedError = (error: unknown): boolean => {
-  if (error instanceof MigrationLockUnsupportedError) {
-    return true;
-  }
-
-  if (error && typeof error === 'object') {
-    const dbError = error as { code?: unknown; errno?: unknown; sqlState?: unknown };
-    if (typeof dbError.code === 'string') {
-      if (
-        UNSUPPORTED_LOCK_SQL_STATES.has(dbError.code) ||
-        UNSUPPORTED_LOCK_MYSQL_CODES.has(dbError.code)
-      ) {
-        return true;
-      }
-    }
-    if (typeof dbError.sqlState === 'string' && UNSUPPORTED_LOCK_SQL_STATES.has(dbError.sqlState)) {
-      return true;
-    }
-    if (typeof dbError.errno === 'number' && UNSUPPORTED_LOCK_MYSQL_ERRNOS.has(dbError.errno)) {
-      return true;
-    }
-  }
-
-  return UNSUPPORTED_LOCK_MESSAGE_PATTERN.test(formatErrorMessage(error));
-};
 
 const CONNECTION_LIMIT_MYSQL_CODES = new Set([
   'ER_CON_COUNT_ERROR',
@@ -352,10 +486,37 @@ const isConnectionLimitError = (error: unknown): boolean => {
 
   const dbError = error as { code?: unknown; errno?: unknown; sqlState?: unknown };
   return (
-    (typeof dbError.code === 'string' && CONNECTION_LIMIT_MYSQL_CODES.has(dbError.code)) ||
+    (typeof dbError.code === 'string' &&
+      (CONNECTION_LIMIT_MYSQL_CODES.has(dbError.code) || dbError.code === '53300')) ||
     (typeof dbError.errno === 'number' && CONNECTION_LIMIT_MYSQL_ERRNOS.has(dbError.errno)) ||
     dbError.sqlState === '53300'
   );
+};
+
+export const isMigrationLockUnsupportedError = (error: unknown): boolean => {
+  if (error instanceof MigrationLockUnsupportedError || isConnectionLimitError(error)) {
+    return true;
+  }
+
+  if (error && typeof error === 'object') {
+    const dbError = error as { code?: unknown; errno?: unknown; sqlState?: unknown };
+    if (typeof dbError.code === 'string') {
+      if (
+        UNSUPPORTED_LOCK_SQL_STATES.has(dbError.code) ||
+        UNSUPPORTED_LOCK_MYSQL_CODES.has(dbError.code)
+      ) {
+        return true;
+      }
+    }
+    if (typeof dbError.sqlState === 'string' && UNSUPPORTED_LOCK_SQL_STATES.has(dbError.sqlState)) {
+      return true;
+    }
+    if (typeof dbError.errno === 'number' && UNSUPPORTED_LOCK_MYSQL_ERRNOS.has(dbError.errno)) {
+      return true;
+    }
+  }
+
+  return UNSUPPORTED_LOCK_MESSAGE_PATTERN.test(formatErrorMessage(error));
 };
 
 const isPoolAcquireTimeoutError = (error: unknown): boolean =>
@@ -488,11 +649,13 @@ export const runWithPinnedConnectionLock = async <T>(
   }: AdvisoryLockHandlers,
   fn: () => Promise<T>
 ): Promise<T> => {
-  const client = db.connection.client as KnexLockClient;
+  const client = db.connection?.client as KnexLockClient | undefined;
   const unsupportedReason = getUnsupportedLockReason(client);
   if (unsupportedReason) {
     if (allowUnlocked === false) {
-      throw new Error(`Cannot acquire migration lock "${lockName}": ${unsupportedReason}.`);
+      throw new MigrationLockUnsupportedError(
+        `Cannot acquire migration lock "${lockName}": ${unsupportedReason}.`
+      );
     }
 
     db.logger?.warn(
@@ -504,6 +667,65 @@ export const runWithPinnedConnectionLock = async <T>(
   let conn: unknown;
   let hasConnection = false;
   let lockAcquired = false;
+  let keepAliveTimer: ReturnType<typeof setInterval> | undefined;
+  let keepAliveInFlight: Promise<void> | null = null;
+  let monitoringLock = false;
+  const lockState: { lostError: MigrationLockLostError | null } = { lostError: null };
+  const keepAliveShutdownGraceMs =
+    keepAlive?.shutdownGraceMs ?? DEFAULT_MIGRATION_LOCK_KEEPALIVE_SHUTDOWN_GRACE_MS;
+
+  const markLockLost = (cause: unknown) => {
+    if (lockState.lostError) {
+      return;
+    }
+    const lostError = new MigrationLockLostError(lockName, cause);
+    lockState.lostError = lostError;
+    monitoringLock = false;
+    if (keepAliveTimer) {
+      clearInterval(keepAliveTimer);
+      keepAliveTimer = undefined;
+    }
+    db.logger?.error(lostError.message);
+  };
+
+  const onConnError = (error: unknown) => {
+    if (monitoringLock) {
+      markLockLost(error);
+    }
+  };
+
+  const onConnEnd = () => {
+    if (monitoringLock) {
+      markLockLost(new Error('lock connection closed unexpectedly'));
+    }
+  };
+
+  const attachConnectionListeners = (target: unknown) => {
+    if (!target || typeof target !== 'object') {
+      return;
+    }
+    const emitter = target as RawConnectionLike;
+    if (typeof emitter.on !== 'function') {
+      return;
+    }
+    emitter.on('error', onConnError);
+    emitter.on('end', onConnEnd);
+    emitter.on('close', onConnEnd);
+  };
+
+  const detachConnectionListeners = (target: unknown) => {
+    if (!target || typeof target !== 'object') {
+      return;
+    }
+    const emitter = target as RawConnectionLike;
+    const remove = emitter.off?.bind(emitter) ?? emitter.removeListener?.bind(emitter);
+    if (!remove) {
+      return;
+    }
+    remove('error', onConnError);
+    remove('end', onConnEnd);
+    remove('close', onConnEnd);
+  };
 
   const disposeConnection = async () => {
     if (!hasConnection) {
@@ -515,9 +737,11 @@ export const runWithPinnedConnectionLock = async <T>(
     conn = undefined;
 
     try {
-      await client.destroyRawConnection!(activeConn);
+      await client!.destroyRawConnection!(activeConn);
     } catch (error) {
       db.logger?.warn(`Failed to close migration lock connection: ${formatErrorMessage(error)}`);
+    } finally {
+      detachConnectionListeners(activeConn);
     }
   };
 
@@ -526,16 +750,29 @@ export const runWithPinnedConnectionLock = async <T>(
   let consecutiveReconnects = 0;
   const acquireHooks: AdvisoryLockAcquireHooks = {
     onWaiting() {
+      wasWaiting = true;
       consecutiveReconnects = 0;
     },
+  };
+
+  const throwWaitTimeout = (): never => {
+    throw (
+      createTimeoutError?.() ??
+      new MigrationLockTimeoutError(
+        `Timed out waiting for migration lock "${lockName}" after connection loss.`
+      )
+    );
   };
 
   for (;;) {
     let acquiredRawConnection = false;
     try {
-      conn = await client.acquireRawConnection!();
+      conn = await client!.acquireRawConnection!();
       hasConnection = true;
       acquiredRawConnection = true;
+      // Attach immediately so async socket errors during acquire polling or pool
+      // probing cannot surface as uncaught EventEmitter 'error' crashes.
+      attachConnectionListeners(conn);
 
       const acquired = await acquire(conn, acquireHooks);
       lockAcquired = acquired !== false;
@@ -574,12 +811,7 @@ export const runWithPinnedConnectionLock = async <T>(
       }
 
       if (wasWaiting && deadlineMs !== undefined && Date.now() >= deadlineMs) {
-        throw (
-          createTimeoutError?.() ??
-          new MigrationLockTimeoutError(
-            `Timed out waiting for migration lock "${lockName}" after connection loss.`
-          )
-        );
+        throwWaitTimeout();
       }
 
       if (consecutiveReconnects < maxReconnects) {
@@ -588,10 +820,13 @@ export const runWithPinnedConnectionLock = async <T>(
           `${formatErrorMessage(error)}; reconnecting (${consecutiveReconnects}/${maxReconnects}).`
         );
         const sleepMs =
-          deadlineMs === undefined
+          !wasWaiting || deadlineMs === undefined
             ? reconnectDelayMs
             : Math.min(reconnectDelayMs, Math.max(0, deadlineMs - Date.now()));
         await sleep(sleepMs);
+        if (wasWaiting && deadlineMs !== undefined && Date.now() >= deadlineMs) {
+          throwWaitTimeout();
+        }
         continue;
       }
 
@@ -599,12 +834,20 @@ export const runWithPinnedConnectionLock = async <T>(
     }
   }
 
+  if (!lockAcquired) {
+    await disposeConnection();
+    return fn();
+  }
+
+  monitoringLock = true;
+  enableSocketKeepAlive(conn);
+
   // Probe the main pool before starting migrations: if holding the lock connection
   // starves the pool (e.g. a transaction-mode pooler with default_pool_size = 1),
   // release the lock before any migration runs and fall back to unlocked (or throw
   // when allowUnlocked is false). A single slow probe (e.g. a cold pool opening a new
   // TLS connection) is retried so it cannot release a healthy lock.
-  if (lockAcquired && poolProbeTimeoutMs > 0 && typeof db.connection?.raw === 'function') {
+  if (poolProbeTimeoutMs > 0 && typeof db.connection?.raw === 'function') {
     let probeTimedOut = false;
     for (let attempt = 1; attempt <= POOL_PROBE_ATTEMPTS; attempt += 1) {
       const outcome = await runPoolProbe(db, poolProbeTimeoutMs);
@@ -616,6 +859,7 @@ export const runWithPinnedConnectionLock = async <T>(
     }
 
     if (probeTimedOut) {
+      monitoringLock = false;
       try {
         await release(conn);
       } catch (releaseError) {
@@ -628,7 +872,7 @@ export const runWithPinnedConnectionLock = async <T>(
       await disposeConnection();
 
       if (allowUnlocked === false) {
-        throw new Error(
+        throw new MigrationLockUnsupportedError(
           `Cannot acquire migration lock "${lockName}": holding the lock connection starved the database connection pool (for example a transaction-mode pooler with default_pool_size = 1).`
         );
       }
@@ -640,68 +884,11 @@ export const runWithPinnedConnectionLock = async <T>(
     }
   }
 
-  let keepAliveTimer: ReturnType<typeof setInterval> | undefined;
-  let keepAliveInFlight: Promise<void> | null = null;
-  let keepAliveStopped = false;
-  const lockState: { lostError: MigrationLockLostError | null } = { lostError: null };
-  const keepAliveShutdownGraceMs =
-    keepAlive?.shutdownGraceMs ?? DEFAULT_MIGRATION_LOCK_KEEPALIVE_SHUTDOWN_GRACE_MS;
-
-  const markLockLost = (cause: unknown) => {
-    if (lockState.lostError) {
-      return;
-    }
-    const lostError = new MigrationLockLostError(lockName, cause);
-    lockState.lostError = lostError;
-    keepAliveStopped = true;
-    if (keepAliveTimer) {
-      clearInterval(keepAliveTimer);
-      keepAliveTimer = undefined;
-    }
-    db.logger?.error(lostError.message);
-  };
-
-  const onConnError = (error: unknown) => {
-    if (!keepAliveStopped) {
-      markLockLost(error);
-    }
-  };
-
-  const onConnEnd = () => {
-    if (!keepAliveStopped) {
-      markLockLost(new Error('lock connection closed unexpectedly'));
-    }
-  };
-
-  const detachConnectionListeners = () => {
-    if (!conn || typeof conn !== 'object') {
-      return;
-    }
-    const emitter = conn as RawConnectionLike;
-    const remove = emitter.off?.bind(emitter) ?? emitter.removeListener?.bind(emitter);
-    if (!remove) {
-      return;
-    }
-    remove('error', onConnError);
-    remove('end', onConnEnd);
-    remove('close', onConnEnd);
-  };
-
-  if (lockAcquired) {
-    enableSocketKeepAlive(conn);
-    if (conn && typeof conn === 'object' && typeof (conn as RawConnectionLike).on === 'function') {
-      const emitter = conn as RawConnectionLike;
-      emitter.on!('error', onConnError);
-      emitter.on!('end', onConnEnd);
-      emitter.on!('close', onConnEnd);
-    }
-  }
-
   let keepAliveTimedOut = false;
-  if (lockAcquired && keepAlive && keepAlive.intervalMs > 0) {
+  if (keepAlive && keepAlive.intervalMs > 0) {
     const keepAliveTimeoutMs = keepAlive.timeoutMs ?? keepAlive.intervalMs;
     keepAliveTimer = setInterval(() => {
-      if (keepAliveStopped || keepAliveInFlight) {
+      if (!monitoringLock || keepAliveInFlight) {
         return;
       }
 
@@ -714,10 +901,10 @@ export const runWithPinnedConnectionLock = async <T>(
 
       keepAliveInFlight = guardedPing
         .catch((error) => {
-          if (keepAliveStopped) {
+          if (!monitoringLock) {
             return;
           }
-          if (error instanceof Error && error.message === timeoutMessage) {
+          if (error instanceof OperationTimeoutError) {
             keepAliveTimedOut = true;
           }
           markLockLost(error);
@@ -730,10 +917,6 @@ export const runWithPinnedConnectionLock = async <T>(
   }
 
   const runWithActiveLock = <R>(work: () => Promise<R>): Promise<R> => {
-    if (!lockAcquired) {
-      return work();
-    }
-
     const existing = activeLockStorage.getStore();
     const next = new Map<Database, Map<string, () => void>>();
     if (existing) {
@@ -752,19 +935,17 @@ export const runWithPinnedConnectionLock = async <T>(
     return activeLockStorage.run(next, work);
   };
 
-  let fnSucceeded = false;
   let result!: T;
   try {
     result = await runWithActiveLock(fn);
-    fnSucceeded = true;
   } finally {
-    keepAliveStopped = true;
-    detachConnectionListeners();
     if (keepAliveTimer) {
       clearInterval(keepAliveTimer);
       keepAliveTimer = undefined;
     }
 
+    // Let any in-flight keepalive ping finish while monitoringLock is still true so
+    // lock loss detected right as fn() completes is not silently dropped.
     let keepAliveHung = false;
     if (keepAliveInFlight) {
       try {
@@ -778,7 +959,9 @@ export const runWithPinnedConnectionLock = async <T>(
       }
     }
 
-    if (lockAcquired && hasConnection && !lockState.lostError && !keepAliveHung) {
+    monitoringLock = false;
+
+    if (hasConnection && !lockState.lostError && !keepAliveHung) {
       try {
         await release(conn);
       } catch (error) {
@@ -789,7 +972,8 @@ export const runWithPinnedConnectionLock = async <T>(
     }
 
     if (keepAliveHung || keepAliveTimedOut) {
-      forceDestroyRawSocket(conn);
+      const hungConn = conn;
+      forceDestroyRawSocket(hungConn);
       await runWithTimeout(
         disposeConnection(),
         keepAliveShutdownGraceMs,
@@ -797,13 +981,14 @@ export const runWithPinnedConnectionLock = async <T>(
       ).catch(() => {
         hasConnection = false;
         conn = undefined;
+        detachConnectionListeners(hungConn);
       });
     } else {
       await disposeConnection();
     }
   }
 
-  if (fnSucceeded && lockState.lostError) {
+  if (lockState.lostError) {
     throw lockState.lostError;
   }
 

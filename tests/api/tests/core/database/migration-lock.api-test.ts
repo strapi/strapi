@@ -55,14 +55,16 @@ describeOnLockableDb('Database migration concurrency lock', () => {
   });
 
   test('rejects a concurrent lock attempt immediately when timeoutSeconds is 0', async () => {
-    const result = await run<{ secondRan: boolean; errorMessage: string | null }>(
-      'rejectConcurrentLockWhenTimeoutZero',
-      {
-        lockName: 'strapi_migrations_timeout_zero_test',
-      }
-    );
+    const result = await run<{
+      secondRan: boolean;
+      errorName: string | null;
+      errorMessage: string | null;
+    }>('rejectConcurrentLockWhenTimeoutZero', {
+      lockName: 'strapi_migrations_timeout_zero_test',
+    });
 
     expect(result.secondRan).toBe(false);
+    expect(result.errorName).toBe('MigrationLockTimeoutError');
     expect(result.errorMessage).toMatch(/Timed out after 0s waiting/);
   });
 

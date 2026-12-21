@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 
+import { Database } from '../..';
 import PostgresDialect from '../postgresql';
 import MysqlDialect from '../mysql';
 import SqliteDialect from '../sqlite';
@@ -152,7 +153,10 @@ describe('migration lock helpers', () => {
 
   it('reuses the outer sync migration lock scope without acquiring twice', async () => {
     const withMigrationLock = jest.fn(async (_name: string, fn: () => Promise<unknown>) => fn());
-    const db = { dialect: { withMigrationLock } } as any;
+    const db = {
+      config: { settings: { migrationLock: true } },
+      dialect: { withMigrationLock },
+    } as any;
 
     expect(isInsideSyncMigrationLock(db, 'strapi_migrations')).toBe(false);
 
@@ -165,6 +169,52 @@ describe('migration lock helpers', () => {
 
     expect(isInsideSyncMigrationLock(db, 'strapi_migrations')).toBe(false);
     expect(withMigrationLock).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips locking when settings.migrationLock is unset, false, or { enabled: false }', async () => {
+    for (const migrationLock of [undefined, false, { enabled: false }]) {
+      const withMigrationLock = jest.fn(async (_name: string, fn: () => Promise<unknown>) => fn());
+      const db = {
+        config: { settings: { migrationLock } },
+        dialect: { withMigrationLock },
+      } as any;
+
+      const result = await runWithSyncMigrationLock(db, 'strapi_migrations', async () => 'ran');
+      expect(result).toBe('ran');
+      expect(withMigrationLock).not.toHaveBeenCalled();
+    }
+  });
+
+  it('forwards allowUnlocked and timeoutSeconds from settings.migrationLock object', async () => {
+    const withMigrationLock = jest.fn(async (_name: string, fn: () => Promise<unknown>) => fn());
+    const db = {
+      config: {
+        settings: {
+          migrationLock: { enabled: true, allowUnlocked: false, timeoutSeconds: 45 },
+        },
+      },
+      dialect: { withMigrationLock },
+    } as any;
+
+    await runWithSyncMigrationLock(db, 'strapi_migrations', async () => 'ok');
+
+    expect(withMigrationLock).toHaveBeenCalledWith('strapi_migrations', expect.any(Function), {
+      allowUnlocked: false,
+      timeoutSeconds: 45,
+    });
+  });
+
+  it('enables locking when settings.migrationLock is an object with enabled omitted', async () => {
+    for (const migrationLock of [{}, { allowUnlocked: false }]) {
+      const withMigrationLock = jest.fn(async (_name: string, fn: () => Promise<unknown>) => fn());
+      const db = {
+        config: { settings: { migrationLock } },
+        dialect: { withMigrationLock },
+      } as any;
+
+      await runWithSyncMigrationLock(db, 'strapi_migrations', async () => 'ok');
+      expect(withMigrationLock).toHaveBeenCalledTimes(1);
+    }
   });
 
   it('rethrows non-timeout lock acquisition errors when allowUnlocked is false', async () => {
@@ -1583,8 +1633,9 @@ describe('MysqlDialect.withMigrationLock', () => {
   });
 
   it('fails open with a warning when PostgreSQL refuses the lock connection with too_many_connections before any holder was seen', async () => {
+    // node-postgres (pg) exposes SQLSTATE codes on `error.code` (not `sqlState`).
     const connectError = Object.assign(new Error('sorry, too many clients already'), {
-      sqlState: '53300',
+      code: '53300',
     });
     const { db, client, logger } = createMockDb({
       async acquireRawConnectionImpl() {
@@ -1861,5 +1912,63 @@ describe('SqliteDialect.withMigrationLock', () => {
         throw err;
       })
     ).rejects.toBe(err);
+  });
+});
+
+describe('Database settings.migrationLock validation', () => {
+  const createDbWithMigrationLock = (migrationLock: unknown) =>
+    new Database({
+      connection: {
+        client: 'sqlite',
+        connection: { filename: ':memory:' },
+        useNullAsDefault: true,
+      },
+      settings: {
+        migrations: { dir: '/tmp' },
+        migrationLock: migrationLock as any,
+      },
+    });
+
+  it('accepts undefined, booleans, and valid configuration objects', async () => {
+    for (const valid of [
+      undefined,
+      false,
+      true,
+      {},
+      { enabled: false },
+      { enabled: true, allowUnlocked: false, timeoutSeconds: 0 },
+      { timeoutSeconds: 30 },
+    ]) {
+      const db = createDbWithMigrationLock(valid);
+      await db.destroy();
+    }
+  });
+
+  it('rejects invalid top-level migrationLock values with quoted strings', () => {
+    expect(() => createDbWithMigrationLock('true')).toThrow(
+      'Invalid database setting "migrationLock": expected a boolean or configuration object, received "true"'
+    );
+    expect(() => createDbWithMigrationLock(null)).toThrow(
+      'Invalid database setting "migrationLock"'
+    );
+    expect(() => createDbWithMigrationLock([])).toThrow('Invalid database setting "migrationLock"');
+  });
+
+  it('rejects invalid nested migrationLock fields with quoted strings', () => {
+    expect(() => createDbWithMigrationLock({ enabled: 'true' })).toThrow(
+      'Invalid database setting "migrationLock.enabled": expected a boolean, received "true"'
+    );
+    expect(() => createDbWithMigrationLock({ allowUnlocked: 'false' })).toThrow(
+      'Invalid database setting "migrationLock.allowUnlocked": expected a boolean, received "false"'
+    );
+    expect(() => createDbWithMigrationLock({ timeoutSeconds: '30' })).toThrow(
+      'Invalid database setting "migrationLock.timeoutSeconds": expected a non-negative number of seconds, received "30"'
+    );
+    expect(() => createDbWithMigrationLock({ timeoutSeconds: -1 })).toThrow(
+      'Invalid database setting "migrationLock.timeoutSeconds"'
+    );
+    expect(() => createDbWithMigrationLock({ timeoutSeconds: Number.NaN })).toThrow(
+      'Invalid database setting "migrationLock.timeoutSeconds"'
+    );
   });
 });

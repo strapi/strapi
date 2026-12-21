@@ -24,16 +24,23 @@ module.exports = {
         down: () => Promise.resolve(),
       });
 
-      await Promise.all([
-        strapi.db.migrations.providers.internal.up(),
-        strapi.db.migrations.providers.internal.up(),
-      ]);
+      const previousMigrationLock = strapi.db.config.settings.migrationLock;
+      strapi.db.config.settings.migrationLock = true;
+      try {
+        await Promise.all([
+          strapi.db.migrations.providers.internal.up(),
+          strapi.db.migrations.providers.internal.up(),
+        ]);
+      } finally {
+        strapi.db.config.settings.migrationLock = previousMigrationLock;
+      }
 
       return { executions, maxActive };
     },
 
     async rejectConcurrentLockWhenTimeoutZero({ strapi }, { lockName }) {
       let secondRan = false;
+      let errorName = null;
       let errorMessage = null;
 
       await strapi.db.dialect.withMigrationLock(lockName, async () => {
@@ -46,11 +53,12 @@ module.exports = {
             { timeoutSeconds: 0 }
           );
         } catch (err) {
+          errorName = err instanceof Error ? err.name : null;
           errorMessage = err instanceof Error ? err.message : String(err);
         }
       });
 
-      return { secondRan, errorMessage };
+      return { secondRan, errorName, errorMessage };
     },
 
     async createIndexConcurrentlyUnderLock({ strapi }, { tableName, indexName, columnName }) {
@@ -63,23 +71,29 @@ module.exports = {
         releaseContender = resolve;
       });
 
-      const primary = strapi.db.dialect.withMigrationLock('strapi_migrations', async () => {
-        // Signal the contender to start polling while the lock is held.
-        releaseContender();
-        await sleep(50);
+      const primary = strapi.db.dialect
+        .withMigrationLock('strapi_migrations', async () => {
+          // Signal the contender to start polling while the lock is held.
+          releaseContender();
+          await sleep(50);
 
-        await strapi.db.connection.raw(
-          `CREATE INDEX CONCURRENTLY "${indexName}" ON "${tableName}" ("${columnName}")`
-        );
+          try {
+            await strapi.db.connection.raw(
+              `CREATE INDEX CONCURRENTLY "${indexName}" ON "${tableName}" ("${columnName}")`
+            );
 
-        const result = await strapi.db.connection.raw(
-          `SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND tablename = ? AND indexname = ?`,
-          [tableName, indexName]
-        );
-        created = result.rows.length === 1;
-
-        await strapi.db.connection.raw(`DROP INDEX CONCURRENTLY IF EXISTS "${indexName}"`);
-      });
+            const result = await strapi.db.connection.raw(
+              `SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND tablename = ? AND indexname = ?`,
+              [tableName, indexName]
+            );
+            created = result.rows.length === 1;
+          } finally {
+            await strapi.db.connection.raw(`DROP INDEX CONCURRENTLY IF EXISTS "${indexName}"`);
+          }
+        })
+        .finally(() => {
+          releaseContender();
+        });
 
       await contenderStarted;
       const contender = strapi.db.dialect.withMigrationLock(

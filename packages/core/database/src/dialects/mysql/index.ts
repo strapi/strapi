@@ -2,17 +2,16 @@ import type { Knex } from 'knex';
 
 import Dialect from '../dialect';
 import {
-  DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS,
-  DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS,
   DEFAULT_MYSQL_LOCK_KEEPALIVE_INTERVAL_MS,
   DEFAULT_MYSQL_LOCK_WAIT_TIMEOUT_SECONDS,
   MigrationLockConnectionLostError,
   MigrationLockTimeoutError,
   MigrationLockUnsupportedError,
+  createMigrationLockWaiter,
   getMysqlLockName,
+  normalizeMigrationLockOptions,
   parseMysqlLockResult,
   runWithPinnedConnectionLock,
-  sleep,
   type MigrationLockOptions,
 } from '../migration-lock';
 import MysqlSchemaInspector from './schema-inspector';
@@ -110,48 +109,99 @@ export default class MysqlDialect extends Dialect {
     return true;
   }
 
+  /**
+   * Rejects multi-node clusters where MySQL GET_LOCK is only node-local
+   * (Galera/PXC and multi-primary Group Replication) so Strapi fails open
+   * honestly (or fails closed when allowUnlocked is false).
+   */
+  private async assertSingleLockDomain(conn: unknown): Promise<void> {
+    let galeraClusterSize = 0;
+    try {
+      const [wsrepRows] = ((await this.db.connection
+        .raw("SHOW STATUS LIKE 'wsrep_cluster_size'")
+        .connection(conn)) ?? [[]]) as [Array<{ Value?: unknown }> | undefined];
+      const rawClusterSize = wsrepRows?.[0]?.Value;
+      const parsedClusterSize =
+        typeof rawClusterSize === 'number'
+          ? rawClusterSize
+          : Number.parseInt(String(rawClusterSize ?? ''), 10);
+      if (Number.isFinite(parsedClusterSize) && parsedClusterSize > 1) {
+        galeraClusterSize = parsedClusterSize;
+      }
+    } catch {
+      // Ignore permission errors or servers that do not expose wsrep status variables.
+    }
+
+    if (galeraClusterSize > 1) {
+      throw new MigrationLockUnsupportedError(
+        `MySQL GET_LOCK is not cluster-wide on multi-node Galera/PXC clusters (wsrep_cluster_size=${galeraClusterSize})`
+      );
+    }
+
+    // Use SHOW VARIABLES LIKE (returns 0 rows cleanly when GR is not installed,
+    // avoiding ER_UNKNOWN_SYSTEM_VARIABLE noise on standard MySQL/MariaDB), and
+    // only query performance_schema when multi-primary is active.
+    let grMultiPrimaryMembers = 0;
+    try {
+      const [grVarRows] = ((await this.db.connection
+        .raw("SHOW VARIABLES LIKE 'group_replication_single_primary_mode'")
+        .connection(conn)) ?? [[]]) as [Array<{ Value?: unknown }> | undefined];
+      const singlePrimary = grVarRows?.[0]?.Value;
+      const isMultiPrimary =
+        singlePrimary === 0 ||
+        singlePrimary === '0' ||
+        singlePrimary === false ||
+        String(singlePrimary ?? '').toUpperCase() === 'OFF';
+      if (isMultiPrimary) {
+        const [grMemberRows] = ((await this.db.connection
+          .raw(
+            "SELECT COUNT(*) AS online_members FROM performance_schema.replication_group_members WHERE MEMBER_STATE = 'ONLINE'"
+          )
+          .connection(conn)) ?? [[]]) as [Array<{ online_members?: unknown }> | undefined];
+        const rawOnlineMembers = grMemberRows?.[0]?.online_members;
+        const parsedOnlineMembers =
+          typeof rawOnlineMembers === 'number'
+            ? rawOnlineMembers
+            : Number.parseInt(String(rawOnlineMembers ?? ''), 10);
+        if (Number.isFinite(parsedOnlineMembers) && parsedOnlineMembers > 1) {
+          grMultiPrimaryMembers = parsedOnlineMembers;
+        }
+      }
+    } catch {
+      // Ignore when Group Replication or performance_schema is unavailable.
+    }
+
+    if (grMultiPrimaryMembers > 1) {
+      throw new MigrationLockUnsupportedError(
+        `MySQL GET_LOCK is not cluster-wide on multi-primary Group Replication clusters (online_members=${grMultiPrimaryMembers})`
+      );
+    }
+  }
+
   async withMigrationLock<T>(
     lockName: string,
     fn: () => Promise<T>,
     options?: MigrationLockOptions
   ): Promise<T> {
-    const rawTimeoutSeconds = options?.timeoutSeconds;
-    const timeoutSeconds =
-      typeof rawTimeoutSeconds === 'number' && Number.isFinite(rawTimeoutSeconds)
-        ? Math.max(0, rawTimeoutSeconds)
-        : undefined;
-    const rawPollIntervalMs = options?.pollIntervalMs ?? DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS;
-    const pollIntervalMs =
-      typeof rawPollIntervalMs === 'number' && Number.isFinite(rawPollIntervalMs)
-        ? Math.max(0, Math.floor(rawPollIntervalMs))
-        : DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS;
-    const rawWaitLogIntervalMs =
-      options?.waitLogIntervalMs ?? DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS;
-    const waitLogIntervalMs =
-      typeof rawWaitLogIntervalMs === 'number' && Number.isFinite(rawWaitLogIntervalMs)
-        ? Math.max(0, Math.floor(rawWaitLogIntervalMs))
-        : DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS;
-    const rawKeepAliveIntervalMs =
-      options?.keepAliveIntervalMs ?? DEFAULT_MYSQL_LOCK_KEEPALIVE_INTERVAL_MS;
-    const keepAliveIntervalMs =
-      typeof rawKeepAliveIntervalMs === 'number' && Number.isFinite(rawKeepAliveIntervalMs)
-        ? Math.min(
-            Math.max(1, Math.floor(rawKeepAliveIntervalMs)),
-            Math.floor((DEFAULT_MYSQL_LOCK_WAIT_TIMEOUT_SECONDS * 1000) / 3)
-          )
-        : DEFAULT_MYSQL_LOCK_KEEPALIVE_INTERVAL_MS;
+    const maxKeepAliveIntervalMs = Math.floor((DEFAULT_MYSQL_LOCK_WAIT_TIMEOUT_SECONDS * 1000) / 3);
+    const { timeoutSeconds, pollIntervalMs, waitLogIntervalMs, keepAliveIntervalMs } =
+      normalizeMigrationLockOptions(options, DEFAULT_MYSQL_LOCK_KEEPALIVE_INTERVAL_MS, {
+        minKeepAliveIntervalMs: 1,
+        maxKeepAliveIntervalMs,
+      });
     const fallbackDatabase = this.db.connection.client?.connectionSettings?.database ?? '';
     let mysqlLockName = getMysqlLockName(fallbackDatabase, lockName);
 
     // The wait belongs to the whole acquisition, not to one connection: a reconnect
     // keeps the same deadline and log cadence.
-    const waitStartedAt = Date.now();
-    let waitDeadline = Number.POSITIVE_INFINITY;
-    if (timeoutSeconds !== undefined) {
-      waitDeadline = timeoutSeconds <= 0 ? 0 : waitStartedAt + timeoutSeconds * 1000;
-    }
-    let nextLogAt =
-      waitLogIntervalMs > 0 ? waitStartedAt + waitLogIntervalMs : Number.POSITIVE_INFINITY;
+    const waiter = createMigrationLockWaiter({
+      db: this.db,
+      dialectName: 'MySQL',
+      lockName,
+      timeoutSeconds,
+      pollIntervalMs,
+      waitLogIntervalMs,
+    });
     // Once another instance has been seen holding the lock, a connection error means the
     // connection was lost while waiting, not that GET_LOCK is unsupported.
     let sawWaiting = false;
@@ -160,15 +210,10 @@ export default class MysqlDialect extends Dialect {
       this.db,
       {
         lockName,
+        allowUnlocked: options?.allowUnlocked,
         reconnectDelayMs: options?.reconnectDelayMs,
-        deadlineMs: timeoutSeconds !== undefined ? waitDeadline : undefined,
-        createTimeoutError:
-          timeoutSeconds !== undefined
-            ? () =>
-                new MigrationLockTimeoutError(
-                  `Timed out after ${timeoutSeconds}s waiting to acquire MySQL migration lock "${lockName}".`
-                )
-            : undefined,
+        deadlineMs: waiter.deadlineMs,
+        createTimeoutError: waiter.createTimeoutError,
         acquire: async (conn, hooks) => {
           try {
             const [dbRows] = (await this.db.connection
@@ -180,74 +225,7 @@ export default class MysqlDialect extends Dialect {
                 : fallbackDatabase;
             mysqlLockName = getMysqlLockName(activeDatabase, lockName);
 
-            // Galera / PXC clusters do not replicate GET_LOCK across nodes: even when the
-            // server accepts GET_LOCK instead of rejecting it (for example MariaDB Galera
-            // or PXC with pxc_strict_mode != ENFORCING), the lock is only node-local.
-            // Detect multi-node wsrep clusters so Strapi fails open honestly (or fails
-            // closed when allowUnlocked is false) instead of silently overlapping.
-            let galeraClusterSize = 0;
-            try {
-              const [wsrepRows] = (await this.db.connection
-                .raw("SHOW STATUS LIKE 'wsrep_cluster_size'")
-                .connection(conn)) as [Array<{ Value?: unknown }> | undefined];
-              const rawClusterSize = wsrepRows?.[0]?.Value;
-              const parsedClusterSize =
-                typeof rawClusterSize === 'number'
-                  ? rawClusterSize
-                  : Number.parseInt(String(rawClusterSize ?? ''), 10);
-              if (Number.isFinite(parsedClusterSize) && parsedClusterSize > 1) {
-                galeraClusterSize = parsedClusterSize;
-              }
-            } catch {
-              // Ignore permission errors or servers that do not expose wsrep status variables.
-            }
-
-            if (galeraClusterSize > 1) {
-              throw new MigrationLockUnsupportedError(
-                `MySQL GET_LOCK is not cluster-wide on multi-node Galera/PXC clusters (wsrep_cluster_size=${galeraClusterSize})`
-              );
-            }
-
-            // MySQL Group Replication / InnoDB Cluster in multi-primary mode also keeps
-            // GET_LOCK member-local (certification ignores named locks) and does not expose
-            // wsrep status variables. Use SHOW VARIABLES LIKE (returns 0 rows cleanly when
-            // GR is not installed, avoiding ER_UNKNOWN_SYSTEM_VARIABLE noise on standard
-            // MySQL/MariaDB), and only query performance_schema when multi-primary is active.
-            let grMultiPrimaryMembers = 0;
-            try {
-              const [grVarRows] = (await this.db.connection
-                .raw("SHOW VARIABLES LIKE 'group_replication_single_primary_mode'")
-                .connection(conn)) as [Array<{ Value?: unknown }> | undefined];
-              const singlePrimary = grVarRows?.[0]?.Value;
-              const isMultiPrimary =
-                singlePrimary === 0 ||
-                singlePrimary === '0' ||
-                singlePrimary === false ||
-                String(singlePrimary ?? '').toUpperCase() === 'OFF';
-              if (isMultiPrimary) {
-                const [grMemberRows] = (await this.db.connection
-                  .raw(
-                    "SELECT COUNT(*) AS online_members FROM performance_schema.replication_group_members WHERE MEMBER_STATE = 'ONLINE'"
-                  )
-                  .connection(conn)) as [Array<{ online_members?: unknown }> | undefined];
-                const rawOnlineMembers = grMemberRows?.[0]?.online_members;
-                const parsedOnlineMembers =
-                  typeof rawOnlineMembers === 'number'
-                    ? rawOnlineMembers
-                    : Number.parseInt(String(rawOnlineMembers ?? ''), 10);
-                if (Number.isFinite(parsedOnlineMembers) && parsedOnlineMembers > 1) {
-                  grMultiPrimaryMembers = parsedOnlineMembers;
-                }
-              }
-            } catch {
-              // Ignore when Group Replication or performance_schema is unavailable.
-            }
-
-            if (grMultiPrimaryMembers > 1) {
-              throw new MigrationLockUnsupportedError(
-                `MySQL GET_LOCK is not cluster-wide on multi-primary Group Replication clusters (online_members=${grMultiPrimaryMembers})`
-              );
-            }
+            await this.assertSingleLockDomain(conn);
 
             // Set a bounded session wait_timeout (90s) so dead hosts without FIN/RST
             // release the lock promptly instead of waiting for the 8h default, while
@@ -264,11 +242,11 @@ export default class MysqlDialect extends Dialect {
             let lockAcquired = false;
 
             while (!lockAcquired) {
-              const [rows] = (await this.db.connection
+              const [rows] = ((await this.db.connection
                 .raw('SELECT GET_LOCK(?, 0) AS acquired, @@global.read_only AS read_only', [
                   mysqlLockName,
                 ])
-                .connection(conn)) as [
+                .connection(conn)) ?? [[]]) as [
                 Array<{ acquired?: unknown; read_only?: unknown }> | undefined,
               ];
 
@@ -301,27 +279,7 @@ export default class MysqlDialect extends Dialect {
               if (result === 0) {
                 sawWaiting = true;
                 hooks.onWaiting();
-
-                const now = Date.now();
-                if (timeoutSeconds !== undefined && (timeoutSeconds <= 0 || now >= waitDeadline)) {
-                  throw new MigrationLockTimeoutError(
-                    `Timed out after ${timeoutSeconds}s waiting to acquire MySQL migration lock "${lockName}".`
-                  );
-                }
-
-                if (now >= nextLogAt) {
-                  const waitedSeconds = Math.floor((now - waitStartedAt) / 1000);
-                  this.db.logger?.info(
-                    `Waiting for MySQL migration lock "${lockName}" (${waitedSeconds}s elapsed)...`
-                  );
-                  nextLogAt = now + waitLogIntervalMs;
-                }
-
-                const sleepMs =
-                  timeoutSeconds === undefined
-                    ? pollIntervalMs
-                    : Math.min(pollIntervalMs, Math.max(0, waitDeadline - now));
-                await sleep(sleepMs);
+                await waiter.waitForNextPoll();
                 continue;
               }
 
@@ -331,10 +289,12 @@ export default class MysqlDialect extends Dialect {
                 )}).`
               );
             }
-
-            return true;
           } catch (error) {
-            if (sawWaiting && !(error instanceof MigrationLockTimeoutError)) {
+            if (
+              sawWaiting &&
+              !(error instanceof MigrationLockTimeoutError) &&
+              !(error instanceof MigrationLockUnsupportedError)
+            ) {
               throw new MigrationLockConnectionLostError(lockName, error);
             }
             throw error;
@@ -344,9 +304,9 @@ export default class MysqlDialect extends Dialect {
           intervalMs: keepAliveIntervalMs,
           timeoutMs: 80_000,
           ping: async (conn) => {
-            const [rows] = (await this.db.connection
+            const [rows] = ((await this.db.connection
               .raw('SELECT IS_USED_LOCK(?) = CONNECTION_ID() AS held', [mysqlLockName])
-              .connection(conn)) as [Array<{ held?: unknown }> | undefined];
+              .connection(conn)) ?? [[]]) as [Array<{ held?: unknown }> | undefined];
             const held = parseMysqlLockResult(rows?.[0]?.held);
 
             if (held !== 1) {
