@@ -784,6 +784,7 @@ interface AssetPluginFieldsProps {
   disabled: boolean;
 }
 
+// TODO: try to use one shared plugin component for every host form (users, roles, tokens, releases, folders, files) (see PR #29230 review)
 /**
  * The fields plugins add with the `upload-file` form. Each one gets the folder picked in Location,
  * which can change before save.
