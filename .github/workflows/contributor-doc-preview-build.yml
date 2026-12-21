@@ -1,0 +1,60 @@
+name: 'Contributor doc preview: build'
+
+# Builds the contributor docs for a pull request, with read-only permissions and no secrets.
+# The PR code is not trusted, so this workflow only uploads the static site as an artifact.
+# contributor-doc-preview-deploy.yml deploys it to Vercel after an internal member approves
+# the `contributor-docs-preview` environment.
+on:
+  pull_request:
+    paths:
+      - 'docs/**'
+      - 'packages/**/package.json'
+      - '.github/workflows/contributor-doc-preview-*.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: contributor-doc-preview-build-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: docs
+
+jobs:
+  build:
+    name: 'Build contributor doc'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history for the "last updated" date on doc pages
+          persist-credentials: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      - name: Build website
+        run: yarn build
+
+      - name: Prepare preview artifact
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/preview"
+          cp -R build "$RUNNER_TEMP/preview/site"
+          echo "$PR_NUMBER" > "$RUNNER_TEMP/preview/pr-number"
+
+      - name: Upload preview artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: contributor-doc-preview
+          path: ${{ runner.temp }}/preview
+          include-hidden-files: true
+          retention-days: 7
