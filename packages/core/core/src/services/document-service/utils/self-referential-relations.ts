@@ -577,5 +577,5 @@ const sync = async (
   });
 };
 
-export { load, sync };
+export { getComponentsPopulate, load, sync };
 export type { DatabaseTransaction };

@@ -25,6 +25,7 @@ import { createEventManager } from './events';
 import * as unidirectionalRelations from './utils/unidirectional-relations';
 import * as bidirectionalRelations from './utils/bidirectional-relations';
 import * as selfReferentialRelations from './utils/self-referential-relations';
+import * as copiedSelfRelations from './utils/copied-self-relations';
 import * as inverseMorphRelations from './utils/inverse-morph-relations';
 import entityValidator from '../entity-validator';
 import { addFirstPublishedAtToDraft, filterDataFirstPublishedAt } from './first-published-at';
@@ -610,10 +611,21 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
           { status: 'draft', strategy: 'fill' }
         );
 
+        const selfRelations = copiedSelfRelations.find(uid, documentId, mergedData);
+
         updatedDraft = await entries.create({
           ...queryParams,
-          data: mergedData,
+          data: copiedSelfRelations.omit(mergedData, selfRelations),
         });
+
+        if (selfRelations.length > 0) {
+          await copiedSelfRelations.restore(uid, updatedDraft, mergedData, selfRelations, {
+            locale: queryParams.locale,
+            status: queryParams.status,
+          });
+          [updatedDraft] = await readBack([updatedDraft], queryParams, queryParams.status);
+        }
+
         emitEvent('entry.create', updatedDraft);
       }
     }
@@ -740,11 +752,13 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
     // each publish loads components on this transaction's connection.
     const publishedEntries: any[] = [];
     const entriesToPublish: any[] = [];
+    let hasCopiedSelfRelations = false;
     for (const draft of updatedDraft) {
       const isFirstPublishForLocale = !publishedLocales.has(draft.locale);
       const hasPublishedSibling = [...publishedLocales].some((locale) => locale !== draft.locale);
 
       let entryToPublish = draft;
+      let selfRelations: copiedSelfRelations.SelfRelation[] = [];
       if (
         hasDraftAndPublish &&
         isFirstPublishForLocale &&
@@ -755,10 +769,26 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
           status: 'published',
           strategy: 'replace',
         });
+        // The self-relations of the draft's own components are handled by selfRelationsToSync
+        selfRelations = copiedSelfRelations.find(
+          uid,
+          documentId,
+          pick(entryToPublish, strapi.localization.getNonLocalizedAttributes(contentType))
+        );
       }
 
+      const publishedEntry: any = await entries.publish(entryToPublish, queryParams);
       entriesToPublish.push(entryToPublish);
-      publishedEntries.push(await entries.publish(entryToPublish, queryParams));
+      publishedEntries.push(publishedEntry);
+
+      if (selfRelations.length > 0) {
+        hasCopiedSelfRelations = true;
+        await copiedSelfRelations.restore(uid, publishedEntry, entryToPublish, selfRelations, {
+          locale: draft.locale,
+          status: 'published',
+          allowMissingId: true,
+        });
+      }
     }
 
     await inverseMorphRelations.sync(uid, documentId, oldPublishedVersions, inverseMorphLinks);
@@ -788,7 +818,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
     // before the re-point and self-relation restore above: read them again so the response
     // lists the links they own
     const entriesToReturn =
-      inverseMorphLinks.length > 0 || selfRelationsToSync.length > 0
+      inverseMorphLinks.length > 0 || selfRelationsToSync.length > 0 || hasCopiedSelfRelations
         ? await readBack(publishedEntries, queryParams, 'published')
         : publishedEntries;
 
@@ -930,7 +960,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
   async function readBack(
     entriesToRead: Array<{ id: Data.ID }>,
     queryParams: object,
-    status: 'draft' | 'published'
+    status?: 'draft' | 'published'
   ): Promise<Modules.Documents.AnyDocument[]> {
     const selectionQuery = transformParamsToQuery(
       uid,
