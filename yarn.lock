@@ -8102,13 +8102,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@scarf/scarf@npm:=1.4.0":
-  version: 1.4.0
-  resolution: "@scarf/scarf@npm:1.4.0"
-  checksum: 10c0/332118bb488e7a70eaad068fb1a33f016d30442fb0498b37a80cb425c1e741853a5de1a04dce03526ed6265481ecf744aa6e13f072178d19e6b94b19f623ae1c
-  languageName: node
-  linkType: hard
-
 "@sendgrid/client@npm:^8.1.5":
   version: 8.1.6
   resolution: "@sendgrid/client@npm:8.1.6"
@@ -9778,7 +9771,7 @@ __metadata:
     react-intl: "npm:6.6.2"
     react-router-dom: "npm:6.30.6"
     styled-components: "npm:6.4.1"
-    swagger-ui-dist: "npm:5.36.0"
+    swagger-ui-dist: "npm:4.19.0"
     vitest: "catalog:"
     vitest-config: "npm:5.67.0"
     yaml: "npm:2.9.1"
@@ -27485,12 +27478,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"swagger-ui-dist@npm:5.36.0":
-  version: 5.36.0
-  resolution: "swagger-ui-dist@npm:5.36.0"
-  dependencies:
-    "@scarf/scarf": "npm:=1.4.0"
-  checksum: 10c0/f71691a04aa776c55679b016c9b101295c287cbf8d26be581c43a782a2a6f73d2d6d013648817834c3d29eaeb9fe1d777cb0655e4b21dd8361545dff4dc382fd
+"swagger-ui-dist@npm:4.19.0":
+  version: 4.19.0
+  resolution: "swagger-ui-dist@npm:4.19.0"
+  checksum: 10c0/6ef1ff8dcf304575b069a4906a12ac113e99349a0be7a7178acaac6a96b70d6a68248931de27283fed58fd50c6af2d57c79de68e72daa72f2467f03699fb9594
   languageName: node
   linkType: hard
 

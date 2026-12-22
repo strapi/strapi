@@ -76,7 +76,7 @@
     "lodash": "4.18.1",
     "path-to-regexp": "8.4.2",
     "react-intl": "6.6.2",
-    "swagger-ui-dist": "5.36.0",
+    "swagger-ui-dist": "4.19.0",
     "yaml": "2.9.1",
     "yup": "0.32.9"
   },
