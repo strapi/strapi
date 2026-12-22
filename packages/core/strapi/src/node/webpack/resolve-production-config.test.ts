@@ -419,7 +419,13 @@ describe('Webpack admin configuration', () => {
             plugins: hmrPlugins,
           },
           (error, result) => {
-            compiler.close(() => (error ? reject(error) : resolve(result)));
+            // webpack returns no compiler when the configuration is invalid
+            if (error || !compiler) {
+              reject(error ?? new Error('webpack did not create a compiler'));
+              return;
+            }
+
+            compiler.close((closeError) => (closeError ? reject(closeError) : resolve(result)));
           }
         );
       });
