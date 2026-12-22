@@ -1,3 +1,5 @@
+import * as React from 'react';
+
 import { WarningCircle } from '@strapi/icons';
 import { styled } from 'styled-components';
 
@@ -21,8 +23,13 @@ const StyledWarning = styled(WarningCircle)<{ $neutral?: boolean; $primary?: boo
  * not publish it. `neutral` greys it, for a dialog whose action is not available yet; `primary`
  * swaps the red for the primary colour, for a dialog whose action is not negative.
  */
-const ConfirmDialogIcon = ({ neutral, primary }: { neutral?: boolean; primary?: boolean }) => (
-  <StyledWarning $neutral={neutral} $primary={primary} />
+const ConfirmDialogIcon = ({
+  neutral,
+  primary,
+  ...props
+}: React.SVGProps<SVGSVGElement> & { neutral?: boolean; primary?: boolean }) => (
+  // The rest of the props carry what `Dialog.Body` sets on its icon, such as its size.
+  <StyledWarning {...props} $neutral={neutral} $primary={primary} />
 );
 
 export { ConfirmDialogIcon };
