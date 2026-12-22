@@ -69,17 +69,24 @@ const addTo = <K, V>(map: Map<K, V[]>, key: K, value: V) => {
 };
 
 /**
- * Runs `find` on batches of `ids` and concatenates the results. Ids are bound as query parameters,
- * so each batch stays well below the bind parameter limit of every supported database.
+ * Splits `ids` into batches. Ids are bound as query parameters, so each batch stays well below the
+ * bind parameter limit of every supported database.
  */
-const findInBatches = async <T, R>(ids: T[], find: (batch: T[]) => PromiseLike<R[]>) => {
+const toBatches = <T>(ids: T[]): T[][] => {
   const batches: T[][] = [];
 
   for (let start = 0; start < ids.length; start += BATCH_SIZE) {
     batches.push(ids.slice(start, start + BATCH_SIZE));
   }
 
-  const results: R[][] = await async.map(batches, find, { concurrency: BATCH_CONCURRENCY });
+  return batches;
+};
+
+/** Runs `find` on batches of `ids` and concatenates the results */
+const findInBatches = async <T, R>(ids: T[], find: (batch: T[]) => PromiseLike<R[]>) => {
+  const results: R[][] = await async.map(toBatches(ids), find, {
+    concurrency: BATCH_CONCURRENCY,
+  });
 
   return results.flat();
 };
@@ -612,10 +619,11 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
         });
       }
 
-      await findInBatches(fileIds, async (batch) => {
-        await assertCanReadFiles({ id: { $in: batch } }, batch.length);
-        return [];
-      });
+      await async.map(
+        toBatches(fileIds),
+        (batch: Data.ID[]) => assertCanReadFiles({ id: { $in: batch } }, batch.length),
+        { concurrency: BATCH_CONCURRENCY }
+      );
 
       // In the order of the request
       const byId = <T extends { id: Data.ID }>(rows: T[]) =>
