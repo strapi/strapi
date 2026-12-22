@@ -11,7 +11,7 @@ import {
 import { collectAdminOptimizeDepsExclude } from '../core/admin-vite-optimize-exclude';
 import { isDesignSystemLinked } from '../core/linked-packages';
 import { loadStrapiMonorepo } from '../core/monorepo';
-import { getMonorepoAliases } from '../core/aliases';
+import { getMonorepoAliases, mergeMonorepoAliases } from '../core/aliases';
 import type { BuildContext } from '../create-build-context';
 import { buildFilesPlugin } from './plugins';
 
@@ -118,7 +118,6 @@ const resolveBaseConfig = async (ctx: BuildContext): Promise<InlineConfig> => {
               'lodash/has',
               'lodash/isNil',
               'lodash/locale',
-              'lodash/map',
               'lodash/mapValues',
               'lodash/pull',
               'lodash/size',
@@ -200,10 +199,7 @@ const resolveDevelopmentConfig = async (ctx: BuildContext): Promise<InlineConfig
     mode: 'development',
     resolve: {
       ...baseConfig.resolve,
-      alias: {
-        ...baseConfig.resolve?.alias,
-        ...getMonorepoAliases({ monorepo }),
-      },
+      alias: mergeMonorepoAliases(buildAdminViteResolveAliases(), getMonorepoAliases({ monorepo })),
     },
     server: {
       cors: false,

@@ -43,18 +43,18 @@ const WorkflowAttributes = ({ canUpdate = true }: WorkflowAttributesProps) => {
           disabled={!canUpdate}
           label={formatMessage({
             id: 'Settings.review-workflows.workflow.name.label',
-            defaultMessage: 'Workflow Name',
+            defaultMessage: 'Workflow name',
           })}
           name="name"
           required
-          type="text"
+          type="string"
         />
       </Grid.Item>
       <Grid.Item col={6} xs={12} direction="column" alignItems="stretch">
-        <ContentTypesSelector disabled={!canUpdate} />
-      </Grid.Item>
-      <Grid.Item col={6} xs={12} direction="column" alignItems="stretch">
         <StageSelector disabled={!canUpdate} />
+      </Grid.Item>
+      <Grid.Item col={12} direction="column" alignItems="stretch">
+        <ContentTypesSelector disabled={!canUpdate} />
       </Grid.Item>
     </Grid.Root>
   );
@@ -105,21 +105,12 @@ const ContentTypesSelector = ({ disabled }: ContentTypesSelectorProps) => {
       <Field.Label>
         {formatMessage({
           id: 'Settings.review-workflows.workflow.contentTypes.label',
-          defaultMessage: 'Associated to',
+          defaultMessage: 'Applies to',
         })}
       </Field.Label>
       <MultiSelect
-        customizeContent={(value) =>
-          formatMessage(
-            {
-              id: 'Settings.review-workflows.workflow.contentTypes.displayValue',
-              defaultMessage:
-                '{count} {count, plural, one {content type} other {content types}} selected',
-            },
-            { count: value?.length }
-          )
-        }
         disabled={isDisabled}
+        withTags
         onChange={(values) => {
           onChange('contentTypes', values);
         }}
@@ -170,7 +161,7 @@ const ContentTypesSelector = ({ disabled }: ContentTypesSelectorProps) => {
                   ) ?? {};
 
                 return (
-                  <NestedOption key={child.value} value={child.value}>
+                  <NestedOption key={child.value} value={child.value} textValue={child.label}>
                     <Typography>
                       {
                         // @ts-expect-error - formatMessage options doesn't expect to be a React component but that's what we need actually for the <i> and <em> components
@@ -236,8 +227,7 @@ const StageSelector = ({ disabled }: StageSelectorProps) => {
       name="stageRequiredToPublish"
       hint={formatMessage({
         id: 'settings.review-workflows.workflow.stageRequiredToPublish.hint',
-        defaultMessage:
-          'Prevents entries from being published if they are not at the required stage.',
+        defaultMessage: 'Entries can only be published from this stage.',
       })}
     >
       <Field.Label>

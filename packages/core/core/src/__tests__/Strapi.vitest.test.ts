@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import Strapi from '../Strapi';
 import * as utils from '../utils';
+import { areDatabaseModelsBuilt } from '../registries/database-models';
 
 describe('Strapi.destroy', () => {
   afterEach(() => {
@@ -161,5 +162,40 @@ describe('Strapi.bootstrap', () => {
 
     expect(transform).not.toHaveBeenCalled();
     expect(db.init).not.toHaveBeenCalled();
+  });
+
+  it('marks the database models built before it initializes the database', async () => {
+    const instance = Object.create(Strapi.prototype) as Strapi;
+    const extraModels = [{ uid: 'plugin::foo.job', singularName: 'job', tableName: 'jobs' }];
+    const modelsBuiltAtInit: boolean[] = [];
+    const db = {
+      metadata: { identifiers: {} },
+      init: vi.fn(async () => {
+        modelsBuiltAtInit.push(areDatabaseModelsBuilt(instance));
+        // Stops the bootstrap: the rest of it is out of this test's scope
+        throw new Error('stop after db.init');
+      }),
+    };
+    const services = {
+      config: { get: vi.fn() },
+      'content-types': { getAll: () => ({}) },
+      components: { getAll: () => ({}) },
+      db,
+      models: { get: () => extraModels },
+    };
+
+    Object.defineProperties(instance, {
+      components: { value: {} },
+      contentTypes: { value: {} },
+    });
+    Object.assign(instance, {
+      configureGlobalProxy: vi.fn(),
+      get: vi.fn((name: keyof typeof services) => services[name]),
+    });
+
+    expect(areDatabaseModelsBuilt(instance)).toBe(false);
+    await expect(instance.bootstrap()).rejects.toThrow('stop after db.init');
+    expect(db.init).toHaveBeenCalledWith({ models: extraModels });
+    expect(modelsBuiltAtInit).toEqual([true]);
   });
 });

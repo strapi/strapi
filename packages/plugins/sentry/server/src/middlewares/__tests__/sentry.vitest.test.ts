@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import * as Sentry from '@sentry/node';
 import type { Core } from '@strapi/strapi';
 
 import sentryMiddleware from '../sentry';
@@ -11,7 +12,7 @@ const setup = () => {
   const scope = { addEventProcessor: vi.fn(), setTag: vi.fn() };
   const sentryService = {
     init: vi.fn(),
-    getInstance: vi.fn(() => ({ Handlers: { parseRequest: vi.fn() } })),
+    getInstance: vi.fn(() => Sentry),
     sendError: vi.fn((_error: Error, configureScope: (s: typeof scope) => void) => {
       configureScope(scope);
     }),
@@ -52,5 +53,41 @@ describe('Sentry middleware', () => {
     expect(sentryService.sendError).toHaveBeenCalledWith(error, expect.any(Function));
     expect(scope.setTag).toHaveBeenCalledWith('strapi_version', STRAPI_VERSION);
     expect(scope.setTag).toHaveBeenCalledWith('transaction', 'GET /api/articles');
+  });
+
+  it('adds only the method and path of the request to the event', async () => {
+    const { scope, getMiddleware } = setup();
+    const ctx = {
+      method: 'POST',
+      path: '/api/auth/local',
+      origin: 'http://localhost:1337',
+      _matchedRoute: '/api/auth/local',
+      request: {
+        method: 'POST',
+        url: '/api/auth/local?lang=en',
+        originalUrl: '/api/auth/local?lang=en',
+        protocol: 'http',
+        hostname: 'localhost:1337',
+        query: { lang: 'en' },
+        headers: {
+          host: 'localhost:1337',
+          authorization: 'Bearer abc',
+          cookie: 'koa.sess=xyz',
+        },
+        body: { identifier: 'editor@example.com', password: 'example-password' },
+      },
+    };
+
+    await expect(
+      getMiddleware()(ctx, async () => {
+        throw new Error('boom');
+      })
+    ).rejects.toThrow('boom');
+
+    const processEvent = scope.addEventProcessor.mock.calls[0][0];
+    const event = processEvent({});
+
+    expect(event.request).toEqual({ method: 'POST', url: 'http://localhost:1337/api/auth/local' });
+    expect(event.user).toBeUndefined();
   });
 });

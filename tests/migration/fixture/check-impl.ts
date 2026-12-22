@@ -514,7 +514,9 @@ async function verifyMigrationFixAtDbLevel(strapi: Strapi): Promise<CheckLines> 
             logoCmpCol = jt.inverseJoinColumn.name;
             break;
           }
-        } catch (_) {}
+        } catch {
+          // meta.get throws for an unknown uid; try the other spelling
+        }
       }
       if (!headerLogoJoinTable) {
         out.push('  Morph (shared.logo under relation-dp): skipped (no header logo join table).');

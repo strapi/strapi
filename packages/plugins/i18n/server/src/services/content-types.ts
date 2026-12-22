@@ -16,11 +16,32 @@ const hasLocalizedOption = (modelOrAttribute: any) => {
   return get(modelOrAttribute, 'pluginOptions.i18n.localized') === true;
 };
 
-const getValidLocale = async (locale: any) => {
+const getValidLocale = async (locale: unknown) => {
   const localesService = getService('locales');
 
   if (locale == null) {
     return localesService.getDefaultLocale();
+  }
+
+  // Bulk actions send a list of locale codes
+  if (Array.isArray(locale)) {
+    if (locale.length === 0 || !locale.every((code) => typeof code === 'string')) {
+      throw new ApplicationError('Locale not found');
+    }
+
+    const existingCodes = new Set(
+      ((await localesService.find()) ?? []).map(({ code }: { code: string }) => code)
+    );
+
+    if (!locale.every((code) => existingCodes.has(code))) {
+      throw new ApplicationError('Locale not found');
+    }
+
+    return locale;
+  }
+
+  if (typeof locale !== 'string') {
+    throw new ApplicationError('Locale not found');
   }
 
   const foundLocale = await localesService.findByCode(locale);

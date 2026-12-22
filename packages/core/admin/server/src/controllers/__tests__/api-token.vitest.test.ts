@@ -2,9 +2,7 @@ import { describe, test, expect, vi } from 'vitest';
 import { errors } from '@strapi/utils';
 import { omit } from 'lodash';
 
-// @ts-expect-error - types are not generated for this file
-// eslint-disable-next-line import/no-relative-packages
-import createContext from '../../../../../../../tests/helpers/create-context';
+import createContext from 'unit-test-utils/create-context';
 import constants from '../../services/constants';
 import apiTokenController from '../api-token';
 
@@ -329,10 +327,10 @@ describe('API Token Controller', () => {
       expect(deleted).toHaveBeenCalledWith({ data: token });
     });
 
-    test('Does not return an error if the resource does not exists', async () => {
+    test('Returns 404 when no content-api token has this id', async () => {
       const revoke = vi.fn().mockResolvedValue(null);
-      const deleted = vi.fn();
-      const ctx = createContext({ params: { id: token.id } }, { deleted });
+      const notFound = vi.fn();
+      const ctx = createContext({ params: { id: token.id } }, { notFound });
 
       global.strapi = {
         admin: {
@@ -347,7 +345,7 @@ describe('API Token Controller', () => {
       await apiTokenController.revoke(ctx as any);
 
       expect(revoke).toHaveBeenCalledWith(token.id);
-      expect(deleted).toHaveBeenCalledWith({ data: null });
+      expect(notFound).toHaveBeenCalledWith('API Token not found');
     });
   });
 

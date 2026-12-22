@@ -1,6 +1,7 @@
 import * as React from 'react';
 
 import { fireEvent, render, screen, waitFor } from '@tests/utils';
+import { createIntl } from 'react-intl';
 
 const mockCreate = jest.fn();
 const mockUpdateDocument = jest.fn();
@@ -11,9 +12,12 @@ const mockResetForm = jest.fn();
 const mockCountDraftRelations = jest.fn();
 const mockUseDraftRelationCountQuery = jest.fn();
 const mockDiscard = jest.fn();
+const mockUnpublish = jest.fn();
+let mockIsDocumentActionLoading = false;
 const mockFetchDraftDocument = jest.fn();
 const mockNavigate = jest.fn();
 const mockParams: { id?: string } = {};
+const mockDocumentParams = {};
 let mockIsRelationModalContext = true;
 let mockIsAnyRelationModalOpen = false;
 let parentInitialFormValues: Record<string, unknown> | undefined;
@@ -72,7 +76,8 @@ jest.mock('../../../../hooks/useDocumentActions', () => ({
     update: mockUpdateDocument,
     publish: mockPublish,
     discard: mockDiscard,
-    isLoading: false,
+    unpublish: mockUnpublish,
+    isLoading: mockIsDocumentActionLoading,
   }),
 }));
 jest.mock('../../../../hooks/useDocument', () => ({
@@ -93,7 +98,7 @@ jest.mock('../../../../hooks/useDocumentContext', () => ({
       documentId: undefined,
       model: 'api::child.child',
       collectionType: 'collection-types',
-      params: {},
+      params: mockDocumentParams,
     },
   }),
 }));
@@ -130,14 +135,145 @@ jest.mock('../FormInputs/Relations/RelationModal', () => ({
   },
 }));
 
+import enTranslations from '../../../../translations/en.json';
 import {
   DiscardAction,
+  DEFAULT_ACTIONS,
   DocumentActions,
   DocumentActionsMenu,
   openPublishConfirmDialog,
   PublishAction,
   UpdateAction,
 } from '../DocumentActions';
+
+describe('Unpublish confirmation loading', () => {
+  const UnpublishHarness = () => {
+    const UnpublishAction = DEFAULT_ACTIONS.find((action) => action.type === 'unpublish')!;
+    const action = UnpublishAction({
+      activeTab: 'draft',
+      documentId: 'child',
+      model: 'api::child.child',
+      collectionType: 'collection-types',
+      meta: { availableStatus: [], availableLocales: [] },
+      document: { documentId: 'child', id: 1, status: 'modified' },
+    });
+
+    return action ? <DocumentActionsMenu actions={[{ id: 'unpublish', ...action }]} /> : null;
+  };
+
+  afterEach(() => {
+    mockIsDocumentActionLoading = false;
+  });
+
+  it('disables confirmation while unpublishing and enables it again after settling', async () => {
+    const { user, rerender } = render(<UnpublishHarness />);
+    await user.click(screen.getByRole('button', { name: 'More document actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Unpublish' }));
+    expect(screen.getByRole('button', { name: 'Confirm' })).toBeEnabled();
+
+    mockIsDocumentActionLoading = true;
+    rerender(<UnpublishHarness />);
+    expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled();
+
+    mockIsDocumentActionLoading = false;
+    rerender(<UnpublishHarness />);
+    expect(screen.getByRole('button', { name: 'Confirm' })).toBeEnabled();
+  });
+});
+
+describe.each(['button', 'menu'] as const)(
+  'Confirmation guard through a document action %s',
+  (source) => {
+    it('submits once for two immediate clicks and can be opened again', async () => {
+      let complete!: () => void;
+      const operation = new Promise<void>((resolve) => {
+        complete = resolve;
+      });
+      const onConfirm = jest.fn(() => operation);
+      const actions = [
+        {
+          id: 'test',
+          label: 'Test action',
+          dialog: { type: 'dialog' as const, title: 'Confirmation', onConfirm },
+        },
+      ];
+      const { user } = render(
+        source === 'menu' ? (
+          <DocumentActionsMenu actions={actions} />
+        ) : (
+          <DocumentActions actions={actions} />
+        )
+      );
+      const openDialog = async () => {
+        if (source === 'menu') {
+          await user.click(screen.getByRole('button', { name: 'More document actions' }));
+          await user.click(screen.getByRole('menuitem', { name: 'Test action' }));
+        } else {
+          await user.click(screen.getByRole('button', { name: 'Test action' }));
+        }
+      };
+
+      await openDialog();
+      const confirm = screen.getByRole('button', { name: 'Confirm' });
+      fireEvent.click(confirm);
+      fireEvent.click(confirm);
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+
+      complete();
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+      await openDialog();
+      await user.click(screen.getByRole('button', { name: 'Confirm' }));
+      expect(onConfirm).toHaveBeenCalledTimes(2);
+    });
+
+    it('shows a pending action as loading when its dialog is cancelled and reopened', async () => {
+      let complete!: () => void;
+      const operation = new Promise<void>((resolve) => {
+        complete = resolve;
+      });
+      const onConfirm = jest.fn(() => operation);
+      // Like a plugin's bulk action: an async onConfirm and no `loading` of its own.
+      const actions = [
+        {
+          id: 'test',
+          label: 'Test action',
+          dialog: { type: 'dialog' as const, title: 'Confirmation', onConfirm },
+        },
+      ];
+      const { user } = render(
+        source === 'menu' ? (
+          <DocumentActionsMenu actions={actions} />
+        ) : (
+          <DocumentActions actions={actions} />
+        )
+      );
+      const openDialog = async () => {
+        if (source === 'menu') {
+          await user.click(screen.getByRole('button', { name: 'More document actions' }));
+          await user.click(screen.getByRole('menuitem', { name: 'Test action' }));
+        } else {
+          await user.click(screen.getByRole('button', { name: 'Test action' }));
+        }
+      };
+
+      await openDialog();
+      await user.click(screen.getByRole('button', { name: 'Confirm' }));
+      expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled();
+
+      await user.click(screen.getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+      await openDialog();
+      // The first operation still runs: Confirm must not look like it would start another one.
+      expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled();
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+
+      complete();
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+      await openDialog();
+      expect(screen.getByRole('button', { name: 'Confirm' })).toBeEnabled();
+    });
+  }
+);
 
 const ActionHarness = ({ Action, label }: { Action: typeof UpdateAction; label: string }) => {
   const action = Action({
@@ -728,6 +864,89 @@ describe('draft relations count fetching', () => {
     render(<ActionHarness Action={PublishAction} label="Publish child" />);
 
     expect(mockCountDraftRelations).not.toHaveBeenCalled();
+  });
+});
+
+describe('PublishAction draft relations warning', () => {
+  const PublishHarness = () => {
+    const action = PublishAction({
+      activeTab: 'draft',
+      documentId: 'child',
+      model: 'api::child.child',
+      collectionType: 'collection-types',
+      meta: { availableStatus: [], availableLocales: [] },
+      document: { documentId: 'child', id: 1, status: 'draft' },
+    });
+
+    return action ? <DocumentActions actions={[{ id: 'publish', ...action }]} /> : null;
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockIsRelationModalContext = false;
+  });
+
+  afterEach(() => {
+    mockIsRelationModalContext = true;
+  });
+
+  const openPublishDialog = async (counts: {
+    unpublishedRelations: number;
+    draftM2mLinks: number;
+  }) => {
+    mockCountDraftRelations.mockResolvedValue({ data: counts });
+
+    const { user } = render(<PublishHarness />);
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'Publish' }));
+
+    return screen.getByRole('alertdialog');
+  };
+
+  const unpublishedRelationsText = {
+    1: 'This entry is related to 1 draft entry. That relation will not be included in the published version. Once that entry is published, you may need to republish this entry to include it. To republish, first make a change to this entry.',
+    2: 'This entry is related to 2 draft entries. Those relations will not be included in the published version. Once those entries are published, you may need to republish this entry to include them. To republish, first make a change to this entry.',
+  } as const;
+
+  it.each([1, 2] as const)(
+    'explains how to include %i unpublished relations later',
+    async (count) => {
+      const dialog = await openPublishDialog({ unpublishedRelations: count, draftM2mLinks: 0 });
+
+      expect(dialog).toHaveTextContent(
+        `${unpublishedRelationsText[count]} Do you still want to publish?`
+      );
+      expect(mockPublish).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([1, 2] as const)(
+    'keeps the default message in sync with en.json for %i unpublished relations',
+    (count) => {
+      const intl = createIntl({ locale: 'en', messages: enTranslations });
+
+      expect(
+        intl.formatMessage({ id: 'popUpWarning.warning.has-draft-relations.message' }, { count })
+      ).toBe(unpublishedRelationsText[count]);
+    }
+  );
+
+  it('adds the many-to-many explanation after the republish advice when both kinds are present', async () => {
+    const dialog = await openPublishDialog({ unpublishedRelations: 1, draftM2mLinks: 2 });
+
+    expect(dialog).toHaveTextContent(
+      `${unpublishedRelationsText[1]} 2 many-to-many links point to draft entries that will become visible once published. Do you still want to publish?`
+    );
+  });
+
+  it('keeps the automatic visibility explanation for many-to-many draft links', async () => {
+    const dialog = await openPublishDialog({ unpublishedRelations: 0, draftM2mLinks: 1 });
+
+    expect(dialog).toHaveTextContent(
+      'It will appear on the live site once that entry is published.'
+    );
+    expect(dialog).not.toHaveTextContent('republish');
   });
 });
 

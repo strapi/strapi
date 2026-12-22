@@ -77,7 +77,7 @@ export default {
     } catch (error) {
       strapi.log.error(error);
 
-      // The server will not restart, so hand file changes back to the watcher
+      // The server does not restart for a refused save: only later file changes restart it
       strapi.reload.resumeWatching();
 
       ctx.send({ error: (error as any)?.message || 'Unknown error' }, 400);
@@ -119,7 +119,7 @@ export default {
     } catch (error) {
       strapi.log.error(error);
 
-      // The server will not restart, so hand file changes back to the watcher
+      // The server does not restart for a refused save: only later file changes restart it
       strapi.reload.resumeWatching();
 
       ctx.send({ error: (error as any)?.message || 'Unknown error' }, 400);
@@ -151,7 +151,7 @@ export default {
     } catch (error) {
       strapi.log.error(error);
 
-      // The server will not restart, so hand file changes back to the watcher
+      // The server does not restart for a refused save: only later file changes restart it
       strapi.reload.resumeWatching();
 
       ctx.send({ error: (error as any)?.message || 'Unknown error' }, 400);

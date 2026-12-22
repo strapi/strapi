@@ -1,9 +1,13 @@
-import type { Schema } from '@strapi/types';
+import type { Schema, UID } from '@strapi/types';
 import { isEqual } from 'lodash';
 import { contentTypes as contentTypesUtils } from '@strapi/utils';
 import { registerAuditEvents } from './audit-logs';
 import { getService } from './utils';
-import { getOriginalNonLocalizedLookup } from './utils/non-localized-original-data';
+import {
+  getOriginalNonLocalizedLookup,
+  getSiblingNonLocalizedLookups,
+} from './utils/non-localized-original-data';
+import { toComparableNonLocalizedData } from './utils/comparable-non-localized-data';
 
 const registerModelsHooks = () => {
   strapi.db.lifecycles.subscribe({
@@ -46,16 +50,39 @@ const registerModelsHooks = () => {
           : undefined,
       locale: localeParam,
       action: context.action,
+      status: 'status' in context.params ? context.params.status : undefined,
       hasDraftAndPublish: contentTypesUtils.hasDraftAndPublish(schema),
       defaultLocale,
     });
 
-    const originalData = originalWhere
+    let originalData = originalWhere
       ? await strapi.db.query(schema.uid).findOne({
           where: originalWhere,
           populate: attributesToPopulate,
         })
       : null;
+
+    // A new locale has no row yet, and the document service fills it from a
+    // sibling. Compare that sibling so the copied values do not count as a
+    // change that rewrites every other locale.
+    if (!originalData) {
+      const siblingLookups = getSiblingNonLocalizedLookups({
+        original: originalWhere,
+        locale: localeParam,
+        defaultLocale,
+      });
+
+      for (const where of siblingLookups) {
+        originalData = await strapi.db.query(schema.uid).findOne({
+          where,
+          populate: attributesToPopulate,
+        });
+
+        if (originalData) {
+          break;
+        }
+      }
+    }
 
     // Get the result of the document service action
     const result = (await next()) as any;
@@ -78,8 +105,19 @@ const registerModelsHooks = () => {
       populate: attributesToPopulate,
     });
 
-    const originalFields = copyNonLocalizedAttributes(schema, originalData);
-    const currentFields = copyNonLocalizedAttributes(schema, populatedResult);
+    const getModel = (modelUid: UID.Schema) => strapi.getModel(modelUid);
+    const originalFields = toComparableNonLocalizedData(
+      schema,
+      copyNonLocalizedAttributes(schema, originalData),
+      getModel,
+      originalData?.locale
+    );
+    const currentFields = toComparableNonLocalizedData(
+      schema,
+      copyNonLocalizedAttributes(schema, populatedResult),
+      getModel,
+      populatedResult?.locale
+    );
 
     // Only sync the non-localized fields that changed. A locale can keep its own value of a field
     // the sync left alone there, and copying it back when another field is saved would overwrite

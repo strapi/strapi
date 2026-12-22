@@ -13,6 +13,21 @@ const toRegressedEnumValue = (value: string) =>
     separator: '_',
   });
 
+const GRAPHQL_RESERVED_ENUM_NAMES = new Set(['true', 'false', 'null']);
+
+/**
+ * The name of an enumeration value in the GraphQL schema. GraphQL does not allow the enum value
+ * names `true`, `false` and `null`, so those three are upper-cased. Every other value keeps its
+ * regressed name.
+ *
+ * @see https://spec.graphql.org/October2021/#sec-Enum-Value
+ */
+const toGraphQLEnumName = (value: string) => {
+  const name = toRegressedEnumValue(value);
+
+  return GRAPHQL_RESERVED_ENUM_NAMES.has(name) ? name.toUpperCase() : name;
+};
+
 const getCommonPath = (...paths: string[]) => {
   const [segments, ...otherSegments] = paths.map((it) => _.split(it, '/'));
   return _.join(
@@ -54,6 +69,7 @@ export {
   isKebabCase,
   toKebabCase,
   toRegressedEnumValue,
+  toGraphQLEnumName,
   startsWithANumber,
   joinBy,
 };

@@ -6,11 +6,14 @@
 import type { Core } from '../..';
 
 type Assert<T extends true> = T;
+type IsAny<T> = 0 extends 1 & T ? true : false;
 type IsEqual<Left, Right> =
   (<T>() => T extends Left ? 1 : 2) extends <T>() => T extends Right ? 1 : 2 ? true : false;
 
-// `strapi.app` is the loaded `src/index` module. It is undefined before the load and after destroy.
-true satisfies Assert<IsEqual<Core.Strapi['app'], Core.AppModule | undefined>>;
+// `strapi.app` holds the loaded `src/index` module, but stays `any`: apps and plugins read and
+// assign it freely, so narrowing it (for example to `Core.AppModule | undefined`) breaks them.
+// Keep this pin. Do not delete or rewrite it.
+true satisfies Assert<IsAny<Core.Strapi['app']>>;
 
 // Each lifecycle has its own type: the call shape of the plugin lifecycle, with `this: void`.
 true satisfies Assert<IsEqual<NonNullable<Core.AppModule['register']>, Core.AppLifecycle>>;

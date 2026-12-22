@@ -86,6 +86,9 @@ export default {
     const { id } = ctx.params as Revoke.Params;
     const apiTokenService = getService('api-token-content-api');
     const apiToken = await apiTokenService.revoke(id);
+    if (apiToken === null) {
+      return ctx.notFound('API Token not found');
+    }
 
     ctx.deleted({ data: apiToken } satisfies Revoke.Response);
   },
