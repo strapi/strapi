@@ -108,7 +108,7 @@ export default class PostgresDialect extends Dialect {
     fn: () => Promise<T>,
     options?: MigrationLockOptions
   ): Promise<T> {
-    const { timeoutSeconds, pollIntervalMs, waitLogIntervalMs, keepAliveIntervalMs } =
+    const { timeoutMs, pollIntervalMs, waitLogIntervalMs, keepAliveIntervalMs } =
       normalizeMigrationLockOptions(options, DEFAULT_POSTGRES_LOCK_KEEPALIVE_INTERVAL_MS);
     const schema = this.db.getSchemaName?.() || 'public';
     const [key1, key2] = getPostgresAdvisoryLockKeys(`strapi:${schema}:${lockName}`);
@@ -135,7 +135,7 @@ export default class PostgresDialect extends Dialect {
       db: this.db,
       dialectName: 'PostgreSQL',
       lockName,
-      timeoutSeconds,
+      timeoutMs,
       pollIntervalMs,
       waitLogIntervalMs,
     });
@@ -223,7 +223,7 @@ export default class PostgresDialect extends Dialect {
         },
         keepAlive: {
           intervalMs: keepAliveIntervalMs,
-          timeoutMs: 110_000,
+          timeoutMs: 80_000,
           ping: async (conn) => {
             // Use SHOW (not SELECT 1) so the keepalive never takes a snapshot that
             // could block CREATE INDEX CONCURRENTLY in user migrations.

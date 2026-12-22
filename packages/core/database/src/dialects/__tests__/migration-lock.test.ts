@@ -1,10 +1,11 @@
 import { EventEmitter } from 'node:events';
 
-import { Database } from '../..';
+import { Database, errors } from '../..';
 import PostgresDialect from '../postgresql';
 import MysqlDialect from '../mysql';
 import SqliteDialect from '../sqlite';
 import {
+  MigrationLockConnectionLostError,
   MigrationLockLostError,
   MigrationLockTimeoutError,
   MigrationLockUnsupportedError,
@@ -12,6 +13,8 @@ import {
   getMysqlLockName,
   getPostgresAdvisoryLockKeys,
   isInsideSyncMigrationLock,
+  isMigrationLockUnsupportedError,
+  normalizeMigrationLockOptions,
   parseMysqlLockResult,
   runWithPinnedConnectionLock,
   runWithSyncMigrationLock,
@@ -185,12 +188,12 @@ describe('migration lock helpers', () => {
     }
   });
 
-  it('forwards allowUnlocked and timeoutSeconds from settings.migrationLock object', async () => {
+  it('forwards allowUnlocked and timeoutMs from settings.migrationLock object', async () => {
     const withMigrationLock = jest.fn(async (_name: string, fn: () => Promise<unknown>) => fn());
     const db = {
       config: {
         settings: {
-          migrationLock: { enabled: true, allowUnlocked: false, timeoutSeconds: 45 },
+          migrationLock: { enabled: true, allowUnlocked: false, timeoutMs: 45_000 },
         },
       },
       dialect: { withMigrationLock },
@@ -200,7 +203,7 @@ describe('migration lock helpers', () => {
 
     expect(withMigrationLock).toHaveBeenCalledWith('strapi_migrations', expect.any(Function), {
       allowUnlocked: false,
-      timeoutSeconds: 45,
+      timeoutMs: 45_000,
     });
   });
 
@@ -217,7 +220,7 @@ describe('migration lock helpers', () => {
     }
   });
 
-  it('rethrows non-timeout lock acquisition errors when allowUnlocked is false', async () => {
+  it('rethrows MigrationLockUnsupportedError directly when allowUnlocked is false', async () => {
     const { db, client, rawConn, logger } = createMockDb();
     const acquireError = new MigrationLockUnsupportedError('GET_LOCK refused');
     const fn = jest.fn();
@@ -242,6 +245,113 @@ describe('migration lock helpers', () => {
     expect(fn).not.toHaveBeenCalled();
     expect(logger.warn).not.toHaveBeenCalled();
     expect(client.destroyRawConnection).toHaveBeenCalledWith(rawConn);
+  });
+
+  it('wraps raw unsupported driver errors in MigrationLockUnsupportedError with cause when allowUnlocked is false', async () => {
+    const { db, client, rawConn, logger } = createMockDb();
+    const driverError = Object.assign(
+      new Error('permission denied for function pg_try_advisory_xact_lock'),
+      { code: '42501' }
+    );
+    const fn = jest.fn();
+
+    let caught: unknown;
+    try {
+      await runWithPinnedConnectionLock(
+        db,
+        {
+          lockName: 'strapi_migrations',
+          allowUnlocked: false,
+          async acquire() {
+            throw driverError;
+          },
+          async release() {
+            // noop
+          },
+        },
+        fn
+      );
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(MigrationLockUnsupportedError);
+    expect(caught).toBeInstanceOf(errors.DatabaseError);
+    expect((caught as Error).cause).toBe(driverError);
+    expect(fn).not.toHaveBeenCalled();
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(client.destroyRawConnection).toHaveBeenCalledWith(rawConn);
+  });
+
+  it('exports lock error classes under errors extending DatabaseError with standard cause', () => {
+    const rootCause = new Error('socket reset');
+    const timeoutErr = new errors.MigrationLockTimeoutError('timed out', { cause: rootCause });
+    const lostErr = new errors.MigrationLockLostError('strapi_migrations', rootCause);
+    const unsupportedErr = new errors.MigrationLockUnsupportedError('unsupported', {
+      cause: rootCause,
+    });
+    const connLostErr = new errors.MigrationLockConnectionLostError('strapi_migrations', rootCause);
+
+    expect(timeoutErr).toBeInstanceOf(errors.DatabaseError);
+    expect(timeoutErr).toBeInstanceOf(MigrationLockTimeoutError);
+    expect(timeoutErr.cause).toBe(rootCause);
+
+    expect(lostErr).toBeInstanceOf(errors.DatabaseError);
+    expect(lostErr).toBeInstanceOf(MigrationLockLostError);
+    expect(lostErr.cause).toBe(rootCause);
+
+    expect(unsupportedErr).toBeInstanceOf(errors.DatabaseError);
+    expect(unsupportedErr).toBeInstanceOf(MigrationLockUnsupportedError);
+    expect(unsupportedErr.cause).toBe(rootCause);
+
+    expect(connLostErr).toBeInstanceOf(errors.DatabaseError);
+    expect(connLostErr).toBeInstanceOf(MigrationLockConnectionLostError);
+    expect(connLostErr.cause).toBe(rootCause);
+  });
+
+  it('rejects with MigrationLockLostError without running fn when socket drops right as acquire resolves', async () => {
+    const emitter = new EventEmitter();
+    const { db, client, logger } = createMockDb({
+      async acquireRawConnectionImpl() {
+        return emitter;
+      },
+    });
+    const fn = jest.fn().mockResolvedValue('ran-without-lock');
+    const socketError = new Error('ECONNRESET');
+
+    let caught: unknown;
+    try {
+      await runWithPinnedConnectionLock(
+        db,
+        {
+          lockName: 'strapi_migrations',
+          async acquire(conn) {
+            // Simulate socket error firing after the lock query succeeded but before monitoringLock turns on.
+            (conn as EventEmitter).emit('error', socketError);
+            return true;
+          },
+          async release() {
+            // noop
+          },
+        },
+        fn
+      );
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(MigrationLockLostError);
+    expect((caught as Error).cause).toBe(socketError);
+    expect(fn).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Lost migration lock'));
+    expect(client.destroyRawConnection).toHaveBeenCalledWith(emitter);
+  });
+
+  it('evaluates isMigrationLockUnsupportedError in linear time on adversarial repeated tokens', () => {
+    const adversarial = new Error(`${'get_lock '.repeat(20_000)}ok`);
+    const start = Date.now();
+    expect(isMigrationLockUnsupportedError(adversarial)).toBe(false);
+    expect(Date.now() - start).toBeLessThan(200);
   });
 
   it('keeps retrying reconnects when acquireRawConnection fails transiently after a mid-wait drop', async () => {
@@ -622,7 +732,7 @@ describe('PostgresDialect.withMigrationLock', () => {
     ]);
   });
 
-  it('rolls back, closes connection, and throws MigrationLockTimeoutError when explicit timeoutSeconds is exceeded', async () => {
+  it('rolls back, closes connection, and throws MigrationLockTimeoutError when explicit timeoutMs is exceeded', async () => {
     let attempts = 0;
     const { db, client, calls, rawConn } = createMockDb({
       async onRaw(sql) {
@@ -638,7 +748,7 @@ describe('PostgresDialect.withMigrationLock', () => {
 
     await expect(
       dialect.withMigrationLock('strapi_migrations', fn, {
-        timeoutSeconds: 0.03,
+        timeoutMs: 30,
         pollIntervalMs: 5,
       })
     ).rejects.toThrow(MigrationLockTimeoutError);
@@ -654,7 +764,7 @@ describe('PostgresDialect.withMigrationLock', () => {
     expect(client.destroyRawConnection).toHaveBeenCalledWith(rawConn);
   });
 
-  it('performs a single pg_try_advisory_xact_lock attempt when timeoutSeconds is 0 and lock is acquired', async () => {
+  it('performs a single pg_try_advisory_xact_lock attempt when timeoutMs is 0 and lock is acquired', async () => {
     const { db, client, calls, rawConn } = createMockDb({
       onRaw: defaultPostgresOnRaw,
     });
@@ -662,7 +772,7 @@ describe('PostgresDialect.withMigrationLock', () => {
     const [key1, key2] = getPostgresAdvisoryLockKeys('strapi:public:strapi_migrations');
 
     const result = await dialect.withMigrationLock('strapi_migrations', async () => 'ok', {
-      timeoutSeconds: 0,
+      timeoutMs: 0,
     });
 
     expect(result).toBe('ok');
@@ -679,7 +789,7 @@ describe('PostgresDialect.withMigrationLock', () => {
     ]);
   });
 
-  it('rolls back and throws MigrationLockTimeoutError without calling callback when timeoutSeconds is 0 and lock is held', async () => {
+  it('rolls back and throws MigrationLockTimeoutError without calling callback when timeoutMs is 0 and lock is held', async () => {
     const { db, client, calls, rawConn } = createMockDb({
       async onRaw(sql) {
         if (sql.includes('pg_try_advisory_xact_lock')) {
@@ -693,9 +803,9 @@ describe('PostgresDialect.withMigrationLock', () => {
     const fn = jest.fn();
 
     await expect(
-      dialect.withMigrationLock('strapi_migrations', fn, { timeoutSeconds: 0 })
+      dialect.withMigrationLock('strapi_migrations', fn, { timeoutMs: 0 })
     ).rejects.toThrow(
-      'Timed out after 0s waiting for PostgreSQL migration lock "strapi_migrations"'
+      'Timed out after 0ms waiting for PostgreSQL migration lock "strapi_migrations"'
     );
 
     expect(fn).not.toHaveBeenCalled();
@@ -705,6 +815,57 @@ describe('PostgresDialect.withMigrationLock', () => {
       'ROLLBACK',
     ]);
     expect(client.destroyRawConnection).toHaveBeenCalledWith(rawConn);
+  });
+
+  it('sends SHOW transaction_isolation keepalive pings while the PostgreSQL lock is held', async () => {
+    const { db, calls } = createMockDb({
+      onRaw: defaultPostgresOnRaw,
+    });
+    const dialect = new PostgresDialect(db);
+
+    const result = await dialect.withMigrationLock(
+      'strapi_migrations',
+      async () => {
+        await sleep(30);
+        return 'kept-alive';
+      },
+      { keepAliveIntervalMs: 5 }
+    );
+
+    expect(result).toBe('kept-alive');
+    expect(
+      calls.filter((c) => c.sql === 'SHOW transaction_isolation').length
+    ).toBeGreaterThanOrEqual(1);
+  });
+
+  it('respects timeoutMs deadline during mid-wait reconnects instead of sleeping past it', async () => {
+    let polls = 0;
+    const { db } = createMockDb({
+      async onRaw(sql) {
+        if (sql.includes('pg_try_advisory_xact_lock')) {
+          polls += 1;
+          if (polls === 1) {
+            return { rows: [{ acquired: false }] };
+          }
+          throw new Error('Client has encountered a connection error and is not queryable');
+        }
+        return { rows: [] };
+      },
+    });
+    const dialect = new PostgresDialect(db);
+    const fn = jest.fn();
+    const start = Date.now();
+
+    await expect(
+      dialect.withMigrationLock('strapi_migrations', fn, {
+        timeoutMs: 40,
+        pollIntervalMs: 5,
+        reconnectDelayMs: 5_000,
+      })
+    ).rejects.toThrow(MigrationLockTimeoutError);
+
+    expect(Date.now() - start).toBeLessThan(500);
+    expect(fn).not.toHaveBeenCalled();
   });
 
   it('fails open with a warning and runs callback unlocked when a non-timeout error occurs during lock acquisition', async () => {
@@ -1523,6 +1684,14 @@ describe('MysqlDialect.withMigrationLock', () => {
 
     const keepAliveCalls = calls.filter((c) => c.sql.includes('IS_USED_LOCK'));
     expect(keepAliveCalls.length).toBeGreaterThanOrEqual(1);
+
+    // Upper bound clamp: keepAliveIntervalMs > 30000 is clamped to 30000.
+    expect(
+      normalizeMigrationLockOptions({ keepAliveIntervalMs: 120_000 }, 30_000, {
+        minKeepAliveIntervalMs: 1,
+        maxKeepAliveIntervalMs: 30_000,
+      }).keepAliveIntervalMs
+    ).toBe(30_000);
   });
 
   it.each([
@@ -1531,7 +1700,7 @@ describe('MysqlDialect.withMigrationLock', () => {
     ['string "0"', '0'],
     ['bigint 0n', BigInt(0)],
   ])(
-    'throws MigrationLockTimeoutError when GET_LOCK returns %s and explicit timeoutSeconds is exceeded',
+    'throws MigrationLockTimeoutError when GET_LOCK returns %s and explicit timeoutMs is exceeded',
     async (_label, returnValue) => {
       const { db, client, calls, rawConn } = createMockDb({
         async onRaw(sql) {
@@ -1549,7 +1718,7 @@ describe('MysqlDialect.withMigrationLock', () => {
 
       await expect(
         dialect.withMigrationLock('strapi_migrations', fn, {
-          timeoutSeconds: 0,
+          timeoutMs: 0,
         })
       ).rejects.toThrow(MigrationLockTimeoutError);
 
@@ -1724,6 +1893,18 @@ describe('SqliteDialect.withMigrationLock', () => {
       })
     ).rejects.toBe(err);
   });
+
+  it('throws MigrationLockUnsupportedError when allowUnlocked is false', async () => {
+    const { db } = createMockDb();
+    const dialect = new SqliteDialect(db);
+    const fn = jest.fn();
+
+    await expect(
+      dialect.withMigrationLock('strapi_migrations', fn, { allowUnlocked: false })
+    ).rejects.toThrow(MigrationLockUnsupportedError);
+
+    expect(fn).not.toHaveBeenCalled();
+  });
 });
 
 describe('Database settings.migrationLock validation', () => {
@@ -1747,8 +1928,8 @@ describe('Database settings.migrationLock validation', () => {
       true,
       {},
       { enabled: false },
-      { enabled: true, allowUnlocked: false, timeoutSeconds: 0 },
-      { timeoutSeconds: 30 },
+      { enabled: true, allowUnlocked: false, timeoutMs: 0 },
+      { timeoutMs: 30_000 },
     ]) {
       const db = createDbWithMigrationLock(valid);
       await db.destroy();
@@ -1772,14 +1953,14 @@ describe('Database settings.migrationLock validation', () => {
     expect(() => createDbWithMigrationLock({ allowUnlocked: 'false' })).toThrow(
       'Invalid database setting "migrationLock.allowUnlocked": expected a boolean, received "false"'
     );
-    expect(() => createDbWithMigrationLock({ timeoutSeconds: '30' })).toThrow(
-      'Invalid database setting "migrationLock.timeoutSeconds": expected a non-negative number of seconds, received "30"'
+    expect(() => createDbWithMigrationLock({ timeoutMs: '30000' })).toThrow(
+      'Invalid database setting "migrationLock.timeoutMs": expected a non-negative number of milliseconds, received "30000"'
     );
-    expect(() => createDbWithMigrationLock({ timeoutSeconds: -1 })).toThrow(
-      'Invalid database setting "migrationLock.timeoutSeconds"'
+    expect(() => createDbWithMigrationLock({ timeoutMs: -1 })).toThrow(
+      'Invalid database setting "migrationLock.timeoutMs"'
     );
-    expect(() => createDbWithMigrationLock({ timeoutSeconds: Number.NaN })).toThrow(
-      'Invalid database setting "migrationLock.timeoutSeconds"'
+    expect(() => createDbWithMigrationLock({ timeoutMs: Number.NaN })).toThrow(
+      'Invalid database setting "migrationLock.timeoutMs"'
     );
   });
 });

@@ -50,7 +50,7 @@ module.exports = {
             async () => {
               secondRan = true;
             },
-            { timeoutSeconds: 0 }
+            { timeoutMs: 0 }
           );
         } catch (err) {
           errorName = err instanceof Error ? err.name : null;
@@ -101,7 +101,7 @@ module.exports = {
         async () => {
           contenderRan = true;
         },
-        { timeoutSeconds: 15, pollIntervalMs: 50 }
+        { timeoutMs: 15_000, pollIntervalMs: 50 }
       );
 
       await Promise.all([primary, contender]);

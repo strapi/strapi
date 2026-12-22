@@ -7,9 +7,7 @@ describe('schema.sync locking', () => {
     onMigrationsUp?: () => Promise<void>;
     onUpdateSchema?: () => Promise<void>;
     withMigrationLock?: <T>(name: string, fn: () => Promise<T>) => Promise<T>;
-    migrationLock?:
-      | boolean
-      | { enabled?: boolean; allowUnlocked?: boolean; timeoutSeconds?: number };
+    migrationLock?: boolean | { enabled?: boolean; allowUnlocked?: boolean; timeoutMs?: number };
   }) => {
     const withMigrationLock = jest.fn(
       opts?.withMigrationLock ?? (async (_name: string, fn: () => Promise<unknown>) => fn())
@@ -149,6 +147,7 @@ describe('schema.sync locking', () => {
     });
 
     const provider = createSchemaProvider(db);
+    const readSpy = jest.spyOn(provider.schemaStorage, 'read');
     provider.syncSchema = jest.fn(async () => 'CHANGED');
 
     const status = await provider.sync();
@@ -156,6 +155,7 @@ describe('schema.sync locking', () => {
     expect(status).toBe('CHANGED');
     expect(withMigrationLock).not.toHaveBeenCalled();
     expect(db.migrations.shouldRun).toHaveBeenCalledTimes(1);
+    expect(readSpy).toHaveBeenCalledTimes(1);
     expect(provider.syncSchema).toHaveBeenCalledTimes(1);
   });
 });

@@ -397,6 +397,7 @@ describe('migration providers', () => {
       await writeJsMigration(tempDir, '001-user.js', 'locked_user_table');
 
       const { db, sqlite } = createTestDatabase({ migrationsDir: tempDir });
+      db.config.settings.migrationLock = true;
       const acquiredLocks: string[] = [];
       db.dialect = {
         withMigrationLock: jest.fn(async (lockName: string, fn: () => Promise<unknown>) => {

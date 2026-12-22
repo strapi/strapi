@@ -65,10 +65,11 @@ export type { AttributeRenameHandler, AttributeRenames } from './schema';
 export type { Identifiers } from './utils/identifiers';
 export { POOL_TIMEOUT_CODE } from './pool-diagnostics';
 export {
+  MigrationLockConnectionLostError,
   MigrationLockLostError,
   MigrationLockTimeoutError,
   MigrationLockUnsupportedError,
-} from './dialects/migration-lock';
+} from './errors';
 export type {
   EventLoopDelay,
   PoolDiagnostics,
@@ -85,10 +86,10 @@ export interface MigrationLockSettings {
    */
   allowUnlocked?: boolean;
   /**
-   * Maximum time in seconds a waiting instance will wait for another instance to release the lock
-   * before throwing `MigrationLockTimeoutError`. Unset by default (wait indefinitely).
+   * Maximum time in milliseconds a waiting instance will wait for another instance to release the
+   * lock before throwing `MigrationLockTimeoutError`. Unset by default (wait indefinitely).
    */
-  timeoutSeconds?: number;
+  timeoutMs?: number;
 }
 
 interface Settings {
@@ -99,7 +100,7 @@ interface Settings {
    * instances serialize startup migrations. Disabled by default (`false`).
    *
    * Pass `true` to enable with defaults, or an object to configure `enabled`, `allowUnlocked`,
-   * and `timeoutSeconds`.
+   * and `timeoutMs`.
    */
   migrationLock?: boolean | MigrationLockSettings;
   /**
@@ -180,13 +181,13 @@ const assertValidMigrationLock = (migrationLock: unknown) => {
   }
 
   if (
-    config.timeoutSeconds !== undefined &&
-    (typeof config.timeoutSeconds !== 'number' ||
-      !Number.isFinite(config.timeoutSeconds) ||
-      config.timeoutSeconds < 0)
+    config.timeoutMs !== undefined &&
+    (typeof config.timeoutMs !== 'number' ||
+      !Number.isFinite(config.timeoutMs) ||
+      config.timeoutMs < 0)
   ) {
     throw new Error(
-      `Invalid database setting "migrationLock.timeoutSeconds": expected a non-negative number of seconds, received ${formatReceivedValue(config.timeoutSeconds)}.`
+      `Invalid database setting "migrationLock.timeoutMs": expected a non-negative number of milliseconds, received ${formatReceivedValue(config.timeoutMs)}.`
     );
   }
 };

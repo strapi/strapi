@@ -106,8 +106,9 @@ export const createSchemaProvider = (db: Database): SchemaProvider => {
         userSchema: this.schema,
       });
 
+      assertMigrationLockHeld(db, SYNC_MIGRATION_LOCK_NAME);
+
       if (status === 'CHANGED') {
-        assertMigrationLockHeld(db, SYNC_MIGRATION_LOCK_NAME);
         await this.builder.updateSchema(diff);
       }
 

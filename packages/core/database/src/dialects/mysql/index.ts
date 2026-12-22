@@ -184,7 +184,7 @@ export default class MysqlDialect extends Dialect {
     options?: MigrationLockOptions
   ): Promise<T> {
     const maxKeepAliveIntervalMs = Math.floor((DEFAULT_MYSQL_LOCK_WAIT_TIMEOUT_SECONDS * 1000) / 3);
-    const { timeoutSeconds, pollIntervalMs, waitLogIntervalMs, keepAliveIntervalMs } =
+    const { timeoutMs, pollIntervalMs, waitLogIntervalMs, keepAliveIntervalMs } =
       normalizeMigrationLockOptions(options, DEFAULT_MYSQL_LOCK_KEEPALIVE_INTERVAL_MS, {
         minKeepAliveIntervalMs: 1,
         maxKeepAliveIntervalMs,
@@ -198,7 +198,7 @@ export default class MysqlDialect extends Dialect {
       db: this.db,
       dialectName: 'MySQL',
       lockName,
-      timeoutSeconds,
+      timeoutMs,
       pollIntervalMs,
       waitLogIntervalMs,
     });
@@ -302,7 +302,7 @@ export default class MysqlDialect extends Dialect {
         },
         keepAlive: {
           intervalMs: keepAliveIntervalMs,
-          timeoutMs: 80_000,
+          timeoutMs: 50_000,
           ping: async (conn) => {
             const [rows] = ((await this.db.connection
               .raw('SELECT IS_USED_LOCK(?) = CONNECTION_ID() AS held', [mysqlLockName])

@@ -54,7 +54,7 @@ describeOnLockableDb('Database migration concurrency lock', () => {
     expect(result).toEqual({ executions: 1, maxActive: 1 });
   });
 
-  test('rejects a concurrent lock attempt immediately when timeoutSeconds is 0', async () => {
+  test('rejects a concurrent lock attempt immediately when timeoutMs is 0', async () => {
     const result = await run<{
       secondRan: boolean;
       errorName: string | null;
@@ -65,7 +65,7 @@ describeOnLockableDb('Database migration concurrency lock', () => {
 
     expect(result.secondRan).toBe(false);
     expect(result.errorName).toBe('MigrationLockTimeoutError');
-    expect(result.errorMessage).toMatch(/Timed out after 0s waiting/);
+    expect(result.errorMessage).toMatch(/Timed out after 0ms waiting/);
   });
 
   testOnPostgres(
