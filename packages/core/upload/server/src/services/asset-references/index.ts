@@ -1,9 +1,12 @@
-import { async, contentTypes as contentTypesUtils } from '@strapi/utils';
+import { async, contentTypes as contentTypesUtils, errors } from '@strapi/utils';
 
 import type { Core, Data, Schema, UID } from '@strapi/types';
 
-import { FILE_MODEL_UID } from '../../constants';
+import { ACTIONS, FILE_MODEL_UID, FOLDER_MODEL_UID } from '../../constants';
+import { getService } from '../../utils';
 import { buildReferencesPage } from './build-references-page';
+import { buildUsageCounts } from './build-usage-counts';
+import type { BuildUsageCountsOptions } from './build-usage-counts';
 import type { BuildReferencesPageOptions, ReferencingVersion } from './build-references-page';
 
 const BATCH_SIZE = 500;
@@ -16,10 +19,22 @@ const BATCH_SIZE = 500;
 const BATCH_CONCURRENCY = 2;
 
 /**
- * A row (entry or component instance) that references the asset, and how: `path` is the
+ * A row (entry or component instance) that references the asset `fileId`, and how: `path` is the
  * attribute holding it, from this row (`cover`, `seo.image`, or `sections` for a dynamic zone)
  */
-type Owner = { uid: UID.Schema; id: Data.ID; path: string; requiredField: boolean };
+type Owner = {
+  uid: UID.Schema;
+  id: Data.ID;
+  path: string;
+  requiredField: boolean;
+  fileId: Data.ID;
+};
+
+type FindUsageCountsOptions = {
+  fileIds: Data.ID[];
+  folderIds: Data.ID[];
+  userAbility: unknown;
+};
 
 type FindReferencesPageOptions = Pick<
   BuildReferencesPageOptions,
@@ -54,20 +69,39 @@ const addTo = <K, V>(map: Map<K, V[]>, key: K, value: V) => {
 };
 
 /**
- * Runs `find` on batches of `ids` and concatenates the results. Ids are bound as query parameters,
- * so each batch stays well below the bind parameter limit of every supported database.
+ * Splits `ids` into batches. Ids are bound as query parameters, so each batch stays well below the
+ * bind parameter limit of every supported database.
  */
-const findInBatches = async <T, R>(ids: T[], find: (batch: T[]) => PromiseLike<R[]>) => {
+const toBatches = <T>(ids: T[]): T[][] => {
   const batches: T[][] = [];
 
   for (let start = 0; start < ids.length; start += BATCH_SIZE) {
     batches.push(ids.slice(start, start + BATCH_SIZE));
   }
 
-  const results: R[][] = await async.map(batches, find, { concurrency: BATCH_CONCURRENCY });
+  return batches;
+};
+
+/** Runs `find` on batches of `ids` and concatenates the results */
+const findInBatches = async <T, R>(ids: T[], find: (batch: T[]) => PromiseLike<R[]>) => {
+  const results: R[][] = await async.map(toBatches(ids), find, {
+    concurrency: BATCH_CONCURRENCY,
+  });
 
   return results.flat();
 };
+
+/** The ids that none of the rows has */
+const findUnknownIds = (ids: Data.ID[], rows: { id: Data.ID }[]) => {
+  const found = new Set(rows.map((row) => String(row.id)));
+
+  return ids.filter((id) => !found.has(String(id)));
+};
+
+/** The files of a folder and of all its subfolders, like the folder service deletes them */
+const inFolder = (path: string) => ({
+  $or: [{ folderPath: { $eq: path } }, { folderPath: { $startsWith: `${path}/` } }],
+});
 
 // Main fields are scalar attributes, which the database layer returns as strings, numbers or
 // booleans
@@ -105,7 +139,7 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
     const rows = await findInBatches<Data.ID, Record<string, any>>([...new Set(fileIds)], (batch) =>
       strapi.db
         .getConnection(tableName)
-        .select(idColumn, typeColumn, fieldColumn)
+        .select(idColumn, typeColumn, fieldColumn, joinColumn.name)
         .whereIn(joinColumn.name, batch)
     );
 
@@ -124,6 +158,7 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
           id: row[idColumn],
           path: row[fieldColumn],
           requiredField: isRequiredMedia(uid, row[fieldColumn]),
+          fileId: row[joinColumn.name],
         };
       });
   };
@@ -227,6 +262,7 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
           id: parent.id,
           path: isDynamicZone ? parent.field : `${parent.field}.${owner.path}`,
           requiredField: owner.requiredField,
+          fileId: owner.fileId,
         },
       ];
     });
@@ -295,11 +331,17 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
 
     // entry id -> path -> whether one of the references through this path is required
     const fieldsByEntry = new Map<string, Map<string, boolean>>();
+    // entry id -> the files it references, keyed by their string id
+    const filesByEntry = new Map<string, Map<string, Data.ID>>();
 
     for (const owner of owners) {
       const fields = fieldsByEntry.get(String(owner.id)) ?? new Map<string, boolean>();
       fields.set(owner.path, Boolean(fields.get(owner.path)) || owner.requiredField);
       fieldsByEntry.set(String(owner.id), fields);
+
+      const entryFiles = filesByEntry.get(String(owner.id)) ?? new Map<string, Data.ID>();
+      entryFiles.set(String(owner.fileId), owner.fileId);
+      filesByEntry.set(String(owner.id), entryFiles);
     }
 
     const select = [
@@ -354,6 +396,7 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
         title: hasTitle ? toTitle(row[mainField]) : null,
         requiredField: fields.some((field) => field.requiredField),
         fields,
+        fileIds: [...(filesByEntry.get(String(row.id))?.values() ?? [])],
       };
     });
   };
@@ -411,6 +454,38 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
     const readableIds = new Set(rows.map((row) => String(row.id)));
 
     return { readableIds, canShowTitle, canReadField };
+  };
+
+  /**
+   * Creates a function that throws a `ForbiddenError` unless the user can read all the `expected`
+   * files matching `where`, applying the conditions of the upload read permission (`is-creator`…)
+   * in the database. It runs no query for a user whose permission has no condition.
+   */
+  const createFilesReadGuard = (userAbility: unknown) => {
+    const pm = strapi.service('admin::permission').createPermissionsManager({
+      ability: userAbility,
+      action: ACTIONS.read,
+      model: FILE_MODEL_UID,
+    });
+
+    if (!pm.isAllowed) {
+      throw new errors.ForbiddenError();
+    }
+
+    const { filters: conditions } = pm.addPermissionsQueryTo({});
+    const isConditional = Object.keys(conditions ?? {}).length > 0;
+
+    return async (where: object, expected: number) => {
+      if (!isConditional || expected === 0) return;
+
+      const readable = await strapi.db
+        .query(FILE_MODEL_UID)
+        .count({ where: { $and: [where, conditions] } });
+
+      if (readable !== expected) {
+        throw new errors.ForbiddenError();
+      }
+    };
   };
 
   /**
@@ -507,6 +582,81 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
         defaultLocale,
         getDisplayName: (uid) => strapi.contentTypes[uid].info.displayName,
       });
+    },
+
+    /**
+     * How many documents use the selected files and the files of the selected folders (subfolders
+     * included). Every document counts, whatever the user can read, but all the files must be
+     * readable: throws a `ForbiddenError` otherwise, and a `ValidationError` listing the ids of the
+     * files and folders that don't exist.
+     *
+     * Folders are counted in the database; only the files that are used are loaded.
+     */
+    async findUsageCounts({ fileIds, folderIds, userAbility }: FindUsageCountsOptions) {
+      const assertCanReadFiles = createFilesReadGuard(userAbility);
+
+      const fileRows: { id: Data.ID; name: string; folderPath: string | null }[] =
+        await findInBatches(fileIds, (batch) =>
+          strapi.db.query(FILE_MODEL_UID).findMany({
+            select: ['id', 'name', 'folderPath'],
+            where: { id: { $in: batch } },
+          })
+        );
+      const folderRows: { id: Data.ID; path: string }[] = await findInBatches(folderIds, (batch) =>
+        strapi.db.query(FOLDER_MODEL_UID).findMany({
+          select: ['id', 'path'],
+          where: { id: { $in: batch } },
+        })
+      );
+
+      const unknownFileIds = findUnknownIds(fileIds, fileRows);
+      const unknownFolderIds = findUnknownIds(folderIds, folderRows);
+
+      if (unknownFileIds.length > 0 || unknownFolderIds.length > 0) {
+        throw new errors.ValidationError("Some files or folders don't exist", {
+          unknownFileIds,
+          unknownFolderIds,
+        });
+      }
+
+      await async.map(
+        toBatches(fileIds),
+        (batch: Data.ID[]) => assertCanReadFiles({ id: { $in: batch } }, batch.length),
+        { concurrency: BATCH_CONCURRENCY }
+      );
+
+      // In the order of the request
+      const byId = <T extends { id: Data.ID }>(rows: T[]) =>
+        new Map(rows.map((row) => [String(row.id), row]));
+      const filesById = byId(fileRows);
+      const foldersById = byId(folderRows);
+      const files = fileIds.map((id) => filesById.get(String(id))!);
+
+      const folders: BuildUsageCountsOptions['folders'] = await async.map(
+        folderIds.map((id) => foldersById.get(String(id))!),
+        async ({ id, path }: { id: Data.ID; path: string }) => {
+          const assets = await strapi.db.query(FILE_MODEL_UID).count({ where: inFolder(path) });
+          await assertCanReadFiles(inFolder(path), assets);
+
+          const usedFiles = await strapi.db.query(FILE_MODEL_UID).findMany({
+            select: ['id', 'name'],
+            where: {
+              $and: [inFolder(path), { id: { $in: getService('file').getUsedFileIdsSubquery() } }],
+            },
+            orderBy: { id: 'asc' },
+          });
+
+          return { id, path, assets, files: usedFiles };
+        },
+        { concurrency: 1 } // one folder at a time, see BATCH_CONCURRENCY
+      );
+
+      const versions = await findReferencingVersions([
+        ...files.map((file) => file.id),
+        ...folders.flatMap((folder) => folder.files.map((file) => file.id)),
+      ]);
+
+      return buildUsageCounts(versions, { files, folders });
     },
   };
 };
