@@ -1,10 +1,12 @@
 import { AsyncLocalStorage } from 'async_hooks';
-import type { ParameterizedContext } from 'koa';
+import type { Modules } from '@strapi/types';
 
-const storage = new AsyncLocalStorage<ParameterizedContext>();
+type RequestContextStore = Modules.RequestContext.RequestContextStore;
+
+const storage = new AsyncLocalStorage<RequestContextStore>();
 
 const requestCtx = {
-  async run(store: ParameterizedContext, cb: () => Promise<void>) {
+  async run<T = void>(store: RequestContextStore, cb: () => Promise<T> | T): Promise<T> {
     return storage.run(store, cb);
   },
 

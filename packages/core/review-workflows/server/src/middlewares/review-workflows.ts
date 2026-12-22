@@ -1,5 +1,4 @@
-import type { Context } from 'koa';
-import type { Core } from '@strapi/types';
+import type { Core, Modules } from '@strapi/types';
 
 /**
  * A Strapi middleware function that adds support for review workflows.
@@ -16,9 +15,9 @@ export function contentTypeMiddleware(strapi: Core.Strapi) {
    * A middleware function that moves the `reviewWorkflows` attribute from the top level of
    * the request body to the `options` object within the request body.
    *
-   * @param {object} ctx - The Koa context object.
+   * @param {object} ctx - The HTTP context object.
    */
-  const moveReviewWorkflowOption = (ctx: Context) => {
+  const moveReviewWorkflowOption = (ctx: Modules.Http.HttpContext) => {
     // Move reviewWorkflows to options.reviewWorkflows
     const { reviewWorkflows, ...contentType } = ctx.request.body.contentType;
 
@@ -29,12 +28,15 @@ export function contentTypeMiddleware(strapi: Core.Strapi) {
       };
     }
   };
-  strapi.server.router.use('/content-type-builder/content-types/:uid?', (ctx, next) => {
-    if (ctx.method === 'PUT' || ctx.method === 'POST') {
-      moveReviewWorkflowOption(ctx);
+  strapi.server.router.use(
+    '/content-type-builder/content-types/:uid?',
+    (ctx: Modules.Http.HttpContext, next: Modules.Http.HttpNext) => {
+      if (ctx.method === 'PUT' || ctx.method === 'POST') {
+        moveReviewWorkflowOption(ctx);
+      }
+      return next();
     }
-    return next();
-  });
+  );
 }
 
 export default {

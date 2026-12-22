@@ -58,4 +58,36 @@ describe('Auth controller - connect', () => {
     expect(global.strapi.log.warn).not.toHaveBeenCalled();
     expect(oauthConnect).toHaveBeenCalled();
   });
+
+  test('reads provider from ctx.params.provider', async () => {
+    const { controller, oauthConnect } = setup({ serverUrl: 'http://localhost:1337' });
+    const ctx = {
+      params: { provider: 'github/callback' },
+      request: { url: '/api/connect/github/callback' },
+      query: {},
+      state: {},
+      notFound: jest.fn(),
+    };
+
+    await controller.connect(ctx, jest.fn());
+
+    expect(ctx.notFound).not.toHaveBeenCalled();
+    expect(oauthConnect).toHaveBeenCalled();
+  });
+
+  test('returns 404 when provider is empty', async () => {
+    const { controller, oauthConnect } = setup({ serverUrl: 'http://localhost:1337' });
+    const ctx = {
+      params: { provider: '' },
+      request: { url: '/api/connect' },
+      query: {},
+      state: {},
+      notFound: jest.fn(),
+    };
+
+    await controller.connect(ctx, jest.fn());
+
+    expect(ctx.notFound).toHaveBeenCalledTimes(1);
+    expect(oauthConnect).not.toHaveBeenCalled();
+  });
 });

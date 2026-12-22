@@ -3,7 +3,7 @@
  * Each block mirrors a documented user pattern and must compile; `@ts-expect-error` marks
  * the shapes that must keep failing.
  */
-import type { ExtendableContext } from 'koa';
+import type { HttpContext } from '../../modules/http';
 
 import type { Core, Struct } from '../..';
 
@@ -71,8 +71,8 @@ export const bookController: Core.CoreAPI.Controller.FactoryConfig<'api::book.bo
   },
 };
 
-// A plain Koa `ExtendableContext` (what `PolicyContext` is built from) can be passed to a policy.
-declare const koaContext: ExtendableContext;
-isAuthenticated({ ...koaContext, type: 'koa', is: () => false }, undefined, {
+// A plain Strapi `HttpContext` (what `PolicyContext` is built from) can be passed to a policy.
+declare const httpContext: HttpContext;
+isAuthenticated({ ...httpContext, type: 'http', is: () => false }, undefined, {
   strapi: {} as Core.Strapi,
 });
