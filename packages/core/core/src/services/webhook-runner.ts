@@ -9,7 +9,7 @@ import type { Logger } from '@strapi/logger';
 import type { Modules } from '@strapi/types';
 import WorkerQueue from './worker-queue';
 import type { EventHub } from './event-hub';
-import { createProxyDispatcher, type Fetch } from '../utils/fetch';
+import { createProxyDispatcher, withDispatcher, type Fetch } from '../utils/fetch';
 import { getNodeEnvProxy } from '../utils/env-proxy';
 import {
   createCheckingDispatcher,
@@ -283,18 +283,12 @@ class WebhookRunner {
 
       // Sent through the proxy chosen here, rather than left to Node, so that a request this
       // decides is direct can never leave without the connection check
-      const proxiedInit = { ...init, dispatcher: this.getEnvProxyDispatcher(proxy) };
-
-      return this.fetch(url, proxiedInit as unknown as RequestInit);
+      return this.fetch(url, withDispatcher(url, init, this.getEnvProxyDispatcher(proxy)));
     }
 
     this.checkingDispatcher ??= createCheckingDispatcher(this.destinationChecker);
 
-    // Cast: the global RequestInit types its dispatcher with Node's bundled undici types, which
-    // differ from the installed undici version (see utils/fetch.ts)
-    const checkedInit = { ...init, dispatcher: this.checkingDispatcher } as unknown as RequestInit;
-
-    return this.fetch(url, checkedInit);
+    return this.fetch(url, withDispatcher(url, init, this.checkingDispatcher));
   }
 
   /**

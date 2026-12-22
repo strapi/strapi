@@ -839,6 +839,20 @@ describe('Destination checks', () => {
       expect(receivedPaths()).toEqual([`hook.test:${port}/hook`]);
     });
 
+    // undici 8 dispatchers reject a Content-Length that Node's fetch also adds, on Node 20 and 22
+    test("drops the webhook's own Content-Length header", async () => {
+      const fetch = vi.fn<Fetch>((url, init) => globalThis.fetch(url, init));
+      const { run } = setupRunner({ blockPrivateNetworks: true, checkOnSend: true }, fetch);
+
+      await expect(run('/hook', `hook.test:${port}`, { 'Content-Length': '1' })).resolves.toEqual({
+        statusCode: 200,
+      });
+      expect(new Headers(fetch.mock.calls[0][1]?.headers).has('content-length')).toBe(false);
+      expect(received.map(({ body }) => JSON.parse(body))).toEqual([
+        expect.objectContaining({ event: 'trigger-test' }),
+      ]);
+    });
+
     test('does not connect to a hostname that resolves to a blocked address', async () => {
       const { run } = setupRunner({ blockPrivateNetworks: true, checkOnSend: true });
 
@@ -975,10 +989,16 @@ describe('Destination checks', () => {
           await expect(run('/hook', 'internal.test')).rejects.toMatchObject({
             name: 'ApplicationError',
           });
-          await expect(run('/hook', 'hook.test')).resolves.toEqual({ statusCode: 200 });
+          await expect(run('/hook', 'hook.test', { 'Content-Length': '1' })).resolves.toEqual({
+            statusCode: 200,
+          });
           // Sent through a dispatcher for that proxy, so the request still goes through it
           expect(fetch.mock.calls).toHaveLength(1);
           expect(fetch.mock.calls[0]).toHaveProperty('1.dispatcher');
+          // ...without the webhook's own Content-Length, which that dispatcher would reject
+          expect(new Headers((fetch.mock.calls[0] as any)[1].headers).has('content-length')).toBe(
+            false
+          );
         } finally {
           vi.unstubAllEnvs();
         }
