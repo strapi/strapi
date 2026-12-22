@@ -109,7 +109,7 @@
     "watch": "run -T rollup -c -w"
   },
   "dependencies": {
-    "@pmmmwh/react-refresh-webpack-plugin": "0.6.3",
+    "@pmmmwh/react-refresh-webpack-plugin": "0.5.17",
     "@strapi/admin": "5.67.0",
     "@strapi/cloud-cli": "5.67.0",
     "@strapi/content-manager": "5.67.0",

@@ -6089,25 +6089,26 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@pmmmwh/react-refresh-webpack-plugin@npm:0.6.3":
-  version: 0.6.3
-  resolution: "@pmmmwh/react-refresh-webpack-plugin@npm:0.6.3"
+"@pmmmwh/react-refresh-webpack-plugin@npm:0.5.17":
+  version: 0.5.17
+  resolution: "@pmmmwh/react-refresh-webpack-plugin@npm:0.5.17"
   dependencies:
-    anser: "npm:^2.1.1"
+    ansi-html: "npm:^0.0.9"
     core-js-pure: "npm:^3.23.3"
     error-stack-parser: "npm:^2.0.6"
     html-entities: "npm:^2.1.0"
+    loader-utils: "npm:^2.0.4"
     schema-utils: "npm:^4.2.0"
     source-map: "npm:^0.7.3"
   peerDependencies:
-    "@types/webpack": 5.x
+    "@types/webpack": 4.x || 5.x
     react-refresh: ">=0.10.0 <1.0.0"
     sockjs-client: ^1.4.0
-    type-fest: ">=0.17.0 <6.0.0"
-    webpack: ^5.0.0
-    webpack-dev-server: ^4.8.0 || 5.x || 6.x
+    type-fest: ">=0.17.0 <5.0.0"
+    webpack: ">=4.43.0 <6.0.0"
+    webpack-dev-server: 3.x || 4.x || 5.x
     webpack-hot-middleware: 2.x
-    webpack-plugin-serve: 1.x
+    webpack-plugin-serve: 0.x || 1.x
   peerDependenciesMeta:
     "@types/webpack":
       optional: true
@@ -6121,7 +6122,7 @@ __metadata:
       optional: true
     webpack-plugin-serve:
       optional: true
-  checksum: 10c0/b96d28ab1be68e7e77db8d6f21b54c1612ce53c48fb2579d3c926be246c2cdecd60ccf7c6ad0fddcf610e9a1a4932099e96aee57782dd1d0da0f5208b9a21e99
+  checksum: 10c0/afe7d5d5895f2edc1f4336e57082072736a27d79389eabc6c4e1297dae08da06e01d17f1b3866ed871989e070dbc3ec14ad8a1a88a22b11c1c530db5aa67fa12
   languageName: node
   linkType: hard
 
@@ -8960,7 +8961,7 @@ __metadata:
     immer: "npm:9.0.21"
     inquirer: "npm:9.3.8"
     invariant: "npm:2.2.4"
-    is-localhost-ip: "npm:3.0.1"
+    is-localhost-ip: "npm:2.0.0"
     jest: "npm:29.6.0"
     json-logic-js: "npm:2.0.5"
     jsonwebtoken: "npm:9.0.3"
@@ -10095,7 +10096,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@strapi/strapi@workspace:packages/core/strapi"
   dependencies:
-    "@pmmmwh/react-refresh-webpack-plugin": "npm:0.6.3"
+    "@pmmmwh/react-refresh-webpack-plugin": "npm:0.5.17"
     "@strapi/admin": "npm:5.67.0"
     "@strapi/cloud-cli": "npm:5.67.0"
     "@strapi/content-manager": "npm:5.67.0"
@@ -13066,13 +13067,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"anser@npm:^2.1.1":
-  version: 2.4.0
-  resolution: "anser@npm:2.4.0"
-  checksum: 10c0/9949dfd34a11b256eecb54db29d51134059ff42cae10225bd8b9bf933d6d5b57fd9e91af8e058da8cde910c21d90f81b6be5bb6439390ae4af1478833fcbabdc
-  languageName: node
-  linkType: hard
-
 "ansi-align@npm:^3.0.0":
   version: 3.0.1
   resolution: "ansi-align@npm:3.0.1"
@@ -13122,6 +13116,15 @@ __metadata:
   bin:
     ansi-html: bin/ansi-html
   checksum: 10c0/45d3a6f0b4f10b04fdd44bef62972e2470bfd917bf00439471fa7473d92d7cbe31369c73db863cc45dda115cb42527f39e232e9256115534b8ee5806b0caeed4
+  languageName: node
+  linkType: hard
+
+"ansi-html@npm:^0.0.9":
+  version: 0.0.9
+  resolution: "ansi-html@npm:0.0.9"
+  bin:
+    ansi-html: bin/ansi-html
+  checksum: 10c0/4a5de9802fb50193e32b51a9ea48dc0d7e4436b860cb819d7110c62f2bfb1410288e1a2f9a848269f5eab8f903797a7f0309fe4c552f92a92b61a5b759ed52bd
   languageName: node
   linkType: hard
 
@@ -19479,10 +19482,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"is-localhost-ip@npm:3.0.1":
-  version: 3.0.1
-  resolution: "is-localhost-ip@npm:3.0.1"
-  checksum: 10c0/54f5cd7db10c5e91c11881e78681a6d86ffc830b3662804733d90ce14c3cf87ed9edbc2cda817844f9859d9a1477004f5d2348bb23523ec3879178ae8a5b1cd7
+"is-localhost-ip@npm:2.0.0":
+  version: 2.0.0
+  resolution: "is-localhost-ip@npm:2.0.0"
+  checksum: 10c0/40a55283374add1fe1edd5130d66e0ec814bc89e45d1a8b91722c494548ce4807b08e70bdc668b732e497f4de8b95d13d7a477e0d060df04ade2cbf0505f9480
   languageName: node
   linkType: hard
 
