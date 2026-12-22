@@ -27,7 +27,10 @@ const ConfirmDialogIcon = ({
   neutral,
   primary,
   ...props
-}: React.SVGProps<SVGSVGElement> & { neutral?: boolean; primary?: boolean }) => (
+}: React.ComponentPropsWithoutRef<typeof WarningCircle> & {
+  neutral?: boolean;
+  primary?: boolean;
+}) => (
   // The rest of the props carry what `Dialog.Body` sets on its icon, such as its size.
   <StyledWarning {...props} $neutral={neutral} $primary={primary} />
 );
