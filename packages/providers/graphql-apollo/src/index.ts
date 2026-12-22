@@ -197,11 +197,19 @@ const init = async (options: ApolloInitOptions): Promise<Providers.GraphQL.Provi
   };
 };
 
-const provider = { init } satisfies Providers.GraphQL.Factory<
-  Record<string, unknown>,
-  GraphQLSchema,
-  ValidationRule,
-  unknown
->;
+export const createProvider = (
+  options: ApolloProviderOptions = {}
+): Providers.GraphQL.Factory<Record<string, unknown>, GraphQLSchema, ValidationRule, unknown> => ({
+  init: (initOptions) =>
+    init({
+      ...initOptions,
+      providerOptions: {
+        ...options,
+        ...(initOptions.providerOptions ?? {}),
+      },
+    }),
+});
+
+const provider = createProvider();
 
 export default provider;

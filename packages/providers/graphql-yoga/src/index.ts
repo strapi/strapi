@@ -137,11 +137,19 @@ const init = async (options: YogaInitOptions): Promise<Providers.GraphQL.Provide
   };
 };
 
-const provider = { init } satisfies Providers.GraphQL.Factory<
-  Record<string, unknown>,
-  GraphQLSchema,
-  ValidationRule,
-  unknown
->;
+export const createProvider = (
+  options: YogaProviderOptions = {}
+): Providers.GraphQL.Factory<Record<string, unknown>, GraphQLSchema, ValidationRule, unknown> => ({
+  init: (initOptions) =>
+    init({
+      ...initOptions,
+      providerOptions: {
+        ...options,
+        ...(initOptions.providerOptions ?? {}),
+      },
+    }),
+});
+
+const provider = createProvider();
 
 export default provider;
