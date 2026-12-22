@@ -74,7 +74,11 @@ const changeLink = async (ctx: ReturnType<typeof build>) =>
     'ann@example.com',
     'ann.new@example.com',
     EMAIL_VERIFICATION_LIFETIME,
-    { requestType: 'change-email-verification' }
+    // The link names the user it was made for, and is refused without one
+    {
+      requestType: 'change-email-verification',
+      userId: String(ctx.db.user.find((row) => row.email === 'ann@example.com')?.id),
+    }
   );
 
 const marks = (ctx: ReturnType<typeof build>) =>
@@ -203,8 +207,9 @@ describe('single-use-verification', () => {
     expect(
       (answers.find((answer) => answer.status === 'rejected') as PromiseRejectedResult).reason
     ).toMatchObject({ statusCode: 401, body: { code: 'INVALID_TOKEN' } });
-    // One use, one session
-    expect(ctx.db.session.filter((row) => row.userId === ctx.db.user[0].id)).toHaveLength(2);
+    // One use, one change, and no session: the link signs nobody in
+    expect(ctx.db.user[0].email).toBe('ann.new@example.com');
+    expect(ctx.db.session.filter((row) => row.userId === ctx.db.user[0].id)).toHaveLength(1);
     expect(marks(ctx)).toHaveLength(1);
   });
 

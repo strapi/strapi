@@ -134,11 +134,13 @@ describe('lockout', () => {
         password: PASSWORD,
         name: 'Ann',
         username: 'ann',
-        phoneNumber: PHONE,
       })
     );
 
     expect(res.status).toBe(200);
+
+    // A number is set only by verifying it, so it is put on the account as `/phone-number/verify` would
+    Object.assign(userRow(), { phoneNumber: PHONE, phoneNumberVerified: true });
   });
 
   afterEach(async () => {

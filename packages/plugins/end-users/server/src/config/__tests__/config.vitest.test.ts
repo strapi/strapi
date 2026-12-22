@@ -180,7 +180,7 @@ describe('validateConfig', () => {
         ['a host that ends in a wildcard and a ?', 'https://app.example.com*?'],
         ['a host that is a start', 'https://app*'],
         ['a wildcard top level domain', 'https://app.example.*'],
-        ['a wildcard address', 'http://192.168.1.*'],
+        ['a wildcard address with a path of wildcards', 'http://192.168.1.*/**'],
         ['a host that ends in a wildcard, before a port', 'https://app.example.com*:3000'],
       ])('%s', (_name, origin) => {
         expect(() =>
@@ -257,6 +257,14 @@ describe('validateConfig', () => {
           )
         ).not.toThrow();
       });
+    });
+
+    // Better Auth reads a host of digits, dots and wildcards as an address range, and admits only an
+    // IPv4 address there, so `192.168.1.*` cannot reach `192.168.1.5.evil.net`
+    it('accepts a wildcard address range', () => {
+      for (const origin of ['http://192.168.1.*', 'http://192.168.*.*:3000', '10.*']) {
+        expect(() => validateConfig({ trustedOrigins: [origin] }, {}), origin).not.toThrow();
+      }
     });
 
     // A custom scheme is not one that a web page comes from, so a pattern with one trusts no web
@@ -345,7 +353,7 @@ describe('validateConfig', () => {
       ['a path of wildcards', 'https://app.example.com/**'],
       ['a path of wildcards in a list', 'https://admin.example.com,https://*.example.com/**'],
       ['a host that ends in a wildcard', 'https://app.example.*'],
-      ['a wildcard address, with spaces', 'https://app.example.com, http://192.168.1.*'],
+      ['a wildcard address, with spaces', 'https://app.example.com, http://192.168.1.*/**'],
     ])('is refused with %s, as the start of a host, and named', (_name, value) => {
       expect(() => validateConfig({}, { BETTER_AUTH_TRUSTED_ORIGINS: value })).toThrow(
         /BETTER_AUTH_TRUSTED_ORIGINS.*start of a host/s

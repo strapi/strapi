@@ -101,7 +101,9 @@ const settings = (strapi: Core.Strapi) =>
  * is for and, for a change of address, the new one. Only used to pick a template and fill it in:
  * nothing here is trusted, Better Auth verifies the token when the link is followed.
  */
-export const tokenPayload = (token: unknown): { email?: string; updateTo?: string } => {
+export const tokenPayload = (
+  token: unknown
+): { email?: string; updateTo?: string; requestType?: string; userId?: string } => {
   try {
     const part = typeof token === 'string' ? token.split('.')[1] : undefined;
     const payload: unknown = JSON.parse(Buffer.from(part ?? '', 'base64url').toString('utf8'));
@@ -113,6 +115,8 @@ export const tokenPayload = (token: unknown): { email?: string; updateTo?: strin
     return {
       email: typeof payload.email === 'string' ? payload.email : undefined,
       updateTo: typeof payload.updateTo === 'string' ? payload.updateTo : undefined,
+      requestType: typeof payload.requestType === 'string' ? payload.requestType : undefined,
+      userId: typeof payload.userId === 'string' ? payload.userId : undefined,
     };
   } catch {
     return {};

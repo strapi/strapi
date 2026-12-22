@@ -518,8 +518,8 @@ describe('second-factor', () => {
   });
 });
 
-describe('the session a verification link makes', () => {
-  it('is never marked, for a user with two-factor on who changes their address', async () => {
+describe('the link that confirms a change of address', () => {
+  it('makes no session, for a user with two-factor on who changes their address', async () => {
     const { auth, db, approvals, proofs, enroll, marks } = build();
     const { confirmed } = await enroll();
 
@@ -530,12 +530,12 @@ describe('the session a verification link makes', () => {
     });
     await auth.api.verifyEmail({ query: { token: approvals[0] } });
 
-    // Opened with no session of its own: the link makes one, and no second factor stands behind it
+    // Opened with no session of its own: the address changes, and nobody is signed in by it
     await auth.api.verifyEmail({ query: { token: proofs[0] } });
 
     expect(db.user[0].email).toBe('ann.new@example.com');
-    expect(db.session).toHaveLength(2);
-    expect(marks()).toEqual([true, false]);
+    expect(db.session).toHaveLength(1);
+    expect(marks()).toEqual([true]);
   });
 });
 

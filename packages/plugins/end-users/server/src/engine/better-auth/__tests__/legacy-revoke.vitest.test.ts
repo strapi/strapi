@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { memoryAdapter } from 'better-auth/adapters/memory';
+import { createEmailVerificationToken } from 'better-auth/api';
 import { betterAuth } from 'better-auth/minimal';
 import type { Core } from '@strapi/types';
 
@@ -153,20 +154,19 @@ describe('legacy-revoke: a change of email address', () => {
     expect(db.session).toHaveLength(2);
   });
 
-  it('signs every other session out when the new address is proven, and keeps the one that proved it', async () => {
+  it('signs every session out when the new address is proven from no session', async () => {
     const { auth, approvals, proofs, db, markLegacyRevoked, cookie } = await asked();
 
     await auth.api.verifyEmail({ query: { token: approvals[0] } });
     expect(markLegacyRevoked).not.toHaveBeenCalled();
 
-    // Opened with no session at all: the link makes one, and only that one is left
-    const before = sessionsOf(db);
+    // Opened with no session at all: the link makes none, and every session is ended
+    expect(sessionsOf(db)).toHaveLength(2);
 
     await auth.api.verifyEmail({ query: { token: proofs[0] } });
 
     expect(db.user[0].email).toBe(NEW_EMAIL);
-    expect(db.session).toHaveLength(1);
-    expect(before).not.toContain(db.session[0].token);
+    expect(db.session).toHaveLength(0);
     expect(markLegacyRevoked).toHaveBeenCalledTimes(1);
     expect(markLegacyRevoked).toHaveBeenCalledWith({
       where: { documentId: db.user[0].id },
@@ -177,6 +177,30 @@ describe('legacy-revoke: a change of email address', () => {
     await expect(auth.api.listSessions({ headers: { cookie } })).rejects.toMatchObject({
       statusCode: 401,
     });
+  });
+
+  it('ends nothing for a link that Better Auth refuses, whatever it names', async () => {
+    const { auth, db, markLegacyRevoked } = await asked();
+
+    // Signed with another key, naming the user and the address they have now
+    const forged = await createEmailVerificationToken(
+      ['not', 'the', 'secret', 'of', 'this', 'app'].join('-'),
+      EMAIL,
+      EMAIL,
+      3600,
+      { requestType: 'change-email-verification', userId: String(db.user[0].id) }
+    );
+    const before = sessionsOf(db);
+
+    await expect(auth.api.verifyEmail({ query: { token: forged } })).rejects.toMatchObject({
+      statusCode: 401,
+    });
+    await expect(
+      auth.api.verifyEmail({ query: { token: forged, callbackURL: '/done' } })
+    ).rejects.toMatchObject({ status: 'FOUND' });
+
+    expect(sessionsOf(db)).toEqual(before);
+    expect(markLegacyRevoked).not.toHaveBeenCalled();
   });
 
   it("keeps the caller's own session when the link is opened from it", async () => {

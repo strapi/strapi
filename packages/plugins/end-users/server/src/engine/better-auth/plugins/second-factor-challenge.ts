@@ -10,10 +10,10 @@
  * `two_factor` cookie, so the client finishes with the same `/two-factor/verify-*` calls and the
  * session that makes is marked by `second-factor`.
  *
- * The link that confirms a change of address is one of them: when the request has no session of its
- * own, Better Auth signs whoever opens the link in, and the mailbox of the new address must not
- * stand in for the second factor either. When the request does carry a session, Better Auth only
- * re-sets that session, and it is left alone.
+ * The link that verifies an address is one of them when Better Auth signs whoever opens it in
+ * (`autoSignInAfterVerification`): the mailbox must not stand in for the second factor either. The
+ * link that confirms a change of address signs nobody in; when the request carries a session,
+ * Better Auth only re-sets that session, and it is left alone.
  *
  * Two sign-ins are left out on purpose. A provider (social or OpenID Connect) sign-in is the identity
  * provider's to secure, as an SSO sign-in is in the admin panel. A passkey is two factors in one
@@ -58,7 +58,7 @@ interface TwoFactorSettings {
 /**
  * The sign-ins that make a session without a second factor, which this plugin challenges:
  * the magic link, the emailed sign-in code (and the code that verifies an address, which signs in
- * too), the texted code and the link that confirms a change of address. The passkey sign-in is
+ * too), the texted code and the link that verifies an address. The passkey sign-in is
  * challenged only when it did not verify the user, so it is not in this list.
  */
 export const UNCHALLENGED_SIGN_IN_PATHS: ReadonlySet<string> = new Set([
@@ -103,8 +103,8 @@ export const secondFactorChallenge = (): BetterAuthPlugin => ({
             return;
           }
 
-          // A change of address confirmed by a request that already has a session: Better Auth set
-          // that very session again, and it was not made by this link
+          // A link opened by a request that already has a session: Better Auth set that very
+          // session again, and it was not made by this link
           if (
             ctx.path === VERIFY_EMAIL_PATH &&
             data.session.token === ctx.context.session?.session.token

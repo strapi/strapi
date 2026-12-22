@@ -376,9 +376,10 @@ describe('second-factor-challenge', () => {
     const link = async (ctx: ReturnType<typeof build>) =>
       createEmailVerificationToken((await ctx.auth.$context).secret, EMAIL, NEW_EMAIL, 24 * 3600, {
         requestType: 'change-email-verification',
+        userId: String(ctx.db.user[0].id),
       });
 
-    it('asks a user with two-factor on for it when the link is opened with no session', async () => {
+    it('changes the address and signs nobody in when it is opened with no session', async () => {
       const ctx = build();
 
       await ctx.enroll();
@@ -389,10 +390,10 @@ describe('second-factor-challenge', () => {
         returnHeaders: true,
       });
 
-      expect(answer.response).toMatchObject({ twoFactorRedirect: true });
+      expect(answer.response).not.toHaveProperty('twoFactorRedirect');
       expect(ctx.db.session).toHaveLength(sessionsBefore);
       expect(ctx.db.user[0].email).toBe(NEW_EMAIL);
-      expect(answer.headers.getSetCookie().join('\n')).toContain('two_factor');
+      expect(answer.headers.getSetCookie().join('\n')).not.toMatch(/session_token=[^;]+;/i);
     });
 
     it('leaves the session of a signed-in user alone when they open it themselves', async () => {
@@ -411,19 +412,20 @@ describe('second-factor-challenge', () => {
       expect(ctx.db.session.map((row) => row.token)).toEqual(tokensBefore);
     });
 
-    it('signs a user without two-factor in as before', async () => {
+    it('signs a user without two-factor in neither', async () => {
       const ctx = build();
 
       await ctx.auth.api.signUpEmail({ body: { email: EMAIL, password: PASSWORD, name: 'Ann' } });
       ctx.db.user[0].emailVerified = true;
 
+      const sessionsBefore = ctx.db.session.length;
       const answer = await ctx.auth.api.verifyEmail({
         query: { token: await link(ctx) },
         returnHeaders: true,
       });
 
-      expect(answer.response).not.toHaveProperty('twoFactorRedirect');
-      expect(answer.headers.getSetCookie().join('\n')).toContain('session_token');
+      expect(ctx.db.session).toHaveLength(sessionsBefore);
+      expect(answer.headers.getSetCookie().join('\n')).not.toMatch(/session_token=[^;]+;/i);
     });
   });
 

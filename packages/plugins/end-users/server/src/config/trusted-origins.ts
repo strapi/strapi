@@ -140,12 +140,19 @@ export const trustsEveryOrigin = (origin: string) => {
  * - a `**` segment right after the host, with no port: a segment `**` needs no separator before it,
  *   and the origin has no path, so it takes in what is left of the host. (`/**` after a port, or
  *   after another segment, or after an empty one such as `//**`, does not.)
- * - a host that ends in `*` (or in `*` and some `?`): `app*`, `app.example.*`, `192.168.1.*`.
+ * - a host that ends in `*` (or in `*` and some `?`): `app*`, `app.example.*`.
  *   A `*` that the host goes on after (`*.example.com`) is anchored, and so is a port wildcard.
+ *
+ * Except an address range: when what follows the scheme, up to the first `:`, is only digits,
+ * dots and wildcards (`192.168.1.*`, `10.*:3000`), Better Auth admits only an IPv4 address there.
+ * With a path or an escape in it (`192.168.1.*\/**`, `192\\.168.*`) the rule does not apply.
  *
  * Only for the schemes a web page can have; a custom scheme (`exp://*\/**`) matches no web origin.
  * `trusted-origins-match.vitest.test.ts` checks this against Better Auth's matcher too.
  */
+/** A host made only of digits, dots and wildcards, which Better Auth reads as an IPv4 range. */
+const IP_RANGE_HOST = /^(?=.*\d)[\d*?.]+$/;
+
 export const matchesHostPrefix = (origin: string) => {
   const entry = origin.trim();
 
@@ -163,6 +170,12 @@ export const matchesHostPrefix = (origin: string) => {
   const host = authority.replace(/:[0-9*?]*$/, '');
 
   if (host === '') {
+    return false;
+  }
+
+  // Better Auth's own test for an address range, on the same text it reads
+  const rangeAuthority = (schemeEnd === -1 ? entry : entry.slice(schemeEnd + 3)).split(':')[0];
+  if (IP_RANGE_HOST.test(rangeAuthority)) {
     return false;
   }
 

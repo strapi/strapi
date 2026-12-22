@@ -296,8 +296,12 @@ describe('matchesHostPrefix against the matcher of Better Auth', () => {
     ['https://app.example.com*?', true],
     ['https://app*', true],
     ['https://app.example.*', true],
-    ['http://192.168.1.*', true],
-    ['http://192.168.*.*', true],
+    // An address range admits only an IPv4 address, unless a path or an escape hides it
+    ['http://192.168.1.*', false],
+    ['http://192.168.*.*', false],
+    ['192.168.1.*', false],
+    ['http://10.*:3000', false],
+    ['http://192.168.1.*/**', true],
     ['https://app.example.com*:3000', true],
     ['app.example.com*', true],
     // An escape in the middle of the host hides the `*` that ends it from anything that cuts at the

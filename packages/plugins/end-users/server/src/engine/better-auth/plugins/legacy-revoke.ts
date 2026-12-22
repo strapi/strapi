@@ -13,14 +13,15 @@
  *
  * A change of email address ends every other session of the user as well, native and old alike:
  * the address is what a password reset is sent to, so a session that was open before it moved
- * cannot be trusted after. The session the verification link made or found (the one that sees the
- * new address) is kept.
+ * cannot be trusted after. The link makes no session of its own; when it is opened from a session
+ * of the same user, that one is kept (Better Auth re-sets it with the new address).
  */
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import type { BetterAuthPlugin } from 'better-auth';
 import type { Core } from '@strapi/types';
 
 import { revokeLegacySessions } from '../../../compat/legacy-sessions';
+import { verificationFailed } from './single-use-verification';
 import { tokenPayload } from './strapi-email';
 
 /** The native routes that end sessions of the caller's user other than, or including, the one in use */
@@ -32,10 +33,8 @@ export const SESSION_REVOKING_PATHS = new Set<string>([
 
 const VERIFY_EMAIL_PATH = '/verify-email';
 
-interface CreatedSession {
-  session: { token: string };
-  user: { id: string };
-}
+/** The first step of a change of address, which only sends the mail to the new one */
+const CHANGE_CONFIRMATION = 'change-email-confirmation';
 
 export const legacyRevoke = (strapi: Core.Strapi): BetterAuthPlugin => ({
   id: 'legacy-revoke',
@@ -54,24 +53,40 @@ export const legacyRevoke = (strapi: Core.Strapi): BetterAuthPlugin => ({
       {
         matcher: (context) => context.path === VERIFY_EMAIL_PATH,
         handler: createAuthMiddleware(async (ctx) => {
-          // Only the last step of a change of address puts the new one in place, and it is the only
-          // step that leaves a session behind (made, or the caller's own, refreshed): the first
-          // step only sends the mail to the new address, and a plain verification names no `updateTo`
-          const kept = ctx.context.newSession as CreatedSession | null | undefined;
+          // Only the last step of a change of address puts the new one in place: the first step only
+          // sends the mail to the new address, and a plain verification names no `updateTo`. The
+          // payload is read without its signature, so nothing is done unless Better Auth took the link
+          const { updateTo, requestType, userId } = tokenPayload(ctx.query?.token);
 
-          if (!kept || !tokenPayload(ctx.query?.token).updateTo) {
+          if (!updateTo || !userId || requestType === CHANGE_CONFIRMATION) {
             return;
           }
 
-          const others = (await ctx.context.internalAdapter.listSessions(kept.user.id))
+          if (verificationFailed(ctx.context.returned, ctx.query?.callbackURL)) {
+            return;
+          }
+
+          const user = await ctx.context.internalAdapter.findUserById(userId);
+
+          if (!user || user.email.toLowerCase() !== updateTo.toLowerCase()) {
+            return;
+          }
+
+          // The caller's own session, when it is the same user's, is the one that sees the new address
+          // (Better Auth re-sets it, which shows as the new session too)
+          const caller = (ctx.context.newSession ?? ctx.context.session) as
+            { session: { token: string }; user: { id: string } } | null | undefined;
+          const kept = caller?.user.id === user.id ? caller.session.token : undefined;
+
+          const others = (await ctx.context.internalAdapter.listSessions(user.id))
             .map((session) => session.token)
-            .filter((token) => token !== kept.session.token);
+            .filter((token) => token !== kept);
 
           if (others.length > 0) {
             await ctx.context.internalAdapter.deleteSessions(others);
           }
 
-          await revokeLegacySessions(strapi, kept.user.id);
+          await revokeLegacySessions(strapi, user.id);
         }),
       },
     ],

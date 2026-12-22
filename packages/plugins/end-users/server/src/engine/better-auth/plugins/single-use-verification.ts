@@ -81,7 +81,7 @@ const isLiveToken = (token: string, secret: string): boolean => {
  * `error` of its own cannot be told apart from a failure, and is counted as one that did not happen:
  * the claim is kept, which can only make a link that was used once refuse a second try.
  */
-const verificationFailed = (returned: unknown, callbackURL: unknown): boolean => {
+export const verificationFailed = (returned: unknown, callbackURL: unknown): boolean => {
   if (!isAPIError(returned)) {
     return false;
   }
