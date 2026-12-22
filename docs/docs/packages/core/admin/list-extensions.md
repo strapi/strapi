@@ -1,6 +1,6 @@
 ---
 title: List columns and filters
-description: 'The hooks a plugin registers to add columns and filters to the API tokens, roles, users and audit logs lists, the Media Library and the Releases list.'
+description: 'The hooks a plugin registers to add columns and filters to the API tokens, roles, users and audit logs lists, the Media Library, the Releases list and the entries table of a release.'
 status: draft
 review_notes:
   - New hooks, written with the code; needs a maintainer review.
@@ -157,6 +157,30 @@ The Releases list page (`@strapi/content-releases`) has two hooks of the same ki
 - The core headers, in order: `name`, `status`, `schedule`, `entries`, `releaseCondition`. Name stays first: other headers render after it, in the returned order.
 - Plugin columns are never sortable: the Sort menu lists the server's fields only.
 - A header named like a core column renders the core cell. A header without a `name` or a `label`, or with a name already shown, is skipped, and a `cellFormatter` that is not a function leaves the cell empty. When the last handler returns nothing, the core columns stay.
+
+## Release details
+
+The entries table of a release has one hook, `ContentReleases/pages/ReleaseDetails/unstable_inject-column-in-table`. It works like the Releases list column hook, with the same checks and warnings. `@strapi/content-releases` creates it in its `register`. Its type is exported from `@strapi/content-releases/strapi-admin`: `unstable_InjectReleaseDetailsColumnsArgs`.
+
+- The core headers, in order: `name`, `locale` (only with the i18n plugin), `content-type`, `action`, `status`. Name stays first. A plugin must not name a header `locale`, even without the i18n plugin. The core cell for `locale` always shows, so the plugin cell is lost.
+- The row actions at the end of each row have no header. Plugins cannot move them.
+- `cellFormatter` gets the release action as `GET /content-releases/:id/actions` returns it. In a release that ran, its `entry` is `null` when the entry was deleted after the run. A plugin that adds its own field to the actions reads it there.
+
+```tsx
+app.registerHook(
+  'ContentReleases/pages/ReleaseDetails/unstable_inject-column-in-table',
+  ({ displayedHeaders }: unstable_InjectReleaseDetailsColumnsArgs) => ({
+    displayedHeaders: [
+      ...displayedHeaders,
+      {
+        name: 'my-plugin.fruit',
+        label: { id: 'my-plugin.fruit', defaultMessage: 'Fruit' },
+        cellFormatter: (action) => <FruitCell action={action} />,
+      },
+    ],
+  })
+);
+```
 
 ## Related
 

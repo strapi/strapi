@@ -4,7 +4,11 @@ import { http, HttpResponse } from 'msw';
 import { Route, Routes } from 'react-router-dom';
 
 import { HOOKS } from '../../constants';
-import { ReleaseDetailsPage, type ReleaseGroupHeaderProps } from '../ReleaseDetailsPage';
+import {
+  ReleaseDetailsPage,
+  type InjectReleaseDetailsColumnsArgs,
+  type ReleaseGroupHeaderProps,
+} from '../ReleaseDetailsPage';
 
 import { mockReleaseDetailsPageData } from './mockReleaseDetailsPageData';
 
@@ -310,5 +314,80 @@ describe('Plugin group by', () => {
     expect(screen.getByRole('option', { name: 'Spaces' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Broken' })).not.toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Spaces again' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Plugin columns', () => {
+  const withFruitColumn = (name: string, initialValue: unknown) => {
+    if (name === 'ContentReleases/pages/ReleaseDetails/add-locale-in-releases') {
+      const { displayedHeaders } = initialValue as { displayedHeaders: unknown[] };
+
+      return {
+        displayedHeaders: [
+          ...displayedHeaders,
+          { name: 'locale', label: { id: 'locale', defaultMessage: 'locale' } },
+        ],
+        hasI18nEnabled: true,
+      };
+    }
+
+    if (name === HOOKS.INJECT_COLUMN_IN_RELEASE_DETAILS_TABLE) {
+      const [entryName, locale, ...otherHeaders] = (initialValue as InjectReleaseDetailsColumnsArgs)
+        .displayedHeaders;
+
+      return {
+        displayedHeaders: [
+          entryName,
+          locale,
+          {
+            name: 'fruit',
+            label: 'Fruit',
+            cellFormatter: (action: { fruit?: string }) => action.fruit,
+          },
+          ...otherHeaders,
+        ],
+      };
+    }
+
+    return initialValue;
+  };
+
+  it('shows the cell of each entry in the column the plugin placed', async () => {
+    mockRelease(plannedRelease, {
+      Article: [action(1, { fruit: 'apple' }), action(2, { fruit: 'banana' })],
+    });
+
+    renderPage({ runHookWaterfall: withFruitColumn });
+
+    await screen.findByText('article 1');
+
+    const headers = within(screen.getAllByRole('row')[0]).getAllByRole('gridcell');
+
+    expect(headers.map((header) => header.textContent)).toEqual([
+      'name',
+      'locale',
+      'Fruit',
+      'content-type',
+      'action',
+      'status',
+    ]);
+
+    const rows = screen.getAllByRole('row');
+    const findRow = (name: string) =>
+      rows.find((row) => within(row).queryByText(name) !== null) as HTMLElement;
+
+    expect(within(findRow('article 1')).getAllByRole('gridcell')[2]).toHaveTextContent('apple');
+    expect(within(findRow('article 2')).getAllByRole('gridcell')[2]).toHaveTextContent('banana');
+  });
+
+  it('shows the cell in a release that ran', async () => {
+    mockRelease(
+      { ...plannedRelease, releasedAt: '2024-01-01T10:00:00.000Z', status: 'done' },
+      { Article: [action(1, { fruit: 'apple', entry: null, outcome: 'published' })] }
+    );
+
+    renderPage({ runHookWaterfall: withFruitColumn });
+
+    expect(await screen.findByText('apple')).toBeInTheDocument();
   });
 });
