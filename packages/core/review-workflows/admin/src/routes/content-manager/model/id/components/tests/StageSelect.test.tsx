@@ -170,24 +170,21 @@ describe('StageSelect', () => {
     );
   });
 
-  it('keeps the list open to show the stages when the user cannot move to any of them', async () => {
+  it('renders the select as disabled with a visible hint, if the user cannot move to any listed stage', async () => {
     respondWithStages([
       { id: 2, name: 'Stage 2', canTransitionTo: false },
       { id: 3, name: 'Stage 3', canTransitionTo: false },
     ]);
 
-    const { user } = render();
+    render();
 
     await waitForElementToBeRemoved(() => screen.queryByTestId('loader'));
-    await screen.findByText('You do not have a role that can move entries to Stage 2 and Stage 3.');
+    const hint = await screen.findByText('You do not have permission to change the review stage.');
 
-    expect(screen.getByRole('combobox')).not.toHaveAttribute('aria-disabled', 'true');
-
-    await user.click(screen.getByRole('combobox'));
-
-    screen.getAllByRole('option').forEach((option) => {
-      expect(option).toHaveAttribute('aria-disabled', 'true');
-    });
+    expect(screen.getByRole('combobox')).toHaveAttribute('aria-disabled', 'true');
+    // The VisuallyHidden wrapper has no role or text of its own
+    // eslint-disable-next-line testing-library/no-node-access
+    expect(hint.parentElement).not.toHaveStyle({ position: 'absolute' });
   });
 
   it("renders the select as disabled with a hint, if there aren't any stages", async () => {

@@ -38,7 +38,7 @@ add an additional check if the feature toggle returned in `http://localhost:1337
 
 If the feature is enabled on the current content-type, the selected stage will show up in the information sidebar next to the edit view. Users
 can select any other stage of the current workflow provided they have the necessary permissions to change the current stage see [EE Review Workflows](./01-backend.md).
-The stages none of their roles can move entries to are listed disabled. The names of the locked stages are not shown. Screen readers read them as the select's description, in the side panel and in the Preview header, as a disabled option cannot be focused. The other hints stay visible text under the select in the side panel, and a tooltip on the disabled select in the Preview header.
+The stages none of their roles can move entries to are listed disabled. When none of the listed stages can be picked, the select is disabled and shows the hint "You do not have permission to change the review stage." The names of the locked stages are not shown. Screen readers read them as the select's description, in the side panel and in the Preview header, as a disabled option cannot be focused. The other hints stay visible text under the select in the side panel, and a tooltip on the disabled select in the Preview header.
 
 Stage assignments are decoupled from entities, meaning updating entity attributes won't set the selected stage at the same time. Instead the stage select
 component will trigger an atomic update on the admin API to assign/ update a stage to the current entity.

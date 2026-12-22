@@ -74,7 +74,6 @@ const Select = ({
 
   return (
     <SingleSelect
-      disabled={stages.length === 0}
       placeholder={formatMessage({
         id: 'review-workflows.stage.placeholder',
         defaultMessage: 'Select…',
@@ -280,8 +279,8 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
         id: 'review-workflows.stages.save-first',
         defaultMessage: 'Save this entry to set a review stage.',
       });
-    } else if (stages.length === 0) {
-      if (canTransition && totalWorkflowStages === 1) {
+    } else if (openStages.length === 0) {
+      if (stages.length === 0 && canTransition && totalWorkflowStages === 1) {
         reviewStageHint = formatMessage({
           id: 'review-workflows.stages.single-stage',
           defaultMessage:
@@ -314,7 +313,7 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
   if (isCompact) {
     return (
       <>
-        <Tooltip label={stages.length === 0 ? reviewStageHint : undefined}>
+        <Tooltip label={isHintHidden ? undefined : reviewStageHint}>
           <Field.Root hint={reviewStageHint} name={STAGE_ATTRIBUTE_NAME} id={STAGE_ATTRIBUTE_NAME}>
             <>
               <VisuallyHidden>
@@ -326,7 +325,7 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
                 activeWorkflowStage={activeWorkflowStage}
                 isLoading={isLoading}
                 size="S"
-                disabled={stages.length === 0}
+                disabled={openStages.length === 0}
                 value={activeWorkflowStage?.id}
                 onChange={handleChange}
                 placeholder={formatMessage({
@@ -358,7 +357,7 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
           stages={stages}
           activeWorkflowStage={activeWorkflowStage}
           isLoading={isLoading}
-          disabled={stages.length === 0}
+          disabled={openStages.length === 0}
           value={activeWorkflowStage?.id}
           onChange={handleChange}
           placeholder={formatMessage({
