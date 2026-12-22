@@ -1,5 +1,14 @@
 import { Element, type Path, Editor, Transforms } from 'slate';
 
+const getConversionLocation = (editor: Editor) => {
+  if (editor.selection) {
+    return Editor.unhangRange(editor, editor.selection);
+  }
+
+  const [, lastNodePath] = Editor.last(editor, []);
+  return lastNodePath;
+};
+
 /**
  * Extracts some logic that is common to most blocks' handleConvert functions.
  * @returns The paths of the converted blocks
@@ -8,26 +17,43 @@ const baseHandleConvert = <T extends Element>(
   editor: Editor,
   attributesToSet: Partial<T> & { type: T['type'] }
 ): void | Path[] => {
-  // If there is no selection, convert last inserted node
-  const [_, lastNodePath] = Editor.last(editor, []);
+  // Repeatedly unwrap list ancestors so nested list items are lifted all the way to the top level
+  let iterations = 0;
+  while (iterations < 100) {
+    const unwrapLocation = getConversionLocation(editor);
+    const hasList =
+      Array.from(
+        Editor.nodes(editor, {
+          at: unwrapLocation,
+          match: (node) =>
+            !Editor.isEditor(node) && Element.isElement(node) && node.type === 'list',
+        })
+      ).length > 0;
 
-  // If the selection is inside a list, split the list so that the modified block is outside of it
-  Transforms.unwrapNodes(editor, {
-    match: (node) => !Editor.isEditor(node) && node.type === 'list',
-    split: true,
-    at: editor.selection ?? lastNodePath,
-  });
+    if (!hasList) {
+      break;
+    }
 
-  // Make sure we get block nodes, not inline nodes or list containers
-  const [, updatedLastNodePath] = Editor.last(editor, []);
+    Transforms.unwrapNodes(editor, {
+      match: (node) => !Editor.isEditor(node) && node.type === 'list',
+      split: true,
+      at: unwrapLocation,
+    });
+    iterations += 1;
+  }
+
+  // Make sure we get block nodes, not inline nodes, list containers, images, or void elements
+  const targetLocation = getConversionLocation(editor);
   const selectedBlocks = Array.from(
     Editor.nodes(editor, {
       match: (node): node is Element =>
         !Editor.isEditor(node) &&
         Element.isElement(node) &&
         node.type !== 'link' &&
-        node.type !== 'list',
-      at: editor.selection ?? updatedLastNodePath,
+        node.type !== 'list' &&
+        node.type !== 'image' &&
+        !Editor.isVoid(editor, node),
+      at: targetLocation,
     })
   );
 

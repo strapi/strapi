@@ -6,8 +6,11 @@ import { Editor, Transforms, createEditor } from 'slate';
 import { ReactEditor } from 'slate-react';
 
 import { withStrapiSchema } from '../../plugins/withStrapiSchema';
+import { mockImage } from '../../tests/mock-schema';
+import { imageBlocks } from '../Image';
 import { linkBlocks } from '../Link';
 import { listBlocks } from '../List';
+import { paragraphBlocks } from '../Paragraph';
 
 import { Wrapper } from './Wrapper';
 
@@ -1815,6 +1818,172 @@ describe('List', () => {
                 text: '',
               },
             ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('does not convert the next block when the selection ends at offset 0 of the next block', () => {
+    const baseEditor = withStrapiSchema(createEditor());
+    baseEditor.children = [
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'First line' }],
+      },
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'Second line' }],
+      },
+    ];
+
+    Transforms.select(baseEditor, {
+      anchor: { path: [0, 0], offset: 0 },
+      focus: { path: [1, 0], offset: 0 },
+    });
+
+    listBlocks['list-unordered'].handleConvert!(baseEditor);
+
+    expect(baseEditor.children).toEqual([
+      {
+        type: 'list',
+        format: 'unordered',
+        children: [
+          {
+            type: 'list-item',
+            children: [{ type: 'text', text: 'First line' }],
+          },
+        ],
+      },
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'Second line' }],
+      },
+    ]);
+  });
+
+  it('preserves image blocks when converting a selection containing an image to a list', () => {
+    const baseEditor = imageBlocks.image.plugin!(withStrapiSchema(createEditor()));
+    baseEditor.children = [
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'First' }],
+      },
+      {
+        type: 'image',
+        image: mockImage,
+        children: [{ type: 'text', text: '' }],
+      },
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'Second' }],
+      },
+    ];
+
+    Transforms.select(baseEditor, {
+      anchor: { path: [0, 0], offset: 0 },
+      focus: { path: [2, 0], offset: 6 },
+    });
+
+    listBlocks['list-unordered'].handleConvert!(baseEditor);
+
+    expect(baseEditor.children).toEqual([
+      {
+        type: 'list',
+        format: 'unordered',
+        children: [
+          {
+            type: 'list-item',
+            children: [{ type: 'text', text: 'First' }],
+          },
+        ],
+      },
+      {
+        type: 'image',
+        image: mockImage,
+        children: [{ type: 'text', text: '' }],
+      },
+      {
+        type: 'list',
+        format: 'unordered',
+        children: [
+          {
+            type: 'list-item',
+            children: [{ type: 'text', text: 'Second' }],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('unwraps all nested list levels when converting a selection spanning a nested list to paragraphs', () => {
+    const baseEditor = withStrapiSchema(createEditor());
+    baseEditor.children = [
+      {
+        type: 'list',
+        format: 'ordered',
+        children: [
+          {
+            type: 'list-item',
+            children: [{ type: 'text', text: 'item 1' }],
+          },
+          {
+            type: 'list',
+            format: 'ordered',
+            indentLevel: 1,
+            children: [
+              {
+                type: 'list-item',
+                children: [{ type: 'text', text: 'nested 1' }],
+              },
+              {
+                type: 'list-item',
+                children: [{ type: 'text', text: 'nested 2' }],
+              },
+            ],
+          },
+          {
+            type: 'list-item',
+            children: [{ type: 'text', text: 'item 2' }],
+          },
+        ],
+      },
+    ];
+
+    Transforms.select(baseEditor, {
+      anchor: { path: [0, 0, 0], offset: 0 },
+      focus: { path: [0, 1, 0, 0], offset: 8 },
+    });
+
+    paragraphBlocks.paragraph.handleConvert!(baseEditor);
+
+    expect(baseEditor.children).toEqual([
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'item 1' }],
+      },
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'nested 1' }],
+      },
+      {
+        type: 'list',
+        format: 'ordered',
+        children: [
+          {
+            type: 'list',
+            format: 'ordered',
+            indentLevel: 1,
+            children: [
+              {
+                type: 'list-item',
+                children: [{ type: 'text', text: 'nested 2' }],
+              },
+            ],
+          },
+          {
+            type: 'list-item',
+            children: [{ type: 'text', text: 'item 2' }],
           },
         ],
       },

@@ -215,6 +215,7 @@ const BlocksDropdown = () => {
 
     // If selection is already a list block, toggle its format
     const currentListEntry = Editor.above(editor, {
+      at: editor.selection ? Editor.unhangRange(editor, editor.selection) : undefined,
       match: (node) => !Editor.isEditor(node) && node.type === 'list',
     });
 
@@ -400,13 +401,31 @@ const ListButton = ({ block, format, location = 'toolbar' }: ListButtonProps) =>
   };
 
   const isListDisabled = () => {
-    return Boolean(disabled);
+    if (disabled) {
+      return true;
+    }
+
+    if (!editor.selection) {
+      return false;
+    }
+
+    const targetRange = Editor.unhangRange(editor, editor.selection);
+    const [unconvertibleBlock] = Editor.nodes(editor, {
+      at: targetRange,
+      match: (node) =>
+        !Editor.isEditor(node) &&
+        SlateElement.isElement(node) &&
+        (node.type === 'image' || Editor.isVoid(editor, node)),
+    });
+
+    return Boolean(unconvertibleBlock);
   };
 
   const toggleList = (format: Block<'list'>['format']) => {
     let currentListEntry;
     if (editor.selection) {
       currentListEntry = Editor.above(editor, {
+        at: Editor.unhangRange(editor, editor.selection),
         match: (node) => !Editor.isEditor(node) && node.type === 'list',
       });
     } else {

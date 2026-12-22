@@ -2,7 +2,9 @@
 import { render, screen } from '@testing-library/react';
 import { Transforms, createEditor } from 'slate';
 
+import { mockImage } from '../../tests/mock-schema';
 import { headingBlocks } from '../Heading';
+import { imageBlocks } from '../Image';
 
 import { Wrapper } from './Wrapper';
 
@@ -103,6 +105,83 @@ describe('Heading', () => {
             children: [{ type: 'text', text: 'List item 3' }],
           },
         ],
+      },
+    ]);
+  });
+
+  it('preserves image blocks when converting a selection containing an image to a heading', () => {
+    const baseEditor = imageBlocks.image.plugin!(createEditor());
+    baseEditor.children = [
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'First' }],
+      },
+      {
+        type: 'image',
+        image: mockImage,
+        children: [{ type: 'text', text: '' }],
+      },
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'Second' }],
+      },
+    ];
+
+    Transforms.select(baseEditor, {
+      anchor: { path: [0, 0], offset: 0 },
+      focus: { path: [2, 0], offset: 6 },
+    });
+
+    headingBlocks['heading-one'].handleConvert!(baseEditor);
+
+    expect(baseEditor.children).toEqual([
+      {
+        type: 'heading',
+        level: 1,
+        children: [{ type: 'text', text: 'First' }],
+      },
+      {
+        type: 'image',
+        image: mockImage,
+        children: [{ type: 'text', text: '' }],
+      },
+      {
+        type: 'heading',
+        level: 1,
+        children: [{ type: 'text', text: 'Second' }],
+      },
+    ]);
+  });
+
+  it('does not convert the next block when the selection ends at offset 0 of the next block', () => {
+    const baseEditor = createEditor();
+    baseEditor.children = [
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'First' }],
+      },
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'Second' }],
+      },
+    ];
+
+    Transforms.select(baseEditor, {
+      anchor: { path: [0, 0], offset: 0 },
+      focus: { path: [1, 0], offset: 0 },
+    });
+
+    headingBlocks['heading-one'].handleConvert!(baseEditor);
+
+    expect(baseEditor.children).toEqual([
+      {
+        type: 'heading',
+        level: 1,
+        children: [{ type: 'text', text: 'First' }],
+      },
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'Second' }],
       },
     ]);
   });

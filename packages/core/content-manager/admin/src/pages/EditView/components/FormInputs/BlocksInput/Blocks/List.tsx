@@ -278,22 +278,46 @@ const handleConvertToList = (editor: Editor, format: Block<'list'>['format']) =>
 
   if (!convertedPaths || convertedPaths.length === 0) return;
 
-  if (convertedPaths.length === 1) {
-    Transforms.wrapNodes(editor, { type: 'list', format, children: [] }, { at: convertedPaths[0] });
-    return;
-  }
+  // Group contiguous sibling paths so skipped blocks (e.g. images) stay outside the list
+  const contiguousRuns: Path[][] = [];
+  convertedPaths.forEach((path) => {
+    const currentRun = contiguousRuns[contiguousRuns.length - 1];
+    const previousPath = currentRun?.[currentRun.length - 1];
 
-  const firstPath = convertedPaths[0];
-  const lastPath = convertedPaths[convertedPaths.length - 1];
-
-  Transforms.wrapNodes(
-    editor,
-    { type: 'list', format, children: [] },
-    {
-      at: Editor.range(editor, firstPath, lastPath),
-      match: (node) => !Editor.isEditor(node) && node.type === 'list-item',
+    if (
+      previousPath &&
+      previousPath.length === path.length &&
+      Path.equals(Path.parent(previousPath), Path.parent(path)) &&
+      previousPath[previousPath.length - 1] + 1 === path[path.length - 1]
+    ) {
+      currentRun.push(path);
+      return;
     }
-  );
+
+    contiguousRuns.push([path]);
+  });
+
+  // Wrap runs in reverse order so earlier paths remain valid
+  for (let i = contiguousRuns.length - 1; i >= 0; i -= 1) {
+    const run = contiguousRuns[i];
+
+    if (run.length === 1) {
+      Transforms.wrapNodes(editor, { type: 'list', format, children: [] }, { at: run[0] });
+      continue;
+    }
+
+    const firstPath = run[0];
+    const lastPath = run[run.length - 1];
+
+    Transforms.wrapNodes(
+      editor,
+      { type: 'list', format, children: [] },
+      {
+        at: Editor.range(editor, firstPath, lastPath),
+        match: (node) => !Editor.isEditor(node) && node.type === 'list-item',
+      }
+    );
+  }
 };
 
 /**

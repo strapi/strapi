@@ -120,7 +120,7 @@ const select = async (location: Location) => {
 const setup = (data: Descendant[] = defaultInitialValue) => {
   // Create a fresh instance of a Slate editor
   // so that we have no side effects due to the previous selection or children
-  baseEditor = linkBlocks.link.plugin!(createEditor());
+  baseEditor = imageBlocks.image.plugin!(linkBlocks.link.plugin!(createEditor()));
 
   return render(<BlocksToolbar />, {
     renderOptions: { wrapper: ({ children }) => <Wrapper initialValue={data}>{children}</Wrapper> },
@@ -948,5 +948,64 @@ describe('BlocksToolbar', () => {
         ],
       },
     ]);
+  });
+
+  it('should disable the list buttons when the selection includes an image', async () => {
+    setup([
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'First' }],
+      },
+      imageInitialValue[0],
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'Second' }],
+      },
+    ]);
+
+    await select({
+      anchor: { path: [0, 0], offset: 0 },
+      focus: { path: [2, 0], offset: 6 },
+    });
+
+    const unorderedListButton = screen.getByLabelText(/bulleted list/i);
+    const orderedListButton = screen.getByLabelText(/^numbered list/i);
+    expect(unorderedListButton).toBeDisabled();
+    expect(orderedListButton).toBeDisabled();
+
+    await select({
+      anchor: { path: [1, 0], offset: 0 },
+      focus: { path: [1, 0], offset: 0 },
+    });
+
+    expect(unorderedListButton).toBeDisabled();
+    expect(orderedListButton).toBeDisabled();
+  });
+
+  it('should keep the link button enabled when the selection starts inside a link within the same block', async () => {
+    setup([
+      {
+        type: 'paragraph',
+        children: [
+          { type: 'text', text: 'Visit ' },
+          {
+            type: 'link',
+            url: 'https://strapi.io',
+            rel: '',
+            target: '',
+            children: [{ type: 'text', text: 'Strapi' }],
+          },
+          { type: 'text', text: ' docs' },
+        ],
+      },
+    ]);
+
+    await select({
+      anchor: { path: [0, 1, 0], offset: 0 },
+      focus: { path: [0, 2], offset: 5 },
+    });
+
+    const linkButton = screen.getByLabelText(/link/i);
+    expect(linkButton).toBeEnabled();
   });
 });
