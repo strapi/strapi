@@ -9,7 +9,7 @@ import {
   createRouteRegistry,
   matchScope,
   matchStrapiRoutePath,
-  validateStrapiRoutePath,
+  parseStrapiRoutePath,
 } from '../route-registry';
 import {
   applyWebResponseToContext,
@@ -56,66 +56,73 @@ const createMockStrapi = (overrides: Record<string, unknown> = {}): Core.Strapi 
 
 describe('Strapi Route Grammar & RouteRegistry', () => {
   it('accepts static, mixed, :param, trailing :param?, and trailing * / *name segments', () => {
-    expect(validateStrapiRoutePath('/')).toBe('/');
-    expect(validateStrapiRoutePath('/_health')).toBe('/_health');
-    expect(validateStrapiRoutePath('/v1.0/openapi.json')).toBe('/v1.0/openapi.json');
-    expect(validateStrapiRoutePath('/.well-known/jwks.json')).toBe('/.well-known/jwks.json');
-    expect(validateStrapiRoutePath('/api/articles/:id')).toBe('/api/articles/:id');
-    expect(validateStrapiRoutePath('/v:version')).toBe('/v:version');
-    expect(validateStrapiRoutePath('/:slug.json')).toBe('/:slug.json');
-    expect(validateStrapiRoutePath('/icon-:id.png')).toBe('/icon-:id.png');
-    expect(validateStrapiRoutePath('/api/articles/:id?')).toBe('/api/articles/:id?');
-    expect(validateStrapiRoutePath('/api/articles/:a?/:b?')).toBe('/api/articles/:a?/:b?');
-    expect(validateStrapiRoutePath('/uploads/*')).toBe('/uploads/*');
-    expect(validateStrapiRoutePath('/uploads/*path')).toBe('/uploads/*path');
-    expect(validateStrapiRoutePath('api//articles/')).toBe('/api/articles');
+    expect(parseStrapiRoutePath('/').normalized).toBe('/');
+    expect(parseStrapiRoutePath('/_health').normalized).toBe('/_health');
+    expect(parseStrapiRoutePath('/v1.0/openapi.json').normalized).toBe('/v1.0/openapi.json');
+    expect(parseStrapiRoutePath('/.well-known/jwks.json').normalized).toBe(
+      '/.well-known/jwks.json'
+    );
+    expect(parseStrapiRoutePath('/api/articles/:id')).toEqual({
+      normalized: '/api/articles/:id',
+      segments: [
+        { kind: 'static', value: 'api', weight: 5 },
+        { kind: 'static', value: 'articles', weight: 5 },
+        { kind: 'param', name: 'id', weight: 3 },
+      ],
+    });
+    expect(parseStrapiRoutePath('/v:version').normalized).toBe('/v:version');
+    expect(parseStrapiRoutePath('/:slug.json').normalized).toBe('/:slug.json');
+    expect(parseStrapiRoutePath('/icon-:id.png').normalized).toBe('/icon-:id.png');
+    expect(parseStrapiRoutePath('/api/articles/:id?').normalized).toBe('/api/articles/:id?');
+    expect(parseStrapiRoutePath('/api/articles/:a?/:b?').normalized).toBe('/api/articles/:a?/:b?');
+    expect(parseStrapiRoutePath('/uploads/*').normalized).toBe('/uploads/*');
+    expect(parseStrapiRoutePath('/uploads/*path').normalized).toBe('/uploads/*path');
+    expect(parseStrapiRoutePath('api//articles/').normalized).toBe('/api/articles');
   });
 
   it('rejects dot-segments, regexes, multi-param mixed segments, mid-path optionals, mid-path wildcards, duplicate params, and prototype-pollution names', () => {
     // Dot-segments
-    expect(() => validateStrapiRoutePath('/.')).toThrow(/dot-segment/);
-    expect(() => validateStrapiRoutePath('/..')).toThrow(/dot-segment/);
-    expect(() => validateStrapiRoutePath('/api/./articles')).toThrow(/dot-segment/);
-    expect(() => validateStrapiRoutePath('/api/../secret')).toThrow(/dot-segment/);
+    expect(() => parseStrapiRoutePath('/.')).toThrow(/dot-segment/);
+    expect(() => parseStrapiRoutePath('/..')).toThrow(/dot-segment/);
+    expect(() => parseStrapiRoutePath('/api/./articles')).toThrow(/dot-segment/);
+    expect(() => parseStrapiRoutePath('/api/../secret')).toThrow(/dot-segment/);
 
     // Router-specific regexes
-    expect(() => validateStrapiRoutePath('/users/:id(\\d+)')).toThrow(
+    expect(() => parseStrapiRoutePath('/users/:id(\\d+)')).toThrow(
       /outside Strapi's supported path syntax/
     );
-    expect(() => validateStrapiRoutePath('/((?!uploads/).+)')).toThrow(
+    expect(() => parseStrapiRoutePath('/((?!uploads/).+)')).toThrow(
       /outside Strapi's supported path syntax/
     );
-    expect(() => validateStrapiRoutePath('/posts/:date{[0-9]+}')).toThrow(
+    expect(() => parseStrapiRoutePath('/posts/:date{[0-9]+}')).toThrow(
       /outside Strapi's supported path syntax/
     );
-    expect(() => validateStrapiRoutePath('/content-manager/(collection|single)-types/:id')).toThrow(
+    expect(() => parseStrapiRoutePath('/content-manager/(collection|single)-types/:id')).toThrow(
       /outside Strapi's supported path syntax/
     );
 
     // Multiple params in a single mixed segment
-    expect(() => validateStrapiRoutePath('/:a-:b')).toThrow(
-      /outside Strapi's supported path syntax/
-    );
+    expect(() => parseStrapiRoutePath('/:a-:b')).toThrow(/outside Strapi's supported path syntax/);
 
     // Mid-path optional or optional combined with wildcard
-    expect(() => validateStrapiRoutePath('/:a?/b')).toThrow(/trailing positions/);
-    expect(() => validateStrapiRoutePath('/:a?/:b')).toThrow(/trailing positions/);
-    expect(() => validateStrapiRoutePath('/:a?/*rest')).toThrow(/cannot be combined/);
+    expect(() => parseStrapiRoutePath('/:a?/b')).toThrow(/trailing positions/);
+    expect(() => parseStrapiRoutePath('/:a?/:b')).toThrow(/trailing positions/);
+    expect(() => parseStrapiRoutePath('/:a?/*rest')).toThrow(/cannot be combined/);
 
     // Mid-path wildcard
-    expect(() => validateStrapiRoutePath('/a/*/b')).toThrow(/final segment/);
-    expect(() => validateStrapiRoutePath('/a/*rest/b')).toThrow(/final segment/);
+    expect(() => parseStrapiRoutePath('/a/*/b')).toThrow(/final segment/);
+    expect(() => parseStrapiRoutePath('/a/*rest/b')).toThrow(/final segment/);
 
     // Duplicate param names
-    expect(() => validateStrapiRoutePath('/a/:id/b/:id')).toThrow(/duplicate parameter name/);
-    expect(() => validateStrapiRoutePath('/v:id/:id')).toThrow(/duplicate parameter name/);
-    expect(() => validateStrapiRoutePath('/:path/*path')).toThrow(/duplicate parameter name/);
+    expect(() => parseStrapiRoutePath('/a/:id/b/:id')).toThrow(/duplicate parameter name/);
+    expect(() => parseStrapiRoutePath('/v:id/:id')).toThrow(/duplicate parameter name/);
+    expect(() => parseStrapiRoutePath('/:path/*path')).toThrow(/duplicate parameter name/);
 
     // Prototype-pollution param names
-    expect(() => validateStrapiRoutePath('/:__proto__')).toThrow(/forbidden/);
-    expect(() => validateStrapiRoutePath('/:constructor')).toThrow(/forbidden/);
-    expect(() => validateStrapiRoutePath('/:prototype')).toThrow(/forbidden/);
-    expect(() => validateStrapiRoutePath('/files/*__proto__')).toThrow(/forbidden/);
+    expect(() => parseStrapiRoutePath('/:__proto__')).toThrow(/forbidden/);
+    expect(() => parseStrapiRoutePath('/:constructor')).toThrow(/forbidden/);
+    expect(() => parseStrapiRoutePath('/:prototype')).toThrow(/forbidden/);
+    expect(() => parseStrapiRoutePath('/files/*__proto__')).toThrow(/forbidden/);
   });
 
   it('matches static, mixed, :param, trailing :param?, and * / *rest patterns and percent-decodes params', () => {

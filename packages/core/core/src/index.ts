@@ -13,7 +13,7 @@ export * as factories from './factories';
 export * as ai from './ai';
 export { defineApp } from './define-app';
 export { fromFetchHandler } from './services/server/http-context';
-export { validateStrapiRoutePath } from './services/server/route-registry';
+export { parseStrapiRoutePath } from './services/server/route-registry';
 
 export const createStrapi = (options: Partial<StrapiOptions> = {}): Core.Strapi => {
   const strapi = new Strapi({

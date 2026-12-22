@@ -146,6 +146,7 @@ export interface HttpContextRaw {
 
 export interface HttpContext<
   TParams = Record<string, string>,
+  // TODO(v6): tighten TQuery and TBody defaults to `unknown` once the Zod migration and strict types (#28147) land.
   TQuery = Record<string, any>,
   TBody = any,
   TState extends HttpContextState = HttpContextState,

@@ -232,12 +232,12 @@ const compileRoutePattern = (
 };
 
 /**
- * Validates that a route path conforms to Strapi's framework-agnostic path syntax.
+ * Parses a route path into Strapi's framework-agnostic normalized path and structured segments.
  * Rejects router-specific regexes (such as `path-to-regexp` inline patterns) so Strapi can
  * swap its internal router matcher without breaking user or plugin routes.
  */
-export const validateStrapiRoutePath = (rawPath: string): string => {
-  return compileRoutePattern(rawPath).normalized;
+export const parseStrapiRoutePath = (rawPath: string) => {
+  return compileRoutePattern(rawPath);
 };
 
 const decodeParamValue = (rawValue: string): string => {
@@ -486,7 +486,7 @@ export const createRouteRegistry = (): RouteRegistry => {
         throw new Error(`Invalid Strapi route method "${method}".`);
       }
 
-      const targetPath = validateStrapiRoutePath(path);
+      const targetPath = parseStrapiRoutePath(path).normalized;
       const nextEntry = compileEntry(nextRoute);
 
       let index = routes.findIndex(
@@ -495,7 +495,9 @@ export const createRouteRegistry = (): RouteRegistry => {
 
       // If caller passed an unprefixed path alongside a prefixed `nextRoute`, also match the joined path
       if (index === -1 && nextRoute.prefix) {
-        const joinedTargetPath = validateStrapiRoutePath(joinRoutePath(nextRoute.prefix, path));
+        const joinedTargetPath = parseStrapiRoutePath(
+          joinRoutePath(nextRoute.prefix, path)
+        ).normalized;
         index = routes.findIndex(
           (existing) => existing.method === targetMethod && existing.path === joinedTargetPath
         );
