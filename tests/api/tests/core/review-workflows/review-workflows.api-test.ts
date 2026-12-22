@@ -827,7 +827,7 @@ describeIfFeature(
           const res = await requests.admin.get(endpoint(entry.documentId));
 
           expect(res.body.data).toHaveLength(1);
-          expect(res.body.data[0]).toMatchObject(secondStage);
+          expect(res.body.data[0]).toMatchObject({ ...secondStage, canTransitionTo: true });
         });
 
         test('It should be forbidden when the user cannot read the content type', async () => {
