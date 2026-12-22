@@ -19,6 +19,7 @@ import {
 } from '../api';
 import { escapeShellArg } from '../utils/shell';
 import { registerCommonRecipe } from './common';
+import { registerProvisionRecipe } from './provision';
 import { runRecipeOnce } from './use';
 
 export type PackageManager = 'npm' | 'yarn' | 'pnpm';
@@ -74,6 +75,7 @@ const binFor = (packageManager: PackageManager) => `{{bin/${packageManager}}}`;
  */
 export const registerStrapiRecipe = () => {
   runRecipeOnce('recipe/common', registerCommonRecipe);
+  runRecipeOnce('recipe/provision', registerProvisionRecipe);
 
   // -------------------------------------------------------------------------
   // Config

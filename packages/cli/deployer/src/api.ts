@@ -27,6 +27,8 @@ export interface RunOptions {
   realTimeOutput?: boolean;
   /** Returns the output instead of throwing when the command fails. */
   nothrow?: boolean;
+  /** Never prints the output, at any verbosity. For commands that read secrets. */
+  hideOutput?: boolean;
 }
 
 export interface TransferOptions extends RsyncOptions {
@@ -325,11 +327,18 @@ const execute = async (
 
   output.command(alias, displayed);
 
+  const taskName = deployer.currentContext()?.task;
+  const realTimeOutput =
+    options.realTimeOutput ?? (taskName ? deployer.tasks.get(taskName)?.isVerbose : false);
+
   const onLine = (line: string) => {
+    if (options.hideOutput) {
+      return;
+    }
     output.commandOutput(
       alias,
       options.secret ? line.split(options.secret).join('****') : line,
-      options.realTimeOutput
+      realTimeOutput
     );
   };
 
@@ -354,8 +363,12 @@ const execute = async (
   if ((result.exitCode !== 0 || result.timedOut) && !options.nothrow) {
     const connectionFailed = !local && result.exitCode === 255;
     // The error message shows the output, so the secret is masked there too.
-    const mask = (text: string) =>
-      options.secret ? text.split(options.secret).join('****') : text;
+    const mask = (text: string) => {
+      if (options.hideOutput) {
+        return '';
+      }
+      return options.secret ? text.split(options.secret).join('****') : text;
+    };
     throw new RunError({
       host: alias,
       command: connectionFailed ? `ssh ${await target.connectionString()}` : displayed,
@@ -443,6 +456,26 @@ export async function testLocally(command: string): Promise<boolean> {
 export async function cd(path: string) {
   const { host: target } = requireContext('cd');
   target.config.set('working_path', await target.config.parse(path));
+}
+
+/**
+ * Runs the next commands on the current host as `user`, through sudo. Returns a function that
+ * restores the previous user: `const restore = become('deployer'); …; restore();`.
+ */
+export function become(user: string): () => void {
+  const { host: target } = requireContext('become');
+  const had = target.config.hasOwn('become');
+  const previous = target.config.getRaw('become');
+
+  target.config.set('become', user);
+
+  return () => {
+    if (had) {
+      target.config.set('become', previous);
+    } else {
+      target.config.delete('become');
+    }
+  };
 }
 
 /**

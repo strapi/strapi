@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { Config } from '../../config/config';
 import { Host, Localhost } from '../../host/host';
-import { buildRemoteCommand, buildRsyncArguments, buildSshArguments } from '../ssh';
+import { buildRemoteCommand, buildRsyncArguments, buildSshArguments, getShell } from '../ssh';
 
 const makeHost = () => new Host('prod', new Config()).setHostname('cms.example.com');
 
@@ -69,5 +69,19 @@ describe('ssh arguments', () => {
     const host = new Localhost('local', new Config());
 
     expect(await buildRsyncArguments(host, 'a/', 'b/', 'upload')).toEqual(['-azP', 'a/', 'b/']);
+  });
+});
+
+describe('become', () => {
+  it('runs the shell through sudo as another user', async () => {
+    const host = makeHost().setRemoteUser('root').setBecome('deployer');
+
+    expect(await getShell(host)).toEqual(['sudo', '-H', '-u', 'deployer', 'bash', '-ls']);
+  });
+
+  it('does nothing when the user is already the remote user', async () => {
+    const host = makeHost().setRemoteUser('deployer').setBecome('deployer');
+
+    expect(await getShell(host)).toEqual(['bash', '-ls']);
   });
 });

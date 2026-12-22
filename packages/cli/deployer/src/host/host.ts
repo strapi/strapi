@@ -92,6 +92,13 @@ export class Host {
     return this.add('ssh_arguments', ['-o', `${option}=${value}`]);
   }
 
+  /**
+   * Runs the commands on this host as another user, through `sudo -H -u <user>`.
+   */
+  setBecome(user: string) {
+    return this.set('become', user);
+  }
+
   setShell(shell: string) {
     return this.set('shell', shell);
   }

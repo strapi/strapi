@@ -171,6 +171,30 @@ describe('strapi dep', () => {
     expect(result.output).toContain('Deploy locked by alice');
   });
 
+  it('has the provision tasks, in order', async () => {
+    const tree = await dep('tree', 'provision');
+    expect(tree.code, tree.output).toBe(0);
+
+    const steps = [
+      'provision:check',
+      'provision:configure',
+      'provision:firewall',
+      'provision:user',
+      'provision:node',
+      'provision:databases',
+      'provision:website',
+      'provision:service',
+      'provision:env',
+      'provision:verify',
+    ];
+    const positions = steps.map((step) => tree.stdout.indexOf(step));
+    expect(
+      positions.every((position) => position >= 0),
+      tree.stdout
+    ).toBe(true);
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+  });
+
   it('refuses a recipe import, because the Strapi recipe loads automatically', async () => {
     fs.writeFileSync(deployFile(), 'import:\n  - recipe/strapi\n');
 

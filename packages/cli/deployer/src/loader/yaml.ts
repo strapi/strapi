@@ -26,7 +26,7 @@ import type { Task } from '../task/task';
 type YamlMap = Record<string, unknown>;
 
 const TOP_LEVEL_KEYS = ['import', 'config', 'hosts', 'tasks', 'before', 'after', 'fail'];
-const MODIFIER_KEYS = ['desc', 'once', 'once_per_node', 'hidden', 'limit', 'select'];
+const MODIFIER_KEYS = ['desc', 'once', 'once_per_node', 'hidden', 'verbose', 'limit', 'select'];
 const RUN_OPTION_KEYS = [
   'cwd',
   'timeout',
@@ -140,6 +140,7 @@ const applyModifiers = (target: Task, step: YamlMap) => {
   if (step.once !== undefined) target.once(Boolean(step.once));
   if (step.once_per_node !== undefined) target.oncePerNode(Boolean(step.once_per_node));
   if (step.hidden !== undefined) target.hidden(Boolean(step.hidden));
+  if (step.verbose !== undefined) target.verbose(Boolean(step.verbose));
   if (step.limit !== undefined) target.limit(Number(step.limit));
   if (step.select !== undefined) target.select(String(step.select));
 };
