@@ -95,6 +95,27 @@ describe('StageSelect', () => {
     );
   });
 
+  it('shows the locked stages hint to screen readers only in the side panel', async () => {
+    respondWithStages([
+      { id: 2, name: 'Stage 2', canTransitionTo: true },
+      { id: 3, name: 'Stage 3', canTransitionTo: false },
+    ]);
+
+    render();
+
+    await waitForElementToBeRemoved(() => screen.queryByTestId('loader'));
+    const hint = await screen.findByText(
+      'You do not have a role that can move entries to Stage 3.'
+    );
+
+    // The VisuallyHidden wrapper has no role or text of its own
+    // eslint-disable-next-line testing-library/no-node-access
+    expect(hint.parentElement).toHaveStyle({ position: 'absolute', width: '1px', height: '1px' });
+    expect(screen.getByRole('combobox')).toHaveAccessibleDescription(
+      'You do not have a role that can move entries to Stage 3.'
+    );
+  });
+
   it('describes the select with the hint in the compact select', async () => {
     respondWithStages([
       { id: 2, name: 'Stage 2', canTransitionTo: true },
@@ -185,7 +206,10 @@ describe('StageSelect', () => {
     await waitFor(() =>
       expect(screen.queryByRole('combobox')).toHaveAttribute('aria-disabled', 'true')
     );
-    await screen.findByText('You do not have permission to change the review stage.');
+    const hint = await screen.findByText('You do not have permission to change the review stage.');
+    // The VisuallyHidden wrapper has no role or text of its own
+    // eslint-disable-next-line testing-library/no-node-access
+    expect(hint.parentElement).not.toHaveStyle({ position: 'absolute' });
   });
 
   it('shows the single-stage hint when the workflow has one stage (empty options but meta says so)', async () => {

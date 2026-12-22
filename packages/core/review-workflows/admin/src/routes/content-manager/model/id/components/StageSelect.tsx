@@ -273,6 +273,7 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
   const canTransition = meta?.canTransition ?? true;
 
   let reviewStageHint: string | undefined;
+  let isHintHidden = false;
   if (!isLoading) {
     if (!hasDocumentForLocale) {
       reviewStageHint = formatMessage({
@@ -293,6 +294,7 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
         });
       }
     } else if (openStages.length < stages.length) {
+      isHintHidden = true;
       // Keyboard and screen reader users cannot reach a disabled option: the hint names them
       reviewStageHint = formatMessage(
         {
@@ -364,7 +366,13 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
             defaultMessage: 'Select…',
           })}
         />
-        <Field.Hint />
+        {isHintHidden ? (
+          <VisuallyHidden>
+            <Field.Hint />
+          </VisuallyHidden>
+        ) : (
+          <Field.Hint />
+        )}
         <Field.Error />
       </Field.Root>
       <StageLimitModal
