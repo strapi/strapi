@@ -101,7 +101,17 @@ export const loadConfiguration = (opts: StrapiOptions) => {
   const envDir = path.resolve(configDir, 'env', process.env.NODE_ENV as string);
   const envConfig = loadConfigDir(envDir);
 
-  const config = _.merge(rootConfig, defaultConfig, baseConfig, envConfig);
+  // Arrays are replaced rather than merged by index, so an environment override that is shorter
+  // than the base array does not mix items from both. Empty arrays keep the previous behavior of
+  // leaving the base array in place.
+  const config = _.mergeWith(
+    rootConfig,
+    defaultConfig,
+    baseConfig,
+    envConfig,
+    (_objValue: unknown, srcValue: unknown) =>
+      Array.isArray(srcValue) && srcValue.length > 0 ? srcValue : undefined
+  );
 
   const { serverUrl, adminUrl } = getConfigUrls(config);
 
