@@ -1,4 +1,4 @@
-import { Element, type Path, Editor, Transforms } from 'slate';
+import { Element, type Location, type Path, Editor, Transforms } from 'slate';
 
 const getConversionLocation = (editor: Editor) => {
   if (editor.selection) {
@@ -9,6 +9,14 @@ const getConversionLocation = (editor: Editor) => {
   return lastNodePath;
 };
 
+const countListsAt = (editor: Editor, at: Location) =>
+  Array.from(
+    Editor.nodes(editor, {
+      at,
+      match: (node) => !Editor.isEditor(node) && Element.isElement(node) && node.type === 'list',
+    })
+  ).length;
+
 /**
  * Extracts some logic that is common to most blocks' handleConvert functions.
  * @returns The paths of the converted blocks
@@ -18,37 +26,31 @@ const baseHandleConvert = <T extends Element>(
   attributesToSet: Partial<T> & { type: T['type'] }
 ): void | Path[] => {
   // Repeatedly unwrap list ancestors so nested list items are lifted all the way to the top level
-  let iterations = 0;
-  while (iterations < 100) {
-    const unwrapLocation = getConversionLocation(editor);
-    const hasList =
-      Array.from(
-        Editor.nodes(editor, {
-          at: unwrapLocation,
-          match: (node) =>
-            !Editor.isEditor(node) && Element.isElement(node) && node.type === 'list',
-        })
-      ).length > 0;
+  let previousListCount = Infinity;
+  let unwrapLocation = getConversionLocation(editor);
+  let listCount = countListsAt(editor, unwrapLocation);
 
-    if (!hasList) {
-      break;
-    }
-
+  while (listCount > 0 && listCount < previousListCount) {
+    previousListCount = listCount;
     Transforms.unwrapNodes(editor, {
       match: (node) => !Editor.isEditor(node) && node.type === 'list',
       split: true,
       at: unwrapLocation,
     });
-    iterations += 1;
+
+    unwrapLocation = getConversionLocation(editor);
+    listCount = countListsAt(editor, unwrapLocation);
   }
 
   // Make sure we get block nodes, not inline nodes, list containers, images, or void elements
   const targetLocation = getConversionLocation(editor);
   const selectedBlocks = Array.from(
     Editor.nodes(editor, {
+      mode: 'lowest',
       match: (node): node is Element =>
         !Editor.isEditor(node) &&
         Element.isElement(node) &&
+        Editor.isBlock(editor, node) &&
         node.type !== 'link' &&
         node.type !== 'list' &&
         node.type !== 'image' &&
