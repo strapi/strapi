@@ -38,17 +38,32 @@ const deferred = (name) => {
   return state[name];
 };
 
+const hasRootField = (document, predicate) =>
+  document.definitions.some(
+    (def) =>
+      def.kind === 'OperationDefinition' &&
+      def.selectionSet.selections.some((sel) => sel.kind === 'Field' && predicate(sel.name.value))
+  );
+
+const waitForAbort = (signal, onAbort) => {
+  if (signal.aborted) {
+    onAbort(true);
+  } else {
+    signal.addEventListener('abort', () => onAbort(signal.aborted), { once: true });
+  }
+};
+
 module.exports = {
   register({ strapi }) {
-    strapi.config.set('plugin::graphql.apolloServer.plugins', [
+    strapi.config.set('plugin::graphql.providerOptions.plugins', [
       {
-        async requestDidStart({ request }) {
-          if (!request.query.includes('slow')) {
+        onExecute({ args }) {
+          if (!hasRootField(args.document, (name) => name.includes('slow'))) {
             return undefined;
           }
 
           return {
-            async willSendResponse() {
+            onExecuteDone() {
               state.operationSettled.resolve();
             },
           };
@@ -77,8 +92,8 @@ module.exports = {
         resolvers: {
           Query: {
             async slow(_parent, _args, context) {
-              context.koaContext.res.once('close', () => {
-                state.queryDisconnected.resolve(context.koaContext.res.writableEnded);
+              waitForAbort(context.signal, (aborted) => {
+                state.queryDisconnected.resolve(aborted);
               });
               state.queryStarted.resolve();
               await state.releaseQuery.promise;
@@ -96,8 +111,8 @@ module.exports = {
           },
           Mutation: {
             async slowMutation(_parent, _args, context) {
-              context.koaContext.res.once('close', () => {
-                state.mutationDisconnected.resolve(context.koaContext.res.writableEnded);
+              waitForAbort(context.signal, (aborted) => {
+                state.mutationDisconnected.resolve(aborted);
               });
               state.mutationStarted.resolve();
               await state.releaseMutation.promise;

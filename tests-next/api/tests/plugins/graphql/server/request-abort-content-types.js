@@ -42,17 +42,32 @@ let logError = null;
 const serializeLogged = (value, serializeError) =>
   value instanceof Error ? serializeError(value) : String(value);
 
+const hasRootField = (document, predicate) =>
+  document.definitions.some(
+    (def) =>
+      def.kind === 'OperationDefinition' &&
+      def.selectionSet.selections.some((sel) => sel.kind === 'Field' && predicate(sel.name.value))
+  );
+
+const waitForAbort = (signal, onAbort) => {
+  if (signal.aborted) {
+    onAbort(true);
+  } else {
+    signal.addEventListener('abort', () => onAbort(signal.aborted), { once: true });
+  }
+};
+
 module.exports = {
   register({ strapi }) {
-    strapi.config.set('plugin::graphql.apolloServer.plugins', [
+    strapi.config.set('plugin::graphql.providerOptions.plugins', [
       {
-        async requestDidStart({ request }) {
-          if (!request.query.includes('labels')) {
+        onExecute({ args }) {
+          if (!hasRootField(args.document, (name) => name === 'labels')) {
             return undefined;
           }
 
           return {
-            async willSendResponse() {
+            onExecuteDone() {
               state.operationSettled.resolve();
             },
           };
@@ -68,8 +83,8 @@ module.exports = {
             middlewares: [
               async (resolve, parent, args, context, info) => {
                 const result = await resolve(parent, args, context, info);
-                context.koaContext.res.once('close', () => {
-                  state.disconnected.resolve(context.koaContext.res.writableEnded);
+                waitForAbort(context.signal, (aborted) => {
+                  state.disconnected.resolve(aborted);
                 });
                 state.rootResolved.resolve();
                 await state.releaseRoot.promise;

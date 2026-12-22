@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
   queryDb,
   scaffoldContentType,
-  scaffoldDependency,
+  scaffoldGraphQL,
   stopAllServers,
 } from '@strapi/tests-shared';
 import type { Data, UID } from '@strapi/types';
@@ -43,8 +43,10 @@ const asRq =
       method,
       body,
       query: qs,
-      // Apollo's CSRF prevention refuses a GET without a non-simple content type
-      headers: { 'content-type': 'application/json' },
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/graphql-response+json',
+      },
     });
     return { statusCode: res.status, body: res.body };
   };
@@ -55,7 +57,7 @@ describe('Test Graphql API End to End', () => {
       name: 'graphql-crud',
       env: { STRAPI_GRAPHQL_V4_COMPATIBILITY_MODE: 'true' },
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
         scaffoldContentType(app, {
           singularName: 'post',
           pluralName: 'posts',

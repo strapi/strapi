@@ -60,16 +60,7 @@ export const security: Core.MiddlewareFactory<Config> =
       };
       specialPaths.push(gqlPlugin.config('endpoint'));
 
-      // Transitional v5 fallback: when @strapi/plugin-graphql does not expose a provider yet,
-      // preserve Apollo Sandbox CDN directives until the plugin switches to the provider contract.
-      const providerDirectives = gqlPlugin.provider
-        ? (gqlPlugin.provider.getCspDirectives?.() ?? {})
-        : {
-            'script-src': ["https: 'unsafe-inline'"],
-            'img-src': ['https://apollo-server-landing-page.cdn.apollographql.com'],
-            'manifest-src': ["'self'", 'https://apollo-server-landing-page.cdn.apollographql.com'],
-            'frame-src': ["'self'", 'https://sandbox.embed.apollographql.com'],
-          };
+      const providerDirectives = gqlPlugin.provider?.getCspDirectives?.() ?? {};
       for (const [directive, values] of Object.entries(providerDirectives)) {
         const record = directives as Record<string, string[]>;
         if (!Array.isArray(record[directive])) {

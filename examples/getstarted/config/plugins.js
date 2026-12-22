@@ -1,5 +1,7 @@
 'use strict';
 
+const { createProvider } = require('@strapi/provider-graphql-yoga');
+
 module.exports = () => ({
   graphql: {
     enabled: true,
@@ -9,9 +11,7 @@ module.exports = () => ({
       defaultLimit: 25,
       maxLimit: 100,
 
-      apolloServer: {
-        tracing: true,
-      },
+      provider: createProvider(),
 
       v4CompatibilityMode: true,
     },
