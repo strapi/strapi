@@ -26,8 +26,12 @@ describe('createSchemaStorage', () => {
         }),
         select: jest.fn().mockReturnValue({
           from: jest.fn().mockReturnValue({
-            orderBy: jest.fn().mockResolvedValue([]),
-            where: jest.fn().mockResolvedValue(undefined),
+            orderBy: jest.fn().mockReturnValue({
+              first: jest.fn().mockResolvedValue(undefined),
+            }),
+            where: jest.fn().mockReturnValue({
+              first: jest.fn().mockResolvedValue(undefined),
+            }),
           }),
         }),
         truncate: jest.fn().mockResolvedValue(undefined),
@@ -58,6 +62,32 @@ describe('createSchemaStorage', () => {
       storage.hashSchema(schema);
 
       expect(tables.map((t) => t.name)).toEqual(['zebra', 'alpha']);
+    });
+  });
+
+  describe('concurrent table creation', () => {
+    it('recovers when createTable races and the table now exists', async () => {
+      const db = mockDb();
+      const schemaConn = db.getSchemaConnection();
+      (schemaConn.hasTable as jest.Mock).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      (schemaConn.createTable as jest.Mock).mockRejectedValueOnce(
+        Object.assign(new Error('relation already exists'), { code: '42P07' })
+      );
+
+      const storage = createSchemaStorage(db);
+      await expect(storage.read()).resolves.toBeNull();
+      expect(schemaConn.hasTable).toHaveBeenCalledTimes(2);
+    });
+
+    it('rethrows createTable error when the table still does not exist', async () => {
+      const db = mockDb();
+      const schemaConn = db.getSchemaConnection();
+      const permError = new Error('permission denied');
+      (schemaConn.hasTable as jest.Mock).mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+      (schemaConn.createTable as jest.Mock).mockRejectedValueOnce(permError);
+
+      const storage = createSchemaStorage(db);
+      await expect(storage.read()).rejects.toThrow(permError);
     });
   });
 });
