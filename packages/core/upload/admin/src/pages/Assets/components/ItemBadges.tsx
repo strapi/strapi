@@ -14,8 +14,9 @@ import type { Folder } from '../../../../../shared/contracts/folders';
 
 export type ItemBadgeProps = { kind: 'file'; item: File } | { kind: 'folder'; item: Folder };
 
-/** `CSS.supports` accepts these, but a keyword is not a color and `var()` may not resolve */
-const NOT_A_COLOR = /^(inherit|initial|unset|revert|revert-layer)$|\b(var|env)\(/i;
+/** `CSS.supports` accepts these, but the keywords name no visible color and `var()` may not resolve */
+const NOT_A_COLOR =
+  /^(inherit|initial|unset|revert|revert-layer|currentcolor|transparent)$|\b(var|env)\(/i;
 
 /** Accepts the value where the browser cannot check it */
 const isColor = (value: string) =>
@@ -39,7 +40,7 @@ const absentSchema = z.undefined().optional();
 const descriptionSchema = z.union([
   z.object({
     label: labelSchema,
-    text: z.string().refine(isShortText),
+    text: z.string().trim().refine(isShortText),
     color: z.string().refine(isColor),
     icon: absentSchema,
   }),
