@@ -301,7 +301,7 @@ describe('Core API - Sanitize Input', () => {
 
     describe('Query - top-level unrecognized fields', () => {
       describe('Default behavior (strictParams: false)', () => {
-        it('should keep unrecognized top-level query params when option is not provided', async () => {
+        it('should keep unrecognized top-level query params but drop raw database keys when option is not provided', async () => {
           const query = {
             filters: { name: { $eq: 'test' } },
             where: { updatedBy: { password: { $startsWith: 'x' } } },
@@ -311,15 +311,19 @@ describe('Core API - Sanitize Input', () => {
           const sanitized = await sanitize.query(query, contentType);
 
           expect(sanitized).toHaveProperty('filters');
-          expect(sanitized).toHaveProperty('where');
           expect(sanitized).toHaveProperty('someUnknownKey');
-          expect(sanitized.where).toEqual({ updatedBy: { password: { $startsWith: 'x' } } });
+          // Raw database keys (where, data, select, orderBy, offset, groupBy) are dropped in every mode
+          expect(sanitized).not.toHaveProperty('where');
         });
 
-        it('should keep unrecognized top-level query params when option is explicitly false', async () => {
+        it('should drop raw database keys when option is explicitly false', async () => {
           const query = {
             sort: { name: 'asc' },
             where: { createdBy: { id: 1 } },
+            orderBy: { password: 'asc' },
+            select: ['password'],
+            groupBy: ['password'],
+            someUnknownKey: 'kept',
           };
 
           const sanitized = await sanitize.query(query, contentType, {
@@ -327,8 +331,11 @@ describe('Core API - Sanitize Input', () => {
           });
 
           expect(sanitized).toHaveProperty('sort');
-          expect(sanitized).toHaveProperty('where');
-          expect(sanitized.where).toEqual({ createdBy: { id: 1 } });
+          expect(sanitized).toHaveProperty('someUnknownKey', 'kept');
+          expect(sanitized).not.toHaveProperty('where');
+          expect(sanitized).not.toHaveProperty('orderBy');
+          expect(sanitized).not.toHaveProperty('select');
+          expect(sanitized).not.toHaveProperty('groupBy');
         });
       });
 

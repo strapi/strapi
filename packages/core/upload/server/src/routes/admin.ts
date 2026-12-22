@@ -109,6 +109,23 @@ export const routes = {
       },
     },
     {
+      // No POST route has the `/files/:id` shape, so `usage-count` is never read as an id
+      method: 'POST',
+      path: '/files/usage-count',
+      handler: 'admin-file.findUsageCounts',
+      config: {
+        policies: [
+          'admin::isAuthenticatedAdmin',
+          {
+            name: 'admin::hasPermissions',
+            config: {
+              actions: ['plugin::upload.read'],
+            },
+          },
+        ],
+      },
+    },
+    {
       method: 'PUT',
       path: '/files/:id',
       handler: 'admin-upload.updateFileInfo',

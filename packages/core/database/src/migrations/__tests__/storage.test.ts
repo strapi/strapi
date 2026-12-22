@@ -73,6 +73,46 @@ describe('createStorage', () => {
       expect(result).toEqual([]);
     });
 
+    it('should recover when concurrent table creation races and the table now exists', async () => {
+      const raceError = Object.assign(new Error('relation already exists'), {
+        code: '42P07',
+      });
+      const hasTable = db.getSchemaConnection().hasTable as jest.Mock;
+      const createTable = db.getSchemaConnection().createTable as jest.Mock;
+
+      hasTable.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      createTable.mockRejectedValueOnce(raceError);
+      (db.getConnection().select().from('').orderBy as jest.Mock).mockResolvedValueOnce([
+        { name: '001-concurrent.js' },
+      ]);
+
+      await expect(storage.executed()).resolves.toEqual(['001-concurrent.js']);
+      expect(hasTable).toHaveBeenCalledTimes(2);
+    });
+
+    it('should rethrow table creation error when the table still does not exist', async () => {
+      const permError = new Error('permission denied');
+      const hasTable = db.getSchemaConnection().hasTable as jest.Mock;
+      const createTable = db.getSchemaConnection().createTable as jest.Mock;
+
+      hasTable.mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+      createTable.mockRejectedValueOnce(permError);
+
+      await expect(storage.executed()).rejects.toThrow(permError);
+    });
+
+    it('should preserve the original table creation error if the fallback hasTable probe fails', async () => {
+      const createError = new Error('connection lost during create');
+      const probeError = new Error('connection lost during hasTable');
+      const hasTable = db.getSchemaConnection().hasTable as jest.Mock;
+      const createTable = db.getSchemaConnection().createTable as jest.Mock;
+
+      hasTable.mockResolvedValueOnce(false).mockRejectedValueOnce(probeError);
+      createTable.mockRejectedValueOnce(createError);
+
+      await expect(storage.executed()).rejects.toThrow(createError);
+    });
+
     it('should return an array of executed migration names', async () => {
       const logs = [
         { name: '20220101120000_create_users_table' },
