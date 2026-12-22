@@ -181,6 +181,8 @@ describe('validateConfig', () => {
         ['a host that is a start', 'https://app*'],
         ['a wildcard top level domain', 'https://app.example.*'],
         ['a wildcard address with a path of wildcards', 'http://192.168.1.*/**'],
+        ['a wildcard address with userinfo before another host', 'http://192.168.1.*:x@evil.*'],
+        ['a wildcard address with userinfo', 'http://192.168.1.*@evil.*'],
         ['a host that ends in a wildcard, before a port', 'https://app.example.com*:3000'],
       ])('%s', (_name, origin) => {
         expect(() =>

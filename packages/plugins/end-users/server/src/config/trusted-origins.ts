@@ -173,9 +173,10 @@ export const matchesHostPrefix = (origin: string) => {
     return false;
   }
 
-  // Better Auth's own test for an address range, on the same text it reads
+  // Better Auth's own test for an address range, on the same text it reads. An authority with
+  // userinfo or a bracketed address is not exempted: its host is not the text before the `:`
   const rangeAuthority = (schemeEnd === -1 ? entry : entry.slice(schemeEnd + 3)).split(':')[0];
-  if (IP_RANGE_HOST.test(rangeAuthority)) {
+  if (!/[@[]/.test(authority) && IP_RANGE_HOST.test(rangeAuthority)) {
     return false;
   }
 

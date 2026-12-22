@@ -88,11 +88,16 @@ module.exports = {
     },
 
     /** A change-email verification token, signed with the app's secret, valid for `expiresIn` seconds */
-    async changeEmailToken(_, { secret, user, newEmail, expiresIn }) {
+    async changeEmailToken({ strapi }, { secret, user, newEmail, expiresIn }) {
       const { createEmailVerificationToken } = await dynamicImport('better-auth/api');
+      // The token names the user it was made for (Better Auth's id is the documentId)
+      const row = await strapi.db
+        .query('plugin::end-users.user')
+        .findOne({ where: { email: user }, select: ['documentId'] });
 
       return createEmailVerificationToken(secret, user, newEmail, expiresIn, {
         requestType: 'change-email-verification',
+        userId: row?.documentId,
       });
     },
   },

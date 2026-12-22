@@ -226,7 +226,7 @@ describe('end-users: the emails the engine sends', () => {
     expect(await data.db.query(USER_UID).count({ where: { email } })).toBe(1);
   });
 
-  it('asks the current address of a verified user first, the new one only once that is approved, and then ends the other sessions', async () => {
+  it('asks the current address of a verified user first, the new one only once that is approved, and then ends every session', async () => {
     const { email, cookie } = await signedUp();
 
     await data.db.query(USER_UID).update({ where: { email }, data: { emailVerified: true } });
@@ -263,17 +263,14 @@ describe('end-users: the emails the engine sends', () => {
       1
     );
 
-    // The session that asked for the change is gone; the one the link made is the only one left
+    // The session that asked for the change is gone, and the link, opened with none, makes none
     const old = await rq.get('/api/auth/get-session', { headers: { cookie } });
 
     expect(old.body).toBeNull();
 
     const made = cookieOf(proven, 'strapi.session_token');
 
-    expect(made).toBeDefined();
-    expect(
-      (await rq.get('/api/auth/get-session', { headers: { cookie: made } })).body
-    ).not.toBeNull();
+    expect(made === undefined || made.endsWith('=')).toBe(true);
   });
 
   describe('the proof link of a change of address, for a user with two-factor on', () => {
@@ -319,20 +316,22 @@ describe('end-users: the emails the engine sends', () => {
       return linkOf(proof as { text: string });
     };
 
-    it('asks for the second factor and makes no session when it is opened with none', async () => {
+    it('changes the address and signs nobody in when it is opened with no session', async () => {
       const { email, cookie } = await enrolled();
       const link = await proofLink(email, cookie, 'two-factor-moved@example.com');
 
       const proven = await rq.get(link);
 
       expect(proven.statusCode).toBe(302);
-      // The browser is sent on to where it was going, with the flag a front end can act on
+      // The browser is sent on to where it was going; with no sign-in, there is nothing to challenge
       const location = new URL(proven.headers.location, 'http://localhost');
 
       expect(location.pathname).toBe('/verified');
-      expect(location.searchParams.get('twoFactorRedirect')).toBe('true');
-      expect(cookieOf(proven, 'strapi.two_factor')).toContain('strapi.two_factor=');
-      // Nothing that has not passed the second factor is left to sign in with
+      expect(location.searchParams.get('twoFactorRedirect')).toBeNull();
+      const challenge = cookieOf(proven, 'strapi.two_factor');
+
+      expect(challenge === undefined || challenge.endsWith('=')).toBe(true);
+      // Nothing is left to sign in with
       const made = cookieOf(proven, 'strapi.session_token');
 
       expect(made === undefined || made.endsWith('=')).toBe(true);
