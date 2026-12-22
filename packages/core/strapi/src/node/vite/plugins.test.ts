@@ -39,12 +39,16 @@ describe('buildFilesPlugin', () => {
       source: '<html></html>',
     } as Rollup.OutputBundle[string];
     const bundle: Rollup.OutputBundle = { '.strapi/client/index.html': asset };
+    const emitFile = jest.fn();
 
-    await generateBundle(bundle);
+    await callGenerateBundle(buildFilesPlugin(ctx), bundle, { emitFile });
 
     expect(bundle['.strapi/client/index.html']).toBeUndefined();
-    expect(bundle['index.html']).toBe(asset);
-    expect(bundle['index.html'].fileName).toBe('index.html');
+    expect(emitFile).toHaveBeenCalledWith({
+      type: 'asset',
+      fileName: 'index.html',
+      source: '<html></html>',
+    });
   });
 
   describe('options', () => {

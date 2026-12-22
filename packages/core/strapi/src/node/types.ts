@@ -1,7 +1,6 @@
 import type { Core } from '@strapi/types';
 
 import type { CLIContext } from '../cli/types';
-import { BuildOptions } from './build';
 
 interface BaseContext {
   /**
@@ -17,10 +16,6 @@ interface BaseContext {
    * internal path to serve the admin panel
    */
   adminPath: string;
-  /**
-   * The bundler to use for building & watching
-   */
-  bundler: Pick<Required<BuildOptions>, 'bundler'>['bundler'];
   /**
    * The current working directory
    */

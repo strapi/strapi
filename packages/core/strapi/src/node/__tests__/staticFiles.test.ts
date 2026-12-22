@@ -107,11 +107,10 @@ describe('getStylesheet', () => {
 });
 
 describe('getEntryModule', () => {
-  const ctx = (bundler: BuildContext['bundler']) =>
-    ({ bundler, plugins: [] }) as unknown as BuildContext;
-
-  test.each(['vite', 'webpack'] as const)('imports the admin stylesheet under %s', (bundler) => {
-    expect(getEntryModule(ctx(bundler))).toContain("import './styles.css';");
+  test('imports the admin stylesheet', () => {
+    expect(getEntryModule({ plugins: [] } as unknown as BuildContext)).toContain(
+      "import './styles.css';"
+    );
   });
 });
 
@@ -126,9 +125,9 @@ describe('writeStaticClientFiles', () => {
     await fs.rm(runtimeDir, { recursive: true, force: true });
   });
 
-  test('writes the admin stylesheet under webpack', async () => {
+  test('writes the admin stylesheet', async () => {
     const ctx = {
-      bundler: 'webpack',
+      entry: '.strapi/client/app.js',
       runtimeDir,
       plugins: [],
       scanRoots: [],
