@@ -48,7 +48,8 @@ describe('ItemBadges', () => {
     // Jest does not compile Tailwind, so this checks the classes that core adds
     expect(badge).toHaveClass('ms-1', 'size-5');
     expect(screen.getByText('AB')).toHaveStyle({ backgroundColor: '#0000ff' });
-    expect(screen.getByText('AB')).toHaveClass('text-white');
+    // `text-2xs/none` would draw the letters off centre
+    expect(screen.getByText('AB')).toHaveClass('text-white', 'text-2xs');
 
     await user.hover(badge);
 

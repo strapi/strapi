@@ -124,7 +124,7 @@ const ItemBadge = ({ pluginId, useBadge, itemProps }: ItemBadgeComponentProps) =
       >
         {badge.text !== undefined ? (
           <AvatarFallback
-            className="overflow-hidden text-2xs/none font-bold text-white"
+            className="overflow-hidden text-2xs font-bold text-white"
             style={{ backgroundColor: badge.color }}
           >
             {badge.text}

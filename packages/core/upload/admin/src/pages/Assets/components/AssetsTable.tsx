@@ -405,40 +405,42 @@ const AssetRow = ({ asset, columns, orderedItemKeys, onAssetItemClick }: AssetRo
         </CheckboxTd>
       )}
       <NameTd>
-        <Flex alignItems="center" justifyContent="space-between" gap={2} minWidth={0}>
-          <Flex gap={3} alignItems="center" minWidth={0}>
-            {/* The row is dimmed and inert while busy; the spinner in place of the
+        <Flex alignItems="center">
+          <Flex alignItems="center" justifyContent="space-between" gap={2} flex={1} minWidth={0}>
+            <Flex gap={3} alignItems="center" minWidth={0}>
+              {/* The row is dimmed and inert while busy; the spinner in place of the
                 thumbnail is what says so positively. Its label carries the reason
                 to screen readers — the row itself has no other announcement. */}
-            {busyMessage !== null ? (
-              <Flex justifyContent="center" width="3.2rem" height="3.2rem">
-                <Loader small>{busyMessage}</Loader>
-              </Flex>
-            ) : (
-              <AssetPreviewCell asset={asset} />
-            )}
-            <Flex direction="column" alignItems="flex-start" minWidth={0}>
-              <Flex alignItems="center" maxWidth="100%">
-                <NameButton type="button" onClick={handleNameClick}>
-                  <TruncatedText textColor="neutral800" fontWeight="semiBold">
-                    {asset.name}
-                  </TruncatedText>
-                </NameButton>
-                <ReadOnlyIndicator readOnly={asset.readOnly} reason={asset.readOnlyReason} />
-                <ItemBadges kind="file" item={asset} />
-              </Flex>
-              {!isDesktop && (
-                <Typography textColor="neutral600" variant="pi">
-                  {asset.size ? formatBytes(asset.size, 1) : '-'}
-                </Typography>
+              {busyMessage !== null ? (
+                <Flex justifyContent="center" width="3.2rem" height="3.2rem">
+                  <Loader small>{busyMessage}</Loader>
+                </Flex>
+              ) : (
+                <AssetPreviewCell asset={asset} />
               )}
+              <Flex direction="column" alignItems="flex-start" minWidth={0}>
+                <Flex alignItems="center" maxWidth="100%">
+                  <NameButton type="button" onClick={handleNameClick}>
+                    <TruncatedText textColor="neutral800" fontWeight="semiBold">
+                      {asset.name}
+                    </TruncatedText>
+                  </NameButton>
+                  <ReadOnlyIndicator readOnly={asset.readOnly} reason={asset.readOnlyReason} />
+                </Flex>
+                {!isDesktop && (
+                  <Typography textColor="neutral600" variant="pi">
+                    {asset.size ? formatBytes(asset.size, 1) : '-'}
+                  </Typography>
+                )}
+              </Flex>
             </Flex>
+            {isMetadataMissing && (
+              <Tooltip label={metadataMissingLabel}>
+                <MetadataWarning aria-label={metadataMissingLabel} role="img" />
+              </Tooltip>
+            )}
           </Flex>
-          {isMetadataMissing && (
-            <Tooltip label={metadataMissingLabel}>
-              <MetadataWarning aria-label={metadataMissingLabel} role="img" />
-            </Tooltip>
-          )}
+          <ItemBadges kind="file" item={asset} />
         </Flex>
       </NameTd>
       {columns.map(({ name, cellFormatter }) => (
@@ -609,29 +611,31 @@ const FolderRow = ({ folder, columns, orderedItemKeys }: FolderRowProps) => {
         </CheckboxTd>
       )}
       <NameTd>
-        <Flex gap={3} alignItems="center" minWidth={0}>
-          <Flex
-            justifyContent="center"
-            alignItems="center"
-            borderRadius="4px"
-            color="neutral600"
-            width="3.2rem"
-            height="3.2rem"
-            shrink={0}
-          >
-            <FolderIcon width={20} height={20} />
+        <Flex alignItems="center">
+          <Flex gap={3} alignItems="center" flex={1} minWidth={0}>
+            <Flex
+              justifyContent="center"
+              alignItems="center"
+              borderRadius="4px"
+              color="neutral600"
+              width="3.2rem"
+              height="3.2rem"
+              shrink={0}
+            >
+              <FolderIcon width={20} height={20} />
+            </Flex>
+            <Flex minWidth={0}>
+              <TruncatedText textColor="neutral800" fontWeight="semiBold">
+                {folder.name}
+              </TruncatedText>
+              <ReadOnlyIndicator
+                readOnly={folder.readOnly}
+                reason={folder.readOnlyReason}
+                marginLeft={3}
+              />
+            </Flex>
           </Flex>
-          <Flex minWidth={0}>
-            <TruncatedText textColor="neutral800" fontWeight="semiBold">
-              {folder.name}
-            </TruncatedText>
-            <ReadOnlyIndicator
-              readOnly={folder.readOnly}
-              reason={folder.readOnlyReason}
-              marginLeft={3}
-            />
-            <ItemBadges kind="folder" item={folder} />
-          </Flex>
+          <ItemBadges kind="folder" item={folder} />
         </Flex>
       </NameTd>
       {columns.map(({ name, cellFormatter }) => (

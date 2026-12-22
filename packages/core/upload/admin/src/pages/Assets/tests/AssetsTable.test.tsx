@@ -402,7 +402,7 @@ describe('AssetsTable', () => {
       removeBadge();
     });
 
-    it('shows the badge on every asset and folder name cell, right after the read-only lock', () => {
+    it('shows the badge at the end of every asset and folder name cell, the lock right after the name', () => {
       removeBadge = addItemBadge({ pluginId: 'demo', useBadge: useDemoBadge });
 
       setup({
@@ -424,13 +424,21 @@ describe('AssetsTable', () => {
       const folderBadge = screen.getByRole('img', { name: 'demo folder 7 Archive' });
       // The lock and the row have no role of their own to query, so the test walks the DOM
       /* eslint-disable testing-library/no-node-access */
-      expect(fileBadge.previousElementSibling).toContainElement(assetLock);
-      expect(folderBadge.previousElementSibling).toContainElement(folderLock);
-      // The name, the lock and the badge share one row, so only the name shrinks when it is narrow
-      expect(screen.getByText('Archive').nextElementSibling).toBe(
-        folderBadge.previousElementSibling
+      const fileContent = fileBadge.previousElementSibling;
+      const folderContent = folderBadge.previousElementSibling;
+      expect(fileContent).toContainElement(assetLock);
+      // The missing metadata warning comes before the badge, so it does not move the badge
+      expect(fileContent).toContainElement(
+        screen.getAllByRole('img', { name: /missing metadata/ })[0]
       );
-      expect(folderBadge.previousElementSibling).toHaveStyle({ 'margin-inline-start': '12px' });
+      expect(folderContent).toContainElement(folderLock);
+      // The content takes the free width, which pushes the badges to the end of the cell
+      [fileContent, folderContent].forEach((content) => {
+        expect(content).toHaveStyle({ 'flex-grow': '1', 'min-width': '0' });
+      });
+      const folderLockBox = screen.getByText('Archive').nextElementSibling;
+      expect(folderLockBox).toContainElement(folderLock);
+      expect(folderLockBox).toHaveStyle({ 'margin-inline-start': '12px' });
       // The badge brings its own margin: a gap on its row would add to it in some places only
       [fileBadge, folderBadge].forEach((badge) => {
         expect(getComputedStyle(badge.parentElement!).gap).toBe('');
