@@ -11,6 +11,8 @@ name: 'Contributor doc preview: deploy'
 # - the Vercel CLI is installed before the artifact is downloaded, outside the artifact directory;
 # - the deployment directory is created empty, and only the `site` folder is copied into it;
 # - the PR number comes from the GitHub API, not from the artifact.
+run-name: 'Contributor doc preview: deploy ${{ github.event.workflow_run.head_repository.owner.login }}:${{ github.event.workflow_run.head_branch }}'
+
 on:
   workflow_run:
     workflows: ['Contributor doc preview: build']
@@ -39,24 +41,31 @@ jobs:
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          number="$(
-            gh pr list --repo "$REPO" --head "$HEAD_BRANCH" --state open \
-              --json number,headRefOid,headRepositoryOwner |
-              jq -r --arg owner "$HEAD_OWNER" --arg sha "$HEAD_SHA" \
-                'map(select(.headRefOid == $sha and .headRepositoryOwner.login == $owner)) | .[0].number // empty'
-          )"
+          set -euo pipefail
+          number="$(gh api -X GET "repos/$REPO/pulls" -f state=open -f "head=$HEAD_OWNER:$HEAD_BRANCH" |
+            jq -r --arg sha "$HEAD_SHA" 'map(select(.head.sha == $sha)) | .[0].number // empty')"
           if [ -z "$number" ]; then
-            echo "No open PR matches this build. Nothing to deploy."
+            echo "No open PR has $HEAD_SHA as its head commit. Nothing to deploy." >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "### Contributor doc preview"
+              echo ""
+              echo "Approving the \`contributor-docs-preview\` environment deploys a preview of:"
+              echo ""
+              echo "- PR: https://github.com/$REPO/pull/$number"
+              echo "- Commit: \`$HEAD_SHA\`"
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "number=$number" >> "$GITHUB_OUTPUT"
 
   deploy:
-    name: 'Deploy contributor doc preview'
+    name: 'Deploy contributor doc preview (PR #${{ needs.resolve.outputs.pr-number }})'
     needs: [resolve]
     if: needs.resolve.outputs.pr-number != ''
     runs-on: ubuntu-latest
     permissions:
       actions: read # download the artifact of the build run
+      pull-requests: read # check the PR again after the approval
     # A newer build of the same PR cancels this run, including a run that still waits for approval,
     # so only the latest build of a PR waits and deploys.
     concurrency:
@@ -68,6 +77,22 @@ jobs:
     outputs:
       url: ${{ steps.deploy.outputs.url }}
     steps:
+      # The approval can come long after the build. Deploy only if the PR is still open and this
+      # build is still its head commit.
+      - name: Check the PR again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ needs.resolve.outputs.pr-number }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          read -r state sha < <(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '"\(.state) \(.head.sha)"')
+          if [ "$state" != "open" ] || [ "$sha" != "$HEAD_SHA" ]; then
+            echo "PR #$PR_NUMBER is $state with head $sha, not $HEAD_SHA. Not deploying." >&2
+            exit 1
+          fi
+
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24
@@ -89,10 +114,18 @@ jobs:
       # The site uses trailingSlash: false, so /foo is served from foo.html.
       - name: Prepare Vercel build output
         run: |
+          set -euo pipefail
+          site="$RUNNER_TEMP/artifact/site"
+          # Accept only regular files and directories from the untrusted artifact.
+          if [ -n "$(find "$site" ! -type f ! -type d -print -quit)" ]; then
+            echo "The artifact contains something other than regular files and directories" >&2
+            find "$site" ! -type f ! -type d >&2
+            exit 1
+          fi
           deploy_dir="$RUNNER_TEMP/deploy"
           rm -rf "$deploy_dir"
           mkdir -p "$deploy_dir/.vercel/output/static"
-          cp -R "$RUNNER_TEMP/artifact/site/." "$deploy_dir/.vercel/output/static/"
+          cp -R "$site/." "$deploy_dir/.vercel/output/static/"
           cat > "$deploy_dir/.vercel/output/config.json" <<'EOF'
           {
             "version": 3,
@@ -114,6 +147,7 @@ jobs:
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           VERCEL_TELEMETRY_DISABLED: '1'
         run: |
+          set -euo pipefail
           url="$("$RUNNER_TEMP/vercel-cli/node_modules/.bin/vercel" deploy --prebuilt --yes --token "$VERCEL_TOKEN" | tail -n 1)"
           if ! [[ "$url" =~ ^https://[^[:space:]]+$ ]]; then
             echo "Unexpected output from vercel deploy" >&2
