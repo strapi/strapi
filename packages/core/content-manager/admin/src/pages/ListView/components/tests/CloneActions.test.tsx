@@ -300,6 +300,41 @@ describe('Duplicate actions', () => {
     );
   });
 
+  it('offers to duplicate the current locale on its own when the server refuses a list', async () => {
+    server.use(
+      http.post(ALL_LOCALES_URL, () =>
+        HttpResponse.json(
+          {
+            data: null,
+            error: {
+              status: 400,
+              name: 'BadRequestError',
+              message: 'Bad request',
+              details: { prohibitedFields: [[['steps'], 'permission']] },
+            },
+          },
+          { status: 400 }
+        )
+      )
+    );
+    const { user } = renderRowMenu(createRow('en', ['fr']));
+
+    const dialog = await openAllLocalesDialog(user);
+    await user.click(within(dialog).getByRole('button', { name: 'Duplicate' }));
+
+    expect(
+      await within(dialog).findByText(
+        "Your permissions don't allow duplicating every field of this list (steps) in all locales, so each locale has to be duplicated on its own."
+      )
+    ).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Duplicate English (en)' }));
+
+    expect(screen.getByRole('status', { name: 'location' })).toHaveTextContent(
+      `/content-manager/collection-types/${MODEL}/clone/doc-1?plugins[i18n][locale]=en`
+    );
+  });
+
   it('stays open and names the locale that could not be duplicated', async () => {
     server.use(
       http.post(ALL_LOCALES_URL, () =>

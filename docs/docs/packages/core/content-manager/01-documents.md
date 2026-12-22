@@ -30,6 +30,7 @@ Documents that are `collection-types` additionally can be cloned. If a document 
 - Every copy is a draft, whatever the status of the source.
 - A locale is copied only when the user can read it and create it. A locale the user can read but not create is skipped and listed in `meta.skippedLocales`. When no locale is left, the request is refused with a 403.
 - A field the user cannot read on one of the source entries, or cannot create in one of the copied locales, is emptied in every copy. All copies get the same `data`, and a non-localized field keeps one value in every locale.
+- A repeatable component or a dynamic zone with such a field is refused with a 400 that lists it in `prohibitedFields` with the reason `permission` (`getNotCopyableLists`). The clone merges a list into the source list item by item, and a list can't be null, so the copies can't empty it.
 - A content type with a unique field, or with a relation that a copy would take from the entry, is refused with a 400 that lists `prohibitedFields` (`getProhibitedCloningFields` on the server). Each locale then has to be duplicated on its own. The dialog finds these fields in the schema before it sends anything (`admin/src/utils/clone.ts`).
 - Nothing is created when one copy fails: the Document Service clones all the locales in one transaction, and its error names the locale that failed in `details.locale`.
 - The response holds the copy in the `locale` of the request, and the admin opens it.

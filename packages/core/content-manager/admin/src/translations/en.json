@@ -7,6 +7,7 @@
   "actions.clone.all-locales.dialog.error.locale": "{locale} could not be duplicated. Try again.",
   "actions.clone.all-locales.dialog.error.title": "Nothing was duplicated.",
   "actions.clone.all-locales.dialog.no-permission": "You do not have permission to create any other locale.",
+  "actions.clone.all-locales.dialog.permission": "Your permissions don't allow duplicating every field of {count, plural, one {this list} other {these lists}} ({fields}) in all locales, so each locale has to be duplicated on its own.",
   "actions.clone.all-locales.dialog.relation": "This content type has {count, plural, one {a relation} other {relations}} ({fields}) that can't be duplicated, so each locale has to be duplicated on its own.",
   "actions.clone.all-locales.dialog.show-less": "Show less",
   "actions.clone.all-locales.dialog.skipped": "{locales} will be skipped. You do not have permission to create {count, plural, one {it} other {them}}.",

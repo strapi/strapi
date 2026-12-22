@@ -115,9 +115,78 @@ const excludeFields =
   };
 
 /**
+ * Whether `canCopy` accepts every field of a component, nested components included.
+ */
+const canCopyEveryField = (
+  uid: any,
+  canCopy: (path: string) => boolean,
+  path: string[]
+): boolean => {
+  const model = strapi.getModel(uid);
+
+  return Object.keys(model.attributes).every((attributeName) => {
+    if (!isVisibleAttribute(model, attributeName)) {
+      return true;
+    }
+
+    const attribute: any = model.attributes[attributeName];
+    const attributePath = [...path, attributeName];
+
+    if (attribute.type === 'component') {
+      return canCopyEveryField(attribute.component, canCopy, attributePath);
+    }
+
+    return canCopy(attributePath.join('.'));
+  });
+};
+
+/**
+ * Lists the repeatable components and dynamic zones with a field `canCopy` refuses.
+ * `excludeFields` can't empty them: the clone merges a list into the source list item by item,
+ * and a list can't be null.
+ */
+const getNotCopyableLists = (
+  uid: any,
+  canCopy: (path: string) => boolean,
+  pathPrefix: string[] = []
+): ProhibitedCloningField[] => {
+  const model = strapi.getModel(uid);
+
+  return Object.keys(model.attributes).flatMap((attributeName): ProhibitedCloningField[] => {
+    if (!isVisibleAttribute(model, attributeName)) {
+      return [];
+    }
+
+    const attribute: any = model.attributes[attributeName];
+    const attributePath = [...pathPrefix, attributeName];
+
+    if (attribute.type === 'dynamiczone') {
+      return canCopy(attributePath.join('.')) ? [] : [[attributePath, 'permission']];
+    }
+
+    if (attribute.type !== 'component') {
+      return [];
+    }
+
+    if (!attribute.repeatable) {
+      return getNotCopyableLists(attribute.component, canCopy, attributePath);
+    }
+
+    return canCopyEveryField(attribute.component, canCopy, attributePath)
+      ? []
+      : [[attributePath, 'permission']];
+  });
+};
+
+/**
  * Empties the fields the user can't create, see `excludeFields`.
  */
 const excludeNotCreatableFields = (uid: any, permissionChecker: any) =>
   excludeFields(uid, (path) => permissionChecker.can.create(null, path));
 
-export { getProhibitedCloningFields, excludeFields, excludeNotCreatableFields };
+export {
+  getProhibitedCloningFields,
+  getNotCopyableLists,
+  excludeFields,
+  excludeNotCreatableFields,
+};

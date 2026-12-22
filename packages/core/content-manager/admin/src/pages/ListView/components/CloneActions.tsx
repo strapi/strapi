@@ -80,7 +80,7 @@ const CloneAction: DocumentActionComponent = ({
   const [{ query }] = useQueryParams<{ plugins?: { i18n?: { locale?: string } } }>();
   const [currentLocale, ...otherLocales] = getDocumentLocales(document, meta);
   const { data: locales = [] } = useGetI18nLocalesQuery(undefined, {
-    skip: otherLocales.length === 0,
+    skip: collectionType === SINGLE_TYPES || otherLocales.length === 0,
   });
 
   if (collectionType === SINGLE_TYPES) {
@@ -233,7 +233,7 @@ const CloneAllLocalesAction: DocumentActionComponent = ({
 
   const documentLocales = getDocumentLocales(document, meta);
   const { data: locales = [] } = useGetI18nLocalesQuery(undefined, {
-    skip: documentLocales.length < 2,
+    skip: collectionType === SINGLE_TYPES || !documentId || documentLocales.length < 2,
   });
 
   const prohibitedFields = React.useMemo(
@@ -318,6 +318,7 @@ const CloneAllLocalesAction: DocumentActionComponent = ({
         ),
         onCancel: resetDialog,
         onConfirm: () => {
+          resetDialog();
           // Opens what the "can't be duplicated directly" modal would lead to
           navigate({
             pathname: `../${collectionType}/${model}/clone/${documentId}`,
@@ -463,7 +464,9 @@ const CloneAllLocalesAction: DocumentActionComponent = ({
             )}
           </Typography>
           {skippedLocales.length > 0 ? (
-            <SkippedLocales localeNames={skippedLocales.map(getLocaleName)} />
+            <SkippedLocales
+              locales={skippedLocales.map((code) => ({ code, name: getLocaleName(code) }))}
+            />
           ) : null}
         </Flex>
       ),
@@ -503,6 +506,19 @@ const getBlockingFieldsMessage = (
 
   const unique = listFields('unique');
   const relation = listFields('relation');
+  const permission = listFields('permission');
+
+  // Only the server rejects fields for permissions, and only when nothing else blocks the duplicate
+  if (permission.count > 0) {
+    return formatMessage(
+      {
+        id: getTranslation('actions.clone.all-locales.dialog.permission'),
+        defaultMessage:
+          "Your permissions don't allow duplicating every field of {count, plural, one {this list} other {these lists}} ({fields}) in all locales, so each locale has to be duplicated on its own.",
+      },
+      { count: permission.count, fields: permission.names }
+    );
+  }
 
   if (unique.count > 0 && relation.count > 0) {
     return formatMessage(
@@ -545,7 +561,8 @@ const getBlockingFieldsMessage = (
  * SkippedLocales
  * -----------------------------------------------------------------------------------------------*/
 
-const SkippedLocales = ({ localeNames }: { localeNames: string[] }) => {
+const SkippedLocales = ({ locales }: { locales: Array<{ code: string; name: string }> }) => {
+  const localeNames = locales.map(({ name }) => name);
   const { formatMessage, formatList } = useIntl();
   const [isExpanded, setIsExpanded] = React.useState(false);
   const toggleRef = React.useRef<HTMLButtonElement>(null);
@@ -642,8 +659,8 @@ const SkippedLocales = ({ localeNames }: { localeNames: string[] }) => {
         paddingLeft={3}
         paddingRight={3}
       >
-        {localeNames.map((name) => (
-          <Box tag="li" key={name} paddingTop="2px" paddingBottom="2px">
+        {locales.map(({ code, name }) => (
+          <Box tag="li" key={code} paddingTop="2px" paddingBottom="2px">
             <Typography variant="pi">{name}</Typography>
           </Box>
         ))}

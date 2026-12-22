@@ -1,6 +1,12 @@
 import type { Data, UID } from '@strapi/types';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { documents, queryDb, scaffoldContentType, stopAllServers } from '@strapi/tests-shared';
+import {
+  documents,
+  queryDb,
+  scaffoldComponent,
+  scaffoldContentType,
+  stopAllServers,
+} from '@strapi/tests-shared';
 
 import {
   createAdminClient,
@@ -15,6 +21,8 @@ const PAGE: UID.ContentType = 'api::page.page';
 const WRITER: UID.ContentType = 'api::writer.writer';
 const BOOK: UID.ContentType = 'api::book.book';
 const NOTE: UID.ContentType = 'api::note.note';
+const GUIDE: UID.ContentType = 'api::guide.guide';
+const STEP: UID.Component = 'clone.step';
 
 const localized = { i18n: { localized: true } };
 
@@ -58,6 +66,50 @@ const OWN_FIELDS_READER = {
   roles: ['clone-title-reader', 'clone-own-entries'],
 };
 
+const SAME_ROLE_AUTHOR = {
+  email: 'clone-same-role@test.io',
+  password: 'Testing123!',
+  firstname: 'Same',
+  lastname: 'Role',
+  roles: ['clone-same-role'],
+};
+
+const STEPS_READER = {
+  email: 'clone-steps-reader@test.io',
+  password: 'Testing123!',
+  firstname: 'Steps',
+  lastname: 'Reader',
+  roles: ['clone-steps-reader'],
+};
+
+const SECTIONS_READER = {
+  email: 'clone-sections-reader@test.io',
+  password: 'Testing123!',
+  firstname: 'Sections',
+  lastname: 'Reader',
+  roles: ['clone-sections-reader'],
+};
+
+const guideListsPermissions = (readFields: string[]) => [
+  {
+    action: 'plugin::content-manager.explorer.create',
+    subject: GUIDE,
+    properties: {
+      fields: ['title', 'steps.label', 'steps.secret', 'sections'],
+      locales: ['en', 'fr'],
+    },
+    conditions: [],
+  },
+  {
+    action: 'plugin::content-manager.explorer.read',
+    subject: GUIDE,
+    properties: { fields: readFields, locales: ['en', 'fr'] },
+    conditions: [],
+  },
+];
+
+type Step = { label: string; secret: string | null };
+
 type Row = {
   documentId: Data.DocumentID;
   locale: string;
@@ -77,6 +129,9 @@ describe('Content Manager: duplicate an entry in all its locales', () => {
   let rqAuthor: Client;
   let rqLocaleFields: Client;
   let rqOwnFields: Client;
+  let rqSameRole: Client;
+  let rqStepsReader: Client;
+  let rqSectionsReader: Client;
 
   const createDocument = async (uid: UID.ContentType, dataByLocale: Record<string, object>) => {
     const [[firstLocale, firstData], ...otherLocales] = Object.entries(dataByLocale);
@@ -100,10 +155,47 @@ describe('Content Manager: duplicate an entry in all its locales', () => {
       orderBy: [{ locale: 'asc' }, { publishedAt: 'desc' }],
     });
 
+  const findGuideLists = async (documentId: Data.DocumentID) => {
+    const entries = await documents<Array<{ locale: string; steps: Step[]; sections: Step[] }>>(
+      ctx.server,
+      GUIDE,
+      'findMany',
+      { filters: { documentId }, locale: '*', populate: ['steps', 'sections'] }
+    );
+    const pick = (items: Step[]) => items.map(({ label, secret }) => ({ label, secret }));
+
+    return Object.fromEntries(
+      entries.map(({ locale, steps, sections }) => [
+        locale,
+        { steps: pick(steps), sections: pick(sections) },
+      ])
+    );
+  };
+
   beforeAll(async () => {
     ctx = await setupApp({
       name: 'i18n-cm-clone-all-locales',
       scaffold(app) {
+        scaffoldComponent(app, {
+          uid: STEP,
+          displayName: 'step',
+          attributes: { label: { type: 'string' }, secret: { type: 'string' } },
+        });
+        scaffoldContentType(app, {
+          singularName: 'guide',
+          pluralName: 'guides',
+          pluginOptions: localized,
+          attributes: {
+            title: { type: 'string', pluginOptions: localized },
+            steps: {
+              type: 'component',
+              component: STEP,
+              repeatable: true,
+              pluginOptions: localized,
+            },
+            sections: { type: 'dynamiczone', components: [STEP], pluginOptions: localized },
+          },
+        });
         scaffoldContentType(app, {
           singularName: 'article',
           pluralName: 'articles',
@@ -235,6 +327,26 @@ describe('Content Manager: duplicate an entry in all its locales', () => {
             ],
           },
           {
+            name: 'Clone same role',
+            code: 'clone-same-role',
+            permissions: ['create', 'read'].map((action) => ({
+              action: `plugin::content-manager.explorer.${action}`,
+              subject: ARTICLE,
+              properties: { fields: ['title', 'rating'], locales: ['en', 'fr'] },
+              conditions: ['admin::has-same-role-as-creator'],
+            })),
+          },
+          {
+            name: 'Clone steps reader',
+            code: 'clone-steps-reader',
+            permissions: guideListsPermissions(['title', 'steps.label', 'sections']),
+          },
+          {
+            name: 'Clone sections reader',
+            code: 'clone-sections-reader',
+            permissions: guideListsPermissions(['title', 'steps.label', 'steps.secret']),
+          },
+          {
             name: 'Clone title reader',
             code: 'clone-title-reader',
             permissions: [
@@ -259,6 +371,9 @@ describe('Content Manager: duplicate an entry in all its locales', () => {
         ],
         adminUsers: [
           SUPER_ADMIN,
+          SAME_ROLE_AUTHOR,
+          STEPS_READER,
+          SECTIONS_READER,
           RESTRICTED_EDITOR,
           PARTIAL_READER,
           AUTHOR,
@@ -274,6 +389,9 @@ describe('Content Manager: duplicate an entry in all its locales', () => {
     rqAuthor = await createAdminClient(ctx.server, AUTHOR);
     rqLocaleFields = await createAdminClient(ctx.server, LOCALE_FIELDS_EDITOR);
     rqOwnFields = await createAdminClient(ctx.server, OWN_FIELDS_READER);
+    rqSameRole = await createAdminClient(ctx.server, SAME_ROLE_AUTHOR);
+    rqStepsReader = await createAdminClient(ctx.server, STEPS_READER);
+    rqSectionsReader = await createAdminClient(ctx.server, SECTIONS_READER);
   });
 
   afterAll(stopAllServers);
@@ -390,6 +508,67 @@ describe('Content Manager: duplicate an entry in all its locales', () => {
     ]);
   });
 
+  describe('repeatable components and dynamic zones', () => {
+    const createGuide = () =>
+      createDocument(GUIDE, {
+        en: {
+          title: 'Hello',
+          steps: [
+            { label: 'One', secret: 'en-1' },
+            { label: 'Two', secret: 'en-2' },
+          ],
+          sections: [{ __component: STEP, label: 'Intro', secret: 'en-s' }],
+        },
+        fr: { title: 'Bonjour', steps: [{ label: 'Un', secret: 'fr-1' }] },
+      });
+
+    test('copies the lists of every locale', async () => {
+      const sourceId = await createGuide();
+
+      const res = await rq.post(allLocalesUrl(GUIDE, sourceId), {
+        query: { locale: 'en' },
+        body: {},
+      });
+
+      expect(res.status).toBe(200);
+      expect(await findGuideLists(res.body.data.documentId)).toEqual({
+        en: {
+          steps: [
+            { label: 'One', secret: 'en-1' },
+            { label: 'Two', secret: 'en-2' },
+          ],
+          sections: [{ label: 'Intro', secret: 'en-s' }],
+        },
+        fr: { steps: [{ label: 'Un', secret: 'fr-1' }], sections: [] },
+      });
+    });
+
+    // The copies can't empty a field in each item of a list, nor the whole list
+    test('refuses a repeatable component with a field the user cannot copy', async () => {
+      const sourceId = await createGuide();
+
+      const res = await rqStepsReader.post(allLocalesUrl(GUIDE, sourceId), {
+        query: { locale: 'en' },
+        body: {},
+      });
+
+      expect(res.status).toBe(400);
+      expect(res.body.error.details.prohibitedFields).toEqual([[['steps'], 'permission']]);
+    });
+
+    test('refuses a dynamic zone the user cannot copy', async () => {
+      const sourceId = await createGuide();
+
+      const res = await rqSectionsReader.post(allLocalesUrl(GUIDE, sourceId), {
+        query: { locale: 'en' },
+        body: {},
+      });
+
+      expect(res.status).toBe(400);
+      expect(res.body.error.details.prohibitedFields).toEqual([[['sections'], 'permission']]);
+    });
+  });
+
   test('duplicates the entry of a role limited to what its users created', async () => {
     const created = await rqAuthor.post(`/content-manager/collection-types/${ARTICLE}`, {
       query: { locale: 'en' },
@@ -419,6 +598,22 @@ describe('Content Manager: duplicate an entry in all its locales', () => {
       { locale: 'en', title: 'Mine', publishedAt: null },
       { locale: 'fr', title: 'La mienne', publishedAt: null },
     ]);
+  });
+
+  test('returns the duplicate to a role limited to entries created by its role', async () => {
+    const created = await rqSameRole.post(`/content-manager/collection-types/${ARTICLE}`, {
+      query: { locale: 'en' },
+      body: { title: 'Ours', rating: 3 },
+    });
+    expect(created.status).toBe(201);
+
+    const res = await rqSameRole.post(allLocalesUrl(ARTICLE, created.body.data.documentId), {
+      query: { locale: 'en' },
+      body: {},
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ locale: 'en', title: 'Ours', rating: 3 });
   });
 
   test('refuses a role that cannot create any locale of the entry', async () => {

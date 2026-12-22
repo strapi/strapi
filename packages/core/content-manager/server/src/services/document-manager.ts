@@ -171,6 +171,11 @@ const documentManager = ({ strapi }: { strapi: Core.Strapi }) => {
       body: Partial<Modules.Documents.Params.Data.Input<UID.CollectionType>>,
       uid: UID.CollectionType
     ) {
+      // An empty list would clone the default locale
+      if (locales.length === 0) {
+        return [];
+      }
+
       const result = await strapi.documents(uid).clone({
         documentId: id,
         data: omit(body, ['id', 'documentId', 'locale']),

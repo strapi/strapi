@@ -93,7 +93,7 @@ export declare namespace Create {
   }
 }
 
-export type ProhibitedCloningField = [fieldNames: string[], 'unique' | 'relation'];
+export type ProhibitedCloningField = [fieldNames: string[], 'unique' | 'relation' | 'permission'];
 
 /**
  * POST /collection-types/:model/auto-clone/:sourceId

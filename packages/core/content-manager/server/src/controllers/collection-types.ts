@@ -14,6 +14,7 @@ import { getService } from '../utils';
 import { validateBulkActionInput } from './validation';
 import {
   getProhibitedCloningFields,
+  getNotCopyableLists,
   excludeFields,
   excludeNotCreatableFields,
 } from './utils/clone';
@@ -684,6 +685,16 @@ export default {
         ({ entry, copy }) =>
           permissionChecker.can.read(entry, path) && permissionChecker.can.create(copy, path)
       );
+    const notCopyableLists = getNotCopyableLists(model, canCopy);
+
+    if (notCopyableLists.length > 0) {
+      return ctx.badRequest(
+        'Entity could not be cloned in all locales as it has lists with fields you cannot copy. ' +
+          'Clone each locale on its own.',
+        { prohibitedFields: notCopyableLists }
+      );
+    }
+
     const data = excludeFields(model, canCopy)(setCreatorFields({ user })({}));
 
     const clonedEntries = await documentManager.cloneLocales(sourceId, allowedLocales, data, model);
@@ -695,12 +706,17 @@ export default {
       return ctx.notFound();
     }
 
-    // Only the returned copy needs its relations and components
+    // Only the returned copy needs its relations and components, and what the read conditions
+    // check, e.g. the creator's roles, to sanitize it
     const clonedDocument =
       (await documentManager.findOne(clonedEntry.documentId, model, {
         locale: clonedEntry.locale,
         status: 'draft',
-        populate: await buildDeepPopulate(model),
+        populate: await getService('populate-builder')(model)
+          .populateFromQuery(readQuery)
+          .populateDeep(Infinity)
+          .countRelations()
+          .build(),
       })) ?? clonedEntry;
 
     ctx.body = {
