@@ -6,7 +6,7 @@ const { createPolicy } = policy;
 
 const inputModifiers = [
   {
-    check: _.isString,
+    check: (value: unknown) => typeof value === 'string',
     transform: (action: any) => ({ action }),
   },
   {

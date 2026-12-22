@@ -18,7 +18,7 @@ const operatorsMap = {
 } as const;
 
 const mapKey = (key: keyof typeof operatorsMap) => {
-  if (_.isString(key) && key.startsWith('$') && key in operatorsMap) {
+  if (typeof key === 'string' && key.startsWith('$') && key in operatorsMap) {
     return operatorsMap[key];
   }
   return key;

@@ -35,6 +35,23 @@ const nativeLodashStringArray = {
     'Use native String.prototype.toLowerCase / toUpperCase / trim / trimStart / trimEnd / padEnd / padStart and Array.prototype.includes / every. Lodash coerces input to a string (null/undefined become "") and returns false / true for nullish collections, so coerce or guard untrusted input (e.g. `String(x ?? "")`). For trim with custom chars use a regex replace; lodash includes also searches object values; lodash every accepts shorthand predicates and visits sparse-array holes, which native every skips (use `Array.from(arr).every(...)` for untrusted arrays such as auth scopes).',
 };
 
+// Lodash type predicates with a native equivalent; banned the same way.
+const nativeLodashTypeChecks = {
+  names: [
+    'isString',
+    'isNil',
+    'isNull',
+    'isUndefined',
+    'isNumber',
+    'isBoolean',
+    'isFunction',
+    'isInteger',
+    'isDate',
+  ],
+  message:
+    'Use `typeof x === "string" | "number" | "boolean" | "function"`, `x == null`, `x === null`, `x === undefined`, Number.isInteger or `x instanceof Date`. Lodash isString / isNumber / isBoolean also accept boxed primitives (`new String()`), which typeof does not. When the predicate is passed as a callback, write an arrow with a type-guard return type (e.g. `(v): v is string => typeof v === "string"`) to keep narrowing.',
+};
+
 /**
  * Shared baseline applied to every file in the monorepo.
  *
@@ -118,6 +135,13 @@ export const base = {
             ]),
             message: nativeLodashStringArray.message,
           },
+          {
+            group: nativeLodashTypeChecks.names.flatMap((name) => [
+              `lodash/${name}`,
+              `lodash/${name}.js`,
+            ]),
+            message: nativeLodashTypeChecks.message,
+          },
         ],
         paths: [
           { name: 'lodash', importNames: nativeLodash.names, message: nativeLodash.message },
@@ -126,13 +150,23 @@ export const base = {
             importNames: nativeLodashStringArray.names,
             message: nativeLodashStringArray.message,
           },
+          {
+            name: 'lodash',
+            importNames: nativeLodashTypeChecks.names,
+            message: nativeLodashTypeChecks.message,
+          },
         ],
       },
     ],
     // Oxlint 1.72's native rule does not check require() or import() calls.
     'strapi/no-lodash-fp-calls': 'error',
     // Also catches `_.map(...)` and `require('lodash')`, which the native rule cannot see.
-    'strapi/no-restricted-lodash-calls': ['error', nativeLodash, nativeLodashStringArray],
+    'strapi/no-restricted-lodash-calls': [
+      'error',
+      nativeLodash,
+      nativeLodashStringArray,
+      nativeLodashTypeChecks,
+    ],
     // Yup `.when({ then, otherwise })` objects are not Promise thenables; the
     // rule cannot distinguish DSL keys from real thenable misuse.
     'unicorn/no-thenable': 'off',

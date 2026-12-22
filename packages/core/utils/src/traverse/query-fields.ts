@@ -1,7 +1,9 @@
-import { isString, eq, constant } from 'lodash';
+import { eq, constant } from 'lodash';
 
 import { curry } from '../curry';
 import traverseFactory from './factory';
+
+const isString = (value: unknown): value is string => typeof value === 'string';
 
 const isStringArray = (value: unknown): value is string[] => {
   return Array.isArray(value) && value.every(isString);

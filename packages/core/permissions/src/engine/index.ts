@@ -170,7 +170,7 @@ const newEngine = (params: EngineParams): Engine => {
     };
 
     const removeInvalidResults = (results: Awaited<ReturnType<typeof evaluateConditions>>) =>
-      results.filter(({ result }) => _.isBoolean(result) || _.isObject(result));
+      results.filter(({ result }) => typeof result === 'boolean' || _.isObject(result));
 
     const evaluatedConditions = await Promise.resolve(conditions)
       .then(resolveConditions)

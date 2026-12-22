@@ -1,7 +1,7 @@
 import _ from 'lodash';
 
 const checkFieldsDontHaveDuplicates = (fields: unknown) => {
-  if (_.isNil(fields)) {
+  if (fields == null) {
     // Only check if the fields exist
     return true;
   }

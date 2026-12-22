@@ -1,4 +1,4 @@
-import { isDate, isObject, has, matchesProperty } from 'lodash';
+import { isObject, has, matchesProperty } from 'lodash';
 import type { Struct } from '@strapi/types';
 import type { Context } from '../../types';
 
@@ -17,7 +17,7 @@ export default ({ strapi }: Context) => {
 
     // Note: We need to make an exception for date since GraphQL
     // automatically cast date strings to date instances in args
-    if (isDate(data) || !isObject(data)) {
+    if (data instanceof Date || !isObject(data)) {
       return data;
     }
 

@@ -1,4 +1,4 @@
-import { constant, isString } from 'lodash';
+import { constant } from 'lodash';
 import { nonNull, list, objectType } from 'nexus';
 import { contentTypes } from '@strapi/utils';
 import type { Struct } from '@strapi/types';
@@ -214,7 +214,7 @@ export default (context: Context) => {
     }
 
     // If the target is an array of string, resolve the associated morph type and use it
-    else if (Array.isArray(target) && target.every(isString)) {
+    else if (Array.isArray(target) && target.every((item) => typeof item === 'string')) {
       const type = naming.getMorphRelationTypeName(contentType, attributeName);
 
       builder.field(attributeName, { type, resolve });

@@ -1,5 +1,4 @@
 import type { Core } from '@strapi/types';
-import { isString } from 'lodash';
 import { errors, emitAudit } from '@strapi/utils';
 import { ERRORS, WORKFLOW_MODEL_UID, WORKFLOW_POPULATE } from '../constants/workflows';
 import {
@@ -19,7 +18,7 @@ type ReplacedStage = Pick<Stage, 'id' | 'name'>;
 const processFilters = ({ strapi }: { strapi: Core.Strapi }, filters: any = {}) => {
   const processedFilters = { ...filters };
 
-  if (isString(filters.contentTypes)) {
+  if (typeof filters.contentTypes === 'string') {
     processedFilters.contentTypes = getWorkflowContentTypeFilter({ strapi }, filters.contentTypes);
   }
 
