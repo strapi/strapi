@@ -420,12 +420,15 @@ describe('Webpack admin configuration', () => {
           },
           (error, result) => {
             // webpack returns no compiler when the configuration is invalid
-            if (error || !compiler) {
+            if (!compiler) {
               reject(error ?? new Error('webpack did not create a compiler'));
               return;
             }
 
-            compiler.close((closeError) => (closeError ? reject(closeError) : resolve(result)));
+            compiler.close((closeError) => {
+              const failure = error ?? closeError;
+              return failure ? reject(failure) : resolve(result);
+            });
           }
         );
       });

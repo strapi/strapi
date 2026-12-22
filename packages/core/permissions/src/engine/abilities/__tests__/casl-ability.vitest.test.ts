@@ -22,20 +22,16 @@ describe('caslAbilityBuilder | RBAC condition semantics (sift 16)', () => {
   });
 
   test('$in with null/undefined and $nin with undefined do not grant access', () => {
-    expect(() => {
-      const ability = buildAbility({ price: { $in: null } });
-      ability.can('read', subject('article', { price: null }));
-    }).toThrow();
+    const inNullAbility = buildAbility({ price: { $in: null } });
+    expect(() => inNullAbility.can('read', subject('article', { price: null }))).toThrow(TypeError);
 
-    expect(() => {
-      const ability = buildAbility({ price: { $in: undefined } });
-      ability.can('read', subject('article', {}));
-    }).toThrow();
+    const inUndefinedAbility = buildAbility({ price: { $in: undefined } });
+    expect(() => inUndefinedAbility.can('read', subject('article', {}))).toThrow(TypeError);
 
-    expect(() => {
-      const ability = buildAbility({ price: { $nin: undefined } });
-      ability.can('read', subject('article', { price: 10 }));
-    }).toThrow();
+    const ninUndefinedAbility = buildAbility({ price: { $nin: undefined } });
+    expect(() => ninUndefinedAbility.can('read', subject('article', { price: 10 }))).toThrow(
+      TypeError
+    );
   });
 
   test('$nin and $ne: null on a nested field do not match an empty relation', () => {
