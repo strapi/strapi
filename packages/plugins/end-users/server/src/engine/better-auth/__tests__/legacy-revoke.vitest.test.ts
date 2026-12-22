@@ -195,9 +195,12 @@ describe('legacy-revoke: a change of email address', () => {
     await expect(auth.api.verifyEmail({ query: { token: forged } })).rejects.toMatchObject({
       statusCode: 401,
     });
-    await expect(
-      auth.api.verifyEmail({ query: { token: forged, callbackURL: '/done' } })
-    ).rejects.toMatchObject({ status: 'FOUND' });
+    // A callback that carries an `error` of its own does not pass the answer off as a success
+    for (const callbackURL of ['/done', '/done?error=1']) {
+      await expect(
+        auth.api.verifyEmail({ query: { token: forged, callbackURL } })
+      ).rejects.toMatchObject({ status: 'FOUND' });
+    }
 
     expect(sessionsOf(db)).toEqual(before);
     expect(markLegacyRevoked).not.toHaveBeenCalled();

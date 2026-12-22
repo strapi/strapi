@@ -21,7 +21,7 @@ import type { BetterAuthPlugin } from 'better-auth';
 import type { Core } from '@strapi/types';
 
 import { revokeLegacySessions } from '../../../compat/legacy-sessions';
-import { verificationFailed } from './single-use-verification';
+import { isLiveToken } from './single-use-verification';
 import { tokenPayload } from './strapi-email';
 
 /** The native routes that end sessions of the caller's user other than, or including, the one in use */
@@ -35,6 +35,25 @@ const VERIFY_EMAIL_PATH = '/verify-email';
 
 /** The first step of a change of address, which only sends the mail to the new one */
 const CHANGE_CONFIRMATION = 'change-email-confirmation';
+
+/**
+ * Whether Better Auth answered with an error: an error of its own, or a redirect with `error` in its
+ * query. A `callbackURL` that carried an `error` of its own counts as a failure too, so that nothing
+ * is ended on an answer that cannot be told apart from one.
+ */
+const answeredWithError = (returned: unknown): boolean => {
+  if (!(returned instanceof APIError)) {
+    return false;
+  }
+
+  if (returned.status !== 'FOUND') {
+    return true;
+  }
+
+  const location = returned.headers instanceof Headers ? returned.headers.get('location') : null;
+
+  return !location || new URL(location, 'http://localhost').searchParams.has('error');
+};
 
 export const legacyRevoke = (strapi: Core.Strapi): BetterAuthPlugin => ({
   id: 'legacy-revoke',
@@ -54,15 +73,22 @@ export const legacyRevoke = (strapi: Core.Strapi): BetterAuthPlugin => ({
         matcher: (context) => context.path === VERIFY_EMAIL_PATH,
         handler: createAuthMiddleware(async (ctx) => {
           // Only the last step of a change of address puts the new one in place: the first step only
-          // sends the mail to the new address, and a plain verification names no `updateTo`. The
-          // payload is read without its signature, so nothing is done unless Better Auth took the link
-          const { updateTo, requestType, userId } = tokenPayload(ctx.query?.token);
+          // sends the mail to the new address, and a plain verification names no `updateTo`
+          const token = ctx.query?.token;
+
+          // The payload is trusted only from a link this server signed, that is still live, and
+          // that Better Auth took
+          if (typeof token !== 'string' || !isLiveToken(token, ctx.context.secret)) {
+            return;
+          }
+
+          const { updateTo, requestType, userId } = tokenPayload(token);
 
           if (!updateTo || !userId || requestType === CHANGE_CONFIRMATION) {
             return;
           }
 
-          if (verificationFailed(ctx.context.returned, ctx.query?.callbackURL)) {
+          if (answeredWithError(ctx.context.returned)) {
             return;
           }
 

@@ -49,7 +49,7 @@ const markOf = (token: unknown): string | null =>
     : null;
 
 /** Whether the token is one this server signed (HS256 with its secret) and has not expired. */
-const isLiveToken = (token: string, secret: string): boolean => {
+export const isLiveToken = (token: string, secret: string): boolean => {
   const [header, payload, signature, ...rest] = token.split('.');
 
   if (!header || !payload || !signature || rest.length > 0) {
@@ -81,7 +81,7 @@ const isLiveToken = (token: string, secret: string): boolean => {
  * `error` of its own cannot be told apart from a failure, and is counted as one that did not happen:
  * the claim is kept, which can only make a link that was used once refuse a second try.
  */
-export const verificationFailed = (returned: unknown, callbackURL: unknown): boolean => {
+const verificationFailed = (returned: unknown, callbackURL: unknown): boolean => {
   if (!isAPIError(returned)) {
     return false;
   }
