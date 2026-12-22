@@ -270,7 +270,8 @@ describe('end-users: the emails the engine sends', () => {
 
     const made = cookieOf(proven, 'strapi.session_token');
 
-    expect(made === undefined || made.endsWith('=')).toBe(true);
+    expect(made === undefined || made === 'strapi.session_token=').toBe(true);
+    expect(proven.headers['set-auth-token']).toBeUndefined();
   });
 
   describe('the proof link of a change of address, for a user with two-factor on', () => {
@@ -330,11 +331,11 @@ describe('end-users: the emails the engine sends', () => {
       expect(location.searchParams.get('twoFactorRedirect')).toBeNull();
       const challenge = cookieOf(proven, 'strapi.two_factor');
 
-      expect(challenge === undefined || challenge.endsWith('=')).toBe(true);
+      expect(challenge === undefined || challenge === 'strapi.two_factor=').toBe(true);
       // Nothing is left to sign in with
       const made = cookieOf(proven, 'strapi.session_token');
 
-      expect(made === undefined || made.endsWith('=')).toBe(true);
+      expect(made === undefined || made === 'strapi.session_token=').toBe(true);
       expect(proven.headers['set-auth-token']).toBeUndefined();
       // The address did change: the mailbox proved it
       expect(

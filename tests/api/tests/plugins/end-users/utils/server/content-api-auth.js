@@ -95,9 +95,13 @@ module.exports = {
         .query('plugin::end-users.user')
         .findOne({ where: { email: user }, select: ['documentId'] });
 
+      if (!row) {
+        throw new Error(`changeEmailToken: no end user with email ${user}`);
+      }
+
       return createEmailVerificationToken(secret, user, newEmail, expiresIn, {
         requestType: 'change-email-verification',
-        userId: row?.documentId,
+        userId: row.documentId,
       });
     },
   },

@@ -36,11 +36,21 @@ const VERIFY_EMAIL_PATH = '/verify-email';
 /** The first step of a change of address, which only sends the mail to the new one */
 const CHANGE_CONFIRMATION = 'change-email-confirmation';
 
+/** How many `error` parameters an address carries, or `null` when it cannot be read */
+const errorsIn = (address: string): number | null => {
+  try {
+    return new URL(address, 'http://localhost').searchParams.getAll('error').length;
+  } catch {
+    return null;
+  }
+};
+
 /**
- * Whether Better Auth answered with an error: an error of its own, or a redirect anywhere but to the
- * `callbackURL` as it was given. On success Better Auth redirects to that address unchanged; on a
- * failure it adds `error=<code>` to it, so a `callbackURL` with an `error` of its own is still told
- * apart.
+ * Whether Better Auth answered with an error: an error of its own, or a redirect that carries one
+ * `error` more than the `callbackURL` it was given. On a failure Better Auth appends
+ * `error=<code>` to that address (it never replaces one); on success it redirects to it as it is,
+ * so a `callbackURL` with an `error` of its own is still told apart, however the address is
+ * written. An address that cannot be read counts as an error.
  */
 const answeredWithError = (returned: unknown, callbackURL: unknown): boolean => {
   if (!isAPIError(returned)) {
@@ -52,8 +62,10 @@ const answeredWithError = (returned: unknown, callbackURL: unknown): boolean => 
   }
 
   const location = returned.headers instanceof Headers ? returned.headers.get('location') : null;
+  const given = typeof callbackURL === 'string' ? errorsIn(callbackURL) : 0;
+  const answered = location ? errorsIn(location) : null;
 
-  return typeof callbackURL !== 'string' || location !== callbackURL;
+  return given === null || answered === null || answered > given;
 };
 
 export const legacyRevoke = (strapi: Core.Strapi): BetterAuthPlugin => ({
