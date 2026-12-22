@@ -31,6 +31,8 @@ const mockFindEntityAndCheckPermissions =
     typeof findEntityAndCheckPermissionsModule.findEntityAndCheckPermissions
   >;
 
+const internalPrepare = jest.fn();
+
 describe('Admin Upload Controller - AI Service Connection', () => {
   let mockContext: Partial<Context>;
   let ctxBulk: Partial<Context>;
@@ -95,12 +97,19 @@ describe('Admin Upload Controller - AI Service Connection', () => {
       sanitizeOutput: jest.fn((data) => Promise.resolve(data)),
     };
 
+    // Without plugins: the body as sent, and the save as is
+    internalPrepare.mockImplementation(async (_form, { body }) => ({
+      data: body,
+      save: (saveEntity: () => unknown) => saveEntity(),
+    }));
+
     global.strapi = {
       service: jest.fn().mockReturnValue({
         createPermissionsManager: jest.fn().mockReturnValue(pm),
       }),
       admin: {
         services: {
+          'form-extensions': { internal_prepare: internalPrepare },
           permission: {
             createPermissionsManager: jest.fn().mockReturnValue(pm),
           },
@@ -129,6 +138,7 @@ describe('Admin Upload Controller - AI Service Connection', () => {
       pm: {
         sanitizeOutput: jest.fn((data) => Promise.resolve({ ...data, cleaned: true })),
       },
+      file: { id: 7, folder: null },
     } as any);
 
     mockContext = {
@@ -138,6 +148,7 @@ describe('Admin Upload Controller - AI Service Connection', () => {
         files: { files: { filepath: '/tmp/test.jpg', mimetype: 'image/jpeg' } },
       } as any,
       forbidden: jest.fn(),
+      is: jest.fn(() => false),
       query: { id: '7' },
     } as any;
 
@@ -808,6 +819,146 @@ describe('Admin Upload Controller - AI Service Connection', () => {
       await expect(adminUploadController.updateFileInfo(mockContext as Context)).rejects.toThrow(
         'File id is required'
       );
+    });
+
+    describe('plugin steps', () => {
+      const save = jest.fn((saveEntity: () => unknown) => saveEntity());
+
+      beforeEach(() => {
+        internalPrepare.mockResolvedValue({
+          data: { fileInfo: { name: 'from-plugin.jpg' } },
+          save,
+        });
+        mockValidateUploadBody.mockResolvedValue({ fileInfo: { name: 'checked.jpg' } } as any);
+        uploadService.updateFileInfo.mockResolvedValue({ id: 7 });
+      });
+
+      it('runs them with the file id after the permission check, then checks and saves what they return', async () => {
+        const body = {
+          fileInfo: { name: 'a.jpg', folder: 2 },
+          plugins: { spaces: { space: 'fr' } },
+        };
+        mockContext.request!.body = body;
+
+        await adminUploadController.updateFileInfo(mockContext as Context);
+
+        expect(mockFindEntityAndCheckPermissions).toHaveBeenCalledWith(
+          {},
+          ACTIONS.update,
+          'plugin::upload.file',
+          '7'
+        );
+        expect(internalPrepare).toHaveBeenCalledWith('upload-file', {
+          body,
+          user: { id: 1 },
+          ability: {},
+          entityId: 7,
+        });
+        expect(mockFindEntityAndCheckPermissions.mock.invocationCallOrder[0]).toBeLessThan(
+          internalPrepare.mock.invocationCallOrder[0]
+        );
+        expect(mockValidateUploadBody).toHaveBeenCalledWith({
+          fileInfo: { name: 'from-plugin.jpg' },
+        });
+        expect(save).toHaveBeenCalledTimes(1);
+        expect(uploadService.updateFileInfo).toHaveBeenCalledWith(
+          '7',
+          { name: 'checked.jpg' },
+          { user: { id: 1 } }
+        );
+        expect(mockContext.body).toEqual(expect.objectContaining({ id: 7 }));
+      });
+
+      it('runs no plugin step for a file the user cannot update', async () => {
+        mockFindEntityAndCheckPermissions.mockRejectedValue(new errors.ForbiddenError());
+
+        await expect(
+          adminUploadController.updateFileInfo(mockContext as Context)
+        ).rejects.toBeInstanceOf(errors.ForbiddenError);
+
+        expect(internalPrepare).not.toHaveBeenCalled();
+        expect(uploadService.updateFileInfo).not.toHaveBeenCalled();
+      });
+
+      it.each(['abc', '1.5', '2147483648'])(
+        'answers 404 for the id %s, before reading the file',
+        async (id) => {
+          mockContext.params = { id } as any;
+
+          await expect(
+            adminUploadController.updateFileInfo(mockContext as Context)
+          ).rejects.toBeInstanceOf(errors.NotFoundError);
+
+          expect(mockFindEntityAndCheckPermissions).not.toHaveBeenCalled();
+          expect(internalPrepare).not.toHaveBeenCalled();
+        }
+      );
+
+      it('gives them the parsed fileInfo and plugins of a multipart body', async () => {
+        jest.mocked(mockContext.is!).mockReturnValue('multipart' as never);
+        mockContext.request!.body = {
+          fileInfo: JSON.stringify({ name: 'a.jpg', folder: 2 }),
+          plugins: JSON.stringify({ spaces: { space: 'fr' } }),
+        };
+
+        await adminUploadController.updateFileInfo(mockContext as Context);
+
+        expect(internalPrepare).toHaveBeenCalledWith(
+          'upload-file',
+          expect.objectContaining({
+            body: { fileInfo: { name: 'a.jpg', folder: 2 }, plugins: { spaces: { space: 'fr' } } },
+          })
+        );
+      });
+
+      it.each([
+        ['Home', null, null],
+        ['a folder', { id: 3 }, 3],
+      ])(
+        'gives them the folder the file stays in, %s, when fileInfo has none',
+        async (_case, folder, expected) => {
+          mockFindEntityAndCheckPermissions.mockResolvedValue({
+            pm: { sanitizeOutput: jest.fn((data) => Promise.resolve(data)) },
+            file: { id: 7, folder },
+          } as any);
+          mockContext.request!.body = { fileInfo: { name: 'a.jpg' } };
+
+          await adminUploadController.updateFileInfo(mockContext as Context);
+
+          expect(internalPrepare).toHaveBeenCalledWith(
+            'upload-file',
+            expect.objectContaining({ body: { fileInfo: { name: 'a.jpg', folder: expected } } })
+          );
+        }
+      );
+
+      it('keeps the folder fileInfo sends, Home included', async () => {
+        mockFindEntityAndCheckPermissions.mockResolvedValue({
+          pm: { sanitizeOutput: jest.fn((data) => Promise.resolve(data)) },
+          file: { id: 7, folder: { id: 3 } },
+        } as any);
+        mockContext.request!.body = { fileInfo: { name: 'a.jpg', folder: null } };
+
+        await adminUploadController.updateFileInfo(mockContext as Context);
+
+        expect(internalPrepare).toHaveBeenCalledWith(
+          'upload-file',
+          expect.objectContaining({ body: { fileInfo: { name: 'a.jpg', folder: null } } })
+        );
+      });
+
+      it('leaves a plugins string of a JSON body, and a string that does not parse, as sent', async () => {
+        mockContext.request!.body = { fileInfo: '{not json', plugins: '{"spaces":{}}' };
+
+        await adminUploadController.updateFileInfo(mockContext as Context);
+
+        expect(internalPrepare).toHaveBeenCalledWith(
+          'upload-file',
+          expect.objectContaining({
+            body: { fileInfo: '{not json', plugins: '{"spaces":{}}' },
+          })
+        );
+      });
     });
   });
   /**
