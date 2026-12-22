@@ -30,7 +30,7 @@ The `exports` field of `package.json` has three entries.
 
 ### Commands from other packages
 
-Some commands delegate their work. `export`, `import` and `transfer` use `@strapi/data-transfer`. `generate` starts `@strapi/generators`. `ts:generate-types` uses `@strapi/typescript-utils`, and exits with code 1 when type generation fails. With `--silent`, it prints nothing on a failure: only the exit code shows it. The cloud commands come from `@strapi/cloud-cli`. `openapi generate` calls `@strapi/openapi`.
+Some commands delegate their work. `export`, `import` and `transfer` use `@strapi/data-transfer`. `generate` starts `@strapi/generators`. `ts:generate-types` uses `@strapi/typescript-utils`, and exits with code 1 when type generation fails. With `--silent`, it prints nothing on a failure: only the exit code shows it. The cloud commands come from `@strapi/cloud-cli`. The `dep` commands come from `@strapi/deployer`, but only when the project installed it: `src/cli/commands/deployer.ts` resolves it from the project folder and skips it when it is missing or its major version differs. `openapi generate` calls `@strapi/openapi`.
 
 ### Admin build tooling
 
@@ -53,3 +53,4 @@ Both bundlers alias `@strapi/admin/strapi-admin` to the copy of `@strapi/admin` 
 - [`@strapi/data-transfer`](../data-transfer/index.md): provides the export, import and transfer engine.
 - [`@strapi/openapi`](../openapi/index.md): generates the document for `strapi openapi generate`.
 - [`@strapi/cloud-cli`](../../cli/cloud/index.md): provides the cloud commands.
+- [`@strapi/deployer`](../../cli/deployer/index.md): provides the optional `dep` commands.
