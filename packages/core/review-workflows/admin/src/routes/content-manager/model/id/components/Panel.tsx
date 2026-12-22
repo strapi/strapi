@@ -25,8 +25,8 @@ const Panel: PanelComponent = ({ activeTab }) => {
     }),
     content: (
       <Flex direction="column" gap={2} alignItems="stretch" width="100%">
-        <AssigneeSelect />
         <StageSelect />
+        <AssigneeSelect />
       </Flex>
     ),
   };
