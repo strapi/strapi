@@ -16,7 +16,7 @@
  * cannot be trusted after. The link makes no session of its own; when it is opened from a session
  * of the same user, that one is kept (Better Auth re-sets it with the new address).
  */
-import { APIError, createAuthMiddleware } from 'better-auth/api';
+import { createAuthMiddleware, isAPIError } from 'better-auth/api';
 import type { BetterAuthPlugin } from 'better-auth';
 import type { Core } from '@strapi/types';
 
@@ -37,12 +37,13 @@ const VERIFY_EMAIL_PATH = '/verify-email';
 const CHANGE_CONFIRMATION = 'change-email-confirmation';
 
 /**
- * Whether Better Auth answered with an error: an error of its own, or a redirect with `error` in its
- * query. A `callbackURL` that carried an `error` of its own counts as a failure too, so that nothing
- * is ended on an answer that cannot be told apart from one.
+ * Whether Better Auth answered with an error: an error of its own, or a redirect anywhere but to the
+ * `callbackURL` as it was given. On success Better Auth redirects to that address unchanged; on a
+ * failure it adds `error=<code>` to it, so a `callbackURL` with an `error` of its own is still told
+ * apart.
  */
-const answeredWithError = (returned: unknown): boolean => {
-  if (!(returned instanceof APIError)) {
+const answeredWithError = (returned: unknown, callbackURL: unknown): boolean => {
+  if (!isAPIError(returned)) {
     return false;
   }
 
@@ -52,7 +53,7 @@ const answeredWithError = (returned: unknown): boolean => {
 
   const location = returned.headers instanceof Headers ? returned.headers.get('location') : null;
 
-  return !location || new URL(location, 'http://localhost').searchParams.has('error');
+  return typeof callbackURL !== 'string' || location !== callbackURL;
 };
 
 export const legacyRevoke = (strapi: Core.Strapi): BetterAuthPlugin => ({
@@ -64,7 +65,7 @@ export const legacyRevoke = (strapi: Core.Strapi): BetterAuthPlugin => ({
         handler: createAuthMiddleware(async (ctx) => {
           const userId = ctx.context.session?.user.id;
 
-          if (userId && !(ctx.context.returned instanceof APIError)) {
+          if (userId && !isAPIError(ctx.context.returned)) {
             await revokeLegacySessions(strapi, userId);
           }
         }),
@@ -88,7 +89,7 @@ export const legacyRevoke = (strapi: Core.Strapi): BetterAuthPlugin => ({
             return;
           }
 
-          if (answeredWithError(ctx.context.returned)) {
+          if (answeredWithError(ctx.context.returned, ctx.query?.callbackURL)) {
             return;
           }
 

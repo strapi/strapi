@@ -206,6 +206,39 @@ describe('legacy-revoke: a change of email address', () => {
     expect(markLegacyRevoked).not.toHaveBeenCalled();
   });
 
+  it('signs every session out on a success whose callback carries an error of its own', async () => {
+    const { auth, approvals, proofs, db, markLegacyRevoked } = await asked();
+
+    await auth.api.verifyEmail({ query: { token: approvals[0] } });
+    await expect(
+      auth.api.verifyEmail({ query: { token: proofs[0], callbackURL: '/done?error=1' } })
+    ).rejects.toMatchObject({ status: 'FOUND' });
+
+    expect(db.user[0].email).toBe(NEW_EMAIL);
+    expect(db.session).toHaveLength(0);
+    expect(markLegacyRevoked).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends nothing more when a used link is opened again, with a callback', async () => {
+    const { auth, approvals, proofs, db, markLegacyRevoked } = await asked();
+
+    await auth.api.verifyEmail({ query: { token: approvals[0] } });
+    await auth.api.verifyEmail({ query: { token: proofs[0] } });
+    expect(markLegacyRevoked).toHaveBeenCalledTimes(1);
+
+    // A session made after the change, and the same link opened a second time
+    await auth.api.signInEmail({ body: { email: NEW_EMAIL, password: PASSWORD } });
+    const after = sessionsOf(db);
+
+    await expect(
+      auth.api.verifyEmail({ query: { token: proofs[0], callbackURL: '/done?error=1' } })
+    ).rejects.toMatchObject({ status: 'FOUND' });
+
+    expect(sessionsOf(db)).toEqual(after);
+    expect(after).toHaveLength(1);
+    expect(markLegacyRevoked).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the caller's own session when the link is opened from it", async () => {
     const { auth, approvals, proofs, db, cookie, other } = await asked();
 
