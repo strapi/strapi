@@ -1,15 +1,21 @@
-import type { Context } from 'koa';
+import type { Core, Modules } from '@strapi/types';
 import { differenceInHours, parseISO } from 'date-fns';
 import { errors } from '@strapi/utils';
 import { castArray } from 'lodash';
 
-import { getService } from '../utils';
-
 const { UnauthorizedError, ForbiddenError } = errors;
 
-const extractToken = (ctx: Context) => {
-  if (ctx.request && ctx.request.header && ctx.request.header.authorization) {
-    const parts = ctx.request.header.authorization.split(/\s+/);
+const resolveStrapi = (strapiInstance?: Core.Strapi): Core.Strapi => {
+  if (strapiInstance) {
+    return strapiInstance;
+  }
+
+  return strapi;
+};
+
+const extractTokenFromHeader = (authorization?: string) => {
+  if (authorization) {
+    const parts = authorization.split(/\s+/);
 
     if (parts[0].toLowerCase() !== 'bearer' || parts.length !== 2) {
       return null;
@@ -22,13 +28,13 @@ const extractToken = (ctx: Context) => {
 };
 
 /**
- * Authenticate the validity of the token
- *
- *  @type {import('.').AuthenticateFunction}
+ * Authenticate the validity of a transfer token from an Authorization header
  */
-export const authenticate = async (ctx: Context) => {
-  const { token: tokenService } = getService('transfer');
-  const token = extractToken(ctx);
+export const authenticateHeader = async (authorization?: string, strapiInstance?: Core.Strapi) => {
+  const app = resolveStrapi(strapiInstance);
+  const transferService = app.service('admin::transfer');
+  const { token: tokenService } = transferService;
+  const token = extractTokenFromHeader(authorization);
 
   if (!token) {
     return { authenticated: false };
@@ -53,21 +59,31 @@ export const authenticate = async (ctx: Context) => {
   }
 
   // Update token metadata if the token has not been used in the last hour
-  // @ts-expect-error - FIXME: verify lastUsedAt is defined
   const hoursSinceLastUsed = differenceInHours(currentDate, parseISO(transferToken.lastUsedAt));
   if (hoursSinceLastUsed >= 1) {
-    await strapi.db.query('admin::api-token').update({
+    await app.db.query('admin::api-token').update({
       where: { id: transferToken.id },
       data: { lastUsedAt: currentDate },
     });
   }
 
   // Generate an ability based on the token permissions
-  const ability = await getService('transfer').permission.engine.generateAbility(
+  const ability = await transferService.permission.engine.generateAbility(
     transferToken.permissions.map((action: any) => ({ action }))
   );
 
   return { authenticated: true, ability, credentials: transferToken };
+};
+
+/**
+ * Authenticate the validity of the token
+ *
+ *  @type {import('.').AuthenticateFunction}
+ */
+export const authenticate = async (ctx: Modules.Http.HttpContext) => {
+  const header = ctx.request?.header?.authorization ?? ctx.request?.headers?.authorization;
+  const authorization = Array.isArray(header) ? header[0] : header;
+  return authenticateHeader(authorization);
 };
 
 /**
@@ -115,5 +131,6 @@ export const name = 'data-transfer';
 export default {
   name,
   authenticate,
+  authenticateHeader,
   verify,
 };

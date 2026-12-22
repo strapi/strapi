@@ -181,9 +181,20 @@ const createBodyConsumedError = () =>
  */
 export const attachHttpContextToKoa = (koaCtx: Koa.Context): (() => void) => {
   const ctx = koaCtx as unknown as HttpContext & Koa.Context;
+  const rawReq = koaCtx.req as
+    (typeof koaCtx.req & { __strapiBasePath?: string; __strapiOriginalUrl?: string }) | undefined;
 
-  if (ctx.basePath === undefined) {
+  if (rawReq?.__strapiBasePath !== undefined) {
+    ctx.basePath = rawReq.__strapiBasePath;
+  } else if (ctx.basePath === undefined) {
     ctx.basePath = '';
+  }
+
+  if (rawReq?.__strapiOriginalUrl !== undefined) {
+    koaCtx.originalUrl = rawReq.__strapiOriginalUrl;
+    if (koaCtx.request) {
+      koaCtx.request.originalUrl = rawReq.__strapiOriginalUrl;
+    }
   }
 
   if (ctx.params === undefined) {
