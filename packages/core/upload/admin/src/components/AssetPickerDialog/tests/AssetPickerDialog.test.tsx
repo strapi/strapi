@@ -116,14 +116,44 @@ describe('AssetPickerDialog', () => {
   it('shows plugin badges on its assets and folders', async () => {
     const removeBadge = addItemBadge({
       pluginId: 'demo',
-      Component: ({ kind, item }: ItemBadgeProps) => <span>{`demo ${kind} ${item.name}`}</span>,
+      useBadge: ({ kind, item }: ItemBadgeProps) => ({
+        label: `demo ${kind} ${item.name}`,
+        text: 'AB',
+        color: '#0000ff',
+      }),
     });
 
     try {
       renderDialog();
 
-      expect(await screen.findByText('demo file hero.png')).toBeInTheDocument();
-      expect(screen.getByText('demo folder Blog content')).toBeInTheDocument();
+      expect(await screen.findByRole('img', { name: 'demo file hero.png' })).toBeInTheDocument();
+      expect(screen.getByRole('img', { name: 'demo folder Blog content' })).toBeInTheDocument();
+    } finally {
+      removeBadge();
+    }
+  });
+
+  it('closes only the badge tooltip on Escape, then the picker', async () => {
+    const onClose = jest.fn();
+    const removeBadge = addItemBadge({
+      pluginId: 'demo',
+      useBadge: ({ kind }: ItemBadgeProps) => ({ label: `demo ${kind}`, text: 'AB', color: 'red' }),
+    });
+
+    try {
+      const { user } = renderDialog({ onClose });
+
+      await user.hover(await screen.findByRole('img', { name: 'demo file' }));
+      expect(await screen.findByText('demo file')).toBeInTheDocument();
+
+      await user.keyboard('{Escape}');
+
+      await waitFor(() => expect(screen.queryByText('demo file')).not.toBeInTheDocument());
+      expect(onClose).not.toHaveBeenCalled();
+
+      await user.keyboard('{Escape}');
+
+      expect(onClose).toHaveBeenCalled();
     } finally {
       removeBadge();
     }

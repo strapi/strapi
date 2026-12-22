@@ -621,11 +621,17 @@ const FolderRow = ({ folder, columns, orderedItemKeys }: FolderRowProps) => {
           >
             <FolderIcon width={20} height={20} />
           </Flex>
-          <TruncatedText textColor="neutral800" fontWeight="semiBold">
-            {folder.name}
-          </TruncatedText>
-          <ReadOnlyIndicator readOnly={folder.readOnly} reason={folder.readOnlyReason} />
-          <ItemBadges kind="folder" item={folder} />
+          <Flex minWidth={0}>
+            <TruncatedText textColor="neutral800" fontWeight="semiBold">
+              {folder.name}
+            </TruncatedText>
+            <ReadOnlyIndicator
+              readOnly={folder.readOnly}
+              reason={folder.readOnlyReason}
+              marginLeft={3}
+            />
+            <ItemBadges kind="folder" item={folder} />
+          </Flex>
         </Flex>
       </NameTd>
       {columns.map(({ name, cellFormatter }) => (

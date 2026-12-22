@@ -187,9 +187,11 @@ describe('AssetsGrid', () => {
   });
 
   describe('Plugin badges', () => {
-    const DemoBadge = ({ kind, item }: ItemBadgeProps) => (
-      <span>{`demo ${kind} ${item.id} ${item.name}`}</span>
-    );
+    const useDemoBadge = ({ kind, item }: ItemBadgeProps) => ({
+      label: `demo ${kind} ${item.id} ${item.name}`,
+      text: 'AB',
+      color: '#0000ff',
+    });
     let removeBadge: () => void;
 
     afterEach(() => {
@@ -197,7 +199,7 @@ describe('AssetsGrid', () => {
     });
 
     it('shows the badge right after the read-only lock of asset and folder cards', () => {
-      removeBadge = addItemBadge({ pluginId: 'demo', Component: DemoBadge });
+      removeBadge = addItemBadge({ pluginId: 'demo', useBadge: useDemoBadge });
 
       setup({
         assets: [{ ...createMockAsset(1, 'image1.png'), readOnly: true }],
@@ -205,14 +207,21 @@ describe('AssetsGrid', () => {
       });
 
       const [folderLock, assetLock] = screen.getAllByRole('img', { name: 'Read-only' });
-      // The lock has no wrapper of its own to query, so the test walks to the badge's sibling
+      const fileBadge = screen.getByRole('img', { name: 'demo file 1 image1.png' });
+      const folderBadge = screen.getByRole('img', { name: 'demo folder 7 Archive' });
+      // The lock and the row have no role of their own to query, so the test walks the DOM
       /* eslint-disable testing-library/no-node-access */
-      expect(screen.getByText('demo file 1 image1.png').previousElementSibling).toContainElement(
-        assetLock
+      expect(fileBadge.previousElementSibling).toContainElement(assetLock);
+      expect(folderBadge.previousElementSibling).toContainElement(folderLock);
+      // The name, the lock and the badge share one row, so only the name shrinks when it is narrow
+      expect(screen.getByText('Archive').nextElementSibling).toBe(
+        folderBadge.previousElementSibling
       );
-      expect(screen.getByText('demo folder 7 Archive').previousElementSibling).toContainElement(
-        folderLock
-      );
+      expect(folderBadge.previousElementSibling).toHaveStyle({ 'margin-inline-start': '8px' });
+      // The badge brings its own margin: a gap on its row would add to it in some places only
+      [fileBadge, folderBadge].forEach((badge) => {
+        expect(getComputedStyle(badge.parentElement!).gap).toBe('');
+      });
       /* eslint-enable testing-library/no-node-access */
     });
   });

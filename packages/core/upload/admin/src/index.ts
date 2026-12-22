@@ -148,7 +148,10 @@ export type {
   MediaLibraryTableHeader as unstable_MediaLibraryTableHeader,
 } from './pages/Assets/hooks/useListExtensions';
 export type { MixedItem as unstable_MediaLibraryTableItem } from './pages/Assets/utils/mergeMixedList';
-export type { ItemBadgeProps as unstable_MediaLibraryItemBadgeProps } from './pages/Assets/components/ItemBadges';
+export type {
+  ItemBadgeDescription as unstable_MediaLibraryItemBadgeDescription,
+  ItemBadgeProps as unstable_MediaLibraryItemBadgeProps,
+} from './pages/Assets/components/ItemBadges';
 export type unstable_AddMediaLibraryItemBadge = typeof addItemBadge;
 
 // eslint-disable-next-line import/no-default-export

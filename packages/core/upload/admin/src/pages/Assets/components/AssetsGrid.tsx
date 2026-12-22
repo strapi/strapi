@@ -299,9 +299,15 @@ const FolderCard = ({ folder, orderedItemKeys }: FolderCardProps) => {
       <FolderIconContainer>
         <FolderIcon width={20} height={20} />
       </FolderIconContainer>
-      <FolderName textColor="neutral800">{folder.name}</FolderName>
-      <ReadOnlyIndicator readOnly={folder.readOnly} reason={folder.readOnlyReason} />
-      <ItemBadges kind="folder" item={folder} />
+      <Flex flex={1} minWidth={0}>
+        <FolderName textColor="neutral800">{folder.name}</FolderName>
+        <ReadOnlyIndicator
+          readOnly={folder.readOnly}
+          reason={folder.readOnlyReason}
+          marginLeft={2}
+        />
+        <ItemBadges kind="folder" item={folder} />
+      </Flex>
       {showItemActions && (
         <Flex onClick={stopCardEvent} onKeyDown={stopCardEvent} onPointerDown={stopCardEvent}>
           <FolderActionsMenu folder={folder} dragData={dragData} />
