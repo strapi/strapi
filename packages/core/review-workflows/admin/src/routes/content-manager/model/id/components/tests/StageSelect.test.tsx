@@ -112,6 +112,43 @@ describe('StageSelect', () => {
     );
   });
 
+  it('shows no tooltip over the open list in the compact select', async () => {
+    respondWithStages([
+      { id: 2, name: 'Stage 2', canTransitionTo: true },
+      { id: 3, name: 'Stage 3', canTransitionTo: false },
+    ]);
+
+    const { user } = render({ isCompact: true });
+
+    await waitForElementToBeRemoved(() => screen.queryByTestId('loader'));
+    await waitFor(() =>
+      expect(screen.getByRole('combobox')).toHaveAccessibleDescription(
+        'You do not have a role that can move entries to Stage 3.'
+      )
+    );
+
+    await user.hover(screen.getByRole('combobox'));
+    screen.getByRole('combobox').focus();
+
+    // Wait past the 500ms tooltip delay
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+  });
+
+  it('shows the hint as a tooltip on the disabled compact select', async () => {
+    respondWithStages([]);
+
+    const { user } = render({ isCompact: true });
+
+    await waitForElementToBeRemoved(() => screen.queryByTestId('loader'));
+
+    await user.hover(screen.getByRole('combobox'));
+
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'This workflow has only one stage. Add stages to move entries between them.'
+    );
+  });
+
   it('keeps the list open to show the stages when the user cannot move to any of them', async () => {
     respondWithStages([
       { id: 2, name: 'Stage 2', canTransitionTo: false },

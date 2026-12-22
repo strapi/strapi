@@ -312,7 +312,7 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
   if (isCompact) {
     return (
       <>
-        <Tooltip label={reviewStageHint}>
+        <Tooltip label={stages.length === 0 ? reviewStageHint : undefined}>
           <Field.Root hint={reviewStageHint} name={STAGE_ATTRIBUTE_NAME} id={STAGE_ATTRIBUTE_NAME}>
             <>
               <VisuallyHidden>
