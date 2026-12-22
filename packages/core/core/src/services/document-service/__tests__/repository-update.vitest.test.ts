@@ -45,6 +45,7 @@ describe('document service update', () => {
       config: { get: vi.fn() },
       db: {
         query: vi.fn(() => ({ findOne })),
+        inTransaction: vi.fn(() => false),
         transaction: vi.fn((run: () => unknown) => run()),
       },
       localization: { isLocalizedContentType: () => false },
