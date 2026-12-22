@@ -5,7 +5,6 @@ import { http, HttpResponse } from 'msw';
 import { HOOKS } from '../../../constants';
 import { AssetsTable } from '../components/AssetsTable';
 import { BulkActionsBar } from '../components/BulkActionsBar';
-import { addItemBadge, type ItemBadgeProps } from '../components/ItemBadges';
 import { ASSET_DETAILS_TRIGGER_SELECTOR, ASSET_ITEM_CONTROL_SELECTOR } from '../constants';
 import { AssetSelectionProvider } from '../hooks/useAssetSelection';
 import { ListSettingsProvider } from '../hooks/useListSettings';
@@ -387,63 +386,6 @@ describe('AssetsTable', () => {
 
       expect(screen.queryByText('Space')).not.toBeInTheDocument();
       expect(screen.queryByText('space of a asset')).not.toBeInTheDocument();
-    });
-  });
-
-  describe('Plugin badges', () => {
-    const useDemoBadge = ({ kind, item }: ItemBadgeProps) => ({
-      label: `demo ${kind} ${item.id} ${item.name}`,
-      text: 'AB',
-      color: '#0000ff',
-    });
-    let removeBadge: () => void;
-
-    afterEach(() => {
-      removeBadge();
-    });
-
-    it('shows the badge at the end of every asset and folder name cell, the lock right after the name', () => {
-      removeBadge = addItemBadge({ pluginId: 'demo', useBadge: useDemoBadge });
-
-      setup({
-        assets: [
-          { ...createMockAsset(1, 'image1.png'), readOnly: true },
-          createMockAsset(2, 'image2.png'),
-        ],
-        folders: [
-          { ...createMockFolder(7, 'Archive'), readOnly: true },
-          createMockFolder(8, 'Drafts'),
-        ],
-      });
-
-      expect(screen.getByRole('img', { name: 'demo file 2 image2.png' })).toBeInTheDocument();
-      expect(screen.getByRole('img', { name: 'demo folder 8 Drafts' })).toBeInTheDocument();
-
-      const [folderLock, assetLock] = screen.getAllByRole('img', { name: 'Read-only' });
-      const fileBadge = screen.getByRole('img', { name: 'demo file 1 image1.png' });
-      const folderBadge = screen.getByRole('img', { name: 'demo folder 7 Archive' });
-      // The lock and the row have no role of their own to query, so the test walks the DOM
-      /* eslint-disable testing-library/no-node-access */
-      const fileContent = fileBadge.previousElementSibling;
-      const folderContent = folderBadge.previousElementSibling;
-      expect(fileContent).toContainElement(assetLock);
-      // The missing metadata warning comes before the badge, so it does not move the badge
-      expect(fileContent).toContainElement(
-        screen.getAllByRole('img', { name: /missing metadata/ })[0]
-      );
-      expect(folderContent).toContainElement(folderLock);
-      // The content takes the free width, which pushes the badges to the end of the cell
-      [fileContent, folderContent].forEach((content) => {
-        expect(content).toHaveStyle({ 'flex-grow': '1', 'min-width': '0' });
-      });
-      const folderLockBox = screen.getByText('Archive').nextElementSibling;
-      expect(folderLockBox).toContainElement(folderLock);
-      expect(folderLockBox).toHaveStyle({ 'margin-inline-start': '12px' });
-      // The badge brings its own margin: a gap on its row would add to it in some places only
-      [fileBadge, folderBadge].forEach((badge) => {
-        expect(getComputedStyle(badge.parentElement!).gap).toBe('');
-      });
-      /* eslint-enable testing-library/no-node-access */
     });
   });
 

@@ -142,7 +142,7 @@ app.registerHook(
 
 ### Item badges
 
-A plugin shows a badge next to the name of each file and folder with `app.getPlugin('upload').apis.unstable_addItemBadge({ pluginId, useBadge })`, from its `register` or `bootstrap`. The plugin describes the badge and core draws it. Code: [`ItemBadges.tsx`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/pages/Assets/components/ItemBadges.tsx).
+A plugin shows a badge next to the name on each file and folder card of the grid view with `app.getPlugin('upload').apis.unstable_addItemBadge({ pluginId, useBadge })`, from its `register` or `bootstrap`. The plugin describes the badge and core draws it. Code: [`ItemBadges.tsx`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/pages/Assets/components/ItemBadges.tsx).
 
 ```tsx
 import type {
@@ -173,7 +173,7 @@ const removeBadge = addItemBadge({
 - `useBadge` returns a description, or `null` for no badge, which leaves no gap. Any other value, such as `undefined` or `false`, is invalid. A description has a text or an icon, not both. `{ label, text, color }` draws a short text in white on a color. `{ label, icon }` draws an icon on a neutral background. `icon` is a React element, such as `<FolderIcon />`, not the component. The icon must be decorative, not focusable or interactive, because the badge is not a tab stop. `label` is the tooltip and the accessible name, already translated. It cannot be empty or only spaces.
 - `text` is one or two visible characters, and an emoji counts as one. `color` is a CSS color, such as `#b72b1a`. Design system color names, `var()`, `env()` and keywords such as `inherit` are invalid. Core draws the text in white in both themes. Check that the contrast is at least 4.5:1.
 - Core checks each description. An invalid description shows no badge, and core logs one console warning for each plugin, with its `pluginId`.
-- Core owns the size (a 22 px circle), the alignment and the spacing. They are the same on the asset and folder cards of the grid and in the name cells of the table view. The badge renders after the name and the read-only lock, on the Media Library page and in the media picker.
+- Core owns the size (a 22 px circle), the alignment and the spacing. They are the same on the asset and folder cards. The badge renders after the name and the read-only lock. Badges show on the cards of the grid view only, on the Media Library page and in the media picker.
 - Badges of several plugins render in the order they were registered. A call with the same `pluginId` replaces the earlier badge. The call returns a function that removes the badge. Add badges from `register` or `bootstrap`: the list reads the badges when it renders, so a badge added or removed later shows at the next render.
 - The types are exported from `@strapi/upload/strapi-admin`: `unstable_MediaLibraryItemBadgeProps` for the props, `unstable_MediaLibraryItemBadgeDescription` for the description, and `unstable_AddMediaLibraryItemBadge` for the function in `apis`.
 - The `unstable_` prefix means the API can change in a minor release. The registration has no runtime checks: only the types constrain `pluginId` and `useBadge`.

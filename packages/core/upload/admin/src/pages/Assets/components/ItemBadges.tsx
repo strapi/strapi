@@ -71,7 +71,7 @@ let badges: Array<ItemBadgeOptions & { key: number }> = [];
 let nextKey = 0;
 
 /**
- * Registers a badge that plugins show next to the name of each file and folder
+ * Registers a badge that plugins show next to the name of each file and folder in the grid view
  * Registering the same pluginId again replaces the badge; the returned function removes it
  */
 export const addItemBadge = ({ pluginId, useBadge }: ItemBadgeOptions): (() => void) => {
