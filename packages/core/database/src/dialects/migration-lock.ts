@@ -842,8 +842,11 @@ export const runWithPinnedConnectionLock = async <T>(
           keepAliveShutdownGraceMs,
           'Timed out waiting for migration lock keepalive ping to finish during release'
         );
-      } catch {
+      } catch (error) {
         keepAliveHung = true;
+        db.logger?.warn(
+          `Migration lock "${lockName}" keepalive did not finish before release; closing lock connection: ${formatErrorMessage(error)}`
+        );
       }
     }
 
