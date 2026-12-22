@@ -1,21 +1,8 @@
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
 import { buildSchema } from 'graphql';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createGraphQLProvider, DEFAULT_GRAPHQL_PROVIDER, resolveGraphQLProvider } from '../index';
 import type { GraphQLProviderInitOptions } from '../types';
-
-const fixturesDir = path.dirname(fileURLToPath(import.meta.url));
-const providerWithDefaultPath = path.join(
-  fixturesDir,
-  '../../__tests__/fixtures/provider-with-default.cjs'
-);
-const providerMissingInitPath = path.join(
-  fixturesDir,
-  '../../__tests__/fixtures/provider-missing-init.cjs'
-);
 
 describe('resolveGraphQLProvider', () => {
   it('defaults to @strapi/provider-graphql-yoga when no provider is configured', () => {
@@ -25,13 +12,9 @@ describe('resolveGraphQLProvider', () => {
     expect(typeof resolved.init).toBe('function');
   });
 
-  it('throws a clear error when the provider string is empty', () => {
-    expect(() => resolveGraphQLProvider('   ')).toThrow('GraphQL plugin requires a valid provider');
-  });
-
-  it('throws a clear error when the provider package is not installed', () => {
-    expect(() => resolveGraphQLProvider('does-not-exist-provider')).toThrow(
-      'Could not load GraphQL provider "does-not-exist-provider"'
+  it('rejects string provider names in v6 with a migration message', () => {
+    expect(() => resolveGraphQLProvider('@strapi/provider-graphql-yoga' as any)).toThrow(
+      'String GraphQL provider names ("@strapi/provider-graphql-yoga") are not supported in v6'
     );
   });
 
@@ -43,15 +26,9 @@ describe('resolveGraphQLProvider', () => {
     expect(resolveGraphQLProvider(providerModule)).toBe(providerModule);
   });
 
-  it('unwraps a default export that exposes init()', () => {
-    const resolved = resolveGraphQLProvider(providerWithDefaultPath);
-
-    expect(typeof resolved.init).toBe('function');
-  });
-
-  it('throws when the loaded module does not expose init()', () => {
-    expect(() => resolveGraphQLProvider(providerMissingInitPath)).toThrow(
-      'does not export an init() function'
+  it('throws when the configured provider does not expose init()', () => {
+    expect(() => resolveGraphQLProvider({} as any)).toThrow(
+      'GraphQL plugin requires a valid provider module exporting an init() function'
     );
   });
 });

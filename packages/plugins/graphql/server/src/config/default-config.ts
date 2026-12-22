@@ -1,5 +1,5 @@
 export default {
-  provider: '@strapi/provider-graphql-yoga',
+  provider: undefined,
   providerOptions: {},
   shadowCRUD: true,
   endpoint: '/graphql',

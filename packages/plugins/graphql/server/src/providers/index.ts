@@ -1,3 +1,5 @@
+import yogaProvider from '@strapi/provider-graphql-yoga';
+
 import type {
   GraphQLProviderInitOptions,
   GraphQLProviderInstance,
@@ -20,59 +22,32 @@ const isProviderModule = (value: unknown): value is GraphQLProviderModule =>
   typeof (value as GraphQLProviderModule).init === 'function';
 
 /**
- * Resolves a GraphQL provider by full package name/path (for example
- * "@strapi/provider-graphql-yoga") or a pre-loaded provider module object.
- * Defaults to `@strapi/provider-graphql-yoga` when `provider` is omitted.
+ * Resolves a GraphQL provider module.
+ * Defaults to the internally imported `@strapi/provider-graphql-yoga` when `provider` is omitted.
+ * String provider names are not supported in v6 — import the provider package directly.
  */
-export const resolveGraphQLProvider = (
-  provider?: string | GraphQLProviderModule
-): GraphQLProviderModule => {
+export const resolveGraphQLProvider = (provider?: GraphQLProviderModule): GraphQLProviderModule => {
+  if (provider === undefined) {
+    return yogaProvider;
+  }
+
   if (isProviderModule(provider)) {
     return provider;
   }
 
-  const resolvedProvider = provider === undefined ? DEFAULT_GRAPHQL_PROVIDER : provider;
-
-  if (typeof resolvedProvider !== 'string' || resolvedProvider.trim() === '') {
+  if (typeof provider === 'string') {
     throw new Error(
-      'GraphQL plugin requires a valid provider (for example: provider: "@strapi/provider-graphql-yoga"). Install the provider package or pass a provider module directly.'
+      `String GraphQL provider names ("${provider}") are not supported in v6. Import the provider directly in config/plugins.ts (for example: import { createProvider } from '@strapi/provider-graphql-yoga'; provider: createProvider()).`
     );
   }
 
-  const trimmed = resolvedProvider.trim();
-
-  let loaded: unknown;
-  try {
-    loaded = require(trimmed);
-  } catch (err) {
-    const newError = new Error(
-      `Could not load GraphQL provider "${trimmed}". Make sure "${trimmed}" is installed.`
-    );
-    if (err instanceof Error) {
-      newError.stack = err.stack;
-    }
-    throw newError;
-  }
-
-  let resolved: unknown = loaded;
-  if (
-    !isProviderModule(loaded) &&
-    typeof loaded === 'object' &&
-    loaded !== null &&
-    'default' in loaded
-  ) {
-    resolved = (loaded as { default: unknown }).default;
-  }
-
-  if (!isProviderModule(resolved)) {
-    throw new Error(`GraphQL provider "${trimmed}" does not export an init() function.`);
-  }
-
-  return resolved;
+  throw new Error(
+    'GraphQL plugin requires a valid provider module exporting an init() function (for example: import { createProvider } from "@strapi/provider-graphql-yoga"; provider: createProvider()).'
+  );
 };
 
 export const createGraphQLProvider = async (
-  provider: string | GraphQLProviderModule | undefined,
+  provider: GraphQLProviderModule | undefined,
   options: GraphQLProviderInitOptions
 ): Promise<GraphQLProviderInstance> => {
   const providerModule = resolveGraphQLProvider(provider);
