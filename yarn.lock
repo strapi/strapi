@@ -8982,7 +8982,7 @@ __metadata:
     react-router-dom: "npm:6.30.6"
     rimraf: "npm:6.1.5"
     semver: "npm:7.8.6"
-    sift: "npm:17.1.4"
+    sift: "npm:16.0.1"
     sonner: "npm:2.0.7"
     styled-components: "npm:6.4.1"
     typescript: "npm:5.9.3"
@@ -9662,7 +9662,7 @@ __metadata:
     eslint-config-custom: "npm:5.67.0"
     lodash: "npm:4.18.1"
     qs: "npm:6.17.2"
-    sift: "npm:17.1.4"
+    sift: "npm:16.0.1"
     tsconfig: "npm:5.67.0"
     vitest: "catalog:"
     vitest-config: "npm:5.67.0"
@@ -26505,10 +26505,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"sift@npm:17.1.4":
-  version: 17.1.4
-  resolution: "sift@npm:17.1.4"
-  checksum: 10c0/9db645b0423c66cf5e54cd523ad37870cdb899161d2788dedc9667da9021fb5df8da22729bfbb8a9fdb113f68e6876b767ac930e1e63fd3bf70304f9d775432a
+"sift@npm:16.0.1":
+  version: 16.0.1
+  resolution: "sift@npm:16.0.1"
+  checksum: 10c0/e3d1a68babf240c2b244687a12a32fa43439e8ec0b1bfa2a93bd0e21c50ed3364f935361a42f3fb850dc1c0fd369bc99bc0a6d15456141717ea29c60d9612289
   languageName: node
   linkType: hard
 

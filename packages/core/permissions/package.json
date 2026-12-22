@@ -47,7 +47,7 @@
     "@strapi/utils": "5.67.0",
     "lodash": "4.18.1",
     "qs": "6.17.2",
-    "sift": "17.1.4"
+    "sift": "16.0.1"
   },
   "devDependencies": {
     "@types/node": "22.20.0",
