@@ -49,8 +49,8 @@ const withoutContentLength = (
 };
 
 /**
- * The options for a request sent through `dispatcher`, an undici 8 dispatcher, without the
- * caller's Content-Length (see withoutContentLength).
+ * The options for a request that must go through `dispatcher`, an undici 8 dispatcher, whatever
+ * dispatcher `init` names, and without the caller's Content-Length (see withoutContentLength).
  */
 export const withDispatcher = (
   input: Parameters<Fetch>[0],
@@ -59,7 +59,7 @@ export const withDispatcher = (
 ): RequestInit =>
   // Cast: the global RequestInit types its dispatcher with Node's bundled undici types, which
   // differ from the installed undici version; Dispatcher1Wrapper makes them compatible at runtime
-  ({ dispatcher, ...withoutContentLength(input, init) }) as RequestInit;
+  ({ ...withoutContentLength(input, init), dispatcher }) as RequestInit;
 
 /**
  * A dispatcher for Node's built-in fetch that sends requests through a proxy. Node's built-in
@@ -76,7 +76,11 @@ export const createStrapiFetch = (strapi: Core.Strapi, options?: StrapiFetchOpti
   const strapiFetch: Fetch = (url, options) => {
     const { dispatcher } = strapiFetch;
 
-    const fetchOptions = dispatcher ? withDispatcher(url, options, dispatcher) : options;
+    // Cast: the global RequestInit types its dispatcher with Node's bundled undici types, which
+    // differ from the installed undici version; Dispatcher1Wrapper makes them compatible at runtime
+    const fetchOptions = (
+      dispatcher ? { dispatcher, ...withoutContentLength(url, options) } : options
+    ) as RequestInit | undefined;
 
     if (logs) {
       strapi.log.debug(`Making request for ${url}`);
