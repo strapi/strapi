@@ -158,6 +158,10 @@ test.describe('Copy components from existing entries', () => {
      * The block is saved with the target, and so is its relation.
      */
     await page.reload();
+    // The document response arrives quickly, but rendering the large Complex form can take
+    // longer than the default expect timeout on CI WebKit. Wait for the saved entry's own
+    // field first, which proves the reload actually loaded it.
+    await expect(entry.textField('required')).toHaveValue(TARGET_COMPLEX, { timeout: 15_000 });
     await expect(dynamicZone.item(`component - ${BLOCK_TEXT}`)).toBeVisible();
 
     /**
