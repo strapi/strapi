@@ -319,13 +319,19 @@ describe('i18n bootstrap document middleware', () => {
     expect(syncNonLocalizedAttributes).toHaveBeenCalled();
   });
 
-  it('syncs the draft and the published change when update publishes in the same call', async () => {
+  it('syncs the draft, then the published change, when update publishes in the same call', async () => {
     const next = jest.fn(async () => ({ id: 9 }));
-    const publishedRow = { documentId: 'doc-1', locale: 'fr', shared: 'new' };
-    const draftRow = { documentId: 'doc-1', locale: 'fr', shared: 'new' };
+    const publishedAt = '2026-01-01T00:00:00.000Z';
+    const publishedRow = { documentId: 'doc-1', locale: 'fr', publishedAt, shared: 'new' };
+    const draftRow = { documentId: 'doc-1', locale: 'fr', publishedAt: null, shared: 'new' };
     findOne
-      .mockResolvedValueOnce({ documentId: 'doc-1', locale: 'fr', shared: 'old' })
-      .mockResolvedValueOnce({ documentId: 'doc-1', locale: 'fr', shared: 'old' })
+      .mockResolvedValueOnce({ documentId: 'doc-1', locale: 'fr', publishedAt, shared: 'old' })
+      .mockResolvedValueOnce({
+        documentId: 'doc-1',
+        locale: 'fr',
+        publishedAt: null,
+        shared: 'old',
+      })
       .mockResolvedValueOnce(publishedRow)
       .mockResolvedValueOnce(draftRow);
 

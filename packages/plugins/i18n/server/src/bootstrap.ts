@@ -155,6 +155,7 @@ const registerModelsHooks = () => {
       }
     };
 
+    // Drafts first: a draft written after its published row shows the locale as modified.
     if (writesDraftAndPublished && populatedResult) {
       const populatedDraft = await strapi.db.query(schema.uid).findOne({
         where: {
