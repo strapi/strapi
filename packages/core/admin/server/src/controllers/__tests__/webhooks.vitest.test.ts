@@ -272,14 +272,12 @@ describe('Webhooks controller name length', () => {
 });
 
 describe('Webhooks controller URL validation in production', () => {
-  const originalNodeEnv = process.env.NODE_ENV;
-
   beforeEach(() => {
-    process.env.NODE_ENV = 'production';
+    vi.stubEnv('NODE_ENV', 'production');
   });
 
   afterEach(() => {
-    process.env.NODE_ENV = originalNodeEnv;
+    vi.unstubAllEnvs();
   });
 
   test('createWebhook accepts a URL whose hostname does not resolve', async () => {

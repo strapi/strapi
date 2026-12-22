@@ -409,7 +409,7 @@ describe('Webpack admin configuration', () => {
       );
 
       const stats = await new Promise<Stats | undefined>((resolve, reject) => {
-        webpack(
+        const compiler = webpack(
           {
             mode: 'development',
             target: 'web',
@@ -418,7 +418,9 @@ describe('Webpack admin configuration', () => {
             output: { path: path.join(directory, 'dist'), filename: 'main.js' },
             plugins: hmrPlugins,
           },
-          (error, result) => (error ? reject(error) : resolve(result))
+          (error, result) => {
+            compiler.close(() => (error ? reject(error) : resolve(result)));
+          }
         );
       });
 
