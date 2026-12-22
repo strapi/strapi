@@ -141,40 +141,51 @@ export default class MysqlDialect extends Dialect {
     // Use SHOW VARIABLES LIKE (returns 0 rows cleanly when GR is not installed,
     // avoiding ER_UNKNOWN_SYSTEM_VARIABLE noise on standard MySQL/MariaDB), and
     // only query performance_schema when multi-primary is active.
-    let grMultiPrimaryMembers = 0;
+    let isMultiPrimary = false;
     try {
       const [grVarRows] = ((await this.db.connection
         .raw("SHOW VARIABLES LIKE 'group_replication_single_primary_mode'")
         .connection(conn)) ?? [[]]) as [Array<{ Value?: unknown }> | undefined];
       const singlePrimary = grVarRows?.[0]?.Value;
-      const isMultiPrimary =
+      isMultiPrimary =
         singlePrimary === 0 ||
         singlePrimary === '0' ||
         singlePrimary === false ||
         String(singlePrimary ?? '').toUpperCase() === 'OFF';
-      if (isMultiPrimary) {
+    } catch {
+      // Ignore when Group Replication is unavailable.
+    }
+
+    if (isMultiPrimary) {
+      let parsedOnlineMembers = Number.NaN;
+      try {
         const [grMemberRows] = ((await this.db.connection
           .raw(
             "SELECT COUNT(*) AS online_members FROM performance_schema.replication_group_members WHERE MEMBER_STATE = 'ONLINE'"
           )
           .connection(conn)) ?? [[]]) as [Array<{ online_members?: unknown }> | undefined];
         const rawOnlineMembers = grMemberRows?.[0]?.online_members;
-        const parsedOnlineMembers =
+        parsedOnlineMembers =
           typeof rawOnlineMembers === 'number'
             ? rawOnlineMembers
             : Number.parseInt(String(rawOnlineMembers ?? ''), 10);
-        if (Number.isFinite(parsedOnlineMembers) && parsedOnlineMembers > 1) {
-          grMultiPrimaryMembers = parsedOnlineMembers;
-        }
+      } catch {
+        throw new MigrationLockUnsupportedError(
+          'MySQL GET_LOCK is not cluster-wide on multi-primary Group Replication clusters (unable to query performance_schema.replication_group_members)'
+        );
       }
-    } catch {
-      // Ignore when Group Replication or performance_schema is unavailable.
-    }
 
-    if (grMultiPrimaryMembers > 1) {
-      throw new MigrationLockUnsupportedError(
-        `MySQL GET_LOCK is not cluster-wide on multi-primary Group Replication clusters (online_members=${grMultiPrimaryMembers})`
-      );
+      if (!Number.isFinite(parsedOnlineMembers)) {
+        throw new MigrationLockUnsupportedError(
+          'MySQL GET_LOCK is not cluster-wide on multi-primary Group Replication clusters (unable to parse online_members count)'
+        );
+      }
+
+      if (parsedOnlineMembers > 1) {
+        throw new MigrationLockUnsupportedError(
+          `MySQL GET_LOCK is not cluster-wide on multi-primary Group Replication clusters (online_members=${parsedOnlineMembers})`
+        );
+      }
     }
   }
 

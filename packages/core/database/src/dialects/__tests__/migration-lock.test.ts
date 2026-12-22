@@ -1510,6 +1510,71 @@ describe('MysqlDialect.withMigrationLock', () => {
     expect(client.destroyRawConnection).toHaveBeenCalledWith(rawConn);
   });
 
+  it('treats unreadable performance_schema on multi-primary Group Replication as unsupported', async () => {
+    const createGrDb = () =>
+      createMockDb({
+        async onRaw(sql) {
+          if (sql.includes('SELECT DATABASE()')) {
+            return [[{ db: 'strapi_db' }], []];
+          }
+          if (sql.includes('group_replication_single_primary_mode')) {
+            return [[{ Variable_name: 'group_replication_single_primary_mode', Value: 'OFF' }], []];
+          }
+          if (sql.includes('replication_group_members')) {
+            throw Object.assign(new Error('SELECT command denied to user'), {
+              code: 'ER_TABLEACCESS_DENIED_ERROR',
+            });
+          }
+          return [[], []];
+        },
+      });
+
+    // With allowUnlocked: false, fails the boot with MigrationLockUnsupportedError.
+    const strict = createGrDb();
+    const strictDialect = new MysqlDialect(strict.db);
+    await expect(
+      strictDialect.withMigrationLock('strapi_migrations', async () => 'ran', {
+        allowUnlocked: false,
+      })
+    ).rejects.toBeInstanceOf(MigrationLockUnsupportedError);
+    expect(strict.calls.some((c) => c.sql.includes('GET_LOCK'))).toBe(false);
+
+    // With default allowUnlocked, warns and fails open without calling GET_LOCK.
+    const open = createGrDb();
+    const openDialect = new MysqlDialect(open.db);
+    const result = await openDialect.withMigrationLock('strapi_migrations', async () => 'ran');
+    expect(result).toBe('ran');
+    expect(open.calls.some((c) => c.sql.includes('GET_LOCK'))).toBe(false);
+    expect(open.logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('performance_schema.replication_group_members')
+    );
+  });
+
+  it('treats unparseable online_members on multi-primary Group Replication as unsupported', async () => {
+    const { db, calls } = createMockDb({
+      async onRaw(sql) {
+        if (sql.includes('SELECT DATABASE()')) {
+          return [[{ db: 'strapi_db' }], []];
+        }
+        if (sql.includes('group_replication_single_primary_mode')) {
+          return [[{ Variable_name: 'group_replication_single_primary_mode', Value: 'OFF' }], []];
+        }
+        if (sql.includes('replication_group_members')) {
+          return [[{ online_members: null }], []];
+        }
+        return [[], []];
+      },
+    });
+    const dialect = new MysqlDialect(db);
+
+    await expect(
+      dialect.withMigrationLock('strapi_migrations', async () => 'ran', {
+        allowUnlocked: false,
+      })
+    ).rejects.toBeInstanceOf(MigrationLockUnsupportedError);
+    expect(calls.some((c) => c.sql.includes('GET_LOCK'))).toBe(false);
+  });
+
   it('acquires GET_LOCK normally on single-primary Group Replication clusters', async () => {
     const { db, calls } = createMockDb({
       async onRaw(sql) {
