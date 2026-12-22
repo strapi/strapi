@@ -11,6 +11,7 @@ import {
   createUser,
   REAUTH_HEADER,
   resetSharedMfaState,
+  runMfaAction,
   setupMfaApp,
   superAdminLoginInfo,
   superAdminSession,
@@ -46,8 +47,17 @@ describe('Admin credential changes with two-factor authentication on', { timeout
 
   const newEmail = () => `changed-${randomUUID()}@strapi.io`;
 
-  const createTarget = (label: string, roles: string[] = []) =>
-    createUser(ctx.server, `${label}-${randomUUID()}@strapi.io`, PASSWORD, roles);
+  const targetIds: number[] = [];
+  const createTarget = async (label: string, roles: string[] = []) => {
+    const target = await createUser(
+      ctx.server,
+      `${label}-${randomUUID()}@strapi.io`,
+      PASSWORD,
+      roles
+    );
+    targetIds.push(target.id);
+    return target;
+  };
 
   /** A `users.credentials` step-up of the super admin, naming `subjectId`. */
   const credentialsStepUp = (subjectId: number) =>
@@ -371,6 +381,14 @@ describe('Admin credential changes with two-factor authentication on', { timeout
   });
 
   describe('POST /admin/users/:id/registration-token by an enrolled admin', () => {
+    // An Enterprise license caps active admins, and the users above count against it: free their
+    // seats so the panel can invite.
+    beforeAll(async () => {
+      for (const id of targetIds) {
+        await runMfaAction(ctx.server, 'updateUser', { id, data: { isActive: false } });
+      }
+    });
+
     /** An invited user who has not registered, created through the panel's route. */
     const invite = async () => {
       const roles = await http().get('/admin/roles', { headers: superHeaders });
