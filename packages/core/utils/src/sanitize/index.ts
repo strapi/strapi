@@ -3,7 +3,7 @@ import type { z } from 'zod/v4';
 
 import { acceptsOptions } from '../with-options';
 import { constants, getNonWritableAttributes } from '../content-types';
-import { ALLOWED_QUERY_PARAM_KEYS } from '../content-api-constants';
+import { ALLOWED_QUERY_PARAM_KEYS, RAW_DATABASE_QUERY_KEYS } from '../content-api-constants';
 import {
   type RouteLike,
   getExtraQueryKeysFromRoute,
@@ -411,7 +411,13 @@ const createAPISanitizers = (opts: APIOptions) => {
     }
     const { filters, sort, fields, populate } = query;
 
-    const sanitizedQuery = cloneDeep(query);
+    // Raw database keys are dropped in every mode, not only with `strictParams`: callers spread
+    // the sanitized query into database calls. A route may still declare one of these names as
+    // an extra query param; it is then re-added below, validated by its own schema.
+    const sanitizedQuery = omit(cloneDeep(query), RAW_DATABASE_QUERY_KEYS) as Record<
+      string,
+      unknown
+    >;
 
     if ('publicationFilter' in sanitizedQuery) {
       validatePublicationFilterQueryParam(sanitizedQuery.publicationFilter);

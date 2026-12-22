@@ -462,3 +462,50 @@ describe('Admin File Controller - find', () => {
     );
   });
 });
+
+describe('Admin File Controller - findUsageCounts', () => {
+  const findUsageCounts = jest.fn();
+  const userAbility = {};
+
+  const createContext = (body?: unknown) =>
+    ({ state: { userAbility }, request: { body }, notFound: jest.fn() }) as unknown as Context;
+
+  const setFutureFlag = (enabled: boolean) => {
+    global.strapi = {
+      features: { future: { isEnabled: () => enabled } },
+    } as unknown as typeof global.strapi;
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockGetService.mockReturnValue({ findUsageCounts } as unknown as ReturnType<typeof getService>);
+    setFutureFlag(true);
+  });
+
+  it('returns not found when the future flag is off', async () => {
+    setFutureFlag(false);
+    const ctx = createContext({ fileIds: [1] });
+
+    await adminFileController.findUsageCounts(ctx);
+
+    expect(ctx.notFound).toHaveBeenCalled();
+    expect(findUsageCounts).not.toHaveBeenCalled();
+  });
+
+  it('counts the validated selection with the ability of the user', async () => {
+    const counts = { data: { files: [], folders: [] } };
+    findUsageCounts.mockResolvedValue(counts);
+    const ctx = createContext({ fileIds: ['1', 1], folderIds: [4] });
+
+    await adminFileController.findUsageCounts(ctx);
+
+    expect(findUsageCounts).toHaveBeenCalledWith({ fileIds: [1], folderIds: [4], userAbility });
+    expect(ctx.body).toBe(counts);
+  });
+
+  it('counts an empty selection when there is no body', async () => {
+    await adminFileController.findUsageCounts(createContext());
+
+    expect(findUsageCounts).toHaveBeenCalledWith({ fileIds: [], folderIds: [], userAbility });
+  });
+});

@@ -62,8 +62,8 @@
     "test:unit:vitest:watch": "vitest --watch"
   },
   "dependencies": {
-    "@strapi/design-system": "2.6.0",
-    "@strapi/icons": "2.6.0",
+    "@strapi/design-system": "2.7.0",
+    "@strapi/icons": "2.7.0",
     "@strapi/provider-email-sendmail": "5.67.0",
     "@strapi/types": "5.67.0",
     "@strapi/utils": "5.67.0",
