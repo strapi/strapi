@@ -8921,8 +8921,8 @@ __metadata:
     "@reduxjs/toolkit": "npm:1.9.7"
     "@strapi/admin-test-utils": "npm:5.67.0"
     "@strapi/data-transfer": "npm:5.67.0"
-    "@strapi/design-system": "npm:2.6.0"
-    "@strapi/icons": "npm:2.6.0"
+    "@strapi/design-system": "npm:2.7.0"
+    "@strapi/icons": "npm:2.7.0"
     "@strapi/permissions": "npm:5.67.0"
     "@strapi/types": "npm:5.67.0"
     "@strapi/typescript-utils": "npm:5.67.0"
@@ -9070,8 +9070,8 @@ __metadata:
     "@sindresorhus/slugify": "npm:1.1.0"
     "@strapi/admin": "npm:5.67.0"
     "@strapi/database": "npm:5.67.0"
-    "@strapi/design-system": "npm:2.6.0"
-    "@strapi/icons": "npm:2.6.0"
+    "@strapi/design-system": "npm:2.7.0"
+    "@strapi/icons": "npm:2.7.0"
     "@strapi/types": "npm:5.67.0"
     "@strapi/utils": "npm:5.67.0"
     "@testing-library/dom": "npm:10.4.2"
@@ -9142,8 +9142,8 @@ __metadata:
     "@strapi/admin-test-utils": "npm:5.67.0"
     "@strapi/content-manager": "npm:5.67.0"
     "@strapi/database": "npm:5.67.0"
-    "@strapi/design-system": "npm:2.6.0"
-    "@strapi/icons": "npm:2.6.0"
+    "@strapi/design-system": "npm:2.7.0"
+    "@strapi/icons": "npm:2.7.0"
     "@strapi/types": "npm:5.67.0"
     "@strapi/utils": "npm:5.67.0"
     "@testing-library/dom": "npm:10.4.2"
@@ -9197,9 +9197,9 @@ __metadata:
     "@reduxjs/toolkit": "npm:1.9.7"
     "@sindresorhus/slugify": "npm:1.1.0"
     "@strapi/admin": "npm:5.67.0"
-    "@strapi/design-system": "npm:2.6.0"
+    "@strapi/design-system": "npm:2.7.0"
     "@strapi/generators": "npm:5.67.0"
-    "@strapi/icons": "npm:2.6.0"
+    "@strapi/icons": "npm:2.7.0"
     "@strapi/types": "npm:5.67.0"
     "@strapi/utils": "npm:5.67.0"
     "@testing-library/dom": "npm:10.4.2"
@@ -9406,9 +9406,9 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/design-system@npm:2.6.0":
-  version: 2.6.0
-  resolution: "@strapi/design-system@npm:2.6.0"
+"@strapi/design-system@npm:2.7.0":
+  version: 2.7.0
+  resolution: "@strapi/design-system@npm:2.7.0"
   dependencies:
     "@base-ui/react": "npm:1.7.0"
     "@codemirror/lang-json": "npm:6.0.1"
@@ -9435,7 +9435,7 @@ __metadata:
     "@radix-ui/react-tabs": "npm:1.1.2"
     "@radix-ui/react-tooltip": "npm:1.1.7"
     "@radix-ui/react-use-callback-ref": "npm:1.1.0"
-    "@strapi/ui-primitives": "npm:2.6.0"
+    "@strapi/ui-primitives": "npm:2.7.0"
     "@tanstack/react-virtual": "npm:^3.10.8"
     "@uiw/react-codemirror": "npm:4.22.2"
     class-variance-authority: "npm:0.7.1"
@@ -9456,7 +9456,7 @@ __metadata:
       optional: true
     "@types/react":
       optional: true
-  checksum: 10c0/93686d7157dcbd018a0f153ff6afa5f32683c454cfa27504f0cb868be91a8b6f0b9477f8a6dd0ed531348c84875511ba76ec9a7be9f9acee5bbc9d731434aae9
+  checksum: 10c0/891d985d7352c95072f375335f40c8976aa227d6309f9eb62c2abc7a2ab460a3a65e0231ea9ddac570a1c6e2b59c129a29e6614ac3fe88e858250df095b71e7f
   languageName: node
   linkType: hard
 
@@ -9465,8 +9465,8 @@ __metadata:
   resolution: "@strapi/email@workspace:packages/core/email"
   dependencies:
     "@strapi/admin": "npm:5.67.0"
-    "@strapi/design-system": "npm:2.6.0"
-    "@strapi/icons": "npm:2.6.0"
+    "@strapi/design-system": "npm:2.7.0"
+    "@strapi/icons": "npm:2.7.0"
     "@strapi/provider-email-sendmail": "npm:5.67.0"
     "@strapi/types": "npm:5.67.0"
     "@strapi/utils": "npm:5.67.0"
@@ -9576,8 +9576,8 @@ __metadata:
     "@strapi/admin-test-utils": "npm:5.67.0"
     "@strapi/content-manager": "npm:5.67.0"
     "@strapi/database": "npm:5.67.0"
-    "@strapi/design-system": "npm:2.6.0"
-    "@strapi/icons": "npm:2.6.0"
+    "@strapi/design-system": "npm:2.7.0"
+    "@strapi/icons": "npm:2.7.0"
     "@strapi/types": "npm:5.67.0"
     "@strapi/utils": "npm:5.67.0"
     "@testing-library/dom": "npm:10.4.2"
@@ -9615,9 +9615,9 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/icons@npm:2.6.0":
-  version: 2.6.0
-  resolution: "@strapi/icons@npm:2.6.0"
+"@strapi/icons@npm:2.7.0":
+  version: 2.7.0
+  resolution: "@strapi/icons@npm:2.7.0"
   peerDependencies:
     "@types/react": ^18.0.0
     react: ^18.0.0
@@ -9626,7 +9626,7 @@ __metadata:
   peerDependenciesMeta:
     "@types/react":
       optional: true
-  checksum: 10c0/2ec1d07fdce4b23db225fa366f95eda49fa389f444a182355f680a98bd1a66973f3cc865350b2ba542a5b4b0f639b8ae1c8d21baf6dda8d4d46c96bf2c7cabe9
+  checksum: 10c0/03c7773c1c16fa0506dde6e4807c6da42af0a1711f833f60f9a472d7bf1df7193fb968da8aa6888dfb6a752ea4ba9cfacf4ec2a28b22e633e6c216d43b8c29a3
   languageName: node
   linkType: hard
 
@@ -9680,8 +9680,8 @@ __metadata:
   resolution: "@strapi/plugin-cloud@workspace:packages/plugins/cloud"
   dependencies:
     "@strapi/admin": "npm:5.67.0"
-    "@strapi/design-system": "npm:2.6.0"
-    "@strapi/icons": "npm:2.6.0"
+    "@strapi/design-system": "npm:2.7.0"
+    "@strapi/icons": "npm:2.7.0"
     "@strapi/strapi": "npm:5.67.0"
     eslint-config-custom: "npm:5.67.0"
     react: "npm:18.3.1"
@@ -9708,8 +9708,8 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@strapi/plugin-color-picker@workspace:packages/plugins/color-picker"
   dependencies:
-    "@strapi/design-system": "npm:2.6.0"
-    "@strapi/icons": "npm:2.6.0"
+    "@strapi/design-system": "npm:2.7.0"
+    "@strapi/icons": "npm:2.7.0"
     "@strapi/strapi": "npm:5.67.0"
     "@testing-library/dom": "npm:10.4.2"
     "@testing-library/jest-dom": "npm:6.9.1"
@@ -9744,8 +9744,8 @@ __metadata:
     "@reduxjs/toolkit": "npm:1.9.7"
     "@strapi/admin": "npm:5.67.0"
     "@strapi/admin-test-utils": "npm:5.67.0"
-    "@strapi/design-system": "npm:2.6.0"
-    "@strapi/icons": "npm:2.6.0"
+    "@strapi/design-system": "npm:2.7.0"
+    "@strapi/icons": "npm:2.7.0"
     "@strapi/strapi": "npm:5.67.0"
     "@strapi/types": "npm:5.67.0"
     "@strapi/utils": "npm:5.67.0"
@@ -9801,8 +9801,8 @@ __metadata:
     "@graphql-tools/utils": "npm:^12.1.0"
     "@koa/cors": "npm:5.0.0"
     "@strapi/admin": "npm:5.67.0"
-    "@strapi/design-system": "npm:2.6.0"
-    "@strapi/icons": "npm:2.6.0"
+    "@strapi/design-system": "npm:2.7.0"
+    "@strapi/icons": "npm:2.7.0"
     "@strapi/strapi": "npm:5.67.0"
     "@strapi/types": "npm:5.67.0"
     "@strapi/utils": "npm:5.67.0"
@@ -9848,8 +9848,8 @@ __metadata:
   dependencies:
     "@sentry/node": "npm:7.112.2"
     "@strapi/admin": "npm:5.67.0"
-    "@strapi/design-system": "npm:2.6.0"
-    "@strapi/icons": "npm:2.6.0"
+    "@strapi/design-system": "npm:2.7.0"
+    "@strapi/icons": "npm:2.7.0"
     "@strapi/strapi": "npm:5.67.0"
     "@types/node": "npm:22.20.0"
     react: "npm:18.3.1"
@@ -9876,8 +9876,8 @@ __metadata:
   resolution: "@strapi/plugin-users-permissions@workspace:packages/plugins/users-permissions"
   dependencies:
     "@strapi/admin": "npm:5.67.0"
-    "@strapi/design-system": "npm:2.6.0"
-    "@strapi/icons": "npm:2.6.0"
+    "@strapi/design-system": "npm:2.7.0"
+    "@strapi/icons": "npm:2.7.0"
     "@strapi/strapi": "npm:5.67.0"
     "@strapi/utils": "npm:5.67.0"
     "@testing-library/dom": "npm:10.4.2"
@@ -10045,8 +10045,8 @@ __metadata:
     "@reduxjs/toolkit": "npm:1.9.7"
     "@strapi/admin": "npm:5.67.0"
     "@strapi/content-manager": "npm:5.67.0"
-    "@strapi/design-system": "npm:2.6.0"
-    "@strapi/icons": "npm:2.6.0"
+    "@strapi/design-system": "npm:2.7.0"
+    "@strapi/icons": "npm:2.7.0"
     "@strapi/types": "npm:5.67.0"
     "@strapi/utils": "npm:5.67.0"
     "@testing-library/dom": "npm:10.4.2"
@@ -10325,9 +10325,9 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/ui-primitives@npm:2.6.0":
-  version: 2.6.0
-  resolution: "@strapi/ui-primitives@npm:2.6.0"
+"@strapi/ui-primitives@npm:2.7.0":
+  version: 2.7.0
+  resolution: "@strapi/ui-primitives@npm:2.7.0"
   dependencies:
     "@radix-ui/number": "npm:1.1.0"
     "@radix-ui/primitive": "npm:1.1.1"
@@ -10356,7 +10356,7 @@ __metadata:
   peerDependenciesMeta:
     "@types/react":
       optional: true
-  checksum: 10c0/83b06bf6522f902362bd2cbd3371810d41fa38f932968efe220824752c5b594383e48ab7c5c8d1b98eab1524456fc6396a0a56940114e6b64d49152eb31f27c9
+  checksum: 10c0/379aaafa91f2e9bc2dcec1c2e21ba740ff1de7c98d5618b6f68098e0d5380f0478a8e1a37ec7f773a4689d159b035df1620528a3edf0ac16e259cc60d0ba87ef
   languageName: node
   linkType: hard
 
@@ -10408,8 +10408,8 @@ __metadata:
     "@reduxjs/toolkit": "npm:1.9.7"
     "@strapi/admin": "npm:5.67.0"
     "@strapi/database": "npm:5.67.0"
-    "@strapi/design-system": "npm:2.6.0"
-    "@strapi/icons": "npm:2.6.0"
+    "@strapi/design-system": "npm:2.7.0"
+    "@strapi/icons": "npm:2.7.0"
     "@strapi/provider-upload-local": "npm:5.67.0"
     "@strapi/types": "npm:5.67.0"
     "@strapi/utils": "npm:5.67.0"
@@ -18238,7 +18238,7 @@ __metadata:
   resolution: "getstarted@workspace:examples/getstarted"
   dependencies:
     "@strapi/blocks-react-renderer": "npm:1.0.2"
-    "@strapi/icons": "npm:2.6.0"
+    "@strapi/icons": "npm:2.7.0"
     "@strapi/plugin-color-picker": "workspace:*"
     "@strapi/plugin-documentation": "workspace:*"
     "@strapi/plugin-graphql": "workspace:*"
@@ -26915,8 +26915,8 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "strapi-plugin-todo-example@workspace:examples/plugins/todo-example"
   dependencies:
-    "@strapi/design-system": "npm:2.6.0"
-    "@strapi/icons": "npm:2.6.0"
+    "@strapi/design-system": "npm:2.7.0"
+    "@strapi/icons": "npm:2.7.0"
     "@strapi/strapi": "workspace:*"
     eslint: "npm:8.57.1"
     react: "npm:^18.0.0"

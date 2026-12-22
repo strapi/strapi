@@ -17,6 +17,7 @@ import type { Core, Data, UID } from '@strapi/types';
 
 import { FILE_MODEL_UID, FOLDER_MODEL_UID, ALLOWED_WEBHOOK_EVENTS } from '../constants';
 import { getService } from '../utils';
+import { enforceUploadSecurity } from '../utils/mime-validation';
 import { findAndCountRestPage } from '../utils/rest-pagination';
 import { AUDITED_EVENTS, getUploadSettingsChanges, toAuditedFile } from '../audit-logs';
 
@@ -880,8 +881,14 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
     });
   }
 
+  /**
+   * Checks files against the upload security configuration (`plugin::upload.security`)
+   */
+  const validateFiles = (files: InputFile | InputFile[]) => enforceUploadSecurity(files, strapi);
+
   return {
     formatFileInfo,
+    validateFiles,
     upload,
     updateFileInfo,
     replace,

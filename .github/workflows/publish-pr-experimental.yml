@@ -27,6 +27,9 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       contains(github.event.pull_request.labels.*.name, 'publish-experimental') &&
       (github.event.action == 'synchronize' || github.event.label.name == 'publish-experimental')
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing
     outputs:
       short: ${{ steps.meta.outputs.short }}
     steps:
@@ -37,9 +40,14 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Check npm version
+        run: |
+          version="$(npm --version)"
+          if [ "$(printf '%s\n' 11.5.1 "$version" | sort -V | head -n1)" != 11.5.1 ]; then
+            echo "::error::npm 11.5.1 or later is required, found $version"
+            exit 1
+          fi
 
       - run: yarn install --immutable
         env:
@@ -55,7 +63,7 @@ jobs:
         id: meta
         run: echo "short=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
 
-  # Separate job so the third-party comment action never runs alongside NPM_TOKEN.
+  # Separate job so the third-party comment action never runs with npm publish access.
   comment:
     name: 'Comment experimental build'
     runs-on: ubuntu-latest
