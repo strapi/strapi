@@ -28,10 +28,12 @@ describe('Local source assets stream warnings', () => {
     };
 
     const warn = jest.fn();
+    const orderBy = jest.fn().mockReturnThis();
     const strapi = {
       db: {
         queryBuilder: jest.fn(() => ({
           select: jest.fn().mockReturnThis(),
+          orderBy,
           stream: jest.fn(() => Readable.from([missingFile])),
         })),
       },
@@ -68,6 +70,7 @@ describe('Local source assets stream warnings', () => {
       )
     );
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('Media item 42'));
+    expect(orderBy).toHaveBeenCalledWith('id');
   });
 
   test('does not include admin project-settings logos (only media-library files)', async () => {
@@ -86,6 +89,7 @@ describe('Local source assets stream warnings', () => {
       db: {
         queryBuilder: jest.fn(() => ({
           select: jest.fn().mockReturnThis(),
+          orderBy: jest.fn().mockReturnThis(),
           stream: jest.fn(() => Readable.from([uploadFile])),
         })),
       },
@@ -146,6 +150,7 @@ describe('Local source assets stream warnings', () => {
         db: {
           queryBuilder: jest.fn(() => ({
             select: jest.fn().mockReturnThis(),
+            orderBy: jest.fn().mockReturnThis(),
             stream: jest.fn(() => Readable.from([uploadFile])),
           })),
         },

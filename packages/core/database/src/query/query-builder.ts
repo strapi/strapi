@@ -37,7 +37,6 @@ interface State {
   filters: any;
   search: string;
   processed: boolean;
-  isStream?: boolean;
   /** False for the subquery of a join scope, so it does not apply the scope conditions twice */
   scoped: boolean;
 }
@@ -568,7 +567,7 @@ const createQueryBuilder = (
         return;
       }
 
-      if (!state.isStream && state.limit === null && state.offset === null) {
+      if (state.limit === null && state.offset === null) {
         return;
       }
 
@@ -852,7 +851,6 @@ const createQueryBuilder = (
 
     stream({ mapResults = true } = {}) {
       if (state.type === 'select') {
-        state.isStream = true;
         return new helpers.ReadableQuery({ qb: this, db, uid, mapResults });
       }
 

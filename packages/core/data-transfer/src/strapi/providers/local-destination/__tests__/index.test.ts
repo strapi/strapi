@@ -159,10 +159,10 @@ describe('Local Strapi Source Destination', () => {
           query,
           transaction,
           queryBuilder: jest.fn().mockReturnValue({
-            select: jest.fn().mockReturnValue({
-              stream: jest.fn().mockReturnValue([]),
-              transacting: jest.fn().mockReturnThis(),
-            }),
+            select: jest.fn().mockReturnThis(),
+            orderBy: jest.fn().mockReturnThis(),
+            stream: jest.fn().mockReturnValue([]),
+            transacting: jest.fn().mockReturnThis(),
           }),
           lifecycles: {
             enable: jest.fn(),
@@ -299,10 +299,10 @@ describe('Local Strapi Source Destination', () => {
           query,
           transaction,
           queryBuilder: jest.fn().mockReturnValue({
-            select: jest.fn().mockReturnValue({
-              stream: jest.fn().mockReturnValue([]),
-              transacting: jest.fn().mockReturnThis(),
-            }),
+            select: jest.fn().mockReturnThis(),
+            orderBy: jest.fn().mockReturnThis(),
+            stream: jest.fn().mockReturnValue([]),
+            transacting: jest.fn().mockReturnThis(),
           }),
           lifecycles: {
             enable: jest.fn(),
