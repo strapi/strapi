@@ -46,10 +46,10 @@ describe('ItemBadges', () => {
 
     const badge = screen.getByRole('img', { name: 'Demo' });
     // Jest does not compile Tailwind, so this checks the classes that core adds
-    expect(badge).toHaveClass('ms-1', 'size-5');
+    expect(badge).toHaveClass('ms-1', 'size-5.5');
     expect(screen.getByText('AB')).toHaveStyle({ backgroundColor: '#0000ff' });
-    // `text-2xs/none` would draw the letters off centre
-    expect(screen.getByText('AB')).toHaveClass('text-white', 'text-2xs');
+    // `text-[10px]/none` would draw the letters off centre
+    expect(screen.getByText('AB')).toHaveClass('text-white', 'text-[10px]');
 
     await user.hover(badge);
 
@@ -70,7 +70,7 @@ describe('ItemBadges', () => {
 
     const badge = screen.getByRole('img', { name: 'Demo' });
     expect(badge).toContainElement(screen.getByTestId('demo-icon'));
-    expect(badge).toHaveClass('ms-1', 'size-5');
+    expect(badge).toHaveClass('ms-1', 'size-5.5');
   });
 
   it('draws the text of a description whose icon is undefined', () => {

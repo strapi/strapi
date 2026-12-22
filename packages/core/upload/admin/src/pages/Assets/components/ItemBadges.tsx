@@ -120,17 +120,18 @@ const ItemBadge = ({ pluginId, useBadge, itemProps }: ItemBadgeComponentProps) =
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<Avatar role="img" aria-label={badge.label} className="ms-1 size-5" />}
+        render={<Avatar role="img" aria-label={badge.label} className="ms-1 size-5.5" />}
       >
         {badge.text !== undefined ? (
           <AvatarFallback
-            className="overflow-hidden text-2xs font-bold text-white"
+            // TODO: check with design whether the initials stay at 10px or move to the standard text-2xs (11px)
+            className="overflow-hidden text-[10px] font-bold text-white"
             style={{ backgroundColor: badge.color }}
           >
             {badge.text}
           </AvatarFallback>
         ) : (
-          <AvatarFallback className="[&_svg]:size-3">{badge.icon}</AvatarFallback>
+          <AvatarFallback className="[&_svg]:size-3.5">{badge.icon}</AvatarFallback>
         )}
       </TooltipTrigger>
       {/* TODO: remove pointer-events-auto when the picker moves to the /next Dialog. Accepted workaround:
