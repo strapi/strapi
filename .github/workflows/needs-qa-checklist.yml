@@ -156,6 +156,7 @@ jobs:
             core.setOutput('ok', pr ? 'true' : 'false');
 
       - name: Generate QA checklist
+        id: claude
         if: steps.pending.outputs.ok == 'true'
         uses: anthropics/claude-code-action@fa2b2666b747000bf42767d1f332065b375e3c8f # v1.0.214
         env:
@@ -224,3 +225,17 @@ jobs:
 
           claude_args: |
             --allowedTools "Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh api repos/${{ github.repository }}/issues/comments/*:*)"
+
+      # The action hides Claude's output, so a failed run only says `is_error: true`. Print the
+      # error message of the final result, which holds the API error (credit, rate limit, auth)
+      # when the run fails before the first turn. Only that field is printed, cut to 500
+      # characters, because the log is public and the full output can contain PR content.
+      - name: Show why Claude failed
+        if: failure() && steps.claude.outputs.execution_file != ''
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          jq -r '
+            [.[] | select(.type == "result" and .is_error == true)] | last // empty
+            | "Claude failed after \(.num_turns) turn(s): \((.result // "no result message") | tostring | .[0:500])"
+          ' "$EXECUTION_FILE" | while IFS= read -r line; do echo "::error::$line"; done

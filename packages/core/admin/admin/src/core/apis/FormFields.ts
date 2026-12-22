@@ -5,7 +5,14 @@ import invariant from 'invariant';
 import type { Data } from '@strapi/types';
 
 /** The admin forms whose body can carry plugin values, under `plugins.<pluginId>` */
-const FORMS = ['role', 'user', 'content-api-token', 'upload-folder', 'release'] as const;
+const FORMS = [
+  'role',
+  'user',
+  'content-api-token',
+  'upload-folder',
+  'upload-file',
+  'release',
+] as const;
 
 type FormFieldsForm = (typeof FORMS)[number];
 
@@ -31,7 +38,10 @@ interface FormFieldsProps {
   copyOf?: Data.ID;
   /** The core fields the plugin replaces, which it now shows and sets */
   replacedFields: Partial<Record<ReplaceableField, ReplacedField>>;
-  /** `upload-folder` only: the parent folder, `null` for Home */
+  /**
+   * `upload-folder` and `upload-file` only: the folder that holds the entity, `null` for Home. For a
+   * folder, its parent. For a file, the folder picked in Location, which can change before save
+   */
   parentFolderId?: Data.ID | null;
 }
 
@@ -51,6 +61,7 @@ class FormFields {
     user: [],
     'content-api-token': [],
     'upload-folder': [],
+    'upload-file': [],
     release: [],
   };
 

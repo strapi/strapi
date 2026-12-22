@@ -226,7 +226,7 @@
   "popUpWarning.bodyMessage.contentType.publish.all": "Ви впевнені, що хочете опублікувати ці записи?",
   "popUpWarning.bodyMessage.contentType.unpublish.all": "Ви впевнені, що хочете скасувати публікацію цих записів?",
   "popUpWarning.warning.has-draft-relations.title": "Підтвердження",
-  "popUpWarning.warning.has-draft-relations.message": "Цей запис пов'язаний з {count, plural, one {# чернеткою} other {# чернетками}}. Опублікування може призвести до зламаних посилань у вашому застосунку.",
+  "popUpWarning.warning.has-draft-relations.message": "Цей запис пов'язаний з {count, plural, one {# чернеткою} other {# чернетками}}. {count, plural, one {Цей зв'язок не буде включено до опублікованої версії. Після публікації пов'язаного запису, можливо, доведеться повторно опублікувати цей запис, щоб включити його.} other {Ці зв'язки не буде включено до опублікованої версії. Після публікації пов'язаних записів, можливо, доведеться повторно опублікувати цей запис, щоб включити їх.}} Щоб повторно опублікувати його, спочатку внесіть зміну в цей запис.",
   "popUpwarning.warning.has-draft-relations.button-confirm": "Так, опублікувати",
   "popUpwarning.warning.bulk-has-draft-relations.message": "<b>{count} {count, plural, one {зв'язок} other {зв'язки}} з {entities} {entities, plural, one {запису} other {записів}} {count, plural, one {є} other {є}}</b> ще не опубліковані й можуть призвести до непередбачуваної поведінки.",
   "popUpWarning.warning.publish-question": "Ви все ще хочете опублікувати?",
