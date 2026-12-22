@@ -72,8 +72,8 @@ describe('custom status sorting', () => {
         adminUsers: [SUPER_ADMIN, restrictedUser],
         entries: [
           ...entries.map((data) => ({ uid, data })),
-          { uid: legacyUid, data: { title: 'Draft', status: 'zebra' }, status: 'draft' },
           { uid: legacyUid, data: { title: 'Published', status: 'apple' }, status: 'published' },
+          { uid: legacyUid, data: { title: 'Draft', status: 'zebra' }, status: 'draft' },
         ],
         apiTokens: [{ name: 'full-access', type: 'full-access' }],
       },
@@ -126,6 +126,40 @@ describe('custom status sorting', () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.body.results.map((entry: { title: string }) => entry.title)).toEqual(expected);
+  });
+
+  test.each([{ sort: 'status' }, { sort: ['status'] }])(
+    'legacy Content Manager accepts directionless status sort $sort',
+    async ({ sort }) => {
+      const res = await admin.get(`/content-manager/collection-types/${legacyUid}`, {
+        qs: { sort },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.body.results.map((entry: { title: string }) => entry.title)).toEqual([
+        'Draft',
+        'Published',
+      ]);
+    }
+  );
+
+  test.each(['id', 'documentId'])('Content Manager accepts directionless %s sort', async (sort) => {
+    const implicit = await admin.get(url, { qs: { sort } });
+    const explicit = await admin.get(url, { qs: { sort: `${sort}:asc` } });
+    const descending = await admin.get(url, { qs: { sort: `${sort}:desc` } });
+    expect(implicit.statusCode).toBe(200);
+    const ids = (response: typeof implicit) =>
+      response.body.results.map((entry: { documentId: string }) => entry.documentId);
+    expect(ids(implicit)).toEqual(ids(explicit));
+    expect(ids(implicit)).toEqual([...ids(descending)].reverse());
+  });
+
+  test('Content Manager drops directionless restricted status while keeping documentId sort', async () => {
+    const baseline = await restricted.get(url, { qs: { sort: 'documentId:asc' } });
+    const res = await restricted.get(url, { qs: { sort: 'status,documentId' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.results.map((entry: { documentId: string }) => entry.documentId)).toEqual(
+      baseline.body.results.map((entry: { documentId: string }) => entry.documentId)
+    );
   });
 
   test.each(['asc', 'desc'])('Content Manager removes a restricted %s sort', async (direction) => {

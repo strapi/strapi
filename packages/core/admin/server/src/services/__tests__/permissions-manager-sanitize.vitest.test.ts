@@ -92,6 +92,12 @@ const articleModel = {
   },
 };
 
+const generatedIdModel = {
+  uid: 'api::generated-id.generated-id',
+  attributes: { title: { type: 'string' }, status: { type: 'string' } },
+  config: { attributes: {} },
+};
+
 const sanitizeHelpers = {
   sanitizeOutput: null,
   sanitizeInput: null,
@@ -102,6 +108,7 @@ const models: Record<string, any> = {
   'api::foo.foo': fooModel,
   'admin::user': adminUserModel,
   'api::article.article': articleModel,
+  'api::generated-id.generated-id': generatedIdModel,
 };
 
 describe('Permissions Manager - Sanitize', () => {
@@ -171,12 +178,65 @@ describe('Permissions Manager - Sanitize', () => {
       });
     });
 
-    it.each(['status:asc', 'status:desc'])('removes the forbidden single sort %s', async (sort) => {
+    it.each(['id', 'documentId'])(
+      'keeps the directionless %s sort for a restricted role',
+      async (sort) => {
+        const result = await restrictedSanitizeHelpers.sanitizeQuery(
+          { sort },
+          { subject: articleModel.uid }
+        );
+        expect(result.sort).toBe(sort);
+      }
+    );
+
+    it.each(['id', 'documentId'])(
+      'keeps the directionless %s sort for a full-read role',
+      async (sort) => {
+        const helpers = createSanitizeHelpers({
+          action: 'read',
+          model: articleModel.uid,
+          ability: defineAbility((can: any) => can('read', articleModel.uid)),
+        });
+        const result: any = await helpers.sanitizeQuery({ sort }, { subject: articleModel.uid });
+        expect(result.sort).toBe(sort);
+      }
+    );
+
+    it.each(['id', 'documentId'])('keeps generated %s without a schema attribute', async (sort) => {
+      const helpers = createSanitizeHelpers({
+        action: 'read',
+        model: generatedIdModel.uid,
+        ability: defineAbility((can: any) => can('read', generatedIdModel.uid, ['title'])),
+      });
+      const result: any = await helpers.sanitizeQuery({ sort }, { subject: generatedIdModel.uid });
+      expect(result.sort).toBe(sort);
+    });
+
+    it('removes a directionless forbidden status sort while keeping documentId', async () => {
       const result = await restrictedSanitizeHelpers.sanitizeQuery(
-        { sort },
+        { sort: 'status,documentId' },
         { subject: articleModel.uid }
       );
+      expect(result.sort).toBe('documentId');
+    });
 
+    it.each(['status', 'status:asc', 'status:desc'])(
+      'removes the forbidden single sort %s',
+      async (sort) => {
+        const result = await restrictedSanitizeHelpers.sanitizeQuery(
+          { sort },
+          { subject: articleModel.uid }
+        );
+
+        expect(result).not.toHaveProperty('sort');
+      }
+    );
+
+    it('removes an unknown directionless sort', async () => {
+      const result = await restrictedSanitizeHelpers.sanitizeQuery(
+        { sort: 'unknown' },
+        { subject: articleModel.uid }
+      );
       expect(result).not.toHaveProperty('sort');
     });
 

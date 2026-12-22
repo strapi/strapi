@@ -86,7 +86,11 @@ export default ({ action, ability, model }: any) => {
         traverse.traverseQuerySort(omitHiddenFields, ctx),
         traverse.traverseQuerySort(removePassword, ctx),
         traverse.traverseQuerySort(({ key, attribute, value }, { remove }) => {
-          if (!isScalarAttribute(attribute) && isEmpty(value)) {
+          if (
+            !isScalarAttribute(attribute) &&
+            isEmpty(value) &&
+            !(STATIC_FIELDS.includes(key) && value === undefined)
+          ) {
             remove(key);
           }
         }, ctx)
