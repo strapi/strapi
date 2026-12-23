@@ -3,7 +3,6 @@ import type { Data, UID } from '@strapi/types';
 
 import { transformData } from '../transform/data';
 import { getRelationTargetUid } from '../transform/relations/utils/target-uid';
-import { getComponentsPopulate } from './self-referential-relations';
 
 /**
  * A relation of a component that targets the document holding the component
@@ -145,9 +144,10 @@ const restore = async (
   }
 
   const resolvedData = await transformData(data, { ...options, uid, useRequestCache: false });
+  // Same populate as the copied row, so that both list the same components in the same order
   const createdEntry = await strapi.db.query(uid).findOne({
     where: { id: entry.id },
-    populate: getComponentsPopulate(uid),
+    populate: strapi.localization.getNestedPopulateOfNonLocalizedAttributes(uid),
   });
 
   // One at a time: the queries share this transaction's connection

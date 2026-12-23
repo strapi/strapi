@@ -71,6 +71,12 @@ describe('i18n - Self-relation in a non-localized component copied to a new loca
             pages: { type: 'relation', relation: 'oneToMany', target: PAGE_UID },
           },
         });
+        // Not declared by the zone: an entry can still hold it after it is removed from the zone
+        scaffoldComponent(app, {
+          uid: 'default.old-block',
+          displayName: 'old-block',
+          attributes: { label: { type: 'string' } },
+        });
         scaffoldComponent(app, {
           uid: 'default.section',
           displayName: 'section',
@@ -305,6 +311,28 @@ describe('i18n - Self-relation in a non-localized component copied to a new loca
     expect(describeLinks(await read(documentId, 'en', 'draft'), otherId)).toEqual(
       expectedLinks('en')
     );
+  });
+
+  test('A component type removed from the zone does not move the link to another component', async () => {
+    const { documentId } = await create('en');
+    await update(documentId, 'en', {
+      zone: [
+        { __component: 'default.old-block', label: 'old' },
+        { __component: 'default.page-link', label: 'linked', page: documentId },
+        { __component: 'default.page-link', label: 'empty' },
+      ],
+    });
+
+    await update(documentId, 'fr', { title: 'fr' });
+
+    for (const locale of ['en', 'fr']) {
+      const entry = await read(documentId, locale, 'draft');
+
+      expect(entry?.zone.map(({ label, page }) => [label, page?.id])).toEqual([
+        ['linked', entry.id],
+        ['empty', undefined],
+      ]);
+    }
   });
 
   test('Creating a locale links it to its own row without Draft & Publish', async () => {
