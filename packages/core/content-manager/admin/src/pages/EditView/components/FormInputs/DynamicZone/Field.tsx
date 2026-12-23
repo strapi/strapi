@@ -343,57 +343,59 @@ const DynamicZone = ({
   return (
     <DynamicZoneProvider isInDynamicZone>
       <Flex direction="column" alignItems="stretch" gap={{ initial: 4, medium: 6 }}>
-        {dynamicDisplayedComponentsLength > 0 && (
-          <Box>
-            <DynamicZoneLabel
-              hint={hint}
-              label={label}
-              labelAction={labelAction}
-              name={name}
-              numberOfComponents={dynamicDisplayedComponentsLength}
-              required={required}
-            />
-            <VisuallyHidden id={ariaDescriptionId}>
-              {formatMessage({
-                id: getTranslation('dnd.instructions'),
-                defaultMessage: `Press spacebar to grab and re-order`,
-              })}
-            </VisuallyHidden>
-            <VisuallyHidden aria-live="assertive">{liveText}</VisuallyHidden>
-            <ol aria-describedby={ariaDescriptionId}>
-              {value.map((field, index) => (
-                <ComponentProvider
-                  key={field.__temp_key__}
-                  level={level + 1}
-                  uid={field.__component}
-                  // id is always a number in a dynamic zone.
-                  id={field.id as number}
-                  type="dynamiczone"
-                >
-                  <DynamicComponent
-                    disabled={disabled}
-                    name={name}
-                    index={index}
-                    componentUid={field.__component}
-                    onMoveComponent={handleMoveComponent}
-                    onRemoveComponentClick={handleRemoveComponent}
-                    onCancel={handleCancel}
-                    onDropItem={handleDropItem}
-                    onGrabItem={handleGrabItem}
-                    onAddComponent={handleAddComponent}
-                    dynamicComponentsByCategory={dynamicComponentsByCategory}
-                    totalLength={dynamicDisplayedComponentsLength}
-                    forceOpen={openComponentKey === field.__temp_key__}
-                    onForceOpenHandled={handleForceOpenHandled}
-                    isCopied={isCopied(field.__temp_key__)}
+        <Box>
+          <DynamicZoneLabel
+            hint={hint}
+            label={label}
+            labelAction={labelAction}
+            name={name}
+            numberOfComponents={dynamicDisplayedComponentsLength}
+            required={required}
+          />
+          {dynamicDisplayedComponentsLength > 0 && (
+            <>
+              <VisuallyHidden id={ariaDescriptionId}>
+                {formatMessage({
+                  id: getTranslation('dnd.instructions'),
+                  defaultMessage: `Press spacebar to grab and re-order`,
+                })}
+              </VisuallyHidden>
+              <VisuallyHidden aria-live="assertive">{liveText}</VisuallyHidden>
+              <ol aria-describedby={ariaDescriptionId}>
+                {value.map((field, index) => (
+                  <ComponentProvider
+                    key={field.__temp_key__}
+                    level={level + 1}
+                    uid={field.__component}
+                    // id is always a number in a dynamic zone.
+                    id={field.id as number}
+                    type="dynamiczone"
                   >
-                    {children}
-                  </DynamicComponent>
-                </ComponentProvider>
-              ))}
-            </ol>
-          </Box>
-        )}
+                    <DynamicComponent
+                      disabled={disabled}
+                      name={name}
+                      index={index}
+                      componentUid={field.__component}
+                      onMoveComponent={handleMoveComponent}
+                      onRemoveComponentClick={handleRemoveComponent}
+                      onCancel={handleCancel}
+                      onDropItem={handleDropItem}
+                      onGrabItem={handleGrabItem}
+                      onAddComponent={handleAddComponent}
+                      dynamicComponentsByCategory={dynamicComponentsByCategory}
+                      totalLength={dynamicDisplayedComponentsLength}
+                      forceOpen={openComponentKey === field.__temp_key__}
+                      onForceOpenHandled={handleForceOpenHandled}
+                      isCopied={isCopied(field.__temp_key__)}
+                    >
+                      {children}
+                    </DynamicComponent>
+                  </ComponentProvider>
+                ))}
+              </ol>
+            </>
+          )}
+        </Box>
         <Flex justifyContent="center">
           <AddComponentButton
             hasError={hasError}
