@@ -9,9 +9,9 @@ import { getModulePath, getModulePathFrom, getPackageDir } from './resolve-modul
 /**
  * Vite resolve.alias entries for the admin bundle.
  *
- * Admin alias modules resolve from @strapi/admin's closure. CodeMirror singletons resolve
- * from @strapi/design-system's closure (the real consumer), tolerantly: optional/transitive
- * CodeMirror packages that cannot be resolved are skipped rather than crashing the build
+ * Admin alias modules resolve from @strapi/admin's closure. The CodeMirror and Radix singletons
+ * resolve from @strapi/design-system's closure (the real consumer), tolerantly: optional/transitive
+ * packages that cannot be resolved are skipped rather than crashing the build
  *
  * @internal
  */
@@ -86,19 +86,24 @@ export const getStrapiAdminEntries = (): Array<readonly [string, string]> =>
   );
 
 /**
- * Resolve the CodeMirror singleton aliases from @strapi/design-system's closure, skipping any
- * package that cannot be resolved (e.g. optional or transitive CodeMirror packages not installed).
+ * Resolve the singleton aliases from @strapi/design-system's closure, skipping any package
+ * that cannot be resolved (e.g. optional or transitive CodeMirror packages not installed).
+ *
+ * The closure is the one of the copy @strapi/admin depends on, which is also the copy the
+ * @strapi/design-system alias points at. An app or a plugin that depends on another version can
+ * hoist it to the root, next to the older packages it needs.
  *
  * @internal
  */
 export const buildSingletonAliasEntries = (): Array<readonly [string, string]> => {
   const entries: Array<readonly [string, string]> = [];
+  const designSystemDir = getModulePath('@strapi/design-system');
 
   for (const mod of ADMIN_VITE_SINGLETON_MODULES) {
     try {
-      entries.push([mod, getModulePathFrom('@strapi/design-system', mod)] as const);
+      entries.push([mod, getModulePathFrom(designSystemDir, mod)] as const);
     } catch {
-      // Optional/transitive CodeMirror package not resolvable here — skip it rather than
+      // Optional/transitive package not resolvable here — skip it rather than
       // throwing, so a missing singleton never breaks the admin build.
     }
   }
@@ -107,7 +112,7 @@ export const buildSingletonAliasEntries = (): Array<readonly [string, string]> =
 };
 
 /**
- * Names of the CodeMirror singletons that actually resolve from @strapi/design-system's closure.
+ * Names of the singletons that actually resolve from @strapi/design-system's closure.
  *
  * Mirrors buildSingletonAliasEntries so optimizeDeps.include stays in lockstep with resolve.alias:
  * a singleton that cannot be aliased must not be forced into pre-bundling either, or Vite chokes
