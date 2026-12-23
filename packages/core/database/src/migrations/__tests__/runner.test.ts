@@ -279,4 +279,355 @@ describe('createMigrationRunner', () => {
       ]);
     });
   });
+
+  describe('locking', () => {
+    const createMutex = () => {
+      let tail = Promise.resolve();
+      return async <T>(fn: () => Promise<T>): Promise<T> => {
+        const prev = tail;
+        let release!: () => void;
+        tail = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+
+        await prev;
+        try {
+          return await fn();
+        } finally {
+          release();
+        }
+      };
+    };
+
+    it('acquires and releases the lock around up and reads executed migrations inside the lock', async () => {
+      const events: string[] = [];
+      const runner = createMigrationRunner({
+        storage: {
+          executed: jest.fn().mockImplementation(async () => {
+            events.push('executed');
+            return [];
+          }),
+          logMigration: jest.fn().mockImplementation(async ({ name }: { name: string }) => {
+            events.push(`log:${name}`);
+          }),
+          unlogMigration: jest.fn(),
+        },
+        logger: { info: jest.fn() },
+        getMigrations: jest.fn().mockResolvedValue([
+          {
+            name: '001-first.js',
+            async up() {
+              events.push('up:001-first.js');
+            },
+            down: jest.fn(),
+          },
+        ]),
+        async withLock(fn) {
+          events.push('lock:acquire');
+          try {
+            return await fn();
+          } finally {
+            events.push('lock:release');
+          }
+        },
+      });
+
+      await runner.up();
+
+      expect(events).toEqual([
+        'lock:acquire',
+        'executed',
+        'up:001-first.js',
+        'log:001-first.js',
+        'lock:release',
+      ]);
+    });
+
+    it('acquires and releases the lock around down and reads executed migrations inside the lock', async () => {
+      const events: string[] = [];
+      const runner = createMigrationRunner({
+        storage: {
+          executed: jest.fn().mockImplementation(async () => {
+            events.push('executed');
+            return ['001-first.js'];
+          }),
+          logMigration: jest.fn(),
+          unlogMigration: jest.fn().mockImplementation(async ({ name }: { name: string }) => {
+            events.push(`unlog:${name}`);
+          }),
+        },
+        logger: { info: jest.fn() },
+        getMigrations: jest.fn().mockResolvedValue([
+          {
+            name: '001-first.js',
+            up: jest.fn(),
+            async down() {
+              events.push('down:001-first.js');
+            },
+          },
+        ]),
+        async withLock(fn) {
+          events.push('lock:acquire');
+          try {
+            return await fn();
+          } finally {
+            events.push('lock:release');
+          }
+        },
+      });
+
+      await runner.down();
+
+      expect(events).toEqual([
+        'lock:acquire',
+        'executed',
+        'down:001-first.js',
+        'unlog:001-first.js',
+        'lock:release',
+      ]);
+    });
+
+    it('releases the lock when a migration fails without masking the original error', async () => {
+      const events: string[] = [];
+      const cause = new Error('migration boom');
+
+      const runner = createMigrationRunner({
+        storage: {
+          executed: jest.fn().mockResolvedValue([]),
+          logMigration: jest.fn(),
+          unlogMigration: jest.fn(),
+        },
+        logger: { info: jest.fn() },
+        getMigrations: jest.fn().mockResolvedValue([
+          {
+            name: '001-fail.js',
+            up: jest.fn().mockRejectedValue(cause),
+            down: jest.fn(),
+          },
+        ]),
+        async withLock(fn) {
+          events.push('lock:acquire');
+          try {
+            return await fn();
+          } finally {
+            events.push('lock:release');
+          }
+        },
+      });
+
+      await expect(runner.up()).rejects.toMatchObject({
+        message: 'Migration 001-fail.js (up) failed: Original error: migration boom',
+        cause,
+      });
+
+      expect(events).toEqual(['lock:acquire', 'lock:release']);
+    });
+
+    it('serializes concurrent runners so the second waits, re-checks executed migrations, and skips them', async () => {
+      const withLock = createMutex();
+      const executed: string[] = [];
+      const order: string[] = [];
+
+      const storage = {
+        executed: jest.fn().mockImplementation(async () => [...executed]),
+        logMigration: jest.fn().mockImplementation(async ({ name }: { name: string }) => {
+          executed.push(name);
+        }),
+        unlogMigration: jest.fn(),
+      };
+
+      let startedFirst!: () => void;
+      const firstStarted = new Promise<void>((resolve) => {
+        startedFirst = resolve;
+      });
+      let finishFirst!: () => void;
+      const allowFirstToFinish = new Promise<void>((resolve) => {
+        finishFirst = resolve;
+      });
+
+      const runCount = { first: 0, second: 0 };
+
+      const createConcurrentRunner = (label: string) =>
+        createMigrationRunner({
+          storage,
+          logger: { info: jest.fn() },
+          withLock,
+          getMigrations: async () => [
+            {
+              name: '001-slow.js',
+              async up() {
+                runCount.first += 1;
+                order.push(`${label}:start:001-slow.js`);
+                startedFirst();
+                await allowFirstToFinish;
+                order.push(`${label}:end:001-slow.js`);
+              },
+              down: jest.fn(),
+            },
+            {
+              name: '002-follow-up.js',
+              async up() {
+                runCount.second += 1;
+                order.push(`${label}:run:002-follow-up.js`);
+              },
+              down: jest.fn(),
+            },
+          ],
+        });
+
+      const runnerA = createConcurrentRunner('A');
+      const runnerB = createConcurrentRunner('B');
+
+      const promiseA = runnerA.up().then((applied) => {
+        order.push('A:done');
+        return applied;
+      });
+
+      await firstStarted;
+
+      // Runner B boots while Runner A is in the middle of 001-slow.js (not yet logged).
+      const promiseB = runnerB.up().then((applied) => {
+        order.push('B:done');
+        return applied;
+      });
+
+      finishFirst();
+
+      const [appliedA, appliedB] = await Promise.all([promiseA, promiseB]);
+
+      expect(runCount).toEqual({ first: 1, second: 1 });
+      expect(executed).toEqual(['001-slow.js', '002-follow-up.js']);
+      expect(appliedA.map((m) => m.name)).toEqual(['001-slow.js', '002-follow-up.js']);
+      expect(appliedB).toEqual([]);
+      expect(order).toEqual([
+        'A:start:001-slow.js',
+        'A:end:001-slow.js',
+        'A:run:002-follow-up.js',
+        'A:done',
+        'B:done',
+      ]);
+    });
+
+    it('lets a waiting runner resume remaining migrations after the first runner fails partway', async () => {
+      const withLock = createMutex();
+      const executed: string[] = [];
+      let shouldFailSecond = true;
+
+      const storage = {
+        executed: jest.fn().mockImplementation(async () => [...executed]),
+        logMigration: jest.fn().mockImplementation(async ({ name }: { name: string }) => {
+          executed.push(name);
+        }),
+        unlogMigration: jest.fn(),
+      };
+
+      const calls: string[] = [];
+
+      const makeRunner = (label: string) =>
+        createMigrationRunner({
+          storage,
+          logger: { info: jest.fn() },
+          withLock,
+          getMigrations: async () => [
+            {
+              name: '001-ok.js',
+              async up() {
+                calls.push(`${label}:001`);
+              },
+              down: jest.fn(),
+            },
+            {
+              name: '002-flaky.js',
+              async up() {
+                calls.push(`${label}:002`);
+                if (shouldFailSecond) {
+                  shouldFailSecond = false;
+                  throw new Error('transient failure');
+                }
+              },
+              down: jest.fn(),
+            },
+          ],
+        });
+
+      const runnerA = makeRunner('A');
+      const runnerB = makeRunner('B');
+
+      const [resultA, resultB] = await Promise.allSettled([runnerA.up(), runnerB.up()]);
+
+      expect(resultA.status).toBe('rejected');
+      expect(resultB.status).toBe('fulfilled');
+      expect(calls).toEqual(['A:001', 'A:002', 'B:002']);
+      expect(executed).toEqual(['001-ok.js', '002-flaky.js']);
+    });
+
+    it('logs the completed migration before throwing when assertLockHeld throws and does not start the next migration', async () => {
+      let lockLost = false;
+      const storage = {
+        executed: jest.fn().mockResolvedValue([]),
+        logMigration: jest.fn().mockResolvedValue(undefined),
+        unlogMigration: jest.fn().mockResolvedValue(undefined),
+      };
+      const secondUp = jest.fn().mockResolvedValue(undefined);
+      const runner = createMigrationRunner({
+        storage,
+        logger: { info: jest.fn() },
+        assertLockHeld() {
+          if (lockLost) {
+            throw new Error('Lost migration lock');
+          }
+        },
+        getMigrations: async () => [
+          {
+            name: '001-first.js',
+            async up() {
+              lockLost = true;
+            },
+            down: jest.fn(),
+          },
+          {
+            name: '002-second.js',
+            up: secondUp,
+            down: jest.fn(),
+          },
+        ],
+      });
+
+      await expect(runner.up()).rejects.toThrow('Lost migration lock');
+      expect(storage.logMigration).toHaveBeenCalledTimes(1);
+      expect(storage.logMigration).toHaveBeenCalledWith({ name: '001-first.js' });
+      expect(secondUp).not.toHaveBeenCalled();
+    });
+
+    it('unlogs the reverted migration before throwing when assertLockHeld throws in down', async () => {
+      let lockLost = false;
+      const storage = {
+        executed: jest.fn().mockResolvedValue(['001-first.js']),
+        logMigration: jest.fn().mockResolvedValue(undefined),
+        unlogMigration: jest.fn().mockResolvedValue(undefined),
+      };
+      const runner = createMigrationRunner({
+        storage,
+        logger: { info: jest.fn() },
+        assertLockHeld() {
+          if (lockLost) {
+            throw new Error('Lost migration lock');
+          }
+        },
+        getMigrations: async () => [
+          {
+            name: '001-first.js',
+            up: jest.fn(),
+            async down() {
+              lockLost = true;
+            },
+          },
+        ],
+      });
+
+      await expect(runner.down()).rejects.toThrow('Lost migration lock');
+      expect(storage.unlogMigration).toHaveBeenCalledTimes(1);
+      expect(storage.unlogMigration).toHaveBeenCalledWith({ name: '001-first.js' });
+    });
+  });
 });

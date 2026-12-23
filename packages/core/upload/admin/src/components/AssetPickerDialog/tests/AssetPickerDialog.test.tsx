@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, server, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 import { useLocation } from 'react-router-dom';
 
+import { addItemBadge, type ItemBadgeProps } from '../../../pages/Assets/components/ItemBadges';
 import { AssetPickerDialog } from '../AssetPickerDialog';
 
 import type { File } from '../../../../../shared/contracts/files';
@@ -110,6 +111,52 @@ describe('AssetPickerDialog', () => {
 
     expect(await screen.findByText('hero.png')).toBeInTheDocument();
     expect(screen.getByText('Blog content')).toBeInTheDocument();
+  });
+
+  it('shows plugin badges on its assets and folders', async () => {
+    const removeBadge = addItemBadge({
+      pluginId: 'demo',
+      useBadge: ({ kind, item }: ItemBadgeProps) => ({
+        label: `demo ${kind} ${item.name}`,
+        text: 'AB',
+        color: '#0000ff',
+      }),
+    });
+
+    try {
+      renderDialog();
+
+      expect(await screen.findByRole('img', { name: 'demo file hero.png' })).toBeInTheDocument();
+      expect(screen.getByRole('img', { name: 'demo folder Blog content' })).toBeInTheDocument();
+    } finally {
+      removeBadge();
+    }
+  });
+
+  it('closes only the badge tooltip on Escape, then the picker', async () => {
+    const onClose = jest.fn();
+    const removeBadge = addItemBadge({
+      pluginId: 'demo',
+      useBadge: ({ kind }: ItemBadgeProps) => ({ label: `demo ${kind}`, text: 'AB', color: 'red' }),
+    });
+
+    try {
+      const { user } = renderDialog({ onClose });
+
+      await user.hover(await screen.findByRole('img', { name: 'demo file' }));
+      expect(await screen.findByText('demo file')).toBeInTheDocument();
+
+      await user.keyboard('{Escape}');
+
+      await waitFor(() => expect(screen.queryByText('demo file')).not.toBeInTheDocument());
+      expect(onClose).not.toHaveBeenCalled();
+
+      await user.keyboard('{Escape}');
+
+      expect(onClose).toHaveBeenCalled();
+    } finally {
+      removeBadge();
+    }
   });
 
   it('titles each grid section with its count, using the server total for assets', async () => {

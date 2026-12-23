@@ -16,8 +16,9 @@ import {
 } from '@strapi/design-system';
 import { useIntl } from 'react-intl';
 import { useParams } from 'react-router-dom';
+import { styled } from 'styled-components';
 
-import { Stage } from '../../../../../../../shared/contracts/review-workflows';
+import { GetStages, Stage } from '../../../../../../../shared/contracts/review-workflows';
 import { LimitsModal, LimitsModalProps } from '../../../../../components/LimitsModal';
 import { CHARGEBEE_STAGES_PER_WORKFLOW_ENTITLEMENT_NAME } from '../../../../../constants';
 import { useGetStagesQuery, useUpdateStageMutation } from '../../../../../services/content-manager';
@@ -63,13 +64,16 @@ const Select = ({
   activeWorkflowStage,
   isLoading,
   ...props
-}: SingleSelectProps & { stages: Stage[]; activeWorkflowStage: Stage; isLoading: boolean }) => {
+}: SingleSelectProps & {
+  stages: GetStages.Response['data'];
+  activeWorkflowStage: Stage;
+  isLoading: boolean;
+}) => {
   const { formatMessage } = useIntl();
   const { themeColorName } = getStageColorByHex(activeWorkflowStage?.color) ?? {};
 
   return (
     <SingleSelect
-      disabled={stages.length === 0}
       placeholder={formatMessage({
         id: 'review-workflows.stage.placeholder',
         defaultMessage: 'Select…',
@@ -101,12 +105,13 @@ const Select = ({
       }}
       {...props}
     >
-      {stages.map(({ id, color, name }) => {
+      {stages.map(({ id, color, name, canTransitionTo }) => {
         const { themeColorName } = getStageColorByHex(color) ?? {};
 
         return (
-          <SingleSelectOption
+          <StageOption
             key={id}
+            disabled={!canTransitionTo}
             startIcon={
               <Flex
                 height={2}
@@ -120,13 +125,21 @@ const Select = ({
             value={id}
             textValue={name}
           >
-            {name}
-          </SingleSelectOption>
+            <Typography textColor={canTransitionTo ? undefined : 'neutral500'}>{name}</Typography>
+          </StageOption>
         );
       })}
     </SingleSelect>
   );
 };
+
+// The design system styles a disabled option like the others, hover included
+const StageOption = styled(SingleSelectOption)`
+  &[data-disabled]:hover {
+    background-color: ${({ theme }) => theme.colors.neutral0};
+    cursor: not-allowed;
+  }
+`;
 
 export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
   const {
@@ -138,7 +151,7 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
     slug: string;
     id: string;
   }>();
-  const { formatMessage } = useIntl();
+  const { formatMessage, formatList } = useIntl();
   const { _unstableFormatAPIError: formatAPIError } = useAPIErrorHandler();
   const { toggleNotification } = useNotification();
   const [{ query }] = useQueryParams();
@@ -173,6 +186,7 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
   );
 
   const { meta, stages = [] } = data ?? {};
+  const openStages = stages.filter(({ canTransitionTo }) => canTransitionTo);
 
   const { getFeature } = useLicenseLimits();
   const [showLimitModal, setShowLimitModal] = React.useState<'stage' | null>(null);
@@ -199,7 +213,7 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
        */
       if (
         limits?.[CHARGEBEE_STAGES_PER_WORKFLOW_ENTITLEMENT_NAME] &&
-        parseInt(limits[CHARGEBEE_STAGES_PER_WORKFLOW_ENTITLEMENT_NAME], 10) < stages.length
+        parseInt(limits[CHARGEBEE_STAGES_PER_WORKFLOW_ENTITLEMENT_NAME], 10) < openStages.length
       ) {
         setShowLimitModal('stage');
       } else {
@@ -258,14 +272,15 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
   const canTransition = meta?.canTransition ?? true;
 
   let reviewStageHint: string | undefined;
+  let isHintHidden = false;
   if (!isLoading) {
     if (!hasDocumentForLocale) {
       reviewStageHint = formatMessage({
         id: 'review-workflows.stages.save-first',
         defaultMessage: 'Save this entry to set a review stage.',
       });
-    } else if (stages.length === 0) {
-      if (canTransition && totalWorkflowStages === 1) {
+    } else if (openStages.length === 0) {
+      if (stages.length === 0 && canTransition && totalWorkflowStages === 1) {
         reviewStageHint = formatMessage({
           id: 'review-workflows.stages.single-stage',
           defaultMessage:
@@ -277,24 +292,40 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
           defaultMessage: 'You do not have permission to change the review stage.',
         });
       }
+    } else if (openStages.length < stages.length) {
+      isHintHidden = true;
+      // Keyboard and screen reader users cannot reach a disabled option: the hint names them
+      reviewStageHint = formatMessage(
+        {
+          id: 'review-workflows.stages.locked',
+          defaultMessage: 'You do not have a role that can move entries to {stages}.',
+        },
+        {
+          stages: formatList(
+            stages.filter(({ canTransitionTo }) => !canTransitionTo).map(({ name }) => name),
+            { type: 'conjunction' }
+          ),
+        }
+      );
     }
   }
 
   if (isCompact) {
     return (
       <>
-        <Tooltip label={reviewStageHint}>
-          <Field.Root name={STAGE_ATTRIBUTE_NAME} id={STAGE_ATTRIBUTE_NAME}>
+        <Tooltip label={isHintHidden ? undefined : reviewStageHint}>
+          <Field.Root hint={reviewStageHint} name={STAGE_ATTRIBUTE_NAME} id={STAGE_ATTRIBUTE_NAME}>
             <>
               <VisuallyHidden>
                 <Field.Label>{reviewStageLabel}</Field.Label>
+                <Field.Hint />
               </VisuallyHidden>
               <Select
                 stages={stages}
                 activeWorkflowStage={activeWorkflowStage}
                 isLoading={isLoading}
                 size="S"
-                disabled={stages.length === 0}
+                disabled={openStages.length === 0}
                 value={activeWorkflowStage?.id}
                 onChange={handleChange}
                 placeholder={formatMessage({
@@ -326,7 +357,7 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
           stages={stages}
           activeWorkflowStage={activeWorkflowStage}
           isLoading={isLoading}
-          disabled={stages.length === 0}
+          disabled={openStages.length === 0}
           value={activeWorkflowStage?.id}
           onChange={handleChange}
           placeholder={formatMessage({
@@ -334,7 +365,13 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
             defaultMessage: 'Select…',
           })}
         />
-        <Field.Hint />
+        {isHintHidden ? (
+          <VisuallyHidden>
+            <Field.Hint />
+          </VisuallyHidden>
+        ) : (
+          <Field.Hint />
+        )}
         <Field.Error />
       </Field.Root>
       <StageLimitModal
