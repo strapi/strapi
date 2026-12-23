@@ -122,6 +122,22 @@ describe('custom status sorting', () => {
     ]);
   });
 
+  test('Content Manager sorts a readable custom status without an explicit direction', async () => {
+    const implicit = await admin.get(url, { qs: { sort: 'status' } });
+    const explicit = await admin.get(url, { qs: { sort: 'status:asc' } });
+
+    expect(implicit.statusCode).toBe(200);
+    expect(explicit.statusCode).toBe(200);
+    const titles = implicit.body.results.map((entry: { title: string }) => entry.title);
+    expect(titles).toEqual(explicit.body.results.map((entry: { title: string }) => entry.title));
+    expect(titles).toHaveLength(4);
+    expect(titles[0]).toBe('Canceled');
+    expect(titles[3]).toBe('Pending');
+    expect(titles.slice(1, 3)).toEqual(
+      expect.arrayContaining(['Confirmed first', 'Confirmed second'])
+    );
+  });
+
   test.each([
     ['asc', ['Draft', 'Published']],
     ['desc', ['Published', 'Draft']],
