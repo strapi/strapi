@@ -258,4 +258,4 @@ const contentTypes = () => ({
 type ContentTypesService = typeof contentTypes;
 
 export default contentTypes;
-export { ContentTypesService };
+export { ContentTypesService, removeIds };

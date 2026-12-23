@@ -1,7 +1,13 @@
 import { isEmpty, cloneDeep, omit, pick } from 'lodash';
 
-import type { Schema } from '@strapi/types';
+import { contentTypes as contentTypesUtils } from '@strapi/utils';
+import type { Data, Schema } from '@strapi/types';
 import { getService } from '../utils';
+import {
+  getPublishableContentQuery,
+  hasUnpublishedEdits,
+  type LocaleRow,
+} from '../utils/publishable-content';
 
 /**
  * Mutates the provided data object in place and returns the same reference
@@ -129,6 +135,63 @@ const hasDroppedRelationTarget = (
   });
 };
 
+const findLocalesWithNewerDraft = async (
+  model: Schema.ContentType,
+  documentId: Data.DocumentID,
+  publishedRows: Array<Pick<LocaleRow, 'locale' | 'updatedAt'>>
+) => {
+  const drafts: typeof publishedRows = await strapi.db.query(model.uid).findMany({
+    where: {
+      documentId,
+      publishedAt: null,
+      locale: { $in: publishedRows.map(({ locale }) => locale) },
+    },
+    select: ['locale', 'updatedAt'],
+  });
+  const newerDrafts = drafts.filter((draft) =>
+    publishedRows.some(
+      ({ locale, updatedAt }) =>
+        locale === draft.locale && new Date(draft.updatedAt) > new Date(updatedAt)
+    )
+  );
+
+  return newerDrafts.map(({ locale }) => locale);
+};
+
+/**
+ * Syncing a published row makes it newer than its draft, which the Content Manager shows as
+ * published. Date the draft just after it when it still has unpublished edits.
+ */
+const keepLocalesModified = async (
+  model: Schema.ContentType,
+  documentId: Data.DocumentID,
+  locales: string[]
+) => {
+  const { select, populate } = getPublishableContentQuery(model);
+  const rows: LocaleRow[] = await strapi.db.query(model.uid).findMany({
+    where: { documentId, locale: { $in: locales } },
+    select: [...select, 'locale', 'updatedAt', 'publishedAt'],
+    populate,
+  });
+
+  for (const locale of locales) {
+    const draft = rows.find((row) => row.locale === locale && row.publishedAt === null);
+    const published = rows.find((row) => row.locale === locale && row.publishedAt !== null);
+
+    if (draft && published && (await hasUnpublishedEdits(model, draft, published))) {
+      const updatedAt = new Date(new Date(published.updatedAt).getTime() + 1);
+
+      // `strapi.db.query().update` would set `updatedAt` to now. Never move the date back: a
+      // concurrent request can have saved the draft since it was read.
+      await strapi.db
+        .queryBuilder(model.uid)
+        .where({ id: draft.id, updatedAt: { $lt: updatedAt } })
+        .update({ updatedAt })
+        .execute();
+    }
+  }
+};
+
 /**
  * Update non localized fields of all the related localizations of an entry with the entry values
  *
@@ -164,8 +227,16 @@ const syncNonLocalizedAttributes = async (
       publishedAt: status === 'published' ? { $ne: null } : null,
       locale: { $ne: locale },
     },
-    select: ['locale', 'id'],
+    select: ['locale', 'id', 'updatedAt'],
   });
+
+  // Read before the sync, which updates the date of the published rows
+  const localesWithNewerDraft =
+    status === 'published' &&
+    localeEntriesToUpdate.length > 0 &&
+    contentTypesUtils.hasDraftAndPublish(model)
+      ? await findLocalesWithNewerDraft(model, documentId, localeEntriesToUpdate)
+      : [];
 
   const entryData = await strapi.documents(uid).omitComponentData(normalizedNonLocalizedAttributes);
 
@@ -215,6 +286,10 @@ const syncNonLocalizedAttributes = async (
       // the updated component data
       data: Object.assign(cloneDeep(entryData), componentData),
     });
+  }
+
+  if (localesWithNewerDraft.length > 0) {
+    await keepLocalesModified(model, documentId, localesWithNewerDraft);
   }
 };
 
