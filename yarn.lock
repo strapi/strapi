@@ -10252,7 +10252,7 @@ __metadata:
     create-strapi-app: "workspace:*"
     eslint-config-custom: "workspace:*"
     knex: "npm:3.3.0"
-    mysql2: "npm:3.23.1"
+    mysql2: "npm:3.25.0"
     pg: "npm:8.23.1"
     react: "npm:18.3.1"
     react-dom: "npm:18.3.1"
@@ -14788,7 +14788,7 @@ __metadata:
     "@types/react": "npm:^18"
     "@types/react-dom": "npm:^18"
     better-sqlite3: "npm:12.11.1"
-    mysql2: "npm:3.23.1"
+    mysql2: "npm:3.25.0"
     react: "npm:18.3.1"
     react-dom: "npm:18.3.1"
     react-router-dom: "npm:6.30.6"
@@ -15630,13 +15630,6 @@ __metadata:
   version: 1.0.0
   resolution: "delegates@npm:1.0.0"
   checksum: 10c0/ba05874b91148e1db4bf254750c042bf2215febd23a6d3cda2e64896aef79745fbd4b9996488bd3cafb39ce19dbce0fd6e3b6665275638befffe1c9b312b91b5
-  languageName: node
-  linkType: hard
-
-"denque@npm:^2.1.0":
-  version: 2.1.0
-  resolution: "denque@npm:2.1.0"
-  checksum: 10c0/f9ef81aa0af9c6c614a727cb3bd13c5d7db2af1abf9e6352045b86e85873e629690f6222f4edd49d10e4ccf8f078bbeec0794fafaf61b659c0589d0c511ec363
   languageName: node
   linkType: hard
 
@@ -18263,7 +18256,7 @@ __metadata:
     "@types/node": "npm:22.20.0"
     better-sqlite3: "npm:12.11.1"
     lodash: "npm:4.18.1"
-    mysql2: "npm:3.23.1"
+    mysql2: "npm:3.25.0"
     passport-google-oauth2: "npm:0.2.0"
     pg: "npm:8.23.1"
     react: "npm:18.3.1"
@@ -18955,7 +18948,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"iconv-lite@npm:^0.7.0, iconv-lite@npm:^0.7.2":
+"iconv-lite@npm:^0.7.0, iconv-lite@npm:^0.7.3":
   version: 0.7.3
   resolution: "iconv-lite@npm:0.7.3"
   dependencies:
@@ -20832,7 +20825,7 @@ __metadata:
     "@types/node": "npm:22.20.0"
     better-sqlite3: "npm:12.11.1"
     lodash: "npm:4.18.1"
-    mysql2: "npm:3.23.1"
+    mysql2: "npm:3.25.0"
     passport-google-oauth2: "npm:0.2.0"
     pg: "npm:8.23.1"
     react: "npm:18.3.1"
@@ -21736,7 +21729,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"lru.min@npm:^1.1.0, lru.min@npm:^1.1.4":
+"lru.min@npm:^1.1.5":
   version: 1.1.5
   resolution: "lru.min@npm:1.1.5"
   checksum: 10c0/28580d8d03728ad4dc0fce4a8f56c3a5b8e25fbf51b0c4c64ca0cf7da5a2032b6d7c5ae206b42fbb271a85bc1686b22c9d1a1a675c54b68e797a396f72af9ae4
@@ -22882,21 +22875,19 @@ __metadata:
   languageName: node
   linkType: hard
 
-"mysql2@npm:3.23.1":
-  version: 3.23.1
-  resolution: "mysql2@npm:3.23.1"
+"mysql2@npm:3.25.0":
+  version: 3.25.0
+  resolution: "mysql2@npm:3.25.0"
   dependencies:
     aws-ssl-profiles: "npm:^1.1.2"
-    denque: "npm:^2.1.0"
     generate-function: "npm:^2.3.1"
-    iconv-lite: "npm:^0.7.2"
+    iconv-lite: "npm:^0.7.3"
     long: "npm:^5.3.2"
-    lru.min: "npm:^1.1.4"
-    named-placeholders: "npm:^1.1.6"
-    sql-escaper: "npm:^1.5.1"
+    lru.min: "npm:^1.1.5"
+    sql-escaper: "npm:^1.10.0"
   peerDependencies:
     "@types/node": ">= 8"
-  checksum: 10c0/67bd75281b6be93a8a8ce6b95640f3596e8bc3de985e56dc5c861a0090dc959cd8b97ee5b3242b1dd4b495a0ddb13683eecc4d0369aaf39058b367937919f9cd
+  checksum: 10c0/b5c92189feb2fc426b0742557e9de2efe887ad3b34fbd9ce99d329f5d35f198681230a4e91f26509dbed03f83a12d7f5774731c82748316c981c81db01ca344e
   languageName: node
   linkType: hard
 
@@ -22908,15 +22899,6 @@ __metadata:
     object-assign: "npm:^4.0.1"
     thenify-all: "npm:^1.0.0"
   checksum: 10c0/103114e93f87362f0b56ab5b2e7245051ad0276b646e3902c98397d18bb8f4a77f2ea4a2c9d3ad516034ea3a56553b60d3f5f78220001ca4c404bd711bd0af39
-  languageName: node
-  linkType: hard
-
-"named-placeholders@npm:^1.1.6":
-  version: 1.1.6
-  resolution: "named-placeholders@npm:1.1.6"
-  dependencies:
-    lru.min: "npm:^1.1.0"
-  checksum: 10c0/65b7ffaf932a371602e4153808601e8f377d7fc85fa15b491ee821418e52ab4950155b840803a6eaf3d5b94d6e8aedc1bee723475541cb4713feb3544dca9336
   languageName: node
   linkType: hard
 
@@ -26845,7 +26827,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"sql-escaper@npm:^1.5.1":
+"sql-escaper@npm:^1.10.0":
   version: 1.10.5
   resolution: "sql-escaper@npm:1.10.5"
   checksum: 10c0/896c7a423a579d5693925195e30fc466a27288fd6a1148a1c8aa3f649889fedda3e3c22735b6a695508b479937ff96e08767114a51927e79ea517822864c819d
