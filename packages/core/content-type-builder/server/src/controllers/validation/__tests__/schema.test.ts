@@ -216,7 +216,7 @@ describe('Schema', () => {
         ['an empty name', { oldName: '', newName: 'heading' }],
         ['a name longer than 64 characters', { oldName: 'title', newName: 'a'.repeat(65) }],
         ['a reserved name', { oldName: 'title', newName: 'id' }],
-        ['a draft-and-publish reserved new name', { oldName: 'title', newName: 'status' }],
+
         ['a reserved old name', { oldName: 'documentId', newName: 'heading' }],
         ['a hop that does not change the name', { oldName: 'title', newName: 'title' }],
       ])('rejects %s', (_label, hop) => {
@@ -690,6 +690,38 @@ describe('Schema', () => {
 
     test('rejects creating a status attribute when draftAndPublish is true', () => {
       expect(() => validateUpdateSchema(createContentTypePayload(true))).toThrow(/status/);
+    });
+
+    const renameAttributePayload = (draftAndPublish: boolean) => ({
+      data: {
+        contentTypes: [
+          {
+            action: 'update',
+            uid: 'api::blog.blog',
+            displayName: 'Blog',
+            kind: 'collectionType',
+            draftAndPublish,
+            renames: [{ oldName: 'title', newName: 'status' }],
+            attributes: [
+              {
+                action: 'update',
+                name: 'status',
+                properties: {
+                  type: 'string',
+                },
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    test('allows renaming an attribute to status when draftAndPublish is false', () => {
+      expect(() => validateUpdateSchema(renameAttributePayload(false))).not.toThrow();
+    });
+
+    test('rejects renaming an attribute to status when draftAndPublish is true', () => {
+      expect(() => validateUpdateSchema(renameAttributePayload(true))).toThrow(/status/);
     });
   });
 });

@@ -685,9 +685,11 @@ const updateAttributeSchema = (meta: SchemaMeta) =>
 // The order is significant: the migration replays each hop verbatim.
 // Names end up in generated migration code, so they are held to the attribute
 // name rules. The new name is held to the same reserved-name rules as a newly
-// created attribute. The old name only has to be a name an attribute can
-// legally carry today: `status` is reserved only while draft and publish is
-// enabled, and renaming it away is exactly how a type gets to enable it.
+// created attribute: for content types, `status` is reserved only while draft
+// and publish is enabled (enforced by `verifyDraftAndPublishReservedAttributes`).
+// The old name only has to be a name an attribute can legally carry today:
+// `status` is reserved only while draft and publish is enabled, and renaming it
+// away is exactly how a type gets to enable it.
 const renameHopNameSchema = z.string().min(1).max(64).regex(NAME_REGEX);
 
 const renameHopOldNameSchema = renameHopNameSchema.refine(
@@ -695,22 +697,30 @@ const renameHopOldNameSchema = renameHopNameSchema.refine(
   'Attribute name is reserved'
 );
 
-const renameHopNewNameSchema = renameHopNameSchema.refine(
-  (value) => !isReservedAttributeName(value),
-  'Attribute name is reserved'
-);
+const createRenameHopNewNameSchema = (meta: Pick<SchemaMeta, 'modelType'>) => {
+  const isNameReserved =
+    meta.modelType === 'contentType'
+      ? (value: string) => contentTypes.isReservedAttributeName(value, { draftAndPublish: false })
+      : isReservedAttributeName;
 
-const renamesSchema = z
-  .array(
-    z
-      .object({
-        oldName: renameHopOldNameSchema,
-        newName: renameHopNewNameSchema,
-      })
-      .refine((hop) => hop.oldName !== hop.newName, 'A rename must change the attribute name')
-  )
-  .max(200)
-  .optional();
+  return renameHopNameSchema.refine(
+    (value) => !isNameReserved(value),
+    'Attribute name is reserved'
+  );
+};
+
+const renamesSchema = (meta: Pick<SchemaMeta, 'modelType'>) =>
+  z
+    .array(
+      z
+        .object({
+          oldName: renameHopOldNameSchema,
+          newName: createRenameHopNewNameSchema(meta),
+        })
+        .refine((hop) => hop.oldName !== hop.newName, 'A rename must change the attribute name')
+    )
+    .max(200)
+    .optional();
 
 const deleteAttributeSchema = z.object({
   action: z.literal('delete'),
@@ -751,7 +761,7 @@ const createComponentSchema = baseComponentSchema.extend({
 const updateComponentSchema = baseComponentSchema.extend({
   action: z.literal('update'),
   category: categorySchema.optional(),
-  renames: renamesSchema,
+  renames: renamesSchema({ modelType: 'component' }),
   attributes: z
     .array(
       z.discriminatedUnion('action', [
@@ -827,7 +837,7 @@ const createCollectionTypeSchema = baseCreateContentTypeSchema.extend({
 
 const baseUpdateContentTypeSchema = baseContentTypeSchema.extend({
   action: z.literal('update'),
-  renames: renamesSchema,
+  renames: renamesSchema({ modelType: 'contentType' }),
 });
 
 const updateSingleTypeSchema = baseUpdateContentTypeSchema.extend({

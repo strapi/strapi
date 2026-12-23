@@ -515,9 +515,16 @@ export const FormModal = () => {
       const computedAttributeType = attributeType === 'relation' ? 'relation' : modifiedData.type;
 
       let alreadyTakenTargetContentTypeAttributes: Array<{ name: string }> = [];
+      let targetDraftAndPublish: boolean | undefined;
 
       if (computedAttributeType === 'relation') {
         const targetContentTypeUID = toStringValue(get(modifiedData, ['target'], ''));
+
+        targetDraftAndPublish = get(
+          contentTypes,
+          [targetContentTypeUID as Internal.UID.ContentType, 'options', 'draftAndPublish'],
+          undefined
+        );
 
         const targetContentTypeAttributes = get(
           contentTypes,
@@ -545,7 +552,7 @@ export const FormModal = () => {
         (computedAttributeType ?? 'string') as Parameters<typeof forms.attribute.schema>[1],
         reservedNames,
         alreadyTakenTargetContentTypeAttributes,
-        { modifiedData, initialData },
+        { modifiedData, initialData, targetDraftAndPublish },
         ctbFormsAPI
       );
     } else {

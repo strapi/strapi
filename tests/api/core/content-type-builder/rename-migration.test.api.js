@@ -1632,8 +1632,8 @@ describe('Content Type Builder - rename:field service', () => {
 });
 
 describe('Content Type Builder - legacy status field rename', () => {
-  // `status` is reserved with draft and publish, so the route refuses to create
-  // it; a hand-written or v4-era schema can still carry it.
+  // `status` is reserved when draft and publish is enabled; a hand-written or
+  // v4-era schema can still carry it when draft and publish is off.
   const STATUS_UID = 'api::status-rename.status-rename';
   const statusBuilder = createTestBuilder();
 

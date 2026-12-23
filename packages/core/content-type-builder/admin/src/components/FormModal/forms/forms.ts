@@ -43,7 +43,7 @@ export type SchemaParams = {
   };
   draftAndPublish?: boolean;
   schemaData: SchemaData;
-  ctbFormsAPI: FormAPI;
+  ctbFormsAPI: Pick<FormAPI, 'makeCustomFieldValidator'>;
 };
 
 const getFilteredReservedAttributes = (
@@ -181,7 +181,7 @@ export const forms = {
         draftAndPublishAttributes?: Array<string>;
       },
       alreadyTakenTargetContentTypeAttributes: Array<Attribute>,
-      options: SchemaData,
+      options: SchemaData & { targetDraftAndPublish?: boolean },
       extensions: {
         makeValidator: FormAPI['makeValidator'];
       }
@@ -193,15 +193,31 @@ export const forms = {
         reservedNames,
         currentSchema?.options?.draftAndPublish
       );
+      const targetReservedAttributes = getFilteredReservedAttributes(
+        reservedNames,
+        options.targetDraftAndPublish
+      );
 
       try {
-        const attributeShape = attributeTypes[attributeType](
-          usedAttributeNames,
-          reservedAttributes,
-          alreadyTakenTargetContentTypeAttributes,
-          options as never
-        );
+        const buildAttributeShape = attributeTypes[attributeType] as (
+          ...args: unknown[]
+        ) => ReturnType<typeof attributeTypes.default>;
 
+        const attributeShape =
+          attributeType === 'relation'
+            ? attributeTypes.relation(
+                usedAttributeNames,
+                reservedAttributes,
+                alreadyTakenTargetContentTypeAttributes,
+                options as never,
+                targetReservedAttributes
+              )
+            : buildAttributeShape(
+                usedAttributeNames,
+                reservedAttributes,
+                alreadyTakenTargetContentTypeAttributes,
+                options
+              );
         return extensions.makeValidator(
           ['attribute', attributeType],
           attributeShape,
