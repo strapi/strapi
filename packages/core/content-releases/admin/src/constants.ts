@@ -10,6 +10,9 @@ export const HOOKS = {
   GROUP_RELEASES_IN_SELECT: 'ContentReleases/components/ReleaseSelect/unstable_group-releases',
   /** Gets `{ displayedHeaders }`, copies of the releases list headers */
   INJECT_COLUMN_IN_RELEASES_TABLE: 'ContentReleases/pages/Releases/unstable_inject-column-in-table',
+  /** Gets `{ displayedHeaders }`, copies of the entries table headers of a release */
+  INJECT_COLUMN_IN_RELEASE_DETAILS_TABLE:
+    'ContentReleases/pages/ReleaseDetails/unstable_inject-column-in-table',
   /** Gets `{ displayedFilters }`, empty: plugins add toolbar filters */
   INJECT_IN_RELEASES_FILTERS: 'ContentReleases/pages/Releases/unstable_inject-in-filters',
 } as const;

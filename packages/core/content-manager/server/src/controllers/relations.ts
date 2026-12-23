@@ -1,4 +1,4 @@
-import { property, uniq, uniqBy, flow, isEmpty } from 'lodash';
+import { property, uniq, flow, isEmpty } from 'lodash';
 
 import { isOperatorOfType, contentTypes, relations, errors } from '@strapi/utils';
 import type { Data, Modules, UID } from '@strapi/types';
@@ -7,6 +7,11 @@ import { getService } from '../utils';
 import { validateFindAvailable, validateFindExisting } from './validation/relations';
 import { isListable } from '../services/utils/configuration/attributes';
 import { indexByDocumentId } from './utils/document-status';
+import {
+  READ_ENTRY_BASE_FIELDS,
+  sanitizeEntriesWithReadRules,
+} from '../services/utils/read-entries';
+import type { ReadRules } from '../services/utils/related-permissions';
 
 const { PUBLISHED_AT_ATTRIBUTE, UPDATED_AT_ATTRIBUTE } = contentTypes.constants;
 
@@ -19,14 +24,69 @@ interface RelationEntity {
 }
 
 /**
- * Fields every relation returned by findExisting carries, whatever the user's permissions.
+ * A filter matching no entry.
  */
-const RELATION_BASE_FIELDS = ['id', 'documentId', 'locale', 'publishedAt', 'updatedAt'];
+const NO_ENTRY_FILTER = { id: { $in: [] } };
+
+const isEmptyValue = (value: unknown) =>
+  value === undefined ||
+  value === null ||
+  value === '' ||
+  (typeof value === 'object' && Object.keys(value).length === 0);
 
 const addFiltersClause = (params: any, filtersClause: any) => {
   params.filters = params.filters || {};
   params.filters.$and = params.filters.$and || [];
   params.filters.$and.push(filtersClause);
+};
+
+/**
+ * Builds the filter of a search on the main field of the target. When the user's read rules on
+ * the target have conditions, the main field is only searched on the entries of the rules that
+ * grant it, so that the search doesn't match values the user can't read.
+ */
+const getSearchFilter = async (readRules: ReadRules, searchFilter: Record<string, unknown>) => {
+  if (!(await readRules.requiresEntity())) {
+    return searchFilter;
+  }
+
+  const rules = await readRules.getRules();
+
+  if (!rules) {
+    return NO_ENTRY_FILTER;
+  }
+
+  const ruleFilters: unknown[] = [];
+
+  for (const rule of rules) {
+    const ruleFilter = await rule.sanitizeFilters(searchFilter);
+
+    if (!isEmptyValue(ruleFilter)) {
+      ruleFilters.push(
+        isEmptyValue(rule.conditions) ? ruleFilter : { $and: [ruleFilter, rule.conditions] }
+      );
+    }
+  }
+
+  if (ruleFilters.length === 0) {
+    return NO_ENTRY_FILTER;
+  }
+
+  return ruleFilters.length === 1 ? ruleFilters[0] : { $or: ruleFilters };
+};
+
+/**
+ * The main field to sort the available relations on, when the user can read it on every entry,
+ * `documentId` otherwise.
+ */
+const getMainFieldSort = async (readRules: ReadRules, mainField: string) => {
+  if (!(await readRules.requiresEntity())) {
+    return mainField;
+  }
+
+  const sort = await readRules.sanitizeSort(mainField);
+
+  return isEmptyValue(sort) ? 'documentId' : sort;
 };
 
 const sanitizeMainField = (model: any, mainField: any, userAbility: any) => {
@@ -312,6 +372,9 @@ export default {
       idsToInclude,
       // `_q` is the public query parameter name; keep the alias grep-able.
       _q: search,
+      // The relations are returned without their own relations: a populated relation would hold
+      // fields of a content type the user may not read
+      populate: _populate,
       ...query
     } = ctx.request.query;
 
@@ -319,10 +382,22 @@ export default {
       userAbility: ctx.state.userAbility,
       model: targetUid,
     });
-    const permissionQuery = await permissionChecker.sanitizedQuery.read(query);
+
+    if (permissionChecker.cannot.read()) {
+      throw new errors.ForbiddenError();
+    }
+
+    const { readRules } = permissionChecker;
+
+    // With read conditions, a client sort or filter is checked against the fields of every rule,
+    // so it could order or match entries on values the user can only read on other entries: they
+    // are ignored, and the entries are sorted on the main field (see `getMainFieldSort`)
+    const { sort: _sort, filters: _filters, ...unconditionalQuery } = query;
+    const clientQuery = (await readRules.requiresEntity()) ? unconditionalQuery : query;
+    const permissionQuery = await permissionChecker.sanitizedQuery.read(clientQuery);
 
     const queryParams = {
-      sort: mainField,
+      sort: await getMainFieldSort(readRules, mainField),
       // cannot select other fields as the user may not have the permissions
       fields: fieldsToSelect,
       ...permissionQuery,
@@ -416,7 +491,10 @@ export default {
         typeof query._filter === 'string' && isOperatorOfType('where', query._filter)
           ? query._filter
           : '$containsi';
-      addFiltersClause(queryParams, { [mainField]: { [filter]: search } });
+      addFiltersClause(
+        queryParams,
+        await getSearchFilter(readRules, { [mainField]: { [filter]: search } })
+      );
     }
 
     if ((idsToOmit?.length ?? 0) > 0) {
@@ -430,9 +508,18 @@ export default {
 
     const res = await strapi.db.query(targetUid).findPage(dbQuery);
 
+    // The selected fields are the fields the user can read on some entries: only keep the fields
+    // the user can read on each entry
+    const results = await sanitizeEntriesWithReadRules({
+      strapi,
+      uid: targetUid,
+      readRules,
+      entries: res.results,
+    });
+
     ctx.body = {
       ...res,
-      results: await addStatusToRelations(targetUid, res.results),
+      results: await addStatusToRelations(targetUid, results as RelationEntity[]),
     };
   },
 
@@ -455,9 +542,15 @@ export default {
     const { uid: sourceUid } = sourceSchema;
     const { uid: targetUid } = targetSchema;
 
-    const permissionQuery = await getService('permission-checker')
-      .create({ userAbility, model: targetUid })
-      .sanitizedQuery.read({ fields: fieldsToSelect });
+    const permissionChecker = getService('permission-checker').create({
+      userAbility,
+      model: targetUid,
+    });
+    const permissionQuery = await permissionChecker.sanitizeQuery({ fields: fieldsToSelect });
+    const { select } = strapi
+      .get('query-params')
+      .transform(targetUid, { fields: permissionQuery.fields });
+    const permittedFields: string[] = Array.isArray(select) ? select : [];
 
     /**
      * loadPages can not be used for single relations,
@@ -492,92 +585,29 @@ export default {
       filters.publishedAt = { $null: true };
     }
 
-    const pageParams = { page, pageSize };
-
-    const defaultPagination = (total: number) => ({ page: 1, pageCount: 1, pageSize: 10, total });
-
-    /**
-     * The permission query only carries row-level conditions when the user's read permission on
-     * the target has conditions (e.g. "only entries I created"). Without them it only restricts
-     * the fields, so a single load returns exactly what the two-step flow below would: the
-     * relations of the page with the fields the user is allowed to read.
-     */
-    if (isEmpty(permissionQuery.filters)) {
-      const { select } = strapi.get('query-params').transform(targetUid, permissionQuery);
-      const permittedFields = Array.isArray(select) ? select : [];
-
-      const res = await loadRelations({ id: entryId }, targetField, {
-        select: uniq([...RELATION_BASE_FIELDS, ...permittedFields]),
-        ordering: 'desc',
-        ...pageParams,
-        filters,
-      });
-
-      ctx.body = {
-        pagination: res.pagination || defaultPagination(res.results.length),
-        results: await addStatusToRelations(targetUid, res.results),
-      };
-
-      return;
-    }
-
-    /**
-     * If user does not have access to specific relations (custom conditions),
-     * only the ids of the relations are returned.
-     *
-     * - First query loads all the ids.
-     * - Second one also loads the main field, and excludes forbidden relations.
-     *
-     * The response contains the union of the two queries.
-     */
     const res = await loadRelations({ id: entryId }, targetField, {
-      select: RELATION_BASE_FIELDS,
+      select: uniq([...READ_ENTRY_BASE_FIELDS, ...permittedFields]),
       ordering: 'desc',
-      ...pageParams,
+      page,
+      pageSize,
       filters,
     });
 
     /**
-     * A page without relations (no relation, or a page past the last one) has no main field to
-     * load: return it as is.
+     * The selected fields are the fields the user can read on some entries. Each relation only
+     * keeps the fields the user can read on it, and the relations the user can't read (e.g.
+     * entries created by other users) only keep their identifiers.
      */
-    if (res.results.length === 0) {
-      ctx.body = {
-        pagination: res.pagination || defaultPagination(0),
-        results: [],
-      };
-
-      return;
-    }
-
-    /**
-     * Add all ids to load in permissionQuery
-     * If any of the relations are not accessible, the permissionQuery will exclude them
-     */
-    const loadedIds = res.results.map((item: any) => item.id);
-    addFiltersClause(permissionQuery, { id: { $in: loadedIds } });
-
-    /**
-     * Load the relations with the main field, the sanitized permission query
-     * will exclude the relations the user does not have access to.
-     *
-     * The permissionQuery already restricts the load to the ids of the page, so it reads them as
-     * one first page. Without explicit page params, loadPages would fall back to its default page
-     * size of 10 and drop the main field of the relations past the 10th.
-     */
-    const sanitizedRes = await loadRelations({ id: entryId }, targetField, {
-      ...strapi.get('query-params').transform(targetUid, permissionQuery),
-      ordering: 'desc',
-      page: 1,
-      pageSize: loadedIds.length,
+    const results = await sanitizeEntriesWithReadRules({
+      strapi,
+      uid: targetUid,
+      readRules: permissionChecker.readRules,
+      entries: res.results,
     });
 
-    // NOTE: the order is very important to make sure sanitized relations are kept in priority
-    const relationsUnion = uniqBy([sanitizedRes.results, res.results].flat(), 'id');
-
     ctx.body = {
-      pagination: res.pagination || defaultPagination(relationsUnion.length),
-      results: await addStatusToRelations(targetUid, relationsUnion),
+      pagination: res.pagination || { page: 1, pageCount: 1, pageSize: 10, total: results.length },
+      results: await addStatusToRelations(targetUid, results as RelationEntity[]),
     };
   },
 };

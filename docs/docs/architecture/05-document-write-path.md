@@ -129,6 +129,12 @@ When a row goes away, through `delete`, `unpublish`, `discardDraft` or the repla
 
 The entries service calls the entity validator before each insert or update. The validator builds a Yup schema from the content type. It receives `isDraft`, which is `true` when `data.publishedAt` is empty. For drafts, it skips `required`, `min`, `minLength` and `regex` checks. When `api.documents.strictRelations` is `true`, it also enforces required relations and media on non-draft writes. On a non-draft update, a missing required field is accepted because the stored value is kept, but a required field set to `null` is rejected. A component sent without an `id` in a non-draft update is validated as on create, because the entries service creates it.
 
+Each item of a repeatable component or a dynamic zone must be an object. A `null` item, or an item that is a string, a number or a list, is rejected with a validation error, in drafts too. yup would otherwise parse a JSON string into an object, and the sanitizers that run before the validator only visit objects.
+
+A `unique` field inside a repeatable component or a dynamic zone is checked in two steps on non-draft writes. The validator first compares the value with the other items of the same payload, and then queries the database for other entries. The first step also compares the items of nested repeatable components across all their parents, so the same value under two different parent items is rejected, as the database check already does. Only values sent in the payload are compared: a component kept by `id` without its unique value is not part of the first step.
+
+yup 0.32 leaves a validation pending when an async test rejects or when a lazy schema builder throws. The unique test, the builders of repeatable component and dynamic zone items and the blocks node builders are wrapped by the helpers in `entity-validator/settle.ts`. These helpers record the error and fail the value, so the validation settles, then the validator rethrows the original error. A database error during the unique check therefore ends in a 500, not in a validation error.
+
 Database lifecycles run after the entity validator. Data that a `beforeCreate` or `beforeUpdate` subscriber adds is not validated.
 
 ## Transactions

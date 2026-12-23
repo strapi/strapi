@@ -38,6 +38,11 @@ const restrictedRole = {
       subject: uid,
       properties: { fields: ['title'] },
     },
+    {
+      action: 'plugin::content-manager.explorer.read',
+      subject: legacyUid,
+      properties: { fields: ['title'] },
+    },
   ],
 };
 const restrictedUser = {
@@ -62,7 +67,7 @@ describe('custom status sorting', () => {
   const url = `/content-manager/collection-types/${uid}`;
   beforeAll(async () => {
     ctx = await setupApp({
-      name: 'cm-custom-status-sort',
+      name: 'cm-custom-status-review',
       scaffold(app) {
         scaffoldContentType(app, model);
         scaffoldContentType(app, legacyModel);
@@ -134,6 +139,26 @@ describe('custom status sorting', () => {
       const res = await admin.get(`/content-manager/collection-types/${legacyUid}`, {
         qs: { sort },
       });
+      expect(res.statusCode).toBe(200);
+      expect(res.body.results.map((entry: { title: string }) => entry.title)).toEqual([
+        'Draft',
+        'Published',
+      ]);
+    }
+  );
+
+  test.each([{ sort: 'status' }, { sort: ['status'] }])(
+    'legacy publication status sort $sort works when the custom status field is unreadable',
+    async ({ sort }) => {
+      const legacyUrl = `/content-manager/collection-types/${legacyUid}`;
+      const baseline = await restricted.get(legacyUrl, { qs: { sort: 'id:asc' } });
+      const res = await restricted.get(legacyUrl, { qs: { sort } });
+
+      expect(baseline.statusCode).toBe(200);
+      expect(baseline.body.results.map((entry: { title: string }) => entry.title)).toEqual([
+        'Published',
+        'Draft',
+      ]);
       expect(res.statusCode).toBe(200);
       expect(res.body.results.map((entry: { title: string }) => entry.title)).toEqual([
         'Draft',
