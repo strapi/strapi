@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, vi, type Mock } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi, type Mock } from 'vitest';
 import { emitAudit, errors } from '@strapi/utils';
 import createContext from 'unit-test-utils/create-context';
 import webhooksController from '../webhooks';
@@ -268,5 +268,54 @@ describe('Webhooks controller name length', () => {
       details: { errors: [expect.objectContaining({ path: ['name'] })] },
     });
     expect(updateWebhook).not.toHaveBeenCalled();
+  });
+});
+
+describe('Webhooks controller URL validation in production', () => {
+  beforeEach(() => {
+    vi.stubEnv('NODE_ENV', 'production');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test('createWebhook accepts a URL whose hostname does not resolve', async () => {
+    const unresolvable = { ...webhook, url: 'https://does-not-exist.invalid/hook' };
+    setStrapi({ createWebhook: vi.fn(async () => unresolvable) });
+    const ctx = createCtx({ body: { ...body, url: unresolvable.url } });
+
+    await webhooksController.createWebhook(ctx as any);
+
+    expect(ctx.created).toHaveBeenCalledWith({ data: unresolvable });
+  });
+
+  test('updateWebhook accepts a URL whose hostname does not resolve', async () => {
+    const unresolvable = { ...webhook, url: 'https://does-not-exist.invalid/hook' };
+    const updated = { ...unresolvable, isEnabled: false };
+    setStrapi({
+      findWebhook: vi.fn(async () => unresolvable),
+      updateWebhook: vi.fn(async () => updated),
+    });
+    const ctx = createCtx({
+      params: { id: '4' },
+      body: { ...body, url: unresolvable.url, isEnabled: false },
+    });
+
+    await webhooksController.updateWebhook(ctx as any);
+
+    expect(ctx.send).toHaveBeenCalledWith({ data: updated });
+  });
+
+  test('createWebhook rejects localhost URLs in production', async () => {
+    const createWebhook = vi.fn();
+    setStrapi({ createWebhook });
+    const ctx = createCtx({ body: { ...body, url: 'http://127.0.0.1:1337/hook' } });
+
+    await expect(webhooksController.createWebhook(ctx as any)).rejects.toMatchObject({
+      name: 'ValidationError',
+      details: { errors: [expect.objectContaining({ path: ['url'] })] },
+    });
+    expect(createWebhook).not.toHaveBeenCalled();
   });
 });
