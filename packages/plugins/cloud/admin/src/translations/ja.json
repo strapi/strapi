@@ -2,6 +2,7 @@
   "Homepage.deploy.ariaLabel": "デプロイオプション",
   "Homepage.deploy.cli.ariaLabel": "パッケージマネージャー",
   "Homepage.deploy.cli.copy": "コピー",
+  "Homepage.deploy.cli.copySuccess": "コマンドをクリップボードにコピーしました",
   "Homepage.deploy.cli.subTitle": "コマンドラインを使ってStrapiプロジェクトを直接デプロイします",
   "Homepage.deploy.cli.title": "CLIでデプロイ",
   "Homepage.deploy.documentation": "お困りですか？ドキュメントをご確認ください",
@@ -16,6 +17,9 @@
   "Homepage.freePlan.pushToDeploy": "プッシュするだけでデプロイ",
   "Homepage.freePlan.storage": "10 GBストレージ",
   "Homepage.subTitle": "完全無料プランで始められます。クレジットカード不要、期間制限なし。",
+  "Homepage.features.cdn": "グローバルCDN",
+  "Homepage.features.pushToDeploy": "プッシュでデプロイ",
+  "Homepage.features.customDomain": "カスタムドメイン",
   "Homepage.title": "Strapi Cloudで無料デプロイ！",
   "Plugin.name": "デプロイ"
 }
