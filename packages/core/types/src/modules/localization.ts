@@ -12,7 +12,11 @@ export type Provider = {
   fillNonLocalizedAttributes(
     entry: Record<string, unknown>,
     relatedEntry: Record<string, unknown>,
-    options: { model: UID.ContentType }
+    options: {
+      model: UID.ContentType;
+      /** Every version of the document: `entry` can hold the component ids of any of them. */
+      versions?: Record<string, unknown>[];
+    }
   ): void;
 };
 

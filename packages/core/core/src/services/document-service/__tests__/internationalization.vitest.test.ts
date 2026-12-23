@@ -30,6 +30,23 @@ const draftAndPublishArticle = {
   },
 } satisfies Struct.CollectionTypeSchema;
 
+const articleWithComponents = {
+  ...draftAndPublishArticle,
+  attributes: {
+    title: { type: 'string', pluginOptions: { i18n: { localized: true } } },
+    shared: { type: 'string' },
+    block: { type: 'component', component: 'shared.block', repeatable: false },
+    blocks: { type: 'component', component: 'shared.block', repeatable: true },
+    zone: { type: 'dynamiczone', components: ['shared.block'] },
+    localizedBlock: {
+      type: 'component',
+      component: 'shared.block',
+      repeatable: false,
+      pluginOptions: { i18n: { localized: true } },
+    },
+  },
+} satisfies Struct.CollectionTypeSchema;
+
 const registerProvider = (
   localization: Modules.Localization.Service,
   provider: Partial<Modules.Localization.Provider> &
@@ -51,7 +68,11 @@ describe('Document localization capability', () => {
 
   beforeEach(() => {
     localization = createLocalizationService();
-    global.strapi = { localization, db: { query } } as unknown as Core.Strapi;
+    global.strapi = {
+      localization,
+      db: { query },
+      getModel: () => ({ attributes: {} }),
+    } as unknown as Core.Strapi;
     query.mockReset();
   });
 
@@ -206,5 +227,79 @@ describe('Document localization capability', () => {
 
     expect(fillNonLocalizedAttributes).toHaveBeenCalled();
     expect(result).toEqual({ localized: 'fr', shared: 'published-value' });
+  });
+
+  describe('versions of the document', () => {
+    const fillNonLocalizedAttributes = vi.fn();
+    const findOne = vi.fn(async () => ({ id: 1 }));
+    const findMany = vi.fn(async () => [{ id: 1 }, { id: 2 }]);
+
+    beforeEach(() => {
+      vi.clearAllMocks();
+      registerProvider(localization, {
+        getNestedPopulateOfNonLocalizedAttributes: () => ['block', 'blocks', 'zone'],
+        getNonLocalizedAttributes: () => ['shared', 'block', 'blocks', 'zone'],
+        fillNonLocalizedAttributes,
+      });
+      query.mockReturnValue({ findOne, findMany });
+    });
+
+    it.each([
+      ['component', { block: { heading: 'fr' } }],
+      ['repeatable component', { blocks: [{ id: 4 }] }],
+      ['dynamic zone', { zone: [{ __component: 'shared.block', id: 4 }] }],
+    ])('are given to the provider when a shared %s is sent', async (_type, data) => {
+      await copyNonLocalizedFields(articleWithComponents, 'doc-1', data);
+
+      expect(findMany).toHaveBeenCalledExactlyOnceWith({
+        where: { documentId: 'doc-1' },
+        populate: ['block', 'blocks', 'zone'],
+      });
+      expect(fillNonLocalizedAttributes).toHaveBeenCalledWith(
+        data,
+        { id: 1 },
+        { model: articleWithComponents.uid, versions: [{ id: 1 }, { id: 2 }] }
+      );
+    });
+
+    it('are not loaded when no shared component is sent', async () => {
+      await copyNonLocalizedFields(articleWithComponents, 'doc-1', {
+        title: 'fr',
+        shared: 'value',
+        block: null,
+        blocks: [],
+        localizedBlock: { heading: 'fr' },
+      });
+
+      expect(fillNonLocalizedAttributes).toHaveBeenCalled();
+      expect(findMany).not.toHaveBeenCalled();
+    });
+
+    it('are not loaded to replace the shared fields', async () => {
+      await copyNonLocalizedFields(
+        articleWithComponents,
+        'doc-1',
+        { block: { heading: 'fr' }, blocks: [{ id: 4 }] },
+        { status: 'published', strategy: 'replace' }
+      );
+
+      expect(fillNonLocalizedAttributes).toHaveBeenCalled();
+      expect(findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not change the components of the payload it fills', async () => {
+    registerProvider(localization, {
+      fillNonLocalizedAttributes(entry) {
+        Object.assign(entry.block as object, { page: { documentId: 'page-1' } });
+      },
+    });
+    query.mockReturnValue({ findOne: vi.fn(async () => ({ id: 1 })) });
+    const data = { block: { heading: 'fr' } };
+
+    const result = await copyNonLocalizedFields(articleWithComponents, 'doc-1', data);
+
+    expect(result.block).toEqual({ heading: 'fr', page: { documentId: 'page-1' } });
+    expect(data).toEqual({ block: { heading: 'fr' } });
   });
 });
