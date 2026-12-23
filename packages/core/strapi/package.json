@@ -170,7 +170,7 @@
     "typescript": "5.9.3",
     "util": "0.12.5",
     "vite": "6.4.6",
-    "webpack": "5.109.2",
+    "webpack": "5.112.2",
     "webpack-bundle-analyzer": "5.4.3",
     "webpack-dev-middleware": "7.4.6",
     "webpack-hot-middleware": "2.26.1",
