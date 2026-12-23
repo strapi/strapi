@@ -24,8 +24,10 @@ const createMocks = (overrides: Record<string, any> = {}) => {
   };
 };
 
-const setupStrapi = (mocks: ReturnType<typeof createMocks>) => {
+const setupStrapi = (mocks: ReturnType<typeof createMocks>, { localized = true } = {}) => {
   global.strapi = {
+    contentTypes: { 'test-model': {} },
+    localization: { isLocalizedContentType: jest.fn().mockReturnValue(localized) },
     plugins: {
       'content-manager': {
         services: {
@@ -86,5 +88,30 @@ describe('bulkUnpublish', () => {
       locale: ['en', 'fr', 'de'],
     });
     expect(ctx.body).toEqual({ count: 3 });
+  });
+
+  it('ignores the requested locales when the content type is not localized', async () => {
+    // Rows of a non-localized type have `locale: null`, so a locale filter would match nothing.
+    const mocks = createMocks({
+      unpublishMany: jest.fn().mockResolvedValue({ count: 1 }),
+      findLocales: jest
+        .fn()
+        .mockResolvedValue([
+          { documentId: 'doc-1', locale: null, publishedAt: '2026-01-01T00:00:00.000Z' },
+        ]),
+    });
+    setupStrapi(mocks, { localized: false });
+
+    const ctx = createCtx();
+    await controller.bulkUnpublish(ctx);
+
+    expect(mocks.findLocales).toHaveBeenCalledWith(['doc-1'], 'test-model', {
+      locale: undefined,
+      isPublished: true,
+    });
+    expect(mocks.unpublishMany).toHaveBeenCalledWith(['doc-1'], 'test-model', {
+      locale: undefined,
+    });
+    expect(ctx.body).toEqual({ count: 1 });
   });
 });
