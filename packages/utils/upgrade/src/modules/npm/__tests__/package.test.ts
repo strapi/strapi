@@ -227,8 +227,9 @@ describe('Package registry URL determination', () => {
     await pkg.refresh();
 
     expect(mockGetPreferred).toHaveBeenCalledWith(mockCwd);
-    expect(mockExeca).toHaveBeenCalledWith('yarn', ['--version'], { timeout: 5_000 });
+    expect(mockExeca).toHaveBeenCalledWith('yarn', ['--version'], { cwd: mockCwd, timeout: 5_000 });
     expect(mockExeca).toHaveBeenCalledWith('yarn', ['config', 'get', 'npmRegistryServer'], {
+      cwd: mockCwd,
       timeout: 10_000,
     });
     expect(global.fetch).toHaveBeenCalledWith(
@@ -250,8 +251,9 @@ describe('Package registry URL determination', () => {
     await pkg.refresh();
 
     expect(mockGetPreferred).toHaveBeenCalledWith(mockCwd);
-    expect(mockExeca).toHaveBeenCalledWith('yarn', ['--version'], { timeout: 5_000 });
+    expect(mockExeca).toHaveBeenCalledWith('yarn', ['--version'], { cwd: mockCwd, timeout: 5_000 });
     expect(mockExeca).toHaveBeenCalledWith('yarn', ['config', 'get', 'registry'], {
+      cwd: mockCwd,
       timeout: 10_000,
     });
     expect(global.fetch).toHaveBeenCalledWith(
@@ -288,6 +290,7 @@ describe('Package registry URL determination', () => {
 
     expect(mockGetPreferred).toHaveBeenCalledWith(mockCwd);
     expect(mockExeca).toHaveBeenCalledWith('npm', ['config', 'get', 'registry'], {
+      cwd: mockCwd,
       timeout: 10_000,
     });
     expect(global.fetch).toHaveBeenCalledWith(
@@ -307,6 +310,7 @@ describe('Package registry URL determination', () => {
 
     expect(mockGetPreferred).toHaveBeenCalledWith(mockCwd);
     expect(mockExeca).toHaveBeenCalledWith('pnpm', ['config', 'get', 'registry'], {
+      cwd: mockCwd,
       timeout: 10_000,
     });
     expect(global.fetch).toHaveBeenCalledWith(
