@@ -25,6 +25,7 @@ import {
 import { AssetsView } from '../../pages/Assets/components/AssetsView';
 import { FilterBadges } from '../../pages/Assets/components/FilterBadges';
 import { FilterMenu } from '../../pages/Assets/components/FilterMenu';
+import { isItemBadgeTooltipOpen } from '../../pages/Assets/components/ItemBadges';
 import { SearchScopeControls } from '../../pages/Assets/components/SearchScopeControls';
 import { SortMenu } from '../../pages/Assets/components/SortMenu';
 import { ViewToggle } from '../../pages/Assets/components/ViewToggle';
@@ -127,6 +128,7 @@ const PICKER_LIST_SETTINGS = {
   showItemActions: false,
   // Three tiles per row in the 672px content width.
   gridMinTileWidth: '200px',
+  showPluginColumns: false,
 } as const;
 
 /** In the picker a plain click on an asset picks it (or un-picks it). */
@@ -497,9 +499,11 @@ export const AssetPickerDialog = ({
     <Modal.Root open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
       <StyledModalContent
         // Radix handles Escape on the document in the capture phase, before
-        // dnd-kit's sensor sees it. During a drag, Escape cancels the drag instead.
+        // dnd-kit's sensor or an open badge tooltip sees it. Escape then cancels the
+        // drag or closes the tooltip instead.
         onEscapeKeyDown={(event) => {
-          if (isReorderingRef.current) {
+          // TODO: remove the tooltip check (accepted workaround) when the picker moves to the /next Dialog
+          if (isReorderingRef.current || isItemBadgeTooltipOpen()) {
             event.preventDefault();
           }
         }}

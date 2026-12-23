@@ -4,34 +4,13 @@ import type {} from 'koa-body';
 import type { Internal } from '@strapi/types';
 import { getService } from '../utils';
 import { formatValidationError } from '../utils/errors';
+import { scheduleReloadAfterOutboundTelemetry } from '../utils/reload-after-telemetry';
 import {
   validateContentTypeInput,
   validateUpdateContentTypeInput,
   validateKind,
 } from './validation/content-type';
 import { isContentTypeVisible } from '../services/content-types';
-
-/**
- * Telemetry uses a bounded HTTP timeout (~1s in the metrics sender); cap how long we defer
- * dev reload so a stuck client cannot block restart indefinitely.
- */
-const RELOAD_AFTER_TELEMETRY_MAX_MS = 2500;
-
-const scheduleReloadAfterOutboundTelemetry = (sendPromise: Promise<unknown>): void => {
-  setImmediate(() => {
-    const settled = sendPromise.catch(() => {});
-    Promise.race([
-      settled,
-      new Promise<void>((resolve) => {
-        setTimeout(resolve, RELOAD_AFTER_TELEMETRY_MAX_MS);
-      }),
-    ])
-      .catch(() => {})
-      .finally(() => {
-        strapi.reload();
-      });
-  });
-};
 
 export default {
   async getContentTypes(ctx: Context) {
@@ -64,11 +43,13 @@ export default {
   getContentType(ctx: Context) {
     const { uid } = ctx.params;
 
-    const contentType = strapi.contentTypes[uid];
-
-    if (!contentType) {
+    // Own-property check: a key such as `constructor` resolves on Object.prototype.
+    // Not `_.has`, which reads a dotted uid such as `admin::user.uid` as a path.
+    if (Object.hasOwn(strapi.contentTypes, uid) === false) {
       return ctx.send({ error: 'contentType.notFound' }, 404);
     }
+
+    const contentType = strapi.contentTypes[uid];
 
     if (!isContentTypeVisible(contentType)) {
       return ctx.send({ error: 'contentType.notFound' }, 404);
@@ -108,13 +89,13 @@ export default {
         ? strapi.telemetry.send('didCreateFirstContentType', metricsPayload)
         : strapi.telemetry.send('didCreateContentType', metricsPayload);
 
-      scheduleReloadAfterOutboundTelemetry(telemetryPromise);
+      scheduleReloadAfterOutboundTelemetry(strapi, telemetryPromise);
 
       ctx.send({ data: { uid: contentType.uid } }, 201);
     } catch (err) {
       strapi.log.error(err);
 
-      // The server will not restart, so hand file changes back to the watcher
+      // The server does not restart for a refused save: only later file changes restart it
       strapi.reload.resumeWatching();
 
       strapi.telemetry
@@ -156,7 +137,7 @@ export default {
     } catch (error) {
       strapi.log.error(error);
 
-      // The server will not restart, so hand file changes back to the watcher
+      // The server does not restart for a refused save: only later file changes restart it
       strapi.reload.resumeWatching();
 
       ctx.send({ error: (error as Error)?.message || 'Unknown error' }, 400);
@@ -183,7 +164,7 @@ export default {
     } catch (error) {
       strapi.log.error(error);
 
-      // The server will not restart, so hand file changes back to the watcher
+      // The server does not restart for a refused save: only later file changes restart it
       strapi.reload.resumeWatching();
 
       ctx.send({ error: (error as Error)?.message || 'Unknown error' }, 400);

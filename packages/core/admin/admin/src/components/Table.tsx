@@ -265,7 +265,7 @@ const SortIcon = styled(CaretDown)<{
  * ActionBar
  * -----------------------------------------------------------------------------------------------*/
 
-const ActionBar = ({ children }: Table.ActionBarProps) => {
+const ActionBar = ({ children, label }: Table.ActionBarProps) => {
   const { formatMessage } = useIntl();
   const selectedRows = useTable('ActionBar', (state) => state.selectedRows);
 
@@ -274,13 +274,14 @@ const ActionBar = ({ children }: Table.ActionBarProps) => {
   return (
     <Flex gap={2}>
       <Typography variant="omega" textColor="neutral500">
-        {formatMessage(
-          {
-            id: 'content-manager.components.TableDelete.label',
-            defaultMessage: '{number, plural, one {# row} other {# rows}} selected',
-          },
-          { number: selectedRows.length }
-        )}
+        {label ??
+          formatMessage(
+            {
+              id: 'content-manager.components.TableDelete.label',
+              defaultMessage: '{number, plural, one {# row} other {# rows}} selected',
+            },
+            { number: selectedRows.length }
+          )}
       </Typography>
       {children}
     </Flex>
@@ -542,6 +543,11 @@ namespace Table {
   > = RootProps<TData, THeader>;
   export interface ActionBarProps {
     children?: React.ReactNode;
+    /**
+     * Replaces the "{number} rows selected" text.
+     * Experimental: it can change in a minor release
+     */
+    label?: React.ReactNode;
   }
 
   export interface ContentProps {

@@ -35,6 +35,14 @@ describe('useApiErrorMessage', () => {
     );
   });
 
+  it('translates the code of a missing original for a copy', () => {
+    const { result } = renderHook(() => useApiErrorMessage(), { wrapper });
+
+    expect(result.current({ message: 'FileToCopyNotFound' }, 'Fallback')).toBe(
+      'The original file was deleted. The copy was not saved.'
+    );
+  });
+
   it('passes a server sentence through unchanged', () => {
     const { result } = renderHook(() => useApiErrorMessage(), { wrapper });
 

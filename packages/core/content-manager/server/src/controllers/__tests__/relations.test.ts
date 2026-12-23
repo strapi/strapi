@@ -1,7 +1,15 @@
-// @ts-expect-error - types are not generated for this file
-// eslint-disable-next-line import/no-relative-packages
-import createContext from '../../../../../../../tests/helpers/create-context';
+import createContext from 'unit-test-utils/create-context';
 import relations from '../relations';
+
+/**
+ * Read rules of a role without conditions: every entry has the fields of the rules.
+ */
+const createReadRules = () => ({
+  cannotRead: () => false,
+  requiresEntity: async () => false,
+  sanitizeFields: async (entry: object) => entry,
+  sanitizeSort: async (sort: unknown) => sort,
+});
 
 const contentTypes = {
   main: {
@@ -57,6 +65,8 @@ describe.skip('Relations', () => {
                 cannot: {
                   read: jest.fn().mockReturnValue(false),
                 },
+                readRules: createReadRules(),
+                sanitizeQuery: jest.fn(async (query: object) => query),
                 sanitizedQuery: {
                   read: jest.fn().mockReturnValue({}),
                 },
@@ -148,6 +158,8 @@ describe.skip('Relations', () => {
         cannot: {
           read: jest.fn().mockReturnValue(false),
         },
+        readRules: createReadRules(),
+        sanitizeQuery: jest.fn(async (query: object) => query),
         sanitizedQuery: {
           read: jest.fn((queryParams) => queryParams),
         },
@@ -205,6 +217,8 @@ describe.skip('Relations', () => {
         cannot: {
           read: jest.fn().mockReturnValue(false),
         },
+        readRules: createReadRules(),
+        sanitizeQuery: jest.fn(async (query: object) => query),
         sanitizedQuery: {
           read: jest.fn((queryParams) => queryParams),
         },
@@ -292,6 +306,8 @@ describe.skip('Relations', () => {
           cannot: {
             read: jest.fn().mockReturnValue(false),
           },
+          readRules: createReadRules(),
+          sanitizeQuery: jest.fn(async (query: object) => query),
           sanitizedQuery: {
             read: jest.fn().mockReturnValue({}),
           },
@@ -355,6 +371,8 @@ describe.skip('Relations', () => {
         cannot: {
           read: jest.fn().mockReturnValue(false),
         },
+        readRules: createReadRules(),
+        sanitizeQuery: jest.fn(async (query: object) => query),
         sanitizedQuery: {
           read: jest.fn().mockReturnValue({}),
         },

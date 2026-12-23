@@ -57,7 +57,13 @@ export default {
       path: '/components/:uid/configuration',
       handler: 'components.findComponentConfiguration',
       config: {
-        policies: [],
+        policies: [
+          'admin::isAuthenticatedAdmin',
+          {
+            name: 'admin::hasPermissions',
+            config: { actions: ['plugin::content-manager.components.configure-layout'] },
+          },
+        ],
       },
     },
     {
@@ -65,7 +71,13 @@ export default {
       path: '/components/:uid/configuration',
       handler: 'components.updateComponentConfiguration',
       config: {
-        policies: [],
+        policies: [
+          'admin::isAuthenticatedAdmin',
+          {
+            name: 'admin::hasPermissions',
+            config: { actions: ['plugin::content-manager.components.configure-layout'] },
+          },
+        ],
       },
     },
 

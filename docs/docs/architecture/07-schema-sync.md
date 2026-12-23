@@ -55,6 +55,8 @@ flowchart TD
 | `component`      | `oneToOne` (single) or `oneToMany` (repeatable) to the component UID     | The `<collection>_cmps` join table                                                |
 | `dynamiczone`    | `morphToMany`                                                            | The same `<collection>_cmps` table. `component_type` holds the component UID.     |
 
+Before the transform, `Strapi.bootstrap()` calls [`validateDynamicZoneComponents()`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/utils/validate-dynamic-zone-components.ts). The `morphToMany` of a dynamic zone has no target, so the database metadata never checks the component UIDs it lists. A `component` attribute has a target, and `loadModels()` throws `Metadata for "<uid>" not found` when it is missing. The check gives dynamic zones the same guarantee: when a dynamic zone lists a component that is not registered, boot stops with `Dynamic zone attribute "<attribute>" of "<schema uid>" references an unknown component: "<component uid>"`. A dynamic zone without a `components` array stops boot too, with `Dynamic zone attribute "<attribute>" of "<schema uid>" must list its components in an array`.
+
 The transform also does these things:
 
 - It adds `id` (`increments`) to every model and `documentId` to each content type. Components have no `documentId`.
@@ -154,6 +156,39 @@ Two providers share one runner, [`migrations/runner.ts`](https://github.com/stra
 | `down`         | Exported by a `.js` file. A `.sql` file has none.                                | Defined by each migration                                                                      |
 
 Each migration runs in its own transaction (`wrapTransaction`). The runner records the name after the migration succeeds. If a migration throws, the runner throws `Migration <name> (up) failed` and the boot fails. With `database.settings.useTypescriptMigrations`, Strapi reads user migrations from the compiled output folder.
+
+To prevent concurrent Strapi instances from running migrations and schema sync at once, opt in via `database.settings.migrationLock` (default `false`; accepts `true` or `{ enabled?: boolean, allowUnlocked?: boolean, timeoutMs?: number }`).
+
+When enabled, `db.schema.sync()` (whenever migrations are pending or the schema changed) and direct migration provider runs wrap execution in `dialect.withMigrationLock('strapi_migrations', fn)` on a dedicated out-of-pool raw connection. Steady-state boots with no pending migrations and an unchanged schema hash return `'UNCHANGED'` without opening a lock connection. `beforeSync` hooks, `afterSync` hooks, and post-sync repairs in `Strapi.bootstrap()` run outside this lock.
+
+Each dialect handles locking as follows:
+
+- **PostgreSQL:** Polls a transaction-scoped `pg_try_advisory_xact_lock` alongside `pg_is_in_recovery()` inside a `READ COMMITTED` transaction. It rejects standby servers and rolls back immediately between polls so waiters do not hold open transactions. Once acquired, it applies optional session settings (`idle_in_transaction_session_timeout = '0'`, `transaction_timeout = '0'`, and TCP keepalives) inside a savepoint (rolling back to the savepoint with a warning if the server rejects one) and sends a `SHOW transaction_isolation` keepalive every 30 seconds (80-second timeout).
+- **MySQL and MariaDB:** Checks `wsrep_cluster_size`, `group_replication_single_primary_mode` (with `performance_schema.replication_group_members`), and `@@global.read_only` to avoid node-local locks on multi-node Galera/PXC clusters, multi-primary Group Replication clusters, and read-only replicas. It sets session `wait_timeout = 90` (best-effort), polls `GET_LOCK(?, 0)`, and verifies lock ownership with `IS_USED_LOCK(?) = CONNECTION_ID()` every 30 seconds (50-second timeout).
+- **SQLite:** Runs directly without a distributed lock (or throws `MigrationLockUnsupportedError` when `allowUnlocked` is `false`).
+
+Failure handling:
+
+- **Lost lock mid-run:** If the lock connection drops or a keepalive ping fails or times out, Strapi logs an error and throws `MigrationLockLostError` at the next migration or schema-sync boundary (or when the callback finishes).
+- **Lost connection while waiting:** Strapi opens a new connection after a 1-second delay and keeps waiting, up to five consecutive attempts (resetting the counter whenever a connection confirms another instance holds the lock). After five consecutive failures, Strapi throws instead of running unlocked alongside the holder.
+- **Unsupported topologies or pools:** When the client uses a dynamic connection configuration provider or an external connection pool, or when advisory locks are unsupported before another holder is seen (multi-node Galera/PXC, multi-primary Group Replication, read-only replicas, or proxies that disallow advisory locks), Strapi logs a warning and runs unlocked (or throws `MigrationLockUnsupportedError` when `allowUnlocked` is `false`).
+- **Connection errors on initial acquire:** Retried up to five times, then fail the boot.
+
+| Environment / topology                                   | Migration lock behavior (`allowUnlocked: true`, default) | With `allowUnlocked: false`            | Notes                                                                                                    |
+| -------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| PostgreSQL (direct)                                      | Supported (`pg_try_advisory_xact_lock`)                  | Supported                              | Uses a dedicated raw connection in a `READ COMMITTED` transaction with `SHOW transaction_isolation` ping |
+| PostgreSQL + PgBouncer (session or transaction mode)     | Supported                                                | Supported                              | Needs at least 2 server connections (3 with `CREATE INDEX CONCURRENTLY`) and pooler idle/TCP keepalive   |
+| PostgreSQL read-only standby (`pg_is_in_recovery()`)     | Warns and runs unlocked                                  | Throws `MigrationLockUnsupportedError` | Advisory locks on standbys are local to the replica                                                      |
+| MySQL / MariaDB (single primary)                         | Supported (`GET_LOCK` + `IS_USED_LOCK` keepalive)        | Supported                              | Sets session `wait_timeout = 90` (best-effort) with 30 s keepalive                                       |
+| MySQL / MariaDB Galera / PXC (`wsrep_cluster_size > 1`)  | Warns and runs unlocked                                  | Throws `MigrationLockUnsupportedError` | `GET_LOCK` is node-local on Galera / PXC                                                                 |
+| MySQL Group Replication (multi-primary, >1 online nodes) | Warns and runs unlocked                                  | Throws `MigrationLockUnsupportedError` | `GET_LOCK` is node-local across multiple primaries                                                       |
+| MySQL / MariaDB read-only (`@@global.read_only = 1`)     | Warns and runs unlocked                                  | Throws `MigrationLockUnsupportedError` | Read-only replica cannot serialize primary writes                                                        |
+| SQLite                                                   | Runs directly without a distributed lock                 | Throws `MigrationLockUnsupportedError` | Single-file DB; no cross-host advisory lock                                                              |
+| External Knex connection pool / dynamic config provider  | Warns and runs unlocked                                  | Throws `MigrationLockUnsupportedError` | Cannot open a dedicated out-of-pool raw connection                                                       |
+
+:::caution
+A user migration that runs `CREATE INDEX CONCURRENTLY` must not hold a snapshot of its own while it waits. On PostgreSQL, `CREATE INDEX CONCURRENTLY` waits for every transaction that holds an older snapshot. Under `REPEATABLE READ` or `SERIALIZABLE` (set by `default_transaction_isolation`), a migration that reads from the database before the index build keeps that snapshot until its transaction ends, so the build blocks on itself. Run the statement on a connection outside the migration's transaction (for example via `db.connection.raw()`), and before any read on the migration's `knex` transaction. Also, PostgreSQL does not allow `CREATE INDEX CONCURRENTLY` inside a transaction block, and user migrations run inside one. Plan the statement with that in mind.
+:::
 
 Migrations run inside `db.schema.sync()`: after `beforeSync` and before the diff. User migrations run before internal migrations. Thus, a migration sees the database that the previous boot left, plus the `beforeSync` changes. The tables and columns of the new schemas do not exist yet.
 

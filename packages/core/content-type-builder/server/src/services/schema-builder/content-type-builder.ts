@@ -36,7 +36,8 @@ const reuseUnsetPreviousProperties = (
  * side. Only `targetAttribute` counts. A body in the format of the GET response of the
  * single-type route also has the stored `inversedBy`, which names the other side before the
  * edit. A relation that is new in the save and sent in the stored format (`inversedBy`, no
- * `targetAttribute`) is written as it is sent, and does not write its other side.
+ * `targetAttribute`) is written as it is sent, and does not write its other side: see
+ * `assertStoredSide`.
  */
 const namesOtherSide = (
   relation: InternalAttribute | undefined,
@@ -61,6 +62,14 @@ const otherSideName = (attribute: Schema.Attribute.AnyAttribute | undefined) => 
   const { inversedBy, mappedBy } = attribute as InternalRelationAttribute;
 
   return inversedBy || mappedBy || undefined;
+};
+
+/** The kind of the other side of a relation, for the kinds that can have one. */
+const otherSideKinds: Record<string, string> = {
+  oneToOne: 'oneToOne',
+  oneToMany: 'manyToOne',
+  manyToOne: 'oneToMany',
+  manyToMany: 'manyToMany',
 };
 
 /** The fields of a stored attribute that decide which pair it belongs to. */
@@ -126,7 +135,12 @@ const toTargetAttributeFormat = (attribute: InternalAttribute): InternalAttribut
   const { inversedBy, mappedBy, ...relation } = attribute as InternalRelationAttribute;
 
   if (relation.targetAttribute !== undefined) {
-    return attribute;
+    // A body in the format of the GET response of the single-type route also has the stored
+    // `inversedBy` or `mappedBy`. `convertAttribute` writes the side for the relation kind from
+    // `targetAttribute`, and no side when it is `null` (a one-way relation): the stored side
+    // would stay next to it when the save changes the kind or removes the other side (an
+    // `inversedBy` on a oneToMany, or one that names a removed attribute, fails the next boot)
+    return relation;
   }
 
   const targetAttribute = inversedBy || mappedBy;
@@ -279,7 +293,9 @@ export default function createComponentBuilder() {
      * save deletes its type or its target type (the relation is removed with that type):
      * - a later step of the save did not change or remove it (the payloads of two types do not
      *   agree);
-     * - the save does not remove its other side when that other side existed before the save.
+     * - the save does not remove its other side when that other side existed before the save;
+     * - when the save keeps the pair as it is (`setRelation` did not write it), its other side
+     *   still points back to it if it did before the save.
      *
      * For each of these relations whose other side `setRelation` wrote (a pair that the save
      * does not change is kept as it is, see `editContentType`):
@@ -293,12 +309,17 @@ export default function createComponentBuilder() {
      * - no relation that the save keeps is still paired with the attribute that became the
      *   other side.
      *
+     * Each other relation that the save writes, which keeps the side it is sent with, is checked
+     * by `assertStoredSide`: the relations of content types sent with no `targetAttribute`, and
+     * the relations of components.
+     *
      * @throws ApplicationError when a pair is not valid
      */
     assertRelationPairs(this: any) {
       const builtPairs = new Set(
         (this.builtPairs as BuiltPair[]).map(({ uid, key }) => `${uid}.${key}`)
       );
+      const brokenKeptPairs: InstanceType<typeof ApplicationError>[] = [];
 
       for (const [uid, savedAttributes] of this.savedAttributes as Map<
         string,
@@ -312,6 +333,7 @@ export default function createComponentBuilder() {
           const { target, targetAttribute: name } = saved as InternalRelationAttribute;
 
           if (name === undefined || name === null) {
+            this.assertStoredSide(uid, key, this.contentTypes.get(uid)?.schema.attributes[key]);
             continue;
           }
 
@@ -341,16 +363,30 @@ export default function createComponentBuilder() {
             throw error(`the save removes ${name}, and keeps ${key}`);
           }
 
+          const isOwner = (relation as InternalRelationAttribute).inversedBy === name;
+          const pointsBackToRelation = (other: Schema.Attribute.AnyAttribute | undefined) =>
+            other !== undefined &&
+            isRelation(other) &&
+            (other as InternalRelationAttribute).target === uid &&
+            (isOwner
+              ? (other as InternalRelationAttribute).mappedBy === key
+              : (other as InternalRelationAttribute).inversedBy === key);
+          const pointsBack = pointsBackToRelation(counterpart);
+
           if (builtPairs.has(`${uid}.${key}`) === false) {
+            // The save keeps this pair as it is, so its other side must still point back. A
+            // save of a self relation that moves one side and keeps the other side as it was
+            // would leave that other side with no pair. Checked after the other checks, which
+            // name the cause of the error when they also reject the save
+            if (
+              pointsBack === false &&
+              pointsBackToRelation(targetCT?.initialSchema?.attributes?.[name])
+            ) {
+              brokenKeptPairs.push(error(`${name} is not a relation that points back to ${key}`));
+            }
+
             continue;
           }
-
-          const isOwner = (relation as InternalRelationAttribute).inversedBy === name;
-          const pointsBack =
-            counterpart !== undefined &&
-            isRelation(counterpart) &&
-            counterpart.target === uid &&
-            (isOwner ? counterpart.mappedBy === key : counterpart.inversedBy === key);
 
           if (pointsBack === false) {
             // Two relations of the save name the same other side: the last one written keeps
@@ -423,6 +459,83 @@ export default function createComponentBuilder() {
             throw error(`${name} is the other side of ${partnerName} of ${partnerUid}`);
           }
         }
+      }
+
+      for (const [uid, savedAttributes] of this.savedComponentAttributes as Map<
+        Internal.UID.Component,
+        Record<string, unknown>
+      >) {
+        const component = this.components.get(uid);
+
+        for (const key of Object.keys(savedAttributes)) {
+          this.assertStoredSide(component.uid, key, component.schema.attributes[key]);
+        }
+      }
+
+      if (brokenKeptPairs.length > 0) {
+        throw brokenKeptPairs[0];
+      }
+    },
+
+    /**
+     * Checks `relation`, the attribute `key` of `uid` after the save, when it keeps the side
+     * (`inversedBy` or `mappedBy`) that it is sent with: the save does not write its other side.
+     * In the state that the save leaves, the attribute that this side names on the target must
+     * point back to it with the opposite side, and have the kind of the other side (a manyToOne
+     * owner has a oneToMany inverse side). A relation of a type that the save deletes, or to it,
+     * is removed with that type.
+     *
+     * @throws ApplicationError when the relation and the attribute it names are not a pair
+     */
+    assertStoredSide(
+      this: any,
+      uid: Internal.UID.Schema,
+      key: string,
+      relation: Schema.Attribute.AnyAttribute | undefined
+    ) {
+      const name = otherSideName(relation);
+
+      if (name === undefined) {
+        return;
+      }
+
+      const { target, relation: kind, inversedBy } = relation as InternalRelationAttribute;
+      const otherSideKind = otherSideKinds[kind];
+
+      if (
+        otherSideKind === undefined ||
+        this.deletedContentTypes.has(uid) ||
+        this.deletedContentTypes.has(target)
+      ) {
+        return;
+      }
+
+      const side = inversedBy ? 'inversedBy' : 'mappedBy';
+      const backSide = inversedBy ? 'mappedBy' : 'inversedBy';
+      const error = (reason: string) =>
+        new ApplicationError(
+          `Relation ${key} of ${uid} cannot have ${name} of ${target} as its other side: ${reason}`
+        );
+
+      if (kind === (inversedBy ? 'oneToMany' : 'manyToOne')) {
+        throw error(`a ${kind} relation cannot have ${side}`);
+      }
+
+      const counterpart = this.contentTypes.get(target)?.schema.attributes[name];
+
+      if (counterpart === undefined) {
+        throw error(`${target} has no attribute ${name} after the save`);
+      }
+
+      const other = counterpart as InternalRelationAttribute;
+      const pointsBack =
+        isRelation(other) &&
+        other.target === uid &&
+        other.relation === otherSideKind &&
+        other[backSide] === key;
+
+      if (pointsBack === false) {
+        throw error(`${name} is not a ${otherSideKind} relation to ${uid} with ${backSide} ${key}`);
       }
     },
 

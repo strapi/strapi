@@ -16,6 +16,42 @@ jest.mock('../../utils');
 
 const mockGetService = getService as jest.MockedFunction<typeof getService>;
 
+describe('Admin File Controller - find', () => {
+  it('leaves the plugins param out of the files query', async () => {
+    const pm = {
+      isAllowed: true,
+      validateQuery: jest.fn(),
+      sanitizeQuery: jest.fn((query) => query),
+      addPermissionsQueryTo: jest.fn((query) => query),
+      sanitizeOutput: jest.fn((data) => data),
+    };
+    const findPage = jest.fn().mockResolvedValue({ results: [], pagination: {} });
+
+    const services: Record<string, unknown> = {
+      upload: { findPage },
+      file: { signFileUrls: jest.fn((file) => file) },
+    };
+
+    mockGetService.mockImplementation(
+      (serviceName: string) => services[serviceName] as ReturnType<typeof getService>
+    );
+    global.strapi = {
+      admin: {
+        services: { permission: { createPermissionsManager: jest.fn().mockReturnValue(pm) } },
+      },
+      features: { future: { isEnabled: () => false } },
+    } as unknown as typeof global.strapi;
+
+    await adminFileController.find({
+      state: { userAbility: {} },
+      query: { page: '1', plugins: { spaces: { space: 'france' } } },
+    } as unknown as Context);
+
+    expect(pm.validateQuery).toHaveBeenCalledWith({ page: '1' });
+    expect(findPage).toHaveBeenCalledWith({ page: '1', populate: { folder: true } });
+  });
+});
+
 describe('Admin File Controller - generateAIMetadata', () => {
   let ctx: Partial<Context>;
   let pm: { isAllowed: boolean };
@@ -327,5 +363,149 @@ describe('Admin File Controller - createAIMetadataJob', () => {
     };
     expect(ctx.body).toEqual(expected);
     expect(mockAiMetadataJobsService.createJob).not.toHaveBeenCalled();
+  });
+});
+
+describe('Admin File Controller - find', () => {
+  let ctx: Partial<Context>;
+  let pm: Record<string, jest.Mock | boolean>;
+  let isFutureFlagEnabled: jest.Mock;
+  let mockUploadService: { findPage: jest.Mock };
+  let mockFileService: { signFileUrls: jest.Mock; getUsedFileIdsSubquery: jest.Mock };
+
+  const usedFileIdsSubquery = { usedFileIds: true };
+  const folderScope = { folder: { id: { $null: true } } };
+
+  const call = () => adminFileController.find(ctx as Context);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+
+    mockUploadService = {
+      findPage: jest.fn().mockResolvedValue({ results: [], pagination: {} }),
+    };
+    mockFileService = {
+      signFileUrls: jest.fn((file) => file),
+      getUsedFileIdsSubquery: jest.fn().mockReturnValue(usedFileIdsSubquery),
+    };
+
+    mockGetService.mockImplementation((serviceName: string) => {
+      if (serviceName === 'upload') return mockUploadService as any;
+      if (serviceName === 'file') return mockFileService as any;
+      return {} as any;
+    });
+
+    pm = {
+      isAllowed: true,
+      validateQuery: jest.fn(),
+      sanitizeQuery: jest.fn((query) => query),
+      addPermissionsQueryTo: jest.fn((query) => query),
+      sanitizeOutput: jest.fn((output) => output),
+    };
+
+    isFutureFlagEnabled = jest.fn().mockReturnValue(true);
+
+    global.strapi = {
+      admin: {
+        services: {
+          permission: { createPermissionsManager: jest.fn().mockReturnValue(pm) },
+        },
+      },
+      features: { future: { isEnabled: isFutureFlagEnabled } },
+    } as any;
+
+    ctx = { state: { userAbility: {} }, query: {} } as any;
+  });
+
+  it('leaves isUsed in the query for validation when the future flag is off', async () => {
+    isFutureFlagEnabled.mockReturnValue(false);
+    ctx.query = { filters: { $and: [folderScope, { isUsed: { $eq: 'true' } }] } } as any;
+
+    await call();
+
+    expect(isFutureFlagEnabled).toHaveBeenCalledWith('unstableMediaLibraryAssetUsage');
+    expect(pm.validateQuery).toHaveBeenCalledWith(ctx.query);
+    expect(mockFileService.getUsedFileIdsSubquery).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['$eq', '$in'],
+    ['$ne', '$notIn'],
+  ])(
+    'validates the query without isUsed and filters with %s through %s',
+    async (operator, dbOperator) => {
+      ctx.query = {
+        filters: { $and: [folderScope, { isUsed: { [operator]: 'true' } }] },
+      } as any;
+
+      await call();
+
+      expect(pm.validateQuery).toHaveBeenCalledWith({ filters: { $and: [folderScope] } });
+      expect(mockUploadService.findPage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          filters: {
+            $and: [{ $and: [folderScope] }, { id: { [dbOperator]: usedFileIdsSubquery } }],
+          },
+        })
+      );
+    }
+  );
+
+  it('does not add a usage filter when the query has no isUsed', async () => {
+    ctx.query = { filters: { $and: [folderScope] } } as any;
+
+    await call();
+
+    expect(mockFileService.getUsedFileIdsSubquery).not.toHaveBeenCalled();
+    expect(mockUploadService.findPage).toHaveBeenCalledWith(
+      expect.objectContaining({ filters: { $and: [folderScope] } })
+    );
+  });
+});
+
+describe('Admin File Controller - findUsageCounts', () => {
+  const findUsageCounts = jest.fn();
+  const userAbility = {};
+
+  const createContext = (body?: unknown) =>
+    ({ state: { userAbility }, request: { body }, notFound: jest.fn() }) as unknown as Context;
+
+  const setFutureFlag = (enabled: boolean) => {
+    global.strapi = {
+      features: { future: { isEnabled: () => enabled } },
+    } as unknown as typeof global.strapi;
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockGetService.mockReturnValue({ findUsageCounts } as unknown as ReturnType<typeof getService>);
+    setFutureFlag(true);
+  });
+
+  it('returns not found when the future flag is off', async () => {
+    setFutureFlag(false);
+    const ctx = createContext({ fileIds: [1] });
+
+    await adminFileController.findUsageCounts(ctx);
+
+    expect(ctx.notFound).toHaveBeenCalled();
+    expect(findUsageCounts).not.toHaveBeenCalled();
+  });
+
+  it('counts the validated selection with the ability of the user', async () => {
+    const counts = { data: { files: [], folders: [] } };
+    findUsageCounts.mockResolvedValue(counts);
+    const ctx = createContext({ fileIds: ['1', 1], folderIds: [4] });
+
+    await adminFileController.findUsageCounts(ctx);
+
+    expect(findUsageCounts).toHaveBeenCalledWith({ fileIds: [1], folderIds: [4], userAbility });
+    expect(ctx.body).toBe(counts);
+  });
+
+  it('counts an empty selection when there is no body', async () => {
+    await adminFileController.findUsageCounts(createContext());
+
+    expect(findUsageCounts).toHaveBeenCalledWith({ fileIds: [], folderIds: [], userAbility });
   });
 });

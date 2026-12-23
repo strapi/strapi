@@ -1,4 +1,5 @@
 import type Koa from 'koa';
+import type { Modules, UID } from '@strapi/types';
 
 import { async } from '@strapi/utils';
 import {
@@ -12,9 +13,12 @@ import type {
   GetReleaseActions,
   UpdateReleaseAction,
   DeleteReleaseAction,
+  ReleaseAction,
 } from '../../../shared/contracts/release-actions';
 import { getService } from '../utils';
 import { RELEASE_ACTION_MODEL_UID } from '../constants';
+
+type Entry = Modules.Documents.AnyDocument;
 
 const releaseActionController = {
   async create(ctx: Koa.Context) {
@@ -59,60 +63,83 @@ const releaseActionController = {
       model: RELEASE_ACTION_MODEL_UID,
     });
 
-    await validateFindManyActionsParams(ctx.query);
+    const releaseActionService = getService('release-action', { strapi });
 
-    if (ctx.query.groupBy) {
-      if (!['action', 'contentType', 'locale'].includes(ctx.query.groupBy as string)) {
-        ctx.badRequest('Invalid groupBy parameter');
-      }
+    await validateFindManyActionsParams(ctx.query, releaseActionService.getGroupByValues());
+
+    const groupBy = ctx.query.groupBy as string | undefined;
+    const pluginGroupBy = releaseActionService.getPluginGroupBy(groupBy);
+
+    if (pluginGroupBy) {
+      ctx.query.sort = pluginGroupBy.sort;
+    } else {
+      ctx.query.sort = groupBy === 'action' ? 'type' : groupBy;
     }
 
-    ctx.query.sort = ctx.query.groupBy === 'action' ? 'type' : ctx.query.groupBy;
     delete ctx.query.groupBy;
 
     // `filter` passes the sanitizer untouched: it's validated above, and the service builds the
     // condition it stands for
     const query = await permissionsManager.sanitizeQuery(ctx.query);
 
-    const releaseActionService = getService('release-action', { strapi });
     const { results, pagination } = await releaseActionService.findPage(releaseId, {
       ...query,
     });
 
     /**
      * Release actions can be related to entries of different content types.
-     * We need to sanitize the entry output according to that content type.
+     * We need to sanitize the entry output according to that content type, with the content
+     * manager permission checker, which also sanitizes the entries related to it with their own
+     * content type's read permissions.
      * So, we group the sanitized output function by content type.
      */
-    const contentTypeOutputSanitizers = results.reduce((acc: Record<string, any>, action: any) => {
-      if (acc[action.contentType]) {
-        return acc;
+    const contentTypeOutputSanitizers = new Map<
+      UID.ContentType,
+      (entry: Entry) => Promise<Entry>
+    >();
+    const getOutputSanitizer = (contentType: UID.ContentType) => {
+      const existingSanitizer = contentTypeOutputSanitizers.get(contentType);
+
+      if (existingSanitizer) {
+        return existingSanitizer;
       }
 
-      const contentTypePermissionsManager = strapi
-        .service('admin::permission')
-        .createPermissionsManager({
-          ability: ctx.state.userAbility,
-          model: action.contentType,
-        });
+      const permissionChecker = strapi
+        .plugin('content-manager')
+        .service('permission-checker')
+        .create({ userAbility: ctx.state.userAbility, model: contentType });
+      const sanitizer = (entry: Entry): Promise<Entry> => permissionChecker.sanitizeOutput(entry);
 
-      acc[action.contentType] = contentTypePermissionsManager.sanitizeOutput;
+      contentTypeOutputSanitizers.set(contentType, sanitizer);
 
-      return acc;
-    }, {});
+      return sanitizer;
+    };
 
     /**
      * sanitizeOutput doesn't work if you use it directly on the Release Action model, it doesn't sanitize the entries
      * So, we need to sanitize manually each entry inside a Release Action
      */
-    const sanitizedResults = await async.map(results, async (action: any) => ({
-      ...action,
-      entry: action.entry
-        ? await contentTypeOutputSanitizers[action.contentType](action.entry)
-        : null,
-    }));
+    const sanitizedResults = await async.map(
+      results,
+      async (action: { contentType: UID.ContentType; entry?: Entry | null }) => ({
+        ...action,
+        entry: action.entry ? await getOutputSanitizer(action.contentType)(action.entry) : null,
+      })
+    );
 
-    const groupedData = await releaseActionService.groupActions(sanitizedResults, query.sort);
+    const groupNames = pluginGroupBy
+      ? await async.map(results, (action: ReleaseAction) => pluginGroupBy.getGroupName(action))
+      : undefined;
+
+    if (groupNames?.some((name: unknown) => typeof name !== 'string')) {
+      throw new Error(`The group by "${groupBy}" must give a string for each entry`);
+    }
+
+    const groupedData = await releaseActionService.groupActions(
+      sanitizedResults,
+      query.sort,
+      groupNames
+    );
 
     const contentTypes = await releaseActionService.getContentTypeModelsFromActions(results);
 

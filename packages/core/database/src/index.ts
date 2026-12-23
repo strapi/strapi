@@ -64,6 +64,12 @@ export type { Attribute, Model, JoinTable } from './types';
 export type { AttributeRenameHandler, AttributeRenames } from './schema';
 export type { Identifiers } from './utils/identifiers';
 export { POOL_TIMEOUT_CODE } from './pool-diagnostics';
+export {
+  MigrationLockConnectionLostError,
+  MigrationLockLostError,
+  MigrationLockTimeoutError,
+  MigrationLockUnsupportedError,
+} from './errors';
 export type {
   EventLoopDelay,
   PoolDiagnostics,
@@ -71,9 +77,32 @@ export type {
   PoolTimeoutDetails,
 } from './pool-diagnostics';
 
+export interface MigrationLockSettings {
+  /** Whether the distributed migration lock is enabled. Defaults to `true` when an object is provided. */
+  enabled?: boolean;
+  /**
+   * When `false`, fail startup instead of falling back to unlocked execution if the lock cannot
+   * be acquired on an unsupported topology. Defaults to `true`.
+   */
+  allowUnlocked?: boolean;
+  /**
+   * Maximum time in milliseconds a waiting instance will wait for another instance to release the
+   * lock before throwing `MigrationLockTimeoutError`. Unset by default (wait indefinitely).
+   */
+  timeoutMs?: number;
+}
+
 interface Settings {
   forceMigration?: boolean;
   runMigrations?: boolean;
+  /**
+   * Enable a distributed database lock around schema sync and migrations so concurrent Strapi
+   * instances serialize startup migrations. Disabled by default (`false`).
+   *
+   * Pass `true` to enable with defaults, or an object to configure `enabled`, `allowUnlocked`,
+   * and `timeoutMs`.
+   */
+  migrationLock?: boolean | MigrationLockSettings;
   /**
    * Describe the pool on knex connection pool timeouts (details on the error, a docs link, one
    * warning block per 30 s). Defaults to true; false leaves knex's error untouched. Must be a
@@ -108,6 +137,10 @@ export interface DatabaseConfig {
   getPhase?: () => string | undefined;
 }
 
+const formatReceivedValue = (value: unknown): string =>
+  // JSON.stringify keeps strings quoted ("5000" vs 5000) while String handles NaN / Infinity
+  typeof value === 'string' ? JSON.stringify(value) : String(value);
+
 const assertValidQueryTimeout = (queryTimeout: unknown) => {
   if (queryTimeout === undefined) {
     return;
@@ -116,12 +149,45 @@ const assertValidQueryTimeout = (queryTimeout: unknown) => {
   // A string (e.g. a raw `env('DATABASE_QUERY_TIMEOUT')`) would be silently ignored by knex, leaving
   // users thinking they are protected when they are not
   if (typeof queryTimeout !== 'number' || !Number.isFinite(queryTimeout) || queryTimeout <= 0) {
-    // JSON.stringify keeps strings quoted ("5000" vs 5000) but turns NaN and Infinity into null
-    const received =
-      typeof queryTimeout === 'string' ? JSON.stringify(queryTimeout) : String(queryTimeout);
-
     throw new Error(
-      `Invalid database setting "queryTimeout": expected a positive number of milliseconds, received ${received}. Use env.int() when reading it from an environment variable.`
+      `Invalid database setting "queryTimeout": expected a positive number of milliseconds, received ${formatReceivedValue(queryTimeout)}. Use env.int() when reading it from an environment variable.`
+    );
+  }
+};
+
+const assertValidMigrationLock = (migrationLock: unknown) => {
+  if (migrationLock === undefined || typeof migrationLock === 'boolean') {
+    return;
+  }
+
+  if (typeof migrationLock !== 'object' || migrationLock === null || Array.isArray(migrationLock)) {
+    throw new Error(
+      `Invalid database setting "migrationLock": expected a boolean or configuration object, received ${formatReceivedValue(migrationLock)}. Use env.bool() when reading it from an environment variable.`
+    );
+  }
+
+  const config = migrationLock as Record<string, unknown>;
+
+  if (config.enabled !== undefined && typeof config.enabled !== 'boolean') {
+    throw new Error(
+      `Invalid database setting "migrationLock.enabled": expected a boolean, received ${formatReceivedValue(config.enabled)}.`
+    );
+  }
+
+  if (config.allowUnlocked !== undefined && typeof config.allowUnlocked !== 'boolean') {
+    throw new Error(
+      `Invalid database setting "migrationLock.allowUnlocked": expected a boolean, received ${formatReceivedValue(config.allowUnlocked)}.`
+    );
+  }
+
+  if (
+    config.timeoutMs !== undefined &&
+    (typeof config.timeoutMs !== 'number' ||
+      !Number.isFinite(config.timeoutMs) ||
+      config.timeoutMs < 0)
+  ) {
+    throw new Error(
+      `Invalid database setting "migrationLock.timeoutMs": expected a non-negative number of milliseconds, received ${formatReceivedValue(config.timeoutMs)}.`
     );
   }
 };
@@ -137,6 +203,39 @@ const afterCreate =
       return done(null, nativeConnection);
     });
   };
+
+const afterDestroyWrappers = new WeakSet<() => Promise<unknown>>();
+
+/**
+ * Once the pool is closed, knex rejects every query with "Unable to acquire a connection". Add
+ * why to that message. Only the rejection changes: a query that gets a connection, for example
+ * after `connection.initialize()` re-created the pool, runs as before.
+ */
+const explainQueriesAfterDestroy = (client: Knex.Client) => {
+  // A second destroy() must not wrap the wrapper: the knex error has to stay the `cause`
+  if (afterDestroyWrappers.has(client.acquireConnection) === true) {
+    return;
+  }
+
+  const acquireConnection: () => Promise<unknown> = client.acquireConnection;
+
+  client.acquireConnection = async function acquireConnectionAfterDestroy(this: Knex.Client) {
+    try {
+      return await acquireConnection.call(this);
+    } catch (error) {
+      if (this.pool === undefined) {
+        throw new Error(
+          'Unable to acquire a connection: the database connection was closed by destroy(). ' +
+            'Queries cannot run once the database, or the Strapi instance that owns it, is destroyed.',
+          { cause: error }
+        );
+      }
+
+      throw error;
+    }
+  };
+  afterDestroyWrappers.add(client.acquireConnection);
+};
 
 class Database {
   connection: Knex;
@@ -166,6 +265,9 @@ class Database {
 
   private phase?: string;
 
+  /** Set by `init()`, so `query()` can tell an unknown model from a call made before init. */
+  private isInitialized = false;
+
   constructor(config: DatabaseConfig) {
     this.config = {
       ...config,
@@ -179,6 +281,7 @@ class Database {
     this.logger = config.logger ?? console;
 
     assertValidQueryTimeout(this.config.settings.queryTimeout);
+    assertValidMigrationLock(this.config.settings.migrationLock);
 
     this.dialect = getDialect(this);
 
@@ -260,12 +363,20 @@ class Database {
     }
 
     this.metadata.loadModels(models);
+    this.isInitialized = true;
     await validateDatabase(this);
     return this;
   }
 
   query(uid: string) {
     if (!this.metadata.has(uid)) {
+      if (this.isInitialized === false) {
+        throw new Error(
+          `Model ${uid} not found: the database is not initialized yet. ` +
+            'Strapi initializes it when the bootstrap phase starts: query models from a bootstrap function or later, not from a register function.'
+        );
+      }
+
       throw new Error(`Model ${uid} not found`);
     }
 
@@ -478,6 +589,7 @@ class Database {
         this.logger.warn('Closing the database connection with transaction hooks still running');
       }
       await this.connection.destroy();
+      explainQueriesAfterDestroy(this.connection.client);
     } catch (error) {
       failedToClose = true;
       closeError = error;

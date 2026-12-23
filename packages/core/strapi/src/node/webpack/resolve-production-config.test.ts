@@ -230,6 +230,22 @@ describe('Webpack admin configuration', () => {
     }
   );
 
+  it('resolves @strapi/admin to one copy for every plugin (#27933)', async () => {
+    const context = createContext({ minify: true, sourcemap: false });
+    const production = (await resolveProductionConfig(context)).resolve?.alias;
+    const development = (await resolveDevelopmentConfig(context)).resolve?.alias;
+
+    expect(production).toMatchObject({
+      '@strapi/admin/strapi-admin$': expect.stringMatching(/dist[\\/]admin[\\/]index\.mjs$/),
+      '@strapi/admin/strapi-admin/ee$': expect.stringMatching(/dist[\\/]admin[\\/]ee\.mjs$/),
+    });
+
+    // In the monorepo, the sources replace every entry of the built copy
+    expect(development).not.toHaveProperty(['@strapi/admin/strapi-admin$']);
+    expect(development).not.toHaveProperty(['@strapi/admin/strapi-admin/ee$']);
+    expect(development).toHaveProperty(['@strapi/admin/strapi-admin']);
+  });
+
   // The Content-Type Builder bundles micromatch, whose picomatch reads `process.platform` on load.
   it('bundles micromatch so it runs without a `process` global', async () => {
     const config = await resolveProductionConfig(createContext({ minify: true, sourcemap: false }));

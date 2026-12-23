@@ -81,12 +81,14 @@ export const HANDLERS: HttpHandler[] = [
           id: 1,
           color: '#4945FF',
           name: 'Stage 1',
+          canTransitionTo: true,
         },
 
         {
           id: 2,
           color: '#4945FF',
           name: 'Stage 2',
+          canTransitionTo: true,
         },
       ],
       meta: {

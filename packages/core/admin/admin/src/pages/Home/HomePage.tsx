@@ -35,6 +35,7 @@ import {
 import {
   hideAuditLogsWidgetWhenDisabled,
   hideDeployNowWidgetInProduction,
+  hideWidgetsForMissingRoles,
 } from '../../utils/widgetVisibility';
 
 import { AddWidgetModal } from './components/AddWidgetModal';
@@ -114,13 +115,19 @@ const HomePageCE = () => {
   const getAllWidgets = useStrapiApp('UnstableHomepageCe', (state) => state.widgets.getAll);
   const currentEnvironment = useAppInfo('HomePageCE', (state) => state.currentEnvironment);
   const { isDisabledByConfig: isAuditLogsDisabledByConfig } = useIsAuditLogsDisabledByConfig();
+  const userRoles = user?.roles;
+  // Widgets hidden by role never reach the permission checks below, so a widget that declares
+  // both `roles` and `permissions` needs the user to pass both.
   const allWidgets = React.useMemo(
     () =>
-      hideAuditLogsWidgetWhenDisabled(
-        hideDeployNowWidgetInProduction(getAllWidgets(), currentEnvironment),
-        isAuditLogsDisabledByConfig
+      hideWidgetsForMissingRoles(
+        hideAuditLogsWidgetWhenDisabled(
+          hideDeployNowWidgetInProduction(getAllWidgets(), currentEnvironment),
+          isAuditLogsDisabledByConfig
+        ),
+        userRoles
       ),
-    [getAllWidgets, currentEnvironment, isAuditLogsDisabledByConfig]
+    [getAllWidgets, currentEnvironment, isAuditLogsDisabledByConfig, userRoles]
   );
   const checkUserHasPermissions = useAuth('WidgetRoot', (state) => state.checkUserHasPermissions);
   const { data: homepageLayout, isLoading: _isLoadingLayout } = useGetHomepageLayoutQuery();

@@ -39,4 +39,86 @@ describe('Users-Permissions service', () => {
       });
     });
   });
+
+  describe('getRoutes', () => {
+    const contentApiRoute = (path, handler) => ({
+      method: 'GET',
+      path,
+      handler,
+      info: { type: 'content-api' },
+    });
+
+    const createStrapi = ({ apis = {}, plugins = {} }) => ({
+      apis,
+      plugins,
+      config: { get: jest.fn(() => '/api') },
+    });
+
+    test('skips an API or plugin router object without routes', async () => {
+      const strapi = createStrapi({
+        apis: {
+          article: {
+            routes: {
+              article: { routes: [contentApiRoute('/articles', 'api::article.article.find')] },
+              empty: {},
+            },
+          },
+        },
+        plugins: {
+          'my-plugin': {
+            routes: {
+              'content-api': {
+                routes: [contentApiRoute('/things', 'plugin::my-plugin.thing.find')],
+              },
+              admin: {},
+            },
+          },
+          'other-plugin': { routes: { 'content-api': {} } },
+        },
+      });
+
+      const routes = await createUsersPermissionsService({ strapi }).getRoutes();
+
+      expect(routes).toEqual({
+        'api::article': [expect.objectContaining({ path: '/api/articles', method: 'GET' })],
+        'plugin::my-plugin': [expect.objectContaining({ path: '/api/my-plugin/things' })],
+      });
+    });
+
+    test('skips a route without info', async () => {
+      const strapi = createStrapi({
+        apis: {
+          article: {
+            routes: {
+              article: {
+                routes: [
+                  contentApiRoute('/articles', 'api::article.article.find'),
+                  { method: 'GET', path: '/late', handler: 'api::article.article.late' },
+                ],
+              },
+            },
+          },
+        },
+        plugins: {
+          'my-plugin': {
+            routes: {
+              'content-api': {
+                routes: [
+                  contentApiRoute('/things', 'plugin::my-plugin.thing.find'),
+                  { method: 'GET', path: '/late', handler: 'plugin::my-plugin.thing.late' },
+                ],
+              },
+            },
+          },
+        },
+      });
+
+      const routes = await createUsersPermissionsService({ strapi }).getRoutes();
+
+      expect(routes).toEqual({
+        'api::article': [expect.objectContaining({ path: '/api/articles' })],
+        'plugin::my-plugin': [expect.objectContaining({ path: '/api/my-plugin/things' })],
+      });
+    });
+  });
 });
