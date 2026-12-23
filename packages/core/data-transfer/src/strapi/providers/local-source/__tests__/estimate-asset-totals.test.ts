@@ -2,7 +2,6 @@ import { Readable } from 'stream';
 
 import * as assets from '../assets';
 import { estimateAssetTotals } from '../estimate-asset-totals';
-import { orderBy } from 'lodash';
 
 jest.mock('../assets', () => {
   const actual = jest.requireActual('../assets');
