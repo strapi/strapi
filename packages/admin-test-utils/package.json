@@ -81,7 +81,7 @@
     "@testing-library/react": "16.3.3",
     "jest-styled-components": "7.1.1",
     "react-query": "3.39.3",
-    "whatwg-fetch": "3.6.2"
+    "whatwg-fetch": "3.6.20"
   },
   "devDependencies": {
     "@reduxjs/toolkit": "1.9.7",
