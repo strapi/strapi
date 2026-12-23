@@ -77,15 +77,10 @@ const DocumentRBAC = ({ children, permissions, model }: DocumentRBACProps) => {
 
   const userPermissions = useAuth('DocumentRBAC', (state) => state.permissions);
 
-  const contentTypePermissions = React.useMemo(() => {
-    const contentTypePermissions = userPermissions.filter(
-      (permission) => permission.subject === contentTypeUid
-    );
-    return contentTypePermissions.reduce<Record<string, Permission[]>>((acc, permission) => {
-      const [action] = permission.action.split('.').slice(-1);
-      return { ...acc, [action]: [...(acc[action] ?? []), permission] };
-    }, {});
-  }, [contentTypeUid, userPermissions]);
+  const contentTypePermissions = React.useMemo(
+    () => userPermissions.filter((permission) => permission.subject === contentTypeUid),
+    [contentTypeUid, userPermissions]
+  );
 
   const { isLoading, allowedActions } = useRBAC(
     contentTypePermissions,
@@ -96,17 +91,28 @@ const DocumentRBAC = ({ children, permissions, model }: DocumentRBACProps) => {
     rawQuery
   );
 
+  /**
+   * `contentTypePermissions` is a flat list, so we select the permissions of a given action
+   * (e.g. `plugin::content-manager.explorer.create` -> `create`) by the last segment of their action.
+   */
+  const getPermissionsByAction = (action: string) =>
+    contentTypePermissions.filter(
+      (permission) => permission.action.split('.').slice(-1)[0] === action
+    );
+
   const canCreateFields =
     !isLoading && allowedActions.canCreate
-      ? extractAndDedupeFields(contentTypePermissions.create)
+      ? extractAndDedupeFields(getPermissionsByAction('create'))
       : [];
 
   const canReadFields =
-    !isLoading && allowedActions.canRead ? extractAndDedupeFields(contentTypePermissions.read) : [];
+    !isLoading && allowedActions.canRead
+      ? extractAndDedupeFields(getPermissionsByAction('read'))
+      : [];
 
   const canUpdateFields =
     !isLoading && allowedActions.canUpdate
-      ? extractAndDedupeFields(contentTypePermissions.update)
+      ? extractAndDedupeFields(getPermissionsByAction('update'))
       : [];
 
   /**

@@ -54,7 +54,7 @@ const ListPage = () => {
   const {
     isLoading: isLoadingForPermissions,
     allowedActions: { canCreate, canDelete, canRead, canUpdate },
-  } = useRBAC(permissions.settings?.roles);
+  } = useRBAC(Object.values(permissions.settings?.roles ?? {}).flat());
 
   const headers = useSettingsListHeaders('roles', TABLE_HEADERS);
   const { filters: filterOptions, toolbarFilters } = useSettingsListFilters(
