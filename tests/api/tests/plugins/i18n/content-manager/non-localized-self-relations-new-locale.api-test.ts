@@ -329,7 +329,7 @@ describe('i18n - Self-relation in a non-localized component copied to a new loca
       const entry = await read(documentId, locale, 'draft');
 
       expect(entry?.zone.map(({ label, page }) => [label, page?.id])).toEqual([
-        ['linked', entry.id],
+        ['linked', entry?.id],
         ['empty', undefined],
       ]);
     }
