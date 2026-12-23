@@ -1,6 +1,6 @@
 import { errors } from '@strapi/utils';
 
-import type { Data } from '@strapi/types';
+import type { Data, UID } from '@strapi/types';
 
 type SortOrder = 'ASC' | 'DESC';
 
@@ -86,9 +86,13 @@ export interface File {
     | {
         thumbnail: {
           url: string;
+          width?: number;
+          height?: number;
         };
         small?: {
           url: string;
+          width?: number;
+          height?: number;
         };
       }
     | null;
@@ -189,6 +193,103 @@ export declare namespace GetFile {
   export interface Response {
     data: File;
     error?: errors.ApplicationError | errors.NotFoundError;
+  }
+}
+
+export type ReferenceStatus = 'published' | 'modified' | 'draft';
+
+/**
+ * A document that uses an asset. `versions` has one item per locale using the asset; `locale` is
+ * `null` for content types that are not localized.
+ */
+export interface FileReference {
+  documentId: Data.DocumentID;
+  contentType: { uid: UID.ContentType; displayName: string };
+  title: string | null;
+  status: ReferenceStatus;
+  /**
+   * Whether the asset sits in a required media field (direct, or in a component or a dynamic
+   * zone) of a version the user can read, draft or published, in any locale. It flags a field
+   * that may be left empty without the asset, so a document that only exists as a draft counts,
+   * and so does a multiple media field that would keep other assets.
+   */
+  requiredField: boolean;
+  versions: { locale: string | null; status: ReferenceStatus }[];
+}
+
+/**
+ * GET /upload/files/:id/references - Get the documents that use a file
+ */
+export declare namespace GetFileReferences {
+  export interface Request {
+    params: { id: Data.ID };
+    query: {
+      page?: number;
+      pageSize?: number;
+      status?: ReferenceStatus;
+      search?: string;
+    };
+  }
+
+  export interface Response {
+    data: FileReference[];
+    meta: {
+      pagination: Pagination;
+      /** Computed before `status` and `search`: published + modified + draft + hidden = total */
+      counts: Record<'total' | ReferenceStatus | 'hidden', number>;
+    };
+    error?: errors.ApplicationError | errors.NotFoundError | errors.ForbiddenError;
+  }
+}
+
+/** A file and the number of documents that use it; `0` when it is unused */
+export interface FileUsageCount {
+  id: Data.ID;
+  name: string;
+  documents: number;
+}
+
+/**
+ * POST /upload/files/usage-count - Count the documents that use a selection of files and folders
+ *
+ * Documents are counted once, whatever their versions and locales, and whatever the read
+ * permissions of the user. A folder counts the files of all its subfolders. A selection holding a
+ * file the user cannot read, directly or through a folder, is refused with a 403.
+ */
+export declare namespace GetFilesUsageCount {
+  export interface Request {
+    body: {
+      /** At most 5000; numeric strings are accepted */
+      fileIds?: Data.ID[];
+      /** At most 500; numeric strings are accepted */
+      folderIds?: Data.ID[];
+    };
+  }
+
+  export interface Response {
+    data: {
+      /** The selected files, in the order of the request */
+      files: FileUsageCount[];
+      /** The selected folders, in the order of the request */
+      folders: {
+        id: Data.ID;
+        /** The files inside, subfolders included */
+        assets: number;
+        /** The unique documents using a file inside */
+        documents: number;
+        /** The files inside that are used */
+        usedFiles: FileUsageCount[];
+      }[];
+    };
+    meta: {
+      /**
+       * `assets` and `usedAssets` count each file of the selection once, and `total` each
+       * document once. `published` and `requiredField` are not buckets of `total`: documents with
+       * a selected file in a published version, and in a required media field.
+       */
+      counts: Record<'assets' | 'usedAssets' | 'total' | 'published' | 'requiredField', number>;
+    };
+    error?: errors.ApplicationError | errors.ValidationError | errors.ForbiddenError;
   }
 }
 

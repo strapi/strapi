@@ -243,6 +243,45 @@ describe('history-version service', () => {
     });
   });
 
+  it('only forwards pagination from the request query to findPage', async () => {
+    findPageMock.mockClear();
+    findPageMock.mockResolvedValueOnce({
+      results: [],
+      pagination: { page: 2, pageSize: 5, pageCount: 0, total: 0 },
+    });
+
+    await historyService.findVersionsPage({
+      query: {
+        contentType: 'api::article.article' as UID.ContentType,
+        documentId: 'randomid',
+        page: 2,
+        pageSize: 5,
+        // Keys that could come from a client query and target the history version model
+        filters: { data: { $containsi: 'secret' } },
+        where: { data: { $containsi: 'secret' } },
+        orderBy: [{ data: 'asc' }],
+        select: ['data'],
+        populate: ['createdBy'],
+        offset: 3,
+      },
+      state: { userAbility: {} },
+    } as any);
+
+    expect(findPageMock).toHaveBeenCalledTimes(1);
+    const params = findPageMock.mock.calls[0][0];
+
+    expect(Object.keys(params).sort()).toEqual(
+      ['orderBy', 'page', 'pageSize', 'select', 'where'].sort()
+    );
+    expect(params.page).toBe(2);
+    expect(params.pageSize).toBe(5);
+    expect(params.select).toEqual(['id']);
+    expect(params.orderBy).toEqual([{ createdAt: 'desc' }]);
+    expect(params.where).toEqual({
+      $and: [{ contentType: 'api::article.article' }, { relatedDocumentId: 'randomid' }],
+    });
+  });
+
   it('sorts the version ids only, then fetches the versions by id', async () => {
     findPageMock.mockResolvedValueOnce({
       results: [{ id: 2 }, { id: 1 }],

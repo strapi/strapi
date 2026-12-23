@@ -130,7 +130,7 @@ For a list of all available endpoints please refer to the [detailed backend desi
 
 ### Plugin information
 
-Other plugins can show their own components on the list and edit pages, with the injection zones of the `review-workflows` admin plugin, as in the Content Manager. The zones were added for Spaces and are not in the public documentation yet: treat them as unstable, their names and props may change.
+Other plugins can show their own components on the list and edit pages, with the injection zones of the `review-workflows` admin plugin, as in the Content Manager. The zones are in the public documentation (plugin admin injection zones).
 
 ```ts
 bootstrap(app) {

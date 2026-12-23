@@ -50,4 +50,24 @@ const getMonorepoAliases = ({ monorepo }: { monorepo?: StrapiMonorepo }) => {
   );
 };
 
-export { getMonorepoAliases, getMonorepoEeAdminSource };
+/**
+ * Adds the monorepo aliases to the base aliases. A base key for the same module, or for a subpath
+ * of it, is removed: it points at `dist`, and would load a second copy beside the sources.
+ */
+const mergeMonorepoAliases = <T>(
+  aliases: Record<string, T>,
+  monorepoAliases: Record<string, string>
+): Record<string, T | string> => {
+  const monorepoKeys = Object.keys(monorepoAliases);
+  const isReplaced = (key: string) => {
+    const request = key.replace(/\$$/, '');
+    return monorepoKeys.some((mod) => request === mod || request.startsWith(`${mod}/`));
+  };
+
+  return {
+    ...Object.fromEntries(Object.entries(aliases).filter(([key]) => !isReplaced(key))),
+    ...monorepoAliases,
+  };
+};
+
+export { getMonorepoAliases, getMonorepoEeAdminSource, mergeMonorepoAliases };
