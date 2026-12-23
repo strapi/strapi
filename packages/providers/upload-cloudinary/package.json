@@ -49,7 +49,7 @@
   },
   "dependencies": {
     "@strapi/utils": "5.68.0",
-    "cloudinary": "^2.7.0",
+    "cloudinary": "^2.12.0",
     "into-stream": "^5.1.0"
   },
   "devDependencies": {

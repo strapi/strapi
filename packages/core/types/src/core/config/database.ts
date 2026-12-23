@@ -64,6 +64,20 @@ export interface Database<TClient extends Database.ClientKind = Database.ClientK
     runMigrations?: boolean;
     useTypescriptMigrations?: boolean;
     /**
+     * Enable a distributed database lock around schema sync and migrations so concurrent Strapi
+     * instances serialize startup migrations. Disabled by default (`false`).
+     *
+     * Pass `true` to enable with defaults, or an object to configure `enabled`, `allowUnlocked`,
+     * and `timeoutMs`.
+     */
+    migrationLock?:
+      | boolean
+      | {
+          enabled?: boolean;
+          allowUnlocked?: boolean;
+          timeoutMs?: number;
+        };
+    /**
      * Describe the pool on connection pool timeouts. Defaults to true. Must be a boolean (for
      * example `env.bool('DATABASE_POOL_TIMEOUT_DIAGNOSTICS', true)`): a string is not read as false.
      */
