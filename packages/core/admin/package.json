@@ -1,6 +1,6 @@
 {
   "name": "@strapi/admin",
-  "version": "5.67.0",
+  "version": "5.68.0",
   "description": "Strapi Admin",
   "homepage": "https://strapi.io",
   "bugs": {
@@ -91,10 +91,10 @@
     "@reduxjs/toolkit": "1.9.7",
     "@strapi/design-system": "2.7.0",
     "@strapi/icons": "2.7.0",
-    "@strapi/permissions": "5.67.0",
-    "@strapi/types": "5.67.0",
-    "@strapi/typescript-utils": "5.67.0",
-    "@strapi/utils": "5.67.0",
+    "@strapi/permissions": "5.68.0",
+    "@strapi/types": "5.68.0",
+    "@strapi/typescript-utils": "5.68.0",
+    "@strapi/utils": "5.68.0",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
     "@testing-library/user-event": "14.6.15",
@@ -140,8 +140,8 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@strapi/admin-test-utils": "5.67.0",
-    "@strapi/data-transfer": "5.67.0",
+    "@strapi/admin-test-utils": "5.68.0",
+    "@strapi/data-transfer": "5.68.0",
     "@testing-library/jest-dom": "6.9.1",
     "@types/codemirror5": "npm:@types/codemirror@^5.60.15",
     "@types/fs-extra": "11.0.4",
@@ -166,10 +166,10 @@
     "react-dom": "18.3.1",
     "react-router-dom": "6.30.6",
     "styled-components": "6.4.1",
-    "unit-test-utils": "5.67.0",
+    "unit-test-utils": "5.68.0",
     "vite": "6.4.6",
     "vitest": "catalog:",
-    "vitest-config": "5.67.0"
+    "vitest-config": "5.68.0"
   },
   "peerDependencies": {
     "@strapi/data-transfer": "^5.0.0",
