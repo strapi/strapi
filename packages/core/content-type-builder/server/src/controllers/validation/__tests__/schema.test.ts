@@ -216,7 +216,6 @@ describe('Schema', () => {
         ['an empty name', { oldName: '', newName: 'heading' }],
         ['a name longer than 64 characters', { oldName: 'title', newName: 'a'.repeat(65) }],
         ['a reserved name', { oldName: 'title', newName: 'id' }],
-
         ['a reserved old name', { oldName: 'documentId', newName: 'heading' }],
         ['a hop that does not change the name', { oldName: 'title', newName: 'title' }],
       ])('rejects %s', (_label, hop) => {
@@ -683,22 +682,87 @@ describe('Schema', () => {
         ],
       },
     });
+    let previousStrapi: unknown;
+
+    beforeEach(() => {
+      previousStrapi = (global as any).strapi;
+      (global as any).strapi = {
+        plugins: {},
+        contentTypes: {
+          'api::blog.blog': {
+            uid: 'api::blog.blog',
+            options: { draftAndPublish: false },
+            attributes: {
+              title: { type: 'string' },
+            },
+          },
+          'api::tag.tag': {
+            uid: 'api::tag.tag',
+            options: { draftAndPublish: true },
+            attributes: {
+              name: { type: 'string' },
+            },
+          },
+        },
+        components: {
+          'default.hero': {
+            uid: 'default.hero',
+            attributes: {
+              title: { type: 'string' },
+            },
+          },
+        },
+      };
+    });
+
+    afterEach(() => {
+      if (previousStrapi !== undefined) {
+        (global as any).strapi = previousStrapi;
+      }
+    });
 
     test('allows creating a status attribute when draftAndPublish is false', () => {
       expect(() => validateUpdateSchema(createContentTypePayload(false))).not.toThrow();
     });
 
-    test('rejects creating a status attribute when draftAndPublish is true', () => {
-      expect(() => validateUpdateSchema(createContentTypePayload(true))).toThrow(/status/);
+    test('rejects creating a status attribute when draftAndPublish is true with reserved-name error', () => {
+      expect(() => validateUpdateSchema(createContentTypePayload(true))).toThrow(
+        /Attribute name is reserved/
+      );
     });
 
-    const renameAttributePayload = (draftAndPublish: boolean) => ({
+    test('rejects adding a status attribute to an existing draftAndPublish type with reserved-name error', () => {
+      expect(() =>
+        validateUpdateSchema({
+          data: {
+            contentTypes: [
+              {
+                action: 'update',
+                uid: 'api::tag.tag',
+                displayName: 'Tag',
+                kind: 'collectionType',
+                draftAndPublish: true,
+                attributes: [
+                  {
+                    action: 'create',
+                    name: 'status',
+                    properties: { type: 'string' },
+                  },
+                ],
+              },
+            ],
+          },
+        })
+      ).toThrow(/Attribute name is reserved/);
+    });
+
+    const renameAttributePayload = (draftAndPublish: boolean, uid = 'api::blog.blog') => ({
       data: {
         contentTypes: [
           {
             action: 'update',
-            uid: 'api::blog.blog',
-            displayName: 'Blog',
+            uid,
+            displayName: uid === 'api::tag.tag' ? 'Tag' : 'Blog',
             kind: 'collectionType',
             draftAndPublish,
             renames: [{ oldName: 'title', newName: 'status' }],
@@ -721,7 +785,62 @@ describe('Schema', () => {
     });
 
     test('rejects renaming an attribute to status when draftAndPublish is true', () => {
-      expect(() => validateUpdateSchema(renameAttributePayload(true))).toThrow(/status/);
+      expect(() => validateUpdateSchema(renameAttributePayload(true))).toThrow(
+        /Attribute name is reserved/
+      );
+    });
+
+    test('rejects renaming an attribute to status on an existing draftAndPublish type with reserved-name error', () => {
+      expect(() => validateUpdateSchema(renameAttributePayload(true, 'api::tag.tag'))).toThrow(
+        /Attribute name is reserved/
+      );
+    });
+
+    test('still rejects creating or renaming a component attribute to status', () => {
+      expect(() =>
+        validateUpdateSchema({
+          data: {
+            components: [
+              {
+                action: 'create',
+                uid: 'default.card',
+                category: 'default',
+                displayName: 'Card',
+                attributes: [
+                  {
+                    action: 'create',
+                    name: 'status',
+                    properties: { type: 'string' },
+                  },
+                ],
+              },
+            ],
+          },
+        })
+      ).toThrow(/Attribute name is reserved/);
+
+      expect(() =>
+        validateUpdateSchema({
+          data: {
+            components: [
+              {
+                action: 'update',
+                uid: 'default.hero',
+                category: 'default',
+                displayName: 'Hero',
+                renames: [{ oldName: 'title', newName: 'status' }],
+                attributes: [
+                  {
+                    action: 'update',
+                    name: 'status',
+                    properties: { type: 'string' },
+                  },
+                ],
+              },
+            ],
+          },
+        })
+      ).toThrow(/Attribute name is reserved/);
     });
   });
 });

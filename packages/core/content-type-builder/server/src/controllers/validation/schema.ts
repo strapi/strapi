@@ -127,6 +127,10 @@ const getEffectiveAttributeNames = (contentType: ContentTypeSchemaAction): strin
   return [...names];
 };
 
+const isDraftAndPublishOnlyReservedName = (name: string) =>
+  isReservedAttributeName(name) &&
+  !contentTypes.isReservedAttributeName(name, { draftAndPublish: false });
+
 export const verifyDraftAndPublishReservedAttributes: SuperRefinement<ContentTypeSchemaAction> = (
   contentType,
   ctx
@@ -145,6 +149,53 @@ export const verifyDraftAndPublishReservedAttributes: SuperRefinement<ContentTyp
       message: contentTypes.getDraftAndPublishEnableBlockedMessage(reservedAttributeNames),
       path: ['draftAndPublish'],
     });
+  }
+};
+
+const verifyContentTypeDraftAndPublish: SuperRefinement<ContentTypeSchemaAction> = (
+  contentType,
+  ctx
+) => {
+  if (contentType.action === 'delete') {
+    return;
+  }
+
+  const existingDraftAndPublish =
+    contentType.action === 'update' && typeof strapi !== 'undefined'
+      ? Boolean(strapi?.contentTypes?.[contentType.uid]?.options?.draftAndPublish)
+      : false;
+  const isDraftAndPublishEnabled = contentType.draftAndPublish ?? existingDraftAndPublish;
+
+  let hasMutationIssue = false;
+
+  if (isDraftAndPublishEnabled) {
+    (contentType.attributes ?? []).forEach((attr, index) => {
+      if (attr.action === 'create' && isDraftAndPublishOnlyReservedName(attr.name)) {
+        hasMutationIssue = true;
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Attribute name is reserved',
+          path: ['attributes', index, 'name'],
+        });
+      }
+    });
+
+    if (contentType.action === 'update') {
+      (contentType.renames ?? []).forEach((hop, index) => {
+        if (isDraftAndPublishOnlyReservedName(hop.newName)) {
+          hasMutationIssue = true;
+          ctx.addIssue({
+            code: 'custom',
+            message: 'Attribute name is reserved',
+            path: ['renames', index, 'newName'],
+          });
+        }
+      });
+    }
+  }
+
+  if (!hasMutationIssue) {
+    verifyDraftAndPublishReservedAttributes(contentType, ctx);
   }
 };
 
@@ -901,7 +952,7 @@ const schemaSchema = z.object({
           deleteContentTypeSchema,
         ])
         .superRefine(verifySingularAndPluralNames)
-        .superRefine(verifyDraftAndPublishReservedAttributes)
+        .superRefine(verifyContentTypeDraftAndPublish)
     )
     .optional()
     .default([]),
