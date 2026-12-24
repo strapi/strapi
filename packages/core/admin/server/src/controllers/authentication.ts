@@ -62,6 +62,25 @@ const issueAdminSession = async (...args: Parameters<typeof issueSession>): Prom
   }
 };
 
+/** The 403 `MFA_LOCKED` refusal, emitted as `admin.auth.error` before it is thrown. */
+const throwMfaLocked = (user: AdminUser): never => {
+  // `PolicyError`: the authorize middleware turns other 403s into a bare `ctx.forbidden()`
+  const error = new errors.PolicyError(
+    'This account is locked because two-factor authentication was not set up in time. Ask an administrator to unlock it.',
+    { code: MFA_ERROR_CODES.LOCKED }
+  );
+  emitLoginFailure(
+    { strapi },
+    {
+      error,
+      provider: 'local',
+      reason: 'mfa_locked',
+      ...(user.email ? { user: { id: user.id, email: user.email } } : {}),
+    }
+  );
+  throw error;
+};
+
 /** Throws 403 `MFA_LOCKED` on refusal, after `admin.auth.error`; else the grace deadline options. */
 const enforceMfaOrThrow = async (
   user: AdminUser
@@ -69,21 +88,7 @@ const enforceMfaOrThrow = async (
   const result = await getService('mfa').enforce(user);
 
   if (result.outcome === 'refused') {
-    // `PolicyError`: the authorize middleware turns other 403s into a bare `ctx.forbidden()`
-    const error = new errors.PolicyError(
-      'This account is locked because two-factor authentication was not set up in time. Ask an administrator to unlock it.',
-      { code: MFA_ERROR_CODES.LOCKED }
-    );
-    emitLoginFailure(
-      { strapi },
-      {
-        error,
-        provider: 'local',
-        reason: 'mfa_locked',
-        ...(user.email ? { user: { id: user.id, email: user.email } } : {}),
-      }
-    );
-    throw error;
+    throwMfaLocked(user);
   }
 
   return result.outcome === 'grace' ? { mfaEnrolment: { graceUntil: result.graceUntil } } : {};
@@ -360,17 +365,26 @@ export default {
 
     await validateRegistrationInput(input);
 
-    // The checks of password login, run on the invited user before anything is saved, so a refusal
-    // leaves the invitation as it was. With the feature off there is nothing to check.
+    // The refusals of password login, checked on the invited user before anything is saved, so a
+    // refused registration leaves the invitation as it was. Read-only: enforcement itself runs
+    // once the user is saved, below. With the feature off there is nothing to check.
     const mfa = getService('mfa');
-    let sessionOptions: { mfaEnrolment?: { graceUntil: Date } } = {};
     if (mfa.isEnabled()) {
       const invited = await getService('user').findByRegistrationToken(input.registrationToken);
 
       // An unknown or expired token is refused by `register` below, as before.
       if (invited) {
-        // Enforcement first, as on password login: a locked account is refused.
-        sessionOptions = await enforceMfaOrThrow(invited);
+        // The requirement is judged as if the password were already set: registering saves one,
+        // and the account is required from then on. An expired grace period counts, as the
+        // session below would lock it.
+        if (
+          await mfa.wouldRefuseSession(invited.id, {
+            countExpiredGrace: true,
+            assumeLocalPassword: true,
+          })
+        ) {
+          throwMfaLocked(invited);
+        }
 
         // Password login answers an account with a second factor with a challenge, never a session.
         // An invitation carries no second factor to stage the registration behind, so it is refused.
@@ -383,6 +397,9 @@ export default {
     }
 
     const user = await getService('user').register(input);
+
+    // On the saved user, which now has its password, as before
+    const sessionOptions = await enforceMfaOrThrow(user);
 
     return issueAdminSession(ctx, user, sessionOptions);
   },

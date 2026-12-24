@@ -5045,6 +5045,33 @@ describe('mfa service: enforce', () => {
     });
   });
 
+  // What registering from an invitation checks before it saves anything
+  describe('wouldRefuseSession', () => {
+    test('counts an expired grace period only when asked to, and writes nothing', async () => {
+      const { service, users } = setup({ user: { mfaGraceUntil: new Date(0) } });
+
+      await expect(service.wouldRefuseSession(1)).resolves.toBe(false);
+      await expect(service.wouldRefuseSession(1, { countExpiredGrace: true })).resolves.toBe(true);
+      expect(users.get('1')!.mfaLockedAt).toBeFalsy();
+    });
+
+    test('does not count a grace period that is still running', async () => {
+      const { service } = setup({ user: { mfaGraceUntil: new Date(Date.now() + 60_000) } });
+
+      await expect(service.wouldRefuseSession(1, { countExpiredGrace: true })).resolves.toBe(false);
+    });
+
+    test('judges an account with no local password as required when asked to', async () => {
+      const { service, users } = setup({ user: { password: null, mfaLockedAt: new Date() } });
+
+      await expect(service.wouldRefuseSession(1)).resolves.toBe(false);
+      await expect(service.wouldRefuseSession(1, { assumeLocalPassword: true })).resolves.toBe(
+        true
+      );
+      expect(users.get('1')!.mfaLockedAt).not.toBeNull();
+    });
+  });
+
   // `disable` records a notice, so it must not delete the notice rows. Deleting the *user* is
   // the one caller that wants them gone: left behind they outlive the account, keyed to a
   // `userId` that no longer resolves and carrying the device names parsed from that person's

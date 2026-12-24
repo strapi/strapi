@@ -589,6 +589,8 @@ describe('authentication controller', () => {
         expect(findByRegistrationToken).not.toHaveBeenCalled();
         expect(isEnrolled).not.toHaveBeenCalled();
         expect(register).toHaveBeenCalledWith(input);
+        // As before the two-factor checks: enforcement on the saved user, a no-op with it off
+        expect(enforce).toHaveBeenCalledWith({ ...invited, isActive: true });
         expect(generateRefreshToken).toHaveBeenCalled();
       });
 
@@ -596,6 +598,7 @@ describe('authentication controller', () => {
         const { register, generateRefreshToken } = buildRegisterStrapi({
           isEnabled: () => true,
           isEnrolled: vi.fn(() => Promise.resolve(true)),
+          wouldRefuseSession: vi.fn(() => Promise.resolve(false)),
         });
         const { ctx } = buildCtx(input);
 
@@ -609,10 +612,13 @@ describe('authentication controller', () => {
 
       test('a locked invited account is refused with MFA_LOCKED and nothing is saved', async () => {
         const isEnrolled = vi.fn(() => Promise.resolve(false));
+        const wouldRefuseSession = vi.fn(() => Promise.resolve(true));
+        const enforce = vi.fn();
         const { register, generateRefreshToken } = buildRegisterStrapi({
           isEnabled: () => true,
           isEnrolled,
-          enforce: vi.fn(() => Promise.resolve({ outcome: 'refused' })),
+          wouldRefuseSession,
+          enforce,
         });
         const { ctx } = buildCtx(input);
 
@@ -620,17 +626,24 @@ describe('authentication controller', () => {
           details: { code: 'MFA_LOCKED' },
         });
 
+        // Judged as once registered, and read-only: enforcement itself never ran
+        expect(wouldRefuseSession).toHaveBeenCalledWith(invited.id, {
+          countExpiredGrace: true,
+          assumeLocalPassword: true,
+        });
+        expect(enforce).not.toHaveBeenCalled();
         expect(isEnrolled).not.toHaveBeenCalled();
         expect(register).not.toHaveBeenCalled();
         expect(generateRefreshToken).not.toHaveBeenCalled();
       });
 
-      test('a graced invited account registers, then gets a session that carries the deadline', async () => {
+      test('enforcement runs on the saved user, and its grace deadline reaches the session', async () => {
         const graceUntil = new Date('2026-09-11T10:00:00.000Z');
         const enforce = vi.fn(() => Promise.resolve({ outcome: 'grace', graceUntil }));
         const { findByRegistrationToken, register } = buildRegisterStrapi({
           isEnabled: () => true,
           isEnrolled: vi.fn(() => Promise.resolve(false)),
+          wouldRefuseSession: vi.fn(() => Promise.resolve(false)),
           enforce,
         });
         const { ctx } = buildCtx(input);
@@ -638,9 +651,9 @@ describe('authentication controller', () => {
         await authenticationController.register(ctx);
 
         expect(findByRegistrationToken).toHaveBeenCalledWith('invitation-token');
-        expect(enforce).toHaveBeenCalledWith(invited);
-        expect(enforce.mock.invocationCallOrder[0]).toBeLessThan(
-          register.mock.invocationCallOrder[0]
+        expect(enforce).toHaveBeenCalledWith({ ...invited, isActive: true });
+        expect(register.mock.invocationCallOrder[0]).toBeLessThan(
+          enforce.mock.invocationCallOrder[0]
         );
         expect(ctx.body.data).toEqual(
           expect.objectContaining({
@@ -652,8 +665,10 @@ describe('authentication controller', () => {
 
       test('an unknown token is left to register, which refuses it as before', async () => {
         const enforce = vi.fn();
+        const wouldRefuseSession = vi.fn();
         const { findByRegistrationToken, register } = buildRegisterStrapi({
           isEnabled: () => true,
+          wouldRefuseSession,
           enforce,
         });
         findByRegistrationToken.mockResolvedValue(null as never);
@@ -663,6 +678,7 @@ describe('authentication controller', () => {
         await expect(authenticationController.register(ctx)).rejects.toThrow(
           'Invalid registration info'
         );
+        expect(wouldRefuseSession).not.toHaveBeenCalled();
         expect(enforce).not.toHaveBeenCalled();
       });
     });

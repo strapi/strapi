@@ -197,6 +197,7 @@ const createMfaService = (serviceDeps: MfaServiceDeps) => {
     exemptRoleIds: requirement.exemptRoleIds,
     enforce: enforcement.enforce,
     isLocked: enforcement.isLocked,
+    wouldRefuseSession: enforcement.wouldRefuseSession,
     clearGraceIfStale: enforcement.clearGraceIfStale,
     syncFeatureState: enforcement.syncFeatureState,
     unlock: enforcement.unlock,

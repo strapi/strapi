@@ -39,18 +39,29 @@ export const createMfaEnforcement = (
     Pick<MfaSessions, 'invalidateAllSessions'>
 ) => {
   /**
-   * Whether the account is locked out for missing its enrolment deadline, decided as password login
-   * decides it (`evaluateEnforcement`): a stored lock counts only while enforcement is on, the
-   * account is still required and it has no usable factor. Read-only: it stamps and clears nothing.
-   * An admin API token the account owns is refused while this holds. False without a query while
-   * the feature is off (flag or kill switch), and a single query for an account with no lock.
+   * Whether `enforce` would refuse the account's next session, decided as it decides it but
+   * read-only: it stamps and clears nothing. A stored lock counts only while enforcement is on, the
+   * account is still required and it has no usable factor; with `countExpiredGrace`, so does a
+   * grace period that has run out, which `enforce` would turn into a lock.
+   *
+   * `assumeLocalPassword` judges the requirement as if the account had a local password: an invited
+   * user has none until registering saves one, and is required from then on.
    */
-  const isLocked = async (userId: Data.ID): Promise<boolean> => {
+  const wouldRefuseSession = async (
+    userId: Data.ID,
+    {
+      countExpiredGrace = false,
+      assumeLocalPassword = false,
+    }: { countExpiredGrace?: boolean; assumeLocalPassword?: boolean } = {}
+  ): Promise<boolean> => {
     if (!isEnabled()) {
       return false;
     }
     const state = await findState(String(userId));
-    if (!state?.lockedAt) {
+    const graceUntil = state?.graceUntil;
+    const graceExpired =
+      countExpiredGrace && graceUntil != null && new Date(graceUntil) <= new Date();
+    if (!state?.lockedAt && !graceExpired) {
       return false;
     }
     const enforcement = await readMfaEnforcement(strapi);
@@ -61,11 +72,25 @@ export const createMfaEnforcement = (
       where: { id: userId },
       populate: ['roles'],
     })) as AdminUserRow | null;
-    if (!row || !(await isMfaRequiredFor(row, enforcement))) {
+    if (!row) {
+      return false;
+    }
+    // Only the presence of a password is read by the requirement, never its value
+    const judged = assumeLocalPassword && !row.password ? { ...row, password: 'set' } : row;
+    if (!(await isMfaRequiredFor(judged, enforcement))) {
       return false;
     }
     return !(await hasUsableFactor(String(userId)));
   };
+
+  /**
+   * Whether the account is locked out for missing its enrolment deadline, decided as password login
+   * decides it (`evaluateEnforcement`): a stored lock counts only while enforcement is on, the
+   * account is still required and it has no usable factor. Read-only: it stamps and clears nothing.
+   * An admin API token the account owns is refused while this holds. False without a query while
+   * the feature is off (flag or kill switch), and a single query for an account with no lock.
+   */
+  const isLocked = (userId: Data.ID): Promise<boolean> => wouldRefuseSession(userId);
 
   const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -262,6 +287,7 @@ export const createMfaEnforcement = (
 
   return {
     isLocked,
+    wouldRefuseSession,
     clearGraceIfStale,
     syncFeatureState,
     clearEnforcementStamps,
