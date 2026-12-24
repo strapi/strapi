@@ -24,7 +24,12 @@ const urlRegex =
 const webhookValidator = yup
   .object({
     name: yup.string().max(constants.WEBHOOK_NAME_MAX_LENGTH).required(),
-    url: yup.string().matches(urlRegex, 'url must be a valid URL').required(),
+    url: yup
+      .string()
+      .matches(urlRegex, 'url must be a valid URL')
+      .required()
+      // The regex accepts some URLs that can't be parsed, such as one with a port above 65535
+      .test('is-parsable-url', 'url must be a valid URL', (url) => !url || URL.canParse(url)),
     headers: yup.lazy((data) => {
       if (typeof data !== 'object') {
         return yup.object().required();

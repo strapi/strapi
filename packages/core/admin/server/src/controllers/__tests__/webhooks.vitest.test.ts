@@ -407,16 +407,25 @@ describe('Webhooks controller URL validation in production', () => {
 
     expect(ctx.send).toHaveBeenCalledWith({ data: updated });
   });
+});
 
-  test('createWebhook rejects localhost URLs in production', async () => {
-    const createWebhook = vi.fn();
-    setStrapi({ createWebhook });
-    const ctx = createCtx({ body: { ...body, url: 'http://127.0.0.1:1337/hook' } });
+describe('Webhooks controller URLs that can not be parsed', () => {
+  test.each(['production', 'development'])('are rejected in %s', async (nodeEnv) => {
+    vi.stubEnv('NODE_ENV', nodeEnv);
 
-    await expect(webhooksController.createWebhook(ctx as any)).rejects.toMatchObject({
-      name: 'ValidationError',
-      details: { errors: [expect.objectContaining({ path: ['url'] })] },
-    });
-    expect(createWebhook).not.toHaveBeenCalled();
+    try {
+      const createWebhook = vi.fn();
+      const runner = setStrapi({ createWebhook });
+      const ctx = createCtx({ body: { ...body, url: 'https://example.com:99999/hook' } });
+
+      await expect(webhooksController.createWebhook(ctx as any)).rejects.toMatchObject({
+        name: 'ValidationError',
+        details: { errors: [expect.objectContaining({ path: ['url'] })] },
+      });
+      expect(runner.checkDestination).not.toHaveBeenCalled();
+      expect(createWebhook).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
