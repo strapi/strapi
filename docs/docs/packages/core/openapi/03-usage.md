@@ -42,6 +42,14 @@ const { document, durationMs } = generate(strapi, { type: 'content-api' });
 
 ---
 
+## `OPENAPI_SCHEMA_CONVERSION_OPTIONS`
+
+The options `generate` passes to `z.toJSONSchema` when it converts a route's zod schemas: `{ target: 'draft-2020-12', io: 'output' }`. OpenAPI 3.1 uses the JSON Schema 2020-12 dialect.
+
+`factories.createRoute` in `@strapi/core` converts each request schema with the same options when it creates the route, so a schema that cannot be documented throws there and not at generation.
+
+---
+
 ## CLI
 
 An experimental CLI wrapper is available in `@strapi/strapi`:

@@ -69,6 +69,8 @@ Earlier versions deep-copied every level, so a visitor that wrote into its `valu
 
 `sanitize.createAPISanitizers` and `validate.createAPIValidators` build the Content API input, output and query checks from `traverseEntity` visitors. The `sanitize` visitors (`remove-*`) drop what is not allowed. The `validate` visitors (`throw-*`) throw a `ValidationError` instead. `@strapi/core` creates both in its `content-api` service.
 
+When a caller passes `route`, the helpers also accept the extra query keys and JSON root body keys of `route.request` and parse each one with its zod schema ([`content-api-route-params.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/utils/src/content-api-route-params.ts)). They parse each key asynchronously when its schema can, so an asynchronous refinement runs. `markRequestAsParsed` records on the route of the current request that its `request` schemas already parsed it, with the JSON body schema only when it parsed the request body. The helpers then skip those keys, and accept in strict mode the keys of that JSON object schema, also inside `.optional()`, `.nullable()` or `.default()`. It is internal: `@strapi/core` calls it when the handler of a route created with `factories.createRoute` reads the parsed request (see [HTTP request path](../../../architecture/06-http-request-path.md#routes-created-with-factoriescreateroute)). [`route-params-characterization.vitest.test.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/utils/src/__tests__/route-params-characterization.vitest.test.ts) pins the outcomes of the helpers for routes without this record against a file snapshot.
+
 ### Async helpers
 
 The `async` namespace has `pipe`, `map` and `reduce` for promises. See [Async utils](./async.md).
