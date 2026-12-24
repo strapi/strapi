@@ -1,6 +1,6 @@
-import { get, has, cloneDeep, pick } from 'lodash';
-import { errors, contentTypes as contentTypeUtils } from '@strapi/utils';
-import type { Struct } from '@strapi/types';
+import { castArray, get, has, cloneDeep, pick } from 'lodash';
+import { errors, contentTypes as contentTypeUtils, relations } from '@strapi/utils';
+import type { Data, Schema, Struct, UID } from '@strapi/types';
 import { getService } from '../utils';
 
 const {
@@ -155,23 +155,117 @@ const getLocalizedAttributes = (model: any) => {
 const isPresentObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/**
- * Fill non localized fields of an entry if there are nil
- * @param {Object} entry entry to fill
- * @param {Object} relatedEntry values used to fill
- * @param {Object} options
- * @param {Object} options.model corresponding model
- */
-const fillNonLocalizedAttributes = (entry: any, relatedEntry: any, { model }: any) => {
-  if (relatedEntry == null || entry == null) {
+type RelationLink = { id: Data.ID; documentId: Data.DocumentID };
+
+// `sentId` comes from the request: `String()` throws on some objects
+const isSameId = (sentId: unknown, id: unknown) =>
+  (typeof sentId === 'string' || typeof sentId === 'number') && String(sentId) === String(id);
+
+const isSameComponent = (component: Record<string, unknown>, related: Record<string, unknown>) =>
+  isSameId(component.id, related.id) && component.__component === related.__component;
+
+const isLinkTarget = (item: unknown, link: RelationLink) => {
+  if (!isPresentObject(item)) {
+    return item === link.documentId || isSameId(item, link.id);
+  }
+
+  return item.documentId ? item.documentId === link.documentId : isSameId(item.id, link.id);
+};
+
+const fillRelation = (
+  attribute: Schema.Attribute.Relation,
+  value: unknown,
+  links: RelationLink | RelationLink[],
+  { hasKnownId, versionLinks }: { hasKnownId: boolean; versionLinks: RelationLink[] }
+) => {
+  if (value === undefined) {
+    return links;
+  }
+
+  if (!isPresentObject(value) || 'set' in value || 'id' in value || 'documentId' in value) {
+    return value;
+  }
+
+  const connect = castArray(value.connect ?? []);
+  const disconnect = castArray(value.disconnect ?? []);
+
+  if (connect.length === 0 && disconnect.length === 0) {
+    return links;
+  }
+
+  const connectsAllLinks =
+    connect.length > 0 &&
+    (relations.isAnyToOne(attribute) || (!hasKnownId && disconnect.length === 0));
+
+  if (connectsAllLinks || relations.isPolymorphic(attribute)) {
+    return value;
+  }
+
+  // A document can be linked through several rows, and an item can hold the id of any of them
+  const changedDocuments = versionLinks
+    .filter((link) => [...connect, ...disconnect].some((item) => isLinkTarget(item, link)))
+    .map(({ documentId }) => documentId);
+  const keptLinks = castArray(links)
+    .filter(({ documentId }) => !changedDocuments.includes(documentId))
+    .map(({ id, documentId }) => ({ id, documentId }));
+
+  return { ...value, connect: [...keptLinks, ...connect] };
+};
+
+// List items are matched by id in every version, never by position
+const fillComponentRelations = (
+  attribute: Schema.Attribute.AnyAttribute,
+  value: unknown,
+  relatedValues: unknown[]
+) => {
+  if (attribute.type !== 'component' && attribute.type !== 'dynamiczone') {
     return;
   }
 
-  const modelDef = strapi.getModel(model);
-  if (!modelDef) {
-    return;
-  }
+  const isList = attribute.type === 'dynamiczone' || attribute.repeatable;
+  const relatedComponents = relatedValues.flat().filter(isPresentObject);
 
+  for (const component of castArray(value).filter(isPresentObject)) {
+    const matches = relatedComponents.filter((related) => isSameComponent(component, related));
+    const sources = isList ? matches : relatedValues;
+    const [source] = sources;
+
+    if (!isPresentObject(source)) {
+      continue;
+    }
+
+    const uid =
+      attribute.type === 'component'
+        ? attribute.component
+        : (component.__component as UID.Component);
+
+    for (const [name, nested] of Object.entries(strapi.getModel(uid).attributes)) {
+      if (nested.type !== 'relation') {
+        fillComponentRelations(
+          nested,
+          component[name],
+          sources.map((related) => get(related, name))
+        );
+      } else if (source[name] != null) {
+        component[name] = fillRelation(
+          nested,
+          component[name],
+          source[name] as RelationLink | RelationLink[],
+          {
+            hasKnownId: matches.length > 0,
+            versionLinks: sources.flatMap((related) => get(related, name) ?? []),
+          }
+        );
+      }
+    }
+  }
+};
+
+const fillUnsetAttributes = (
+  modelDef: Struct.ComponentSchema | Struct.ContentTypeSchema,
+  entry: any,
+  relatedEntry: any
+) => {
   const relatedEntryCopy = copyNonLocalizedAttributes(modelDef, relatedEntry);
 
   for (const [field, value] of Object.entries(relatedEntryCopy)) {
@@ -199,9 +293,42 @@ const fillNonLocalizedAttributes = (entry: any, relatedEntry: any, { model }: an
       isPresentObject(entry[field]) &&
       isPresentObject(value)
     ) {
-      fillNonLocalizedAttributes(entry[field], value, { model: attr.component });
+      fillUnsetAttributes(strapi.getModel(attr.component), entry[field], value);
     }
   }
+};
+
+/**
+ * Fill non localized fields of an entry if there are nil, and the relations of its components
+ * @param {Object} entry entry to fill
+ * @param {Object} relatedEntry values used to fill
+ * @param {Object} options
+ * @param {Object} options.model corresponding model
+ * @param {Object[]} [options.versions] every version of the document
+ */
+const fillNonLocalizedAttributes = (
+  entry: any,
+  relatedEntry: any,
+  { model, versions = [] }: { model: any; versions?: Record<string, unknown>[] }
+) => {
+  if (relatedEntry == null || entry == null) {
+    return;
+  }
+
+  const modelDef = strapi.getModel(model);
+  if (!modelDef) {
+    return;
+  }
+
+  for (const field of getNonLocalizedAttributes(modelDef)) {
+    fillComponentRelations(
+      modelDef.attributes[field],
+      entry[field],
+      [relatedEntry, ...versions].map((version) => version[field])
+    );
+  }
+
+  fillUnsetAttributes(modelDef, entry, relatedEntry);
 };
 
 /**
