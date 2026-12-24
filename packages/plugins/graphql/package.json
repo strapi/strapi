@@ -87,7 +87,7 @@
     "@types/node": "22.20.0",
     "cross-env": "^7.0.3",
     "eslint-config-custom": "5.67.0",
-    "koa": "2.16.4",
+    "koa": "3.3.1",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "react-router-dom": "6.30.6",
