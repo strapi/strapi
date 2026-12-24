@@ -77,7 +77,10 @@ interface SecuritySettingsFormProps {
 /** The server's role order must not read as an unsaved change. */
 const toFormValues = (settings: SecuritySettings): SecuritySettings => ({
   ...settings,
-  mfa: { ...settings.mfa, requiredRoles: [...settings.mfa.requiredRoles].sort() },
+  mfa: {
+    ...settings.mfa,
+    requiredRoles: [...settings.mfa.requiredRoles].sort((a, b) => a.localeCompare(b)),
+  },
 });
 
 /**

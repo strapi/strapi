@@ -52,13 +52,12 @@ export const createMfaNotices = ({
    */
   const pendingNotices = new Set<Promise<unknown>>();
 
-  const trackNotice = <T>(promise: Promise<T>): Promise<T> => {
+  const trackNotice = (promise: Promise<unknown>): void => {
     pendingNotices.add(promise);
     const forget = () => {
       pendingNotices.delete(promise);
     };
     promise.then(forget, forget);
-    return promise;
   };
 
   /**
@@ -105,36 +104,36 @@ export const createMfaNotices = ({
 
     const change = CHANGE_NOTICE_TEXT[type];
 
-    return trackNotice(
-      (async () => {
-        try {
-          const user = await userQuery().findOne({
-            where: { id: userId },
-            select: ['email', 'firstname'],
-          });
-          if (!user?.email) return;
+    const sent = (async () => {
+      try {
+        const user = await userQuery().findOne({
+          where: { id: userId },
+          select: ['email', 'firstname'],
+        });
+        if (!user?.email) return;
 
-          await strapi
-            .plugin('email')
-            .service('email')
-            .sendTemplatedEmail(
-              {
-                to: user.email,
-                from: strapi.config.get('admin.forgotPassword.from'),
-                replyTo: strapi.config.get('admin.forgotPassword.replyTo'),
-              },
-              strapi.config.get('admin.auth.mfa.emailTemplate', mfaChangedTemplate),
-              {
-                user: { email: user.email, firstname: user.firstname },
-                change,
-                changedAt: new Date().toISOString(),
-              }
-            );
-        } catch (error) {
-          logNoticeError('Failed to send the two-factor change notification', error);
-        }
-      })()
-    );
+        await strapi
+          .plugin('email')
+          .service('email')
+          .sendTemplatedEmail(
+            {
+              to: user.email,
+              from: strapi.config.get('admin.forgotPassword.from'),
+              replyTo: strapi.config.get('admin.forgotPassword.replyTo'),
+            },
+            strapi.config.get('admin.auth.mfa.emailTemplate', mfaChangedTemplate),
+            {
+              user: { email: user.email, firstname: user.firstname },
+              change,
+              changedAt: new Date().toISOString(),
+            }
+          );
+      } catch (error) {
+        logNoticeError('Failed to send the two-factor change notification', error);
+      }
+    })();
+    trackNotice(sent);
+    return sent;
   };
 
   /**

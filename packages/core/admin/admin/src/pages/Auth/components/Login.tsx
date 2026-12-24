@@ -143,7 +143,7 @@ const Login = ({ children }: LoginProps) => {
               rememberMe: false,
             }}
             onSubmit={(values, helpers) => {
-              handleLogin(values, helpers);
+              void handleLogin(values, helpers);
             }}
             validationSchema={LOGIN_SCHEMA}
           >
