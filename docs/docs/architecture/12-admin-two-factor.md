@@ -212,6 +212,7 @@ with the nightly sweep, and with their user through the foreign key.
 | `security-settings.downgrade`   | `PUT /security-settings`, only when the save relaxes protection        |
 | `users.me.credentials`          | `PUT /users/me` changing the email or password of an enrolled account  |
 | `users.credentials`             | `PUT /users/:id` changing an email, a password or (feature on) roles   |
+| `users.create`                  | `POST /users`, with the feature on; takes no subject                   |
 | `sso.providers.options.update`  | `PUT /providers/options` (EE SSO settings), see below                  |
 
 `PUT /providers/options` (EE, `ee/server/src/controllers/authentication.ts`) exists with the flag off,
@@ -237,6 +238,16 @@ naming the target when the acting admin has a second factor, on their own accoun
 else's. An acting admin with no local password spends it too, with a recent login, instead of
 acting on the session alone. With the feature off neither route asks for a step-up. See
 [Authentication](./08-authentication.md).
+
+`POST /users` (`checkUserCreation` in `utils/user-credential-change.ts`, called by the CE and EE
+controllers last before the save) is held to the same rules with the feature on: a new user
+arrives with roles and usually an invitation link, which a role change and a new link on an
+existing user are checked for. An admin API token is refused (403), and an acting admin with a
+second factor or no local password spends `users.create`. That action takes no subject, as the
+user has no id until it is created; being its own action, its token cannot be spent on an existing
+user's credentials, nor the reverse. The invite modal (`NewUserForm.tsx`) opens a `StepUpDialog`
+before it sends the request. With the feature off the route is unchanged, admin API tokens
+included.
 
 **CORS.** `X-Strapi-Reauth` is in the default allowed headers of `strapi::cors`. A deployment that
 serves the admin from another origin and sets its own `headers` list must add it. The feature
@@ -334,6 +345,18 @@ An account that is not enrolled has no challenge to pass, so its reset commits t
 once and then meets `enforce`. When that account is locked, the reset answers `MFA_LOCKED`
 (403) with the new password already in place. The reset page (`ResetPassword.tsx`) then says the
 password changed and the account is locked, and drops the form, whose link is spent.
+
+`POST /admin/register` (completing an invitation) applies the same rules, but checks the refusals
+before it saves anything, so a refused registration leaves the invitation usable. On the invited
+user it calls `wouldRefuseSession` (`services/mfa-enforcement.ts`), a read-only version of
+`enforce` that stamps and clears nothing: a stored lock, or a grace period that has run out
+(`countExpiredGrace`), refuses with `MFA_LOCKED` (403). It judges the requirement as if the user
+already had a local password (`assumeLocalPassword`), since registering saves one and the
+no-local-password exemption stops applying. An invited user who already has an active factor is
+refused (403): password login would answer with a challenge, and an invitation has no second
+factor to stage the registration behind. Once the user is saved, `enforce` runs on the registered
+user as on any login, and its grace period reaches the session. With the feature off, registration
+is unchanged.
 
 ```jsonc
 {
