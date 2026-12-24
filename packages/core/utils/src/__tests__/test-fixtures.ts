@@ -38,9 +38,53 @@ export const articleModel = {
   },
 } satisfies Model;
 
+export const codeComponentModel = {
+  uid: 'shared.code',
+  modelType: 'component' as const,
+  info: { singularName: 'code', pluralName: 'codes', displayName: 'Code' },
+  options: {},
+  attributes: {
+    label: { type: 'string' },
+    systemCode: { type: 'string', writable: false },
+  },
+} satisfies Model;
+
+export const metadataComponentModel = {
+  uid: 'shared.metadata',
+  modelType: 'component' as const,
+  info: { singularName: 'metadata', pluralName: 'metadatas', displayName: 'Metadata' },
+  options: {},
+  attributes: {
+    publicNote: { type: 'string' },
+    systemCode: { type: 'string', writable: false },
+    code: { type: 'component', component: 'shared.code', repeatable: false },
+  },
+} satisfies Model;
+
+/**
+ * Content type with components and a dynamic zone whose components have `writable: false` attributes
+ */
+export const pageModel = {
+  uid: 'api::page.page',
+  modelType: 'contentType' as const,
+  kind: 'collectionType' as const,
+  info: { singularName: 'page', pluralName: 'pages', displayName: 'Page' },
+  options: {},
+  attributes: {
+    title: { type: 'string' },
+    parentSystemCode: { type: 'string', writable: false },
+    metadata: { type: 'component', component: 'shared.metadata', repeatable: false },
+    codes: { type: 'component', component: 'shared.code', repeatable: true },
+    blocks: { type: 'dynamiczone', components: ['shared.metadata', 'shared.code'] },
+  },
+} satisfies Model;
+
 export const models: Record<string, any> = {
   'admin::user': adminUserModel,
   'api::article.article': articleModel,
+  'api::page.page': pageModel,
+  'shared.code': codeComponentModel,
+  'shared.metadata': metadataComponentModel,
 };
 
 export const getModel = (uid: string) => models[uid];
