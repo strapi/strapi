@@ -184,36 +184,35 @@ describe('Upload plugin register', () => {
   });
 
   describe('base provider checkFileSize', () => {
-    test('puts the code and the limit in the error details', async () => {
-      const plugin: { provider?: any } = {};
-
-      global.strapi = {
-        dirs: { app: { root: process.cwd() }, static: { public: join(process.cwd(), 'public') } },
-        plugins: { upload: plugin },
-        db: { migrations: { providers: { internal: { register: jest.fn() } } } },
-        server: { app: { on: jest.fn() }, routes: jest.fn() },
-        admin: { services: { permission: { actionProvider: { registerMany: jest.fn() } } } },
-        config: {
-          get: jest.fn().mockReturnValue({ provider: 'local' }),
-          set: jest.fn(),
-        },
-        get: jest.fn().mockReturnValue({ add: jest.fn() }),
-      } as any;
+    test('names the file and puts the code and the limit in the error details', async () => {
+      const emitWarning = jest.spyOn(process, 'emitWarning').mockImplementation(() => {});
+      // This provider has no checkFileSize, so the base provider default applies.
+      global.strapi = createStrapiMock({
+        provider: 'upload-only-with-undefined-stream',
+        sizeLimit: 1000000,
+      });
 
       await register({ strapi });
 
-      expect(() =>
-        plugin.provider.checkFileSize(
-          { originalFilename: 'big.png', size: 2000 },
-          { sizeLimit: 1000000 }
-        )
-      ).toThrow(
+      // The file as the upload service prepares it: `name`, and `size` in KB.
+      const file = {
+        name: 'big.png',
+        hash: 'big_hash',
+        ext: '.png',
+        mime: 'image/png',
+        size: 2000,
+        getStream: () => Readable.from([Buffer.from('content')]),
+      } as any;
+
+      await expect(createProviderService({ strapi }).checkFileSize(file)).rejects.toThrow(
         expect.objectContaining({
           name: 'PayloadTooLargeError',
           message: 'big.png exceeds size limit of 1 MB.',
           details: { code: 'SizeLimitExceeded', limit: 1000000 },
         })
       );
+
+      emitWarning.mockRestore();
     });
   });
 
