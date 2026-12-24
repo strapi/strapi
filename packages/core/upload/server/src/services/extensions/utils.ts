@@ -221,6 +221,23 @@ const stripSignedUrl = async (url: string, cache: SignCache) => {
 const signUrl = async (url: string, cache: SignCache) => (await signIfOwned(url, cache)) ?? url;
 
 /**
+ * Apply `mapUrl` to the URL of an HTML attribute. An HTML editor writes `&` as
+ * `&amp;` there, so `mapUrl` gets the decoded URL (it splits the query on `&`)
+ * and a URL it changed is written back encoded. A URL it left alone is returned
+ * as it was written, so links to other sites are never rewritten.
+ *
+ * Only the spellings of `&` are decoded: `&amp;`, `&#38;` and `&#x26;`. Another
+ * character reference is left as text, and a signed URL that holds one is not
+ * rewritten correctly. Editors write `&amp;`.
+ */
+const mapHtmlAttributeUrl = async (value: string, mapUrl: (url: string) => Promise<string>) => {
+  const url = value.replace(/&(?:amp|AMP|#0*38|#[xX]0*26);/g, '&');
+  const mapped = await mapUrl(url);
+
+  return mapped === url ? value : mapped.replace(/&/g, '&amp;');
+};
+
+/**
  * Apply `mapUrl` to every markdown image / link URL and every raw HTML
  * `src` / `href` URL of a richtext value.
  */
@@ -238,7 +255,10 @@ const mapRichtextUrls = async (value: unknown, mapUrl: (url: string) => Promise<
     return value;
   }
 
-  const urls: string[] = await async.map(matches, (match: RegExpMatchArray) => mapUrl(match[2]));
+  const urls: string[] = await async.map(matches, (match: RegExpMatchArray) =>
+    // The HTML patterns start with `<`; the URL of a markdown link is not HTML-escaped
+    match[1].startsWith('<') ? mapHtmlAttributeUrl(match[2], mapUrl) : mapUrl(match[2])
+  );
 
   let result = '';
   let cursor = 0;
