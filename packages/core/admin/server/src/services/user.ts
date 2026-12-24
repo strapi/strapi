@@ -405,6 +405,17 @@ const findRegistrationInfo = async (
 };
 
 /**
+ * The user a registration token belongs to, while it is unexpired, or null. Reads only: the
+ * registration controller runs its two-factor checks on this user before `register` saves.
+ * @param registrationToken - a user registration token
+ */
+const findByRegistrationToken = async (registrationToken: string): Promise<AdminUser | null> => {
+  return strapi.db
+    .query('admin::user')
+    .findOne({ where: registrationTokenWhere(registrationToken) });
+};
+
+/**
  * Registers a user based on a registrationToken and some informations to update
  * @param params
  * @param params.registrationToken registration token
@@ -674,6 +685,7 @@ export default {
   updateById,
   exists,
   findRegistrationInfo,
+  findByRegistrationToken,
   register,
   isRegistrationPending,
   regenerateRegistrationToken,

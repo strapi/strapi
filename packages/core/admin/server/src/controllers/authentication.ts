@@ -360,9 +360,29 @@ export default {
 
     await validateRegistrationInput(input);
 
-    const user = await getService('user').register(input);
+    // The checks of password login, run on the invited user before anything is saved, so a refusal
+    // leaves the invitation as it was. With the feature off there is nothing to check.
+    const mfa = getService('mfa');
+    let sessionOptions: { mfaEnrolment?: { graceUntil: Date } } = {};
+    if (mfa.isEnabled()) {
+      const invited = await getService('user').findByRegistrationToken(input.registrationToken);
 
-    const sessionOptions = await enforceMfaOrThrow(user);
+      // An unknown or expired token is refused by `register` below, as before.
+      if (invited) {
+        // Enforcement first, as on password login: a locked account is refused.
+        sessionOptions = await enforceMfaOrThrow(invited);
+
+        // Password login answers an account with a second factor with a challenge, never a session.
+        // An invitation carries no second factor to stage the registration behind, so it is refused.
+        if (await mfa.isEnrolled(String(invited.id))) {
+          throw new errors.PolicyError(
+            'This account already has two-factor authentication set up, so it cannot be registered from an invitation link. Ask an administrator to reset its two-factor authentication.'
+          );
+        }
+      }
+    }
+
+    const user = await getService('user').register(input);
 
     return issueAdminSession(ctx, user, sessionOptions);
   },

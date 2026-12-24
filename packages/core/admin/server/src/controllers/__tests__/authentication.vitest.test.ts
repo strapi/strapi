@@ -560,6 +560,113 @@ describe('authentication controller', () => {
       });
     });
 
+    describe('register runs the password login checks before it saves', () => {
+      const invited = { id: 9, email: 'invited@example.com', isActive: false };
+      const input = {
+        registrationToken: 'invitation-token',
+        userInfo: { firstname: 'Kai', lastname: 'Doe', password: 'Password123' },
+      };
+
+      const buildRegisterStrapi = (mfaOverrides: Record<string, unknown>) => {
+        const findByRegistrationToken = vi.fn(() => Promise.resolve(invited));
+        const register = vi.fn(() => Promise.resolve({ ...invited, isActive: true }));
+        const issuing = buildIssuingStrapi(mfaOverrides, { findByRegistrationToken, register });
+        return { ...issuing, findByRegistrationToken, register };
+      };
+
+      test('with the feature off, registers and issues a session without reading the invitation', async () => {
+        const enforce = vi.fn(() => Promise.resolve({ outcome: 'none' }));
+        const isEnrolled = vi.fn(() => Promise.resolve(false));
+        const { findByRegistrationToken, register, generateRefreshToken } = buildRegisterStrapi({
+          isEnabled: () => false,
+          isEnrolled,
+          enforce,
+        });
+        const { ctx } = buildCtx(input);
+
+        await authenticationController.register(ctx);
+
+        expect(findByRegistrationToken).not.toHaveBeenCalled();
+        expect(isEnrolled).not.toHaveBeenCalled();
+        expect(register).toHaveBeenCalledWith(input);
+        expect(generateRefreshToken).toHaveBeenCalled();
+      });
+
+      test('an invited account with a second factor is refused and nothing is saved', async () => {
+        const { register, generateRefreshToken } = buildRegisterStrapi({
+          isEnabled: () => true,
+          isEnrolled: vi.fn(() => Promise.resolve(true)),
+        });
+        const { ctx } = buildCtx(input);
+
+        await expect(authenticationController.register(ctx)).rejects.toBeInstanceOf(
+          errors.PolicyError
+        );
+
+        expect(register).not.toHaveBeenCalled();
+        expect(generateRefreshToken).not.toHaveBeenCalled();
+      });
+
+      test('a locked invited account is refused with MFA_LOCKED and nothing is saved', async () => {
+        const isEnrolled = vi.fn(() => Promise.resolve(false));
+        const { register, generateRefreshToken } = buildRegisterStrapi({
+          isEnabled: () => true,
+          isEnrolled,
+          enforce: vi.fn(() => Promise.resolve({ outcome: 'refused' })),
+        });
+        const { ctx } = buildCtx(input);
+
+        await expect(authenticationController.register(ctx)).rejects.toMatchObject({
+          details: { code: 'MFA_LOCKED' },
+        });
+
+        expect(isEnrolled).not.toHaveBeenCalled();
+        expect(register).not.toHaveBeenCalled();
+        expect(generateRefreshToken).not.toHaveBeenCalled();
+      });
+
+      test('a graced invited account registers, then gets a session that carries the deadline', async () => {
+        const graceUntil = new Date('2026-09-11T10:00:00.000Z');
+        const enforce = vi.fn(() => Promise.resolve({ outcome: 'grace', graceUntil }));
+        const { findByRegistrationToken, register } = buildRegisterStrapi({
+          isEnabled: () => true,
+          isEnrolled: vi.fn(() => Promise.resolve(false)),
+          enforce,
+        });
+        const { ctx } = buildCtx(input);
+
+        await authenticationController.register(ctx);
+
+        expect(findByRegistrationToken).toHaveBeenCalledWith('invitation-token');
+        expect(enforce).toHaveBeenCalledWith(invited);
+        expect(enforce.mock.invocationCallOrder[0]).toBeLessThan(
+          register.mock.invocationCallOrder[0]
+        );
+        expect(ctx.body.data).toEqual(
+          expect.objectContaining({
+            mfaEnrolmentRequired: true,
+            mfaGraceUntil: '2026-09-11T10:00:00.000Z',
+          })
+        );
+      });
+
+      test('an unknown token is left to register, which refuses it as before', async () => {
+        const enforce = vi.fn();
+        const { findByRegistrationToken, register } = buildRegisterStrapi({
+          isEnabled: () => true,
+          enforce,
+        });
+        findByRegistrationToken.mockResolvedValue(null as never);
+        register.mockRejectedValue(new errors.ValidationError('Invalid registration info'));
+        const { ctx } = buildCtx(input);
+
+        await expect(authenticationController.register(ctx)).rejects.toThrow(
+          'Invalid registration info'
+        );
+        expect(enforce).not.toHaveBeenCalled();
+      });
+    });
+
     describe('trusted devices', () => {
       test('an enrolled user with a live trust cookie gets a session and no challenge', async () => {
         mockPassportUser(user);
