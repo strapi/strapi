@@ -194,11 +194,8 @@ describe('i18n - Self-relation in a non-localized component with Draft & Publish
     expect(enDraft.shared.page?.id).toBe(enDraft.id);
   });
 
-  test('The first publish of a second locale drops the shared self-link (known limit)', async () => {
+  test('The first publish of a second locale keeps the shared self-link of each locale', async () => {
     const documentId = await createLinkedDocument('en');
-
-    const enPublished = await getShared(documentId, 'en', 'published');
-    expect(enPublished.shared.page?.id).toBe(enPublished.id);
 
     const published = await rq.post(`${CM_URL}/${documentId}/actions/publish`, {
       query: { locale: 'fr' },
@@ -209,7 +206,7 @@ describe('i18n - Self-relation in a non-localized component with Draft & Publish
     for (const locale of ['en', 'fr']) {
       const localePublished = await getShared(documentId, locale, 'published');
       expect(localePublished.shared.label).toBe('Self');
-      expect(localePublished.shared.page).toBeNull();
+      expect(localePublished.shared.page?.id).toBe(localePublished.id);
     }
   });
 

@@ -1,6 +1,6 @@
 {
   "name": "create-strapi-app",
-  "version": "5.67.0",
+  "version": "5.68.0",
   "description": "Generate a new Strapi application.",
   "keywords": [
     "create-strapi-app",
@@ -69,16 +69,16 @@
     "tar": "8.1.9"
   },
   "devDependencies": {
-    "@strapi/database": "5.67.0",
-    "@strapi/utils": "5.67.0",
+    "@strapi/database": "5.68.0",
+    "@strapi/utils": "5.68.0",
     "@types/async-retry": "^1.4.9",
     "@types/fs-extra": "11.0.4",
     "@types/inquirer": "9.0.9",
     "@types/node": "22.20.0",
-    "eslint-config-custom": "5.67.0",
-    "tsconfig": "5.67.0",
+    "eslint-config-custom": "5.68.0",
+    "tsconfig": "5.68.0",
     "vitest": "catalog:",
-    "vitest-config": "5.67.0"
+    "vitest-config": "5.68.0"
   },
   "engines": {
     "node": ">=22.0.0 <=26.x.x",
