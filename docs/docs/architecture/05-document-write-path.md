@@ -97,7 +97,7 @@ Read methods use the same idea. `statusToLookup` and `localeToLookup` write cond
 **`update`** targets the draft row on a D&P content type. It looks for the row with the `documentId` and the requested locale.
 
 - If the row exists, the entries service updates it, and the repository schedules `entry.update`.
-- If the row does not exist, but the document exists in another locale, the repository creates a row for the new locale. It copies the non-localized fields from the default-locale row in the same status, or from another row in that status when the default locale has none. It schedules `entry.create`, not `entry.update`.
+- If the row does not exist, but the document exists in another locale, the repository creates a row for the new locale. It copies the non-localized fields from the default-locale row in the same status, or from another row in that status when the default locale has none. A component relation to the document itself targets the new row, so it is written once the row exists (`utils/copied-self-relations.ts`). A relation to another document that has no entry in the new locale is rejected with a `ValidationError`. It schedules `entry.create`, not `entry.update`.
 - If the document does not exist, `update` returns `null`.
 
 Before it writes any component, the entries service rejects a component id sent twice in one list: a repeatable component, a dynamic zone, or such a list nested at any depth in a component sent with an id. A component sent without an id is created, and creating it drops the ids nested in it, so its nested lists are not checked. Ids are compared as strings, so `1` and `"1"` are the same id. In a dynamic zone, only the same id for the same component type counts. The error is a `ValidationError` (400) whose `details.errors[0].path` names the repeated item, for example `['blocks', '0', 'inner', '1', 'id']`. Without this check, each copy would update the same stored row and only the last copy would be kept.
@@ -112,7 +112,7 @@ If the caller passed `status: 'published'` and a row was written, `update` then 
 2. loads the relations that point to the current published rows;
 3. deletes the current published rows;
 4. sets `firstPublishedAt` on each draft if the content type has that field and the value is empty;
-5. creates a new published row from each draft, with `publishedAt` set to the current date;
+5. creates a new published row from each draft, with `publishedAt` set to the current date. The first publish of a locale takes its non-localized fields from a published row of another locale, if there is one, and links their component relations to the document itself to the new row;
 6. points the loaded relations to the new published rows;
 7. schedules one `entry.publish` per new row.
 

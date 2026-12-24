@@ -1,6 +1,6 @@
 {
   "name": "@strapi/provider-email-sendmail",
-  "version": "5.67.0",
+  "version": "5.68.0",
   "description": "Sendmail provider for strapi email",
   "keywords": [
     "email",
@@ -47,15 +47,15 @@
     "watch": "run -T rollup -c -w"
   },
   "dependencies": {
-    "nodemailer": "10.1.4"
+    "nodemailer": "10.6.7"
   },
   "devDependencies": {
     "@types/node": "22.20.0",
     "@types/nodemailer": "7.0.11",
-    "eslint-config-custom": "5.67.0",
-    "tsconfig": "5.67.0",
+    "eslint-config-custom": "5.68.0",
+    "tsconfig": "5.68.0",
     "vitest": "catalog:",
-    "vitest-config": "5.67.0"
+    "vitest-config": "5.68.0"
   },
   "engines": {
     "node": ">=22.0.0 <=26.x.x",

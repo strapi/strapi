@@ -1,6 +1,6 @@
 {
   "name": "check-pr-status",
-  "version": "5.67.0",
+  "version": "5.68.0",
   "private": true,
   "license": "MIT",
   "main": "dist/index.js",
