@@ -3,7 +3,7 @@
  * A failed assertion is a type error, and an unused `@ts-expect-error` is one too.
  */
 import { engine } from '../../../index';
-import type { Permission } from '../../../domain/permission';
+import type { ConditionRef, Permission } from '../../../domain/permission';
 import type { PermissionRule } from '../../../types';
 import {
   createBeforeEvaluateContext,
@@ -27,7 +27,9 @@ type AnyHandler = (...args: any[]) => any;
 
 export type DefaultTypes = [
   Expect<Equal<[Parameters<engine.Engine['on']>[1]], [AnyHandler]>>,
-  Expect<Equal<[Parameters<engine.Engine['generateAbility']>[0]], [Permission[]]>>,
+  // A permission names its conditions by string unless it says otherwise
+  Expect<Equal<[NonNullable<Permission['conditions']>], [string[]]>>,
+  Expect<Equal<[Parameters<engine.Engine['generateAbility']>[0]], [Permission<ConditionRef>[]]>>,
   Expect<
     Equal<
       [Parameters<PermissionEngineHooks['before-register.permission']['register']>[0]],
@@ -117,8 +119,16 @@ export type TypedContexts = [
   // The same hook runs the handlers untyped code registers, so its result stays `unknown`
   Expect<Equal<[Awaited<ReturnType<Hooks['format.permission']['call']>>], [unknown]>>,
   Expect<
-    Equal<[Parameters<Hooks['format.permission']['call']>], [[permission: engine.TypedPermission]]>
+    Equal<
+      [Parameters<Hooks['format.permission']['call']>],
+      [[permission: engine.TypedPermission<ConditionRef>]]
+    >
   >,
+  // The engine's hooks see the conditions a row names, with or without params
+  Expect<Equal<[engine.ValidateContext['permission']['conditions']], [ConditionRef[] | undefined]>>,
+  // On its own a typed permission has string conditions, like a `Permission`
+  Expect<Equal<[engine.TypedPermission['conditions']], [string[] | undefined]>>,
+  Expect<Equal<[engine.TypedPermission<ConditionRef>['conditions']], [ConditionRef[] | undefined]>>,
 ];
 
 declare const typedEngine: engine.TypedEngine;

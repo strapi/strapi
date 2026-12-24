@@ -54,6 +54,7 @@ const routeSchema = yup.object({
           scope: yup.array().of(yup.string()).required(),
         });
       }),
+      entryCheck: yup.boolean().notRequired(),
       policies: yup
         .array()
         // FIXME: fixed in yup v1

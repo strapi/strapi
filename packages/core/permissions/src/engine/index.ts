@@ -22,6 +22,7 @@ import type {
 
 import * as abilities from './abilities';
 import { Permission } from '../domain/permission';
+import type { ConditionRef } from '../domain/permission';
 import type { PermissionRule } from '../types';
 
 export { abilities };
@@ -37,17 +38,29 @@ export type {
   WillRegisterContext,
 };
 
+/** Turn an ability's rules for an action and subject into Strapi query filters (admin RBAC, Content API) */
+export { buildCaslQuery, buildStrapiQuery } from './query-builders';
+
 type Provider = Omit<ReturnType<typeof providerFactory>, 'register'> & {
   register(...args: unknown[]): Promise<Provider> | Provider;
 };
 
 type ActionProvider = Provider;
-type ConditionProvider = Provider;
+
+/**
+ * `get` receives each entry of a permission's `conditions` as it is: a name, or `{ name, params }`
+ * for a provider that binds params (the Content API's). Admin's provider takes names only.
+ * The engine never registers conditions, so what `register` resolves to is the provider's own
+ */
+type ConditionProvider = Omit<Provider, 'get' | 'register'> & {
+  get(ref: ConditionRef): unknown;
+  register(...args: unknown[]): unknown;
+};
 
 export interface Engine {
   hooks: PermissionEngineHooks;
   on(hook: HookName, handler: (...args: any[]) => any): Engine;
-  generateAbility(permissions: Permission[], options?: object): Promise<Ability>;
+  generateAbility(permissions: Permission<ConditionRef>[], options?: object): Promise<Ability>;
   createRegisterFunction(
     can: (permission: PermissionRule) => unknown,
     options: Record<string, unknown>
@@ -60,7 +73,7 @@ export interface Engine {
  */
 export type TypedEngine = Omit<Engine, 'hooks' | 'on' | 'generateAbility'> & {
   hooks: TypedPermissionEngineHooks;
-  generateAbility(permissions: TypedPermission[], options?: object): Promise<Ability>;
+  generateAbility(permissions: TypedPermission<ConditionRef>[], options?: object): Promise<Ability>;
   on<THook extends HookName>(
     hook: THook,
     handler: Parameters<TypedPermissionEngineHooks[THook]['register']>[0]
@@ -75,7 +88,7 @@ export interface EngineParams {
 interface EvaluateParams {
   options: Record<string, unknown>;
   register: (permission: PermissionRule) => Promise<unknown>;
-  permission: Permission;
+  permission: Permission<ConditionRef>;
 }
 
 interface Condition {
@@ -118,7 +131,7 @@ const newEngine = (params: EngineParams): Engine => {
 
     const permission = (await state.hooks['format.permission'].call(
       params.permission
-    )) as Permission;
+    )) as Permission<ConditionRef>;
 
     const afterFormatValidation = await runValidationHook(
       'after-format::validate.permission',
@@ -149,8 +162,8 @@ const newEngine = (params: EngineParams): Engine => {
       return register({ action, subject, properties });
     }
 
-    const resolveConditions = (ids: string[]): (Condition | undefined)[] =>
-      ids.map((id) => providers.condition.get(id) as Condition | undefined);
+    const resolveConditions = (refs: ConditionRef[]): (Condition | undefined)[] =>
+      refs.map((ref) => providers.condition.get(ref) as Condition | undefined);
 
     const removeInvalidConditions = (conditions: (Condition | undefined)[]) =>
       conditions.filter(

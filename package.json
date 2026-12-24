@@ -183,6 +183,7 @@
     "oxlint": "1.72.0",
     "plop": "4.0.5",
     "prettier": "3.10.3",
+    "reselect": "^4.1.8",
     "rimraf": "6.1.5",
     "rollup": "4.64.12",
     "rollup-plugin-html": "0.2.1",

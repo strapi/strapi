@@ -23,6 +23,13 @@ type HandlerConfig = {
   auth?: false | { scope: string[] };
   policies?: Array<string | PolicyImplementation | { name: string; config: object }>;
   middlewares?: Array<string | Middleware | { name: string; config: object }>;
+  /**
+   * `update` and `delete` routes: set to `false` to skip the check of the stored entry that runs
+   * before the handler for end users (a custom controller then checks it itself).
+   *
+   * @experimental May change in a minor release.
+   */
+  entryCheck?: boolean;
 };
 
 export type Generic = {

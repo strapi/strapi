@@ -7,6 +7,7 @@ export { default as importDefault } from './import-default';
 export { generateInstallId } from './install-id';
 export { normalizeXRanges } from './semver-range';
 export { createModelCache } from './model-cache';
+export { withOptions, acceptsOptions } from './with-options';
 
 export { validateYupSchema, validateYupSchemaSync } from './validators';
 export { formatYupErrors } from './format-yup-error';
@@ -50,6 +51,7 @@ export {
 
 export * from './primitives';
 export * from './content-api-router';
+export * from './content-api-permissions';
 export * from './module-routers';
 export * from './security';
 export * from './blocks-link';

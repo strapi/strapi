@@ -1,6 +1,6 @@
-import { isObject } from 'lodash';
-import { errors } from '@strapi/utils';
 import type { Struct, Core, Utils, UID } from '@strapi/types';
+
+import { createWriteGuard } from './write-guard';
 
 interface Options {
   contentType: Struct.SingleTypeSchema;
@@ -13,6 +13,7 @@ const createSingleTypeController = ({
   contentType,
 }: Options): Utils.PartialWithThis<Core.CoreAPI.Controller.SingleType> => {
   const uid = contentType.uid as UID.Service;
+  const guard = createWriteGuard(contentType);
 
   // TODO: transform into a class
   return {
@@ -35,22 +36,32 @@ const createSingleTypeController = ({
      * create or update single type content.
      */
     async update(ctx) {
-      await this.validateQuery(ctx);
-      const sanitizedQuery = await this.sanitizeQuery(ctx);
+      const entity = await guard.write(ctx, {
+        action: 'update',
 
-      const { body = {} as any } = ctx.request;
+        // The status the write resolved to is put in the query before it is validated and
+        // sanitized: a caller without `publish` writes a draft
+        prepareQuery: async (step) => {
+          guard.putStatusInQuery(ctx, step);
+          await this.validateQuery(ctx);
 
-      if (!isObject(body.data)) {
-        throw new errors.ValidationError('Missing "data" payload in the request body');
-      }
+          return this.sanitizeQuery(ctx);
+        },
 
-      await this.validateInput(body.data, ctx);
+        prepareInput: async (step) => {
+          const data = guard.bodyData(ctx);
 
-      const sanitizedInputData = await this.sanitizeInput(body.data, ctx);
+          // The first document, or a locale the document has none in, is created by the update
+          if (step.creates) {
+            guard.markCreates(ctx);
+          }
 
-      const entity = await strapi.service(uid).createOrUpdate({
-        ...sanitizedQuery,
-        data: sanitizedInputData,
+          guard.markInputAction(ctx, 'update');
+
+          await this.validateInput(data, ctx);
+
+          return this.sanitizeInput(data, ctx);
+        },
       });
 
       const sanitizedEntity = await this.sanitizeOutput(entity, ctx);
@@ -59,10 +70,15 @@ const createSingleTypeController = ({
     },
 
     async delete(ctx) {
-      await this.validateQuery(ctx);
-      const sanitizedQuery = await this.sanitizeQuery(ctx);
+      await guard.write(ctx, {
+        action: 'delete',
 
-      await strapi.service(uid).delete(sanitizedQuery);
+        prepareQuery: async () => {
+          await this.validateQuery(ctx);
+
+          return this.sanitizeQuery(ctx);
+        },
+      });
 
       ctx.status = 204;
     },
