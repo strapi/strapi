@@ -1262,6 +1262,36 @@ describe('DocumentActions', () => {
     expect(screen.getByText('Draft relations will not be included.')).toBeInTheDocument();
   });
 
+  it('should not show the keyboard shortcut hint when the publish confirm dialog opens', async () => {
+    render(
+      <DocumentActions
+        actions={[
+          {
+            id: '1',
+            type: 'publish',
+            label: 'Publish',
+            onClick: jest.fn(),
+            publishConfirmScope: 'panel',
+            dialog: {
+              type: 'dialog',
+              title: 'Confirmation',
+              content: 'Draft relations will not be included.',
+              confirmLabel: 'Publish without relations',
+              onConfirm: jest.fn(),
+            },
+          },
+        ]}
+      />
+    );
+
+    openPublishConfirmDialog('panel');
+
+    const dialog = await screen.findByRole('alertdialog');
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
+
+    expect(screen.queryByText('Ctrl / Cmd + Shift + Enter to publish')).not.toBeInTheDocument();
+  });
+
   it('should render a custom confirm label when provided', async () => {
     const onConfirm = jest.fn();
 
