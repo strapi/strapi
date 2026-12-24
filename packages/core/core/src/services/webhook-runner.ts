@@ -10,7 +10,7 @@ import type { Modules } from '@strapi/types';
 import WorkerQueue from './worker-queue';
 import type { EventHub } from './event-hub';
 import { createProxyDispatcher, withDispatcher, type Fetch } from '../utils/fetch';
-import { getNodeEnvProxy } from '../utils/env-proxy';
+import { getNodeEnvProxy, isNodeEnvProxyOn } from '../utils/env-proxy';
 import {
   createCheckingDispatcher,
   createDestinationChecker,
@@ -48,10 +48,7 @@ const defaultConfiguration: Config = {
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
-// The most redirects followed with redirects: 'check'
-const MAX_CHECKED_REDIRECTS = 5;
-
-// The most redirects fetch follows itself, used when Strapi follows them with redirects: 'follow'
+// The most redirects fetch follows itself, used when the runner follows them
 const MAX_REDIRECTS = 20;
 
 // Fetch drops these when a redirect turns a request into a GET without a body
@@ -167,9 +164,9 @@ class WebhookRunner {
 
     const { checks, isActive } = this.destinationChecker;
 
-    if (!isActive && (checks.checkOnSend || checks.redirects === 'check')) {
+    if (!isActive && checks.checkOnSend) {
       this.logger.warn(
-        "server.webhooks.destinationChecks.checkOnSend and redirects: 'check' apply the blockLoopback, blockPrivateNetworks and blockLinkLocal options, and none of them is on, so they have no effect."
+        'server.webhooks.destinationChecks.checkOnSend applies the blockLoopback, blockPrivateNetworks and blockLinkLocal options, and none of them is on, so it has no effect.'
       );
     }
 
@@ -258,10 +255,17 @@ class WebhookRunner {
   }
 
   /**
-   * Sends one request, applying the destination checks to it when `check` is true.
+   * Whether the destination checks apply to the requests that are sent
    */
-  private async request(url: URL | string, init: RequestInit, check: boolean) {
-    if (!check || !this.destinationChecker.isActive) {
+  private get checksOnSend() {
+    return this.destinationChecker.isActive && this.destinationChecker.checks.checkOnSend;
+  }
+
+  /**
+   * Sends one request, applying the destination checks to it with `checkOnSend`.
+   */
+  private async request(url: URL | string, init: RequestInit) {
+    if (!this.checksOnSend) {
       return this.fetch(url, init);
     }
 
@@ -320,30 +324,25 @@ class WebhookRunner {
    * `redirects`.
    */
   private async send(url: string, init: RequestInit) {
-    const { checkOnSend, redirects } = this.destinationChecker.checks;
+    const { redirects } = this.destinationChecker.checks;
 
-    // Redirects are followed here, instead of by fetch, when each target needs a check before it
-    // gets the request: with redirects: 'check', and with checkOnSend behind a proxy, where the check
-    // can't happen when the connection opens
+    // With checkOnSend and a proxy, redirects are followed here instead of by fetch: each target
+    // needs a check before it goes to the proxy. With Node's proxy support a redirect can also lead
+    // from a direct request to a proxied one, or back, so the first URL can't decide it.
     const followsRedirects =
-      this.destinationChecker.isActive &&
-      (redirects === 'check' ||
-        (redirects === 'follow' && checkOnSend && this.getProxy(url) !== undefined));
+      redirects === 'follow' &&
+      this.checksOnSend &&
+      (this.fetch.dispatcher !== undefined || isNodeEnvProxyOn());
 
     if (!followsRedirects) {
-      return this.request(
-        url,
-        { ...init, redirect: redirects === 'none' ? 'manual' : 'follow' },
-        checkOnSend
-      );
+      return this.request(url, { ...init, redirect: redirects === 'none' ? 'manual' : 'follow' });
     }
 
-    const maxRedirects = redirects === 'check' ? MAX_CHECKED_REDIRECTS : MAX_REDIRECTS;
     let target = new URL(url);
     let request: RequestInit = { ...init, redirect: 'manual' };
 
     for (let redirectCount = 0; ; redirectCount += 1) {
-      const response = await this.request(target, request, checkOnSend || redirectCount > 0);
+      const response = await this.request(target, request);
       const location = response.headers.get('location');
 
       if (!REDIRECT_STATUSES.has(response.status) || location === null) {
@@ -352,8 +351,8 @@ class WebhookRunner {
 
       await response.body?.cancel();
 
-      if (redirectCount === maxRedirects) {
-        throw new Error(`The webhook was redirected more than ${maxRedirects} times`);
+      if (redirectCount === MAX_REDIRECTS) {
+        throw new Error(`The webhook was redirected more than ${MAX_REDIRECTS} times`);
       }
 
       const next = new URL(location, target);

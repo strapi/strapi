@@ -48,7 +48,7 @@ const BLOCK_OPTIONS: Record<AddressCategory, BlockedDestination['option']> = {
   linkLocal: 'blockLinkLocal',
 };
 
-const REDIRECT_MODES = new Set<RedirectMode>(['follow', 'check', 'none']);
+const REDIRECT_MODES = new Set<RedirectMode>(['follow', 'none']);
 
 /**
  * The value of each option that isn't set. The block options are on in production. Read when the
@@ -99,7 +99,7 @@ export const parseDestinationChecks = (
   });
 
   if (!REDIRECT_MODES.has(checks.redirects)) {
-    throw new Error(`${CONFIG_KEY}.redirects must be 'follow', 'check' or 'none'`);
+    throw new Error(`${CONFIG_KEY}.redirects must be 'follow' or 'none'`);
   }
 
   return checks;
@@ -237,7 +237,7 @@ export const createDestinationChecker = (
   return {
     checks,
     /**
-     * Whether any block option is on. checkOnSend and redirects: 'check' do nothing without one.
+     * Whether any block option is on. checkOnSend does nothing without one.
      */
     isActive: enabled.length > 0,
     lookup,

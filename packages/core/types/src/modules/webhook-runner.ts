@@ -38,6 +38,8 @@ export interface WebhookRunner {
   /**
    * Applies the address checks turned on in `server.webhooks.destinationChecks` to a URL.
    * Resolves to what blocks it, or to undefined when it is allowed.
+   *
+   * @internal Not a plugin API. The admin webhooks controller calls it before saving a webhook.
    */
   checkDestination(url: string): Promise<BlockedDestination | undefined>;
   deleteListener(event: string): void;

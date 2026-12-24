@@ -28,6 +28,20 @@ describe('getNodeEnvProxy', () => {
     expect(proxyFor('https://example.com', { ...on, HTTP_PROXY: PROXY })).toBe(PROXY);
   });
 
+  test('uses the http proxy for https when the https variable is empty', () => {
+    const env = { ...on, HTTP_PROXY: PROXY };
+
+    expect(proxyFor('https://example.com', { ...env, HTTPS_PROXY: '' })).toBe(PROXY);
+    // As in undici, an empty lowercase variable hides the uppercase one
+    expect(
+      proxyFor('https://example.com', {
+        ...env,
+        https_proxy: '',
+        HTTPS_PROXY: 'http://secure.test:3128',
+      })
+    ).toBe(PROXY);
+  });
+
   test('prefers the lowercase variables', () => {
     expect(
       proxyFor('http://example.com', { ...on, http_proxy: PROXY, HTTP_PROXY: 'http://other.test' })

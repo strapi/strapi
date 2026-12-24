@@ -3,7 +3,18 @@ import http from 'node:http';
 import net, { type AddressInfo } from 'node:net';
 import type { ParameterizedContext } from 'koa';
 import { createLogger } from '@strapi/logger';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, test, vi, type Mock } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  test,
+  vi,
+  type Mock,
+} from 'vitest';
 import type { Modules } from '@strapi/types';
 
 import createEventHub from '../event-hub';
@@ -645,10 +656,26 @@ describe('Destination checks', () => {
   });
 
   beforeEach(() => {
+    // Proxy settings inherited from the shell would change how requests are sent
+    [
+      'http_proxy',
+      'HTTP_PROXY',
+      'https_proxy',
+      'HTTPS_PROXY',
+      'no_proxy',
+      'NO_PROXY',
+      'NODE_USE_ENV_PROXY',
+      'NODE_OPTIONS',
+    ].forEach((name) => vi.stubEnv(name, undefined));
+
     received.length = 0;
     lookup.mockReset();
     lookup.mockImplementation((async (hostname: string) =>
       resolve(hostname)) as unknown as typeof dns.promises.lookup);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   const setupRunner = (
@@ -715,9 +742,8 @@ describe('Destination checks', () => {
     }
   });
 
-  test('Warns at startup when checkOnSend or redirects are set without a block option', () => {
+  test('Warns at startup when checkOnSend is set without a block option', () => {
     expect(setupRunner({ checkOnSend: true }).logger.warn).toHaveBeenCalledTimes(1);
-    expect(setupRunner({ redirects: 'check' }).logger.warn).toHaveBeenCalledTimes(1);
     expect(setupRunner({ redirects: 'none' }).logger.warn).not.toHaveBeenCalled();
   });
 
@@ -752,82 +778,6 @@ describe('Destination checks', () => {
 
       await expect(run('/same-origin')).resolves.toEqual({ statusCode: 307, message: 'moved' });
       expect(receivedPaths()).toEqual([`127.0.0.1:${port}/same-origin`]);
-    });
-
-    test("'check' follows a redirect to an address that is allowed", async () => {
-      const { run } = setupRunner({ blockPrivateNetworks: true, redirects: 'check' });
-
-      await expect(run('/to-hook-test')).resolves.toEqual({ statusCode: 200 });
-      expect(receivedPaths()).toEqual([`127.0.0.1:${port}/to-hook-test`, `hook.test:${port}/hook`]);
-      // A 307 keeps the method and the body
-      expect(received[1].method).toBe('POST');
-      expect(JSON.parse(received[1].body)).toMatchObject({ event: 'trigger-test' });
-    });
-
-    test("'check' does not follow a redirect to a blocked address", async () => {
-      const { run, logger } = setupRunner({ blockPrivateNetworks: true, redirects: 'check' });
-
-      await expect(run('/to-internal-test')).rejects.toMatchObject({
-        name: 'ApplicationError',
-        details: { hostname: 'internal.test', address: '10.0.0.5', option: 'blockPrivateNetworks' },
-        message:
-          'internal.test resolves to 10.0.0.5, which server.webhooks.destinationChecks.blockPrivateNetworks blocks. Set it to false to allow it.',
-      });
-      expect(receivedPaths()).toEqual([`127.0.0.1:${port}/to-internal-test`]);
-      expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining(
-          'Webhook "webhook" was not sent: internal.test resolves to 10.0.0.5'
-        )
-      );
-    });
-
-    test("'check' applies the checks to redirect targets, and to the first request only with checkOnSend", async () => {
-      // The first request goes to 127.0.0.1, which the loopback check blocks
-      const { run } = setupRunner({ blockLoopback: true, redirects: 'check' });
-
-      await expect(run('/same-origin')).rejects.toMatchObject({
-        name: 'ApplicationError',
-        message: expect.stringContaining('server.webhooks.destinationChecks.blockLoopback blocks'),
-      });
-      expect(receivedPaths()).toEqual([`127.0.0.1:${port}/same-origin`]);
-
-      received.length = 0;
-      const withOnSend = setupRunner({
-        blockLoopback: true,
-        redirects: 'check',
-        checkOnSend: true,
-      });
-
-      await expect(withOnSend.run('/same-origin')).rejects.toMatchObject({
-        name: 'ApplicationError',
-      });
-      expect(received).toEqual([]);
-    });
-
-    test("'check' stops after 5 redirects", async () => {
-      const { run } = setupRunner({ blockPrivateNetworks: true, redirects: 'check' });
-
-      await expect(run('/loop')).resolves.toEqual({
-        statusCode: 500,
-        message: 'The webhook was redirected more than 5 times',
-      });
-      expect(received).toHaveLength(6);
-    });
-
-    test("'check' follows redirects the way fetch does", async () => {
-      const { run } = setupRunner({ blockPrivateNetworks: true, redirects: 'check' });
-
-      // A 303 turns the request into a GET without a body
-      await expect(run('/see-other')).resolves.toEqual({ statusCode: 200 });
-      expect(received[1]).toMatchObject({ method: 'GET', path: '/hook', body: '' });
-
-      // A redirect to another origin drops the Authorization header
-      received.length = 0;
-      await run('/to-hook-test', undefined, { Authorization: 'Bearer s3cret' });
-      expect(received.map(({ authorization }) => authorization)).toEqual([
-        'Bearer s3cret',
-        undefined,
-      ]);
     });
   });
 
@@ -1033,6 +983,115 @@ describe('Destination checks', () => {
           }
         }
       );
+
+      // The first URL is direct and the target is proxied: each one takes its own route
+      test("sends a redirect from a direct URL to a proxied one through Node's proxy", async () => {
+        vi.stubEnv('NODE_USE_ENV_PROXY', '1');
+        vi.stubEnv('HTTPS_PROXY', 'http://proxy.test:3128');
+        const fetch = vi.fn(async (url: URL | string) =>
+          new URL(url).protocol === 'http:'
+            ? new Response('moved', {
+                status: 307,
+                headers: { location: 'https://hook.test/hook' },
+              })
+            : new Response('ok')
+        );
+        const { runner, run } = setupRunner(
+          { blockPrivateNetworks: true, checkOnSend: true },
+          fetch as unknown as Fetch
+        );
+
+        await expect(run('/hook', 'hook.test')).resolves.toEqual({ statusCode: 200 });
+        await runner.run(createWebhook({ url: 'https://hook.test/hook' }), 'trigger-test');
+
+        const calls = fetch.mock.calls as unknown as [URL | string, Record<string, unknown>][];
+        expect(calls.map(([url]) => String(url))).toEqual([
+          'http://hook.test/hook',
+          'https://hook.test/hook',
+          'https://hook.test/hook',
+        ]);
+        const [direct, redirected, proxied] = calls.map(([, init]) => init.dispatcher);
+        expect(redirected).toBe(proxied);
+        expect(redirected).not.toBe(direct);
+      });
+    });
+
+    // Behind a proxy the runner follows redirects itself. Here NO_PROXY sends every request
+    // directly, so that they reach the test server.
+    describe('redirects the runner follows', () => {
+      beforeEach(() => {
+        vi.stubEnv('NODE_USE_ENV_PROXY', '1');
+        vi.stubEnv('HTTP_PROXY', 'http://proxy.test:3128');
+        vi.stubEnv('NO_PROXY', '*');
+      });
+
+      test('keep the method and the body on a 307', async () => {
+        const { run } = setupRunner({ blockPrivateNetworks: true, checkOnSend: true });
+
+        await expect(run('/to-hook-test')).resolves.toEqual({ statusCode: 200 });
+        expect(receivedPaths()).toEqual([
+          `127.0.0.1:${port}/to-hook-test`,
+          `hook.test:${port}/hook`,
+        ]);
+        expect(received[1].method).toBe('POST');
+        expect(JSON.parse(received[1].body)).toMatchObject({ event: 'trigger-test' });
+      });
+
+      test('are not followed to a blocked address', async () => {
+        const { run, logger } = setupRunner({ blockPrivateNetworks: true, checkOnSend: true });
+
+        await expect(run('/to-internal-test')).rejects.toMatchObject({
+          name: 'ApplicationError',
+          details: {
+            hostname: 'internal.test',
+            address: '10.0.0.5',
+            option: 'blockPrivateNetworks',
+          },
+        });
+        expect(receivedPaths()).toEqual([`127.0.0.1:${port}/to-internal-test`]);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining(
+            'Webhook "webhook" was not sent: internal.test resolves to 10.0.0.5'
+          )
+        );
+      });
+
+      test('stop after 20, as with fetch', async () => {
+        const { run } = setupRunner({ blockPrivateNetworks: true, checkOnSend: true });
+
+        await expect(run('/loop')).resolves.toEqual({
+          statusCode: 500,
+          message: 'The webhook was redirected more than 20 times',
+        });
+        expect(received).toHaveLength(21);
+      });
+
+      test('turn into a GET, or lose credentials, when fetch would do so', async () => {
+        const { run } = setupRunner({ blockPrivateNetworks: true, checkOnSend: true });
+
+        // A 303 turns the request into a GET without a body
+        await expect(run('/see-other')).resolves.toEqual({ statusCode: 200 });
+        expect(received[1]).toMatchObject({ method: 'GET', path: '/hook', body: '' });
+
+        // A redirect to another origin drops the Authorization header
+        received.length = 0;
+        await run('/to-hook-test', undefined, { Authorization: 'Bearer s3cret' });
+        expect(received.map(({ authorization }) => authorization)).toEqual([
+          'Bearer s3cret',
+          undefined,
+        ]);
+      });
+
+      test("are not followed with redirects: 'none'", async () => {
+        const { run } = setupRunner({
+          blockPrivateNetworks: true,
+          checkOnSend: true,
+          redirects: 'none',
+        });
+
+        await expect(run('/same-origin')).resolves.toEqual({ statusCode: 307, message: 'moved' });
+        expect(received).toHaveLength(1);
+      });
     });
   });
 });

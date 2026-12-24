@@ -81,9 +81,10 @@ export const getNodeEnvProxy = (
     return undefined;
   }
 
+  // An empty variable counts as set when picking between the two spellings, but not as a proxy
   const httpProxy = env.http_proxy ?? env.HTTP_PROXY;
-  const proxy =
-    url.protocol === 'https:' ? (env.https_proxy ?? env.HTTPS_PROXY ?? httpProxy) : httpProxy;
+  const httpsProxy = (env.https_proxy ?? env.HTTPS_PROXY) || httpProxy;
+  const proxy = url.protocol === 'https:' ? httpsProxy : httpProxy;
 
   if (!proxy) {
     return undefined;

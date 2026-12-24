@@ -92,10 +92,10 @@ export interface WebhookDestinationChecks {
    */
   checkOnSend?: boolean;
   /**
-   * `follow` follows redirects, `check` follows them and applies the blocks to each target,
-   * `none` doesn't follow them. Defaults to `follow`.
+   * `follow` follows redirects, `none` doesn't. With `checkOnSend`, the blocks apply to each
+   * redirect target too. Defaults to `follow`.
    */
-  redirects?: 'follow' | 'check' | 'none';
+  redirects?: 'follow' | 'none';
 }
 
 export interface Webhooks {

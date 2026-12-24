@@ -84,13 +84,13 @@ describe('parseDestinationChecks', () => {
   test('keeps the options that are set', () => {
     expect(
       parseDestinationChecks(
-        { blockPrivateNetworks: true, redirects: 'check' },
+        { blockPrivateNetworks: true, redirects: 'none' },
         getDefaultDestinationChecks('development')
       )
     ).toEqual({
       ...getDefaultDestinationChecks('development'),
       blockPrivateNetworks: true,
-      redirects: 'check',
+      redirects: 'none',
     });
   });
 
@@ -114,7 +114,7 @@ describe('parseDestinationChecks', () => {
       'server.webhooks.destinationChecks.blockLoopback must be true or false'
     );
     expect(() => parseDestinationChecks({ redirects: 'manual' })).toThrow(
-      "server.webhooks.destinationChecks.redirects must be 'follow', 'check' or 'none'"
+      "server.webhooks.destinationChecks.redirects must be 'follow' or 'none'"
     );
     expect(() => parseDestinationChecks(true)).toThrow(
       'server.webhooks.destinationChecks must be an object'
