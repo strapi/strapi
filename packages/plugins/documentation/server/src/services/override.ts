@@ -36,6 +36,12 @@ const createService = ({ strapi }: { strapi: Core.Strapi }) => {
     ) {
       const { pluginOrigin, excludeFromGeneration = [] } = opts ?? {};
 
+      if (typeof override === 'string') {
+        strapi.log.warn(
+          `[documentation] Passing a YAML string to registerOverride${pluginOrigin ? ` (from "${pluginOrigin}")` : ''} is deprecated. In the next major version, registerOverride will only accept an object. Parse the YAML before passing it.`
+        );
+      }
+
       const pluginsThatNeedDocumentation = getPluginsThatNeedDocumentation(
         strapi,
         strapi.config.get('plugin::documentation')
