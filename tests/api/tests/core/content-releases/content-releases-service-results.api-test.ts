@@ -74,6 +74,7 @@ const adminUserRow = (fields: Record<string, unknown> = {}) => ({
   resetPasswordToken: null,
   resetPasswordTokenExpiresAt: null,
   registrationToken: null,
+  registrationTokenExpiresAt: null,
   isActive: true,
   blocked: false,
   preferedLanguage: null,

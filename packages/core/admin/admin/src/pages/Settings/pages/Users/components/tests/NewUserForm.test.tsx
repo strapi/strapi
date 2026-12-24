@@ -1,8 +1,9 @@
-import { act, fireEvent } from '@testing-library/react';
+import { act, fireEvent, within } from '@testing-library/react';
 import { render, screen, server, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 
 import { createTeamsFormFields } from '../../../../../../../tests/formFields';
+import { mockStepUp } from '../../../../../../components/StepUp/tests/stepUpHandlers';
 import { ModalForm } from '../NewUserForm';
 
 const UNSAVED_MESSAGE =
@@ -104,5 +105,87 @@ describe('ModalForm (invite user)', () => {
         expect.objectContaining({ roles: [], plugins: { teams: { teams: ['blue'] } } }),
       ])
     );
+  });
+
+  describe('with two-factor authentication on', () => {
+    const originalFuture = window.strapi.future;
+
+    beforeEach(() => {
+      window.strapi.future = { isEnabled: (name) => name === 'unstableAdminMfa' };
+    });
+
+    afterEach(() => {
+      window.strapi.future = originalFuture;
+    });
+
+    /** Records each `POST /admin/users` with the step-up header it carried. */
+    const recordInvites = () => {
+      const requests: Array<{ body: unknown; header: string | null }> = [];
+      server.use(
+        http.post('/admin/users', async ({ request }) => {
+          requests.push({
+            body: await request.json(),
+            header: request.headers.get('X-Strapi-Reauth'),
+          });
+
+          return HttpResponse.json({ data: { id: 3, registrationToken: 'token' } });
+        })
+      );
+      return requests;
+    };
+
+    const fillAndInvite = async () => {
+      fireEvent.change(await screen.findByRole('textbox', { name: 'First name' }), {
+        target: { value: 'Kai' },
+      });
+      fireEvent.change(screen.getByRole('textbox', { name: 'Email' }), {
+        target: { value: 'kai@doe.com' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Invite user' }));
+    };
+
+    it('asks an enrolled admin for a users.create step-up before inviting', async () => {
+      const { handlers, record } = mockStepUp({ methods: ['totp', 'recovery'] });
+      server.use(...handlers);
+      const requests = recordInvites();
+      const { user } = render(<ModalForm onToggle={jest.fn()} />, {
+        providerOptions: {
+          formFields: createTeamsFormFields('user', { replaces: ['roles'] }),
+        },
+      });
+
+      await fillAndInvite();
+      await user.type(await screen.findByLabelText(/authentication code/i), '123456');
+      expect(requests).toHaveLength(0);
+      const dialog = await screen.findByRole('alertdialog');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Invite user' }));
+
+      await waitFor(() => expect(requests).toHaveLength(1));
+      expect(record.bodies).toEqual([{ action: 'users.create', method: 'totp', code: '123456' }]);
+      expect(requests[0]).toEqual({
+        body: expect.objectContaining({ firstname: 'Kai', email: 'kai@doe.com' }),
+        header: 'step-up-token-1',
+      });
+      expect(
+        await screen.findByText('Copy and share this link to give access to this user')
+      ).toBeInTheDocument();
+    });
+
+    it('invites without a step-up for an admin with a password and no second factor', async () => {
+      const { handlers, record } = mockStepUp({ methods: ['password'] });
+      server.use(...handlers);
+      const requests = recordInvites();
+      render(<ModalForm onToggle={jest.fn()} />, {
+        providerOptions: {
+          formFields: createTeamsFormFields('user', { replaces: ['roles'] }),
+        },
+      });
+
+      await fillAndInvite();
+
+      await waitFor(() => expect(requests).toHaveLength(1));
+      expect(requests[0].header).toBeNull();
+      expect(record.bodies).toEqual([]);
+    });
   });
 });

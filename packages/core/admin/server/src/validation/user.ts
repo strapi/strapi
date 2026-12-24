@@ -40,6 +40,8 @@ const userUpdateSchema = yup
     password: validators.password.notNull(),
     isActive: yup.bool().notNull(),
     roles: validators.roles.min(1).notNull(),
+    // The acting admin's own password, to change a user's email or password
+    currentPassword: yup.string().notNull(),
   })
   .noUnknown();
 

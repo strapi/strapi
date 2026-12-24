@@ -33,11 +33,12 @@ describe('admin-user audit events', () => {
   const user = { userId: 7, email: 'ana@acme.com' };
   const resource = { type: 'admin-user', id: 7, email: 'ana@acme.com' };
 
-  test('registers the seven account events', () => {
+  test('registers the eight account events', () => {
     expect(Object.keys(getRegistrations().transformers).sort()).toEqual([
       'admin-user.create',
       'admin-user.delete',
       'admin-user.invite.accept',
+      'admin-user.invite.regenerate',
       'admin-user.password-reset.confirm',
       'admin-user.password-reset.create',
       'admin-user.password.update',
@@ -53,6 +54,7 @@ describe('admin-user audit events', () => {
       'admin-user.password-reset.create': { allowUnknownActor: true },
       'admin-user.password-reset.confirm': { allowUnknownActor: true },
       'admin-user.invite.accept': { allowUnknownActor: true },
+      'admin-user.invite.regenerate': undefined,
       'admin-user.update': undefined,
       'admin-user.delete': undefined,
       'admin-user.password.update': undefined,
@@ -81,6 +83,15 @@ describe('admin-user audit events', () => {
     const changes = { isActive: { before: true, after: false } };
 
     expect(transform({ ...user, changes })).toEqual({ resource, details: { changes } });
+  });
+
+  test('invite.regenerate records the new link expiry as an ISO date', () => {
+    const transform = getRegistrations().transformers['admin-user.invite.regenerate'];
+
+    expect(transform({ ...user, expiresAt: new Date(1_800_000_000_000) })).toEqual({
+      resource,
+      details: { expiresAt: new Date(1_800_000_000_000).toISOString() },
+    });
   });
 
   test('password-reset.create records the link expiry as an ISO date', () => {

@@ -27,6 +27,7 @@ export interface AdminUser extends Entity {
   resetPasswordToken?: string | null;
   resetPasswordTokenExpiresAt?: string | Date | null;
   registrationToken?: string | null;
+  registrationTokenExpiresAt?: string | Date | null;
   isActive: boolean;
   roles: AdminRole[];
   blocked: boolean;
@@ -52,7 +53,11 @@ export type AdminUserUpdatePayload = Omit<AdminUser, keyof Entity | 'roles'> & {
 
 export type SanitizedAdminUser = Omit<
   AdminUser,
-  'password' | 'resetPasswordToken' | 'resetPasswordTokenExpiresAt' | 'roles'
+  | 'password'
+  | 'resetPasswordToken'
+  | 'resetPasswordTokenExpiresAt'
+  | 'registrationTokenExpiresAt'
+  | 'roles'
 > & {
   roles: SanitizedAdminRole[];
 };

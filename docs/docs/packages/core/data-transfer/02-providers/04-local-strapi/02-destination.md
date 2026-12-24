@@ -42,11 +42,30 @@ export interface IRestoreOptions {
   entities?: {
     include?: string[]; // only delete these stage entities before transfer
     exclude?: string[]; // exclude these stage entities from deletion
-    filters?: ((contentType: ContentTypeSchema) => boolean)[]; // custom filters to exclude a content type from deletion
+    filters?: ((contentType: Struct.ContentTypeSchema) => boolean)[]; // custom filters to exclude a content type from deletion
     params?: { [uid: string]: unknown }; // params object passed to deleteMany before transfer for custom deletions
   };
 }
 ```
+
+#### Excluded models
+
+`deleteEntitiesRecords` (`strategies/restore/index.ts`) clears every content type in `strapi.contentTypes` and every internal model registered through `strapi.get('models')` (for example `strapi::core-store` or `admin::mfa-factor`), unless the options leave it out. Internal models run `deleteMany({})` directly. `include` narrows the set, and `exclude` always wins over `include`: a uid in both lists is kept.
+
+The provider adds no exclusion of its own, so a caller that passes no `entities` options clears every model. The callers in Strapi exclude the protected types themselves:
+
+- The CLI (`strapi import`, and `strapi transfer` into the local instance) builds the options with `parseRestoreFromOptions` (`packages/core/strapi/src/cli/utils/data-transfer.ts`). Its `exclude` lists the protected transfer uids from `getProtectedTransferUIDs` (`transfer-policy.ts`): every `admin::` content type and every `admin::` internal model. It also lists the official ignored types (content releases) and `--exclude-content-types`. Because `exclude` wins, the `include` lists built for `--only content`, `--exclude config` and `--only-content-types` can never clear them either.
+- A remote push into this instance goes through `normalizeRemoteRestoreOptions` (`transfer-policy.ts`), which adds the same uids to `exclude` and drops `admin::` uids from `include`.
+
+The `admin::` internal models are not in `strapi.contentTypes`, so no source streams them and the `admin::` entity filter never sees them. Without the exclusion, a restore would clear them and nothing would write them back: for example, every admin user's two-factor factors and recovery codes. See [Admin two-factor authentication](../../../../../architecture/12-admin-two-factor.md).
+
+The configuration stage is separate: with `configuration.coreStore`, the restore replaces the `strapi::core-store` rows with the source's, except the keys from `getProtectedCoreStoreKeys` (`transfer-policy.ts`). Those are the admin's security policy: `core_admin_security-settings` (two-factor enforcement mode, grace days, trusted devices, passkeys) and `core_admin_mfa-feature-state` always, plus `core_admin_auth` (SSO settings) when the destination runs with the `unstableAdminMfa` future flag. Both paths that clear `strapi::core-store` leave them out of their `deleteMany` (`clearParams`): `deleteConfigurationRecords`, and `deleteEntitiesRecords`, which clears it as an internal model in a full restore, and `restoreCoreStore` (`strategies/restore/configuration.ts`) skips a streamed row as `checkCoreStoreKey` (`transfer-policy.ts`) decides, from the key alone and never from what the destination holds. A database collation could match a differently written key to a protected row (MySQL's default ignores case, accents, width and trailing spaces), even one the destination does not hold yet, so the check works on the key's characters. `A-Z a-z 0-9 _ . : @ / -` are the characters Strapi's own keys use, with no whitespace:
+
+- With the flag on, a key with any other character is never written.
+- With the flag off, a key with any other character is still written, non-ASCII keys included, unless it is an ASCII key whose letters and digits alone match a two-factor policy key (for example `core admin security settings`). The admin reads its two-factor policy by exact key (`mfa/admin-store.ts`), so a similar row is never taken for it if the flag is turned on later.
+- A key within those characters is compared lowercased with the protected keys, which is the equality every supported collation gives, and skipped on a match.
+
+The configuration stream logs one warning listing the skipped keys. With those, the destination keeps its own whatever the caller passes. So with the flag off, a transfer behaves as before except for those skipped keys and the two two-factor policy keys, which exist only on an install that ran the flag.
 
 ### Rollbacks
 

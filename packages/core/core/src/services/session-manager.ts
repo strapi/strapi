@@ -16,6 +16,16 @@ export interface SessionProvider {
   deleteBySessionId(sessionId: string): Promise<void>;
   deleteExpired(): Promise<void>;
   deleteBy(criteria: { userId?: string; origin?: string; deviceId?: string }): Promise<void>;
+  /**
+   * Deletes every row of a user for an origin, whatever its status, except the rows of family
+   * `keepFamilyId`. A row's family is its `familyId`, or its own `sessionId` when it has none (rows
+   * created before families existed). One statement.
+   */
+  deleteOtherFamilies(criteria: {
+    userId: string;
+    origin: string;
+    keepFamilyId: string;
+  }): Promise<void>;
 }
 
 export interface SessionData {
@@ -24,6 +34,10 @@ export interface SessionData {
   sessionId: string;
   deviceId?: string; // Optional for origins that don't need device tracking
   origin: string;
+  // The login family: set when a login creates its first row and copied onto every rotated child,
+  // so it names "the same login" across refreshes. Server-generated, never taken from the client.
+  // Null on rows created before families existed; those are their own family (see `familyIdOf`).
+  familyId?: string | null;
   childId?: string | null;
 
   type?: 'refresh' | 'session';
@@ -66,6 +80,13 @@ export interface ValidateRefreshTokenResult {
     | 'session_expired'
     | 'wrong_token_type';
 }
+
+/**
+ * The login family of a row: its `familyId`, or its own `sessionId` for a row created before
+ * families existed (a rotation of such a row gives the child that `sessionId` as its family).
+ */
+const familyIdOf = (session: Pick<SessionData, 'sessionId' | 'familyId'>): string =>
+  session.familyId || session.sessionId;
 
 class DatabaseSessionProvider implements SessionProvider {
   private db: Database;
@@ -132,6 +153,22 @@ class DatabaseSessionProvider implements SessionProvider {
       },
     });
   }
+
+  async deleteOtherFamilies(criteria: { userId: string; origin: string; keepFamilyId: string }) {
+    // Spelled out rather than negating a match on the kept family: in SQL, NOT over a comparison with a null
+    // `familyId` is null, which would keep every row created before families existed. `<>` never
+    // matches a null, so the second branch only sees rows that have a family.
+    await this.db.query(this.contentType).deleteMany({
+      where: {
+        userId: criteria.userId,
+        origin: criteria.origin,
+        $or: [
+          { familyId: null, sessionId: { $ne: criteria.keepFamilyId } },
+          { familyId: { $ne: criteria.keepFamilyId } },
+        ],
+      },
+    });
+  }
 }
 
 export interface SessionManagerConfig {
@@ -159,7 +196,7 @@ class OriginSessionManager {
     userId: string,
     deviceId: string | undefined,
     options?: { type?: 'refresh' | 'session'; metadata?: Record<string, unknown> }
-  ): Promise<{ token: string; sessionId: string; absoluteExpiresAt: string }> {
+  ): Promise<{ token: string; sessionId: string; familyId: string; absoluteExpiresAt: string }> {
     return this.sessionManager.generateRefreshToken(userId, deviceId, this.origin, options);
   }
 
@@ -215,6 +252,22 @@ class OriginSessionManager {
    */
   async isSessionActive(sessionId: string): Promise<boolean> {
     return this.sessionManager.isSessionActive(sessionId, this.origin);
+  }
+
+  /**
+   * The session row behind `sessionId` (any status), only when it belongs to this origin. Its
+   * `familyId` is always set: the login family the session belongs to.
+   */
+  async findSession(sessionId: string): Promise<(SessionData & { familyId: string }) | null> {
+    return this.sessionManager.findSession(this.origin, sessionId);
+  }
+
+  /**
+   * Signs every login of the user out except family `keepFamilyId`: every other row, whatever its
+   * status, in one statement.
+   */
+  async invalidateOtherFamilies(userId: string, keepFamilyId: string): Promise<void> {
+    return this.sessionManager.invalidateOtherFamilies(this.origin, userId, keepFamilyId);
   }
 }
 
@@ -325,7 +378,7 @@ class SessionManager {
     deviceId: string | undefined,
     origin: string,
     options?: { type?: 'refresh' | 'session'; metadata?: Record<string, unknown> }
-  ): Promise<{ token: string; sessionId: string; absoluteExpiresAt: string }> {
+  ): Promise<{ token: string; sessionId: string; familyId: string; absoluteExpiresAt: string }> {
     if (!origin || typeof origin !== 'string') {
       throw new Error(
         'SessionManager: Origin parameter is required and must be a non-empty string'
@@ -338,6 +391,7 @@ class SessionManager {
     const algorithm = config.algorithm || DEFAULT_ALGORITHM;
     const jwtKey = this.getJwtKey(config, algorithm, 'sign');
     const sessionId = this.generateSessionId();
+    const familyId = crypto.randomUUID();
     const tokenType = options?.type ?? 'refresh';
     const isRefresh = tokenType === 'refresh';
 
@@ -355,6 +409,7 @@ class SessionManager {
       sessionId,
       ...(deviceId && { deviceId }),
       origin,
+      familyId,
       childId: null,
       type: tokenType,
       status: 'active',
@@ -392,6 +447,7 @@ class SessionManager {
     return {
       token,
       sessionId,
+      familyId,
       absoluteExpiresAt: absoluteExpiresAt.toISOString(),
     };
   }
@@ -488,6 +544,47 @@ class SessionManager {
 
   async invalidateRefreshToken(origin: string, userId: string, deviceId?: string): Promise<void> {
     await this.provider.deleteBy({ userId, origin, deviceId });
+  }
+
+  async findSession(
+    origin: string,
+    sessionId: string
+  ): Promise<(SessionData & { familyId: string }) | null> {
+    this.assertOrigin(origin);
+    if (!sessionId || typeof sessionId !== 'string') {
+      return null;
+    }
+
+    const session = await this.provider.findBySessionId(sessionId);
+    if (!session || session.origin !== origin) {
+      return null;
+    }
+
+    return { ...session, familyId: familyIdOf(session) };
+  }
+
+  async invalidateOtherFamilies(origin: string, userId: string, keepFamilyId: string) {
+    this.assertOrigin(origin);
+    this.assertFamilyCriteria(userId, keepFamilyId);
+    await this.provider.deleteOtherFamilies({ userId, origin, keepFamilyId });
+  }
+
+  private assertOrigin(origin: string): void {
+    if (!origin || typeof origin !== 'string') {
+      throw new Error(
+        'SessionManager: Origin parameter is required and must be a non-empty string'
+      );
+    }
+  }
+
+  // An empty id would widen a delete to every row of the origin (or of every user)
+  private assertFamilyCriteria(userId: string, familyId: string): void {
+    if (!userId || typeof userId !== 'string') {
+      throw new Error('SessionManager: userId is required and must be a non-empty string');
+    }
+    if (!familyId || typeof familyId !== 'string') {
+      throw new Error('SessionManager: familyId is required and must be a non-empty string');
+    }
   }
 
   async listSessions(origin: string, userId: string): Promise<SessionData[]> {
@@ -680,6 +777,7 @@ class SessionManager {
         sessionId: childSessionId,
         ...(current.deviceId && { deviceId: current.deviceId }),
         origin: current.origin,
+        familyId: familyIdOf(current),
         childId: null,
         type: tokenType,
         status: 'active',

@@ -1,20 +1,11 @@
 import * as React from 'react';
 
 import { Button, ButtonProps, Dialog } from '@strapi/design-system';
-import { WarningCircle } from '@strapi/icons';
 import { useIntl } from 'react-intl';
-import { styled } from 'styled-components';
 
-const StyledWarning = styled(WarningCircle)`
-  width: 24px;
-  height: 24px;
+import { ConfirmDialogIcon } from './ConfirmDialogIcon';
 
-  path {
-    fill: ${({ theme }) => theme.colors.danger600};
-  }
-`;
-
-const DEFAULT_ICON: NonNullable<ConfirmDialogProps['icon']> = <StyledWarning />;
+const DEFAULT_ICON: NonNullable<ConfirmDialogProps['icon']> = <ConfirmDialogIcon />;
 
 /* -------------------------------------------------------------------------------------------------
  * ConfirmDialog

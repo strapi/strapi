@@ -25,6 +25,8 @@ const setup = ({
 }) => {
   const subscribers: Subscriber[] = [];
   const deleteTokensForUser = vi.fn(() => Promise.resolve());
+  // Not called: the two-factor hooks are a separate subscriber, registered only with the flag on
+  const purgeUser = vi.fn(() => Promise.resolve());
   const findOneUser = vi.fn(({ where }: { where: Record<string, unknown> }) =>
     Promise.resolve(
       users.find((row) =>
@@ -46,6 +48,7 @@ const setup = ({
       services: {
         metrics: { sendDidChangeInterfaceLanguage: vi.fn() },
         'api-token-admin': { deleteTokensForUser },
+        mfa: { purgeUser },
       },
     },
     db: {
@@ -76,6 +79,7 @@ const setup = ({
     userBeforeDelete: subscriberFor('admin::user').beforeDelete,
     roleBeforeDelete: subscriberFor('admin::role').beforeDelete,
     deleteTokensForUser,
+    purgeUser,
     findManyUsers,
   };
 };
@@ -93,12 +97,14 @@ const fixtures = {
 
 describe('admin::user beforeDelete', () => {
   test('deletes the tokens of the user matched by id', async () => {
-    const { userBeforeDelete, deleteTokensForUser } = setup(fixtures);
+    const { userBeforeDelete, deleteTokensForUser, purgeUser } = setup(fixtures);
 
     await userBeforeDelete({ params: { where: { id: 2 } }, state: {} });
 
     expect(deleteTokensForUser).toHaveBeenCalledTimes(1);
     expect(deleteTokensForUser).toHaveBeenCalledWith(2);
+    // The two-factor rows are the feature's own subscriber's job (`mfa/model-hooks.ts`)
+    expect(purgeUser).not.toHaveBeenCalled();
   });
 
   test('deletes the tokens of the user matched by a where without id', async () => {

@@ -37,6 +37,14 @@ describe('admin user update validation (strict mode)', () => {
       expect(messages).toContain('firstname must be a trimmed string');
     });
 
+    // The second factor of a credential change travels as a step-up token in a header
+    test('refuses a second-factor code in the body', async () => {
+      const messages = await messagesOf(() =>
+        validateProfileUpdateInput({ email: 'a@b.io', currentPassword: 'pw', code: '123456' })
+      );
+      expect(messages.some((m) => /unspecified keys.*code/.test(m))).toBe(true);
+    });
+
     test('returns already-normalized input unchanged', async () => {
       const input = { email: 'a@b.io', firstname: 'Kai' };
       const result = await validateProfileUpdateInput(input);

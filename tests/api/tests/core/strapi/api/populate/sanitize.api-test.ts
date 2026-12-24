@@ -586,6 +586,7 @@ describe('Sanitize populated entries', () => {
         expect(createdBy).not.toHaveProperty('password');
         expect(createdBy).not.toHaveProperty('resetPasswordToken');
         expect(createdBy).not.toHaveProperty('registrationToken');
+        expect(createdBy).not.toHaveProperty('registrationTokenExpiresAt');
         expect(createdBy).not.toHaveProperty('blocked');
       });
 
@@ -612,6 +613,7 @@ describe('Sanitize populated entries', () => {
         expect(updatedBy).not.toHaveProperty('password');
         expect(updatedBy).not.toHaveProperty('resetPasswordToken');
         expect(updatedBy).not.toHaveProperty('registrationToken');
+        expect(updatedBy).not.toHaveProperty('registrationTokenExpiresAt');
         expect(updatedBy).not.toHaveProperty('blocked');
       });
     });

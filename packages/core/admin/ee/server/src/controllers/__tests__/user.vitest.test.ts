@@ -1,3 +1,4 @@
+import { errors } from '@strapi/utils';
 import { describe, test, expect, vi } from 'vitest';
 import formExtensionsService from '../../../../../server/src/services/form-extensions';
 import userController from '../user';
@@ -95,6 +96,7 @@ describe('EE user controller', () => {
               deleteById,
               getCurrentActiveUserCount: vi.fn(() => Promise.resolve(1)),
             },
+            mfa: { isEnabled: () => false },
           },
         },
       } as any;
@@ -108,6 +110,89 @@ describe('EE user controller', () => {
         'the afterSave step of "spaces" failed after core saved entity 9, which core deleted'
       );
       expect(deleteById).toHaveBeenCalledWith(9);
+    });
+
+    describe('with two-factor authentication on', () => {
+      const setup = ({ adminToken = false, stepUp = true } = {}) => {
+        const create = vi.fn(() => Promise.resolve({ id: 9, registrationToken: 'token' }));
+        const consumeStepUp = vi.fn(() =>
+          stepUp
+            ? Promise.resolve()
+            : Promise.reject(
+                new errors.ValidationError('This action needs a step-up re-authentication', {
+                  code: 'MFA_REAUTH_REQUIRED',
+                })
+              )
+        );
+        const forbidden = vi.fn();
+        const created = vi.fn();
+
+        global.strapi = {
+          EE: true,
+          ee: { seats: 5, features: { isEnabled: () => false } },
+          admin: {
+            services: {
+              'form-extensions': formExtensionsService({
+                strapi: { log: { error: vi.fn() } } as any,
+              }),
+              user: {
+                exists: vi.fn(() => Promise.resolve(false)),
+                create,
+                sanitizeUser: vi.fn((user) => user),
+                getCurrentActiveUserCount: vi.fn(() => Promise.resolve(1)),
+              },
+              mfa: {
+                isEnabled: () => true,
+                isEnrolled: vi.fn(() => Promise.resolve(true)),
+                consumeStepUp,
+              },
+            },
+          },
+        } as any;
+
+        const ctx = {
+          state: {
+            user: { id: 1, password: 'hash' },
+            ...(adminToken ? { auth: { strategy: { name: 'admin-token' }, credentials: {} } } : {}),
+          },
+          request: { body: { firstname: 'Ana', email: 'ana@example.com', roles: [1] } },
+          forbidden,
+          created,
+        } as any;
+
+        return { ctx, create, consumeStepUp, forbidden, created };
+      };
+
+      test('an enrolled admin spends a users.create step-up before the user is saved', async () => {
+        const { ctx, create, consumeStepUp, created } = setup();
+
+        await userController.create(ctx);
+
+        expect(consumeStepUp).toHaveBeenCalledWith(ctx, 'users.create', {});
+        expect(consumeStepUp.mock.invocationCallOrder[0]).toBeLessThan(
+          create.mock.invocationCallOrder[0]
+        );
+        expect(created).toHaveBeenCalled();
+      });
+
+      test('without a step-up the user is not created', async () => {
+        const { ctx, create } = setup({ stepUp: false });
+
+        await expect(userController.create(ctx)).rejects.toMatchObject({
+          details: { code: 'MFA_REAUTH_REQUIRED' },
+        });
+        expect(create).not.toHaveBeenCalled();
+      });
+
+      test('an admin API token is refused and spends nothing', async () => {
+        const { ctx, create, consumeStepUp, forbidden } = setup({ adminToken: true });
+
+        await userController.create(ctx);
+
+        expect(forbidden).toHaveBeenCalledWith('An API token cannot create a user');
+        expect(consumeStepUp).not.toHaveBeenCalled();
+        expect(create).not.toHaveBeenCalled();
+      });
     });
   });
 
@@ -244,6 +329,206 @@ describe('EE user controller', () => {
         'Your license user limit is reached. You cannot activate this user.'
       );
       expect(updateById).not.toHaveBeenCalled();
+    });
+
+    test("asks for the acting admin's password to change another user's email", async () => {
+      const updateById = vi.fn();
+      const badRequest = vi.fn();
+
+      global.strapi = {
+        EE: true,
+        ee: { seats: 5 },
+        admin: {
+          services: {
+            user: {
+              exists: vi.fn(() => Promise.resolve(true)),
+              findOne: vi.fn(() =>
+                Promise.resolve({ id: 2, email: 'ana@example.com', isActive: true, roles: [] })
+              ),
+              updateById,
+              getCurrentActiveUserCount: vi.fn(() => Promise.resolve(1)),
+            },
+          },
+        },
+      } as any;
+
+      const ctx = {
+        params: { id: 2 },
+        state: { user: { id: 1, password: 'actor-hash', roles: [] } },
+        request: { body: { email: 'new@example.com' } },
+        badRequest,
+      } as any;
+
+      await userController.update(ctx);
+
+      expect(badRequest).toHaveBeenCalledWith('ValidationError', {
+        currentPassword: ["Your current password is required to change a user's email or password"],
+      });
+      expect(updateById).not.toHaveBeenCalled();
+    });
+
+    test("refuses an admin token changing a user's password", async () => {
+      const updateById = vi.fn();
+      const forbidden = vi.fn();
+
+      global.strapi = {
+        EE: true,
+        ee: { seats: 5 },
+        admin: {
+          services: {
+            user: {
+              exists: vi.fn(() => Promise.resolve(true)),
+              findOne: vi.fn(() =>
+                Promise.resolve({ id: 2, email: 'ana@example.com', isActive: true, roles: [] })
+              ),
+              updateById,
+              getCurrentActiveUserCount: vi.fn(() => Promise.resolve(1)),
+            },
+          },
+        },
+      } as any;
+
+      const ctx = {
+        params: { id: 2 },
+        state: {
+          user: { id: 1, password: 'actor-hash', roles: [] },
+          auth: { strategy: { name: 'admin-token' }, credentials: { id: 5 } },
+        },
+        request: { body: { password: 'NewPassword1', currentPassword: 'right' } },
+        forbidden,
+      } as any;
+
+      await userController.update(ctx);
+
+      expect(forbidden).toHaveBeenCalled();
+      expect(updateById).not.toHaveBeenCalled();
+    });
+
+    describe('with two-factor authentication on and an enrolled acting admin', () => {
+      const actor = { id: 1, email: 'actor@example.com', password: 'actor-hash', roles: [] };
+      const other = { id: 2, email: 'ana@example.com', isActive: true, roles: [] };
+
+      const setup = ({ stored, stepUp }: { stored: object; stepUp: boolean }) => {
+        const updateById = vi.fn((id, data) => Promise.resolve({ ...stored, ...data, id }));
+        const consumeStepUp = vi.fn(() =>
+          stepUp
+            ? Promise.resolve()
+            : Promise.reject(
+                new errors.ValidationError('This action needs a step-up re-authentication', {
+                  code: 'MFA_REAUTH_REQUIRED',
+                })
+              )
+        );
+
+        global.strapi = {
+          EE: true,
+          ee: { seats: 5 },
+          admin: {
+            services: {
+              user: {
+                exists: vi.fn(({ id }) => Promise.resolve(typeof id !== 'object')),
+                findOne: vi.fn(() => Promise.resolve(stored)),
+                updateById,
+                sanitizeUser: vi.fn(({ password: _p, ...rest }) => rest),
+                getCurrentActiveUserCount: vi.fn(() => Promise.resolve(1)),
+              },
+              auth: { validatePassword: vi.fn(() => Promise.resolve(true)) },
+              mfa: {
+                isEnabled: () => true,
+                isEnrolled: vi.fn(() => Promise.resolve(true)),
+                consumeStepUp,
+              },
+            },
+          },
+          plugins: { email: { services: { email: { sendTemplatedEmail: vi.fn() } } } },
+          config: { get: vi.fn() },
+          log: { error: vi.fn() },
+        } as any;
+
+        return { updateById, consumeStepUp };
+      };
+
+      const ctxFor = (id: number) =>
+        ({
+          params: { id },
+          state: { user: actor },
+          request: { body: { password: 'NewPassword1', currentPassword: 'right' } },
+          badRequest: vi.fn(),
+          forbidden: vi.fn(),
+          notFound: vi.fn(),
+        }) as any;
+
+      test.each([
+        ['another user', other, other.id],
+        ['themselves', actor, actor.id],
+      ])('refuses a password change of %s without a step-up', async (_, stored, id) => {
+        const { updateById, consumeStepUp } = setup({ stored, stepUp: false });
+
+        await expect(userController.update(ctxFor(id))).rejects.toMatchObject({
+          details: { code: 'MFA_REAUTH_REQUIRED' },
+        });
+        expect(consumeStepUp).toHaveBeenCalledWith(expect.anything(), 'users.credentials', {
+          subjectId: id,
+        });
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test.each([
+        ['another user', other, other.id],
+        ['themselves', actor, actor.id],
+      ])(
+        'applies a password change of %s with the password and a step-up',
+        async (_, stored, id) => {
+          const { updateById } = setup({ stored, stepUp: true });
+
+          await userController.update(ctxFor(id));
+
+          expect(updateById).toHaveBeenCalledWith(id, { password: 'NewPassword1' });
+        }
+      );
+
+      const rolesCtx = (state: object = { user: actor }) =>
+        ({
+          params: { id: other.id },
+          state,
+          request: { body: { roles: [3], currentPassword: 'right' } },
+          badRequest: vi.fn(),
+          forbidden: vi.fn(),
+          notFound: vi.fn(),
+        }) as any;
+
+      test('refuses a role change without a step-up naming the user', async () => {
+        const { updateById, consumeStepUp } = setup({ stored: other, stepUp: false });
+
+        await expect(userController.update(rolesCtx())).rejects.toMatchObject({
+          details: { code: 'MFA_REAUTH_REQUIRED' },
+        });
+        expect(consumeStepUp).toHaveBeenCalledWith(expect.anything(), 'users.credentials', {
+          subjectId: other.id,
+        });
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test('applies a role change with the password and a step-up', async () => {
+        const { updateById } = setup({ stored: other, stepUp: true });
+
+        await userController.update(rolesCtx());
+
+        expect(updateById).toHaveBeenCalledWith(other.id, { roles: [3] });
+      });
+
+      test('refuses a role change to an admin API token', async () => {
+        const { updateById } = setup({ stored: other, stepUp: true });
+        const ctx = rolesCtx({
+          user: actor,
+          auth: { strategy: { name: 'admin-token' }, credentials: { id: 5 } },
+        });
+
+        await userController.update(ctx);
+
+        expect(ctx.forbidden).toHaveBeenCalled();
+        expect(updateById).not.toHaveBeenCalled();
+      });
     });
   });
 });
