@@ -89,7 +89,7 @@ export const ADMIN_VITE_DEDUPE_ONLY_MODULES = ['@strapi/strapi'] as const;
 export type AdminViteDedupeOnlyModule = (typeof ADMIN_VITE_DEDUPE_ONLY_MODULES)[number];
 
 /**
- * Modules passed to Vite resolve.dedupe: the admin alias modules plus the CodeMirror singletons
+ * Modules passed to Vite resolve.dedupe: the admin alias modules plus the singleton modules
  * (both of which are also aliased), plus the dedupe-only modules above, so every copy collapses
  * onto a single runtime instance.
  */

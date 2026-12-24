@@ -38,6 +38,17 @@ const DND_SINGLETON_MODULES = ['react-dnd', 'react-dnd-html5-backend'] as const;
 const QUERY_SINGLETON_MODULES = ['react-query'] as const;
 
 /**
+ * Radix keeps the state shared by open overlays in module scope. A menu and the dialog it opens
+ * must load the same copies, or the body keeps `pointer-events: none` after the dialog closes
+ * (#28531).
+ */
+const RADIX_OVERLAY_SINGLETON_MODULES = [
+  '@radix-ui/react-dismissable-layer',
+  '@radix-ui/react-focus-scope',
+  '@radix-ui/react-focus-guards',
+] as const;
+
+/**
  * resolve.dedupe forces resolution from the app root, so only packages the app itself declares
  * may be deduped. These two are @strapi/admin dependencies: under pnpm's strict isolation they
  * have no top-level node_modules entry, so deduping them would turn a working (if duplicated)
@@ -135,13 +146,23 @@ describe('buildAdminViteResolveAliases', () => {
     }
   });
 
-  it('aliases every CodeMirror singleton from @strapi/design-system', () => {
+  it('aliases every singleton from @strapi/design-system', () => {
     const alias = buildAdminViteResolveAliases();
 
     for (const mod of ADMIN_VITE_SINGLETON_MODULES) {
-      expect(alias[mod]).toBe(getModulePathFrom('@strapi/design-system', mod));
+      expect(alias[mod]).toBe(getModulePathFrom(getModulePath('@strapi/design-system'), mod));
     }
   });
+
+  it.each(RADIX_OVERLAY_SINGLETON_MODULES)(
+    'aliases %s to the copy of @strapi/design-system, so menus and dialogs share it (#28531)',
+    (mod) => {
+      const alias = buildAdminViteResolveAliases();
+
+      expect(alias[mod]).toBe(getModulePathFrom(getModulePath('@strapi/design-system'), mod));
+      expect(ADMIN_VITE_DEDUPE_MODULES).toContain(mod);
+    }
+  );
 
   it('includes both alias and singleton modules in vite resolve.dedupe', () => {
     for (const mod of ADMIN_VITE_ALIAS_MODULES) {
