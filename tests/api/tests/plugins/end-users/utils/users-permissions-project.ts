@@ -41,7 +41,8 @@ import {
 const MEMO = 'api::memo.memo';
 const ORGANIZATION = 'api::organization.organization';
 
-const ORIGIN = 'https://app.example.test';
+/** The front end the migrated project trusts: Better Auth's own endpoints refuse a request without it */
+export const ORIGIN = 'https://app.example.test';
 const SEED_SCRIPT = 'users-permissions-project';
 const MIGRATION_SERVER_SCRIPT = 'migration-server';
 

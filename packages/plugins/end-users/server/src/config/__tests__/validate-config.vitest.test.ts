@@ -42,6 +42,11 @@ describe('validateConfig: migration', () => {
     expect(check({ rollback: 'yes' })).toThrow(/migration\.rollback/);
   });
 
+  it('migration.cleanup is a boolean', () => {
+    expect(check({ cleanup: true })).not.toThrow();
+    expect(check({ cleanup: 'yes' })).toThrow(/migration\.cleanup/);
+  });
+
   it('migration itself is an object', () => {
     expect(check('check')).toThrow(/migration/);
   });

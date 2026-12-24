@@ -424,12 +424,15 @@ describe('migration from users-permissions: provider users are linked on their f
     });
   });
 
-  it('drops the pending links when compatibility mode is turned off and the cleanup runs', async () => {
+  it('drops the pending links when migration.cleanup runs with compatibility mode off', async () => {
     // A second migration records them again
     await migrate(ctx);
     expect(await pendingLinks()).toBeGreaterThan(0);
 
-    await migrate(ctx, { pluginConfig: { compat: { usersPermissions: false } } });
+    await migrate(ctx, {
+      migration: { cleanup: true },
+      pluginConfig: { compat: { usersPermissions: false } },
+    });
 
     const record = await migrationRecord(ctx.server);
 

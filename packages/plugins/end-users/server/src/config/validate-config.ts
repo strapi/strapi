@@ -346,6 +346,7 @@ const validateMigration = (migration: Plain) => {
   }
 
   optionalBoolean(migration, 'rollback', 'migration.rollback');
+  optionalBoolean(migration, 'cleanup', 'migration.cleanup');
 };
 
 /**

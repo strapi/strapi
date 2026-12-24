@@ -557,6 +557,7 @@ describe('settings service', () => {
           duplicates: 'keep-oldest',
           registrationFields: null,
           rollback: false,
+          cleanup: false,
         },
         explain: true,
         auth: { plugins: [], senders: [] },
@@ -570,6 +571,7 @@ describe('settings service', () => {
           'migration.duplicates': 'abort',
           'migration.registrationFields': ['company'],
           'migration.rollback': true,
+          'migration.cleanup': true,
         },
       }).service.configSummary();
 
@@ -578,6 +580,7 @@ describe('settings service', () => {
         duplicates: 'abort',
         registrationFields: ['company'],
         rollback: true,
+        cleanup: true,
       });
     });
 

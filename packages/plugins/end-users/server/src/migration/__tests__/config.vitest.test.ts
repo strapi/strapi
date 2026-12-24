@@ -20,12 +20,14 @@ describe('readMigrationConfig', () => {
       duplicates: 'keep-oldest',
       registrationFields: null,
       rollback: false,
+      cleanup: false,
     });
     expect(readMigrationConfig(strapiWith({}))).toEqual({
       fromUsersPermissions: null,
       duplicates: 'keep-oldest',
       registrationFields: null,
       rollback: false,
+      cleanup: false,
     });
   });
 
@@ -37,6 +39,7 @@ describe('readMigrationConfig', () => {
           duplicates: 'abort',
           registrationFields: ['company'],
           rollback: true,
+          cleanup: true,
         })
       )
     ).toEqual({
@@ -44,6 +47,7 @@ describe('readMigrationConfig', () => {
       duplicates: 'abort',
       registrationFields: ['company'],
       rollback: true,
+      cleanup: true,
     });
     expect(
       readMigrationConfig(
@@ -52,6 +56,7 @@ describe('readMigrationConfig', () => {
           duplicates: 'merge',
           registrationFields: [1],
           rollback: 'true',
+          cleanup: 'true',
         })
       )
     ).toEqual({
@@ -59,6 +64,7 @@ describe('readMigrationConfig', () => {
       duplicates: 'keep-oldest',
       registrationFields: null,
       rollback: false,
+      cleanup: false,
     });
   });
 

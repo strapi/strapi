@@ -793,8 +793,8 @@ const accountsStep = async (strapi: Core.Strapi, _record: MigrationRecord, owner
 
   strapi.log.info(`${PLUGIN_ID}: created ${created} credential accounts`);
 
-  // Links live only while compat is on: a run with it off writes none, as the first start after
-  // would drop them
+  // Links live only while compat is on: a run with it off writes none, as the cleanup
+  // that can follow would delete them
   const linked = readCompatConfig(strapi).usersPermissions
     ? await recordPendingLinks(strapi, owner)
     : {};

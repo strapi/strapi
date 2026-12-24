@@ -23,12 +23,15 @@ const tables: EngineTable[] = [
   { name: 'unused', fields: { a: { type: 'string' } }, disableMigrations: true },
 ];
 
-const setup = ({ i18n = false }: { i18n?: boolean } = {}) => {
+const setup = ({
+  i18n = false,
+  config = {},
+}: { i18n?: boolean; config?: Record<string, unknown> } = {}) => {
   const add = vi.fn();
   const strapi = {
     get: vi.fn((name: string) => (name === 'content-types' ? { add } : undefined)),
     plugin: vi.fn((name: string) => (name === 'i18n' && i18n ? {} : undefined)),
-    config: { get: vi.fn() },
+    config: { get: vi.fn((key: string) => config[key]) },
     db: {
       metadata: {
         identifiers: {
@@ -123,5 +126,28 @@ describe('registerGeneratedContentTypes', () => {
     expect(registered.user.schema.collectionName).toBe('eu_users');
     expect(registered['two-factor'].schema.collectionName).toBe('eu_two_factors');
     expect(registered.jwk.schema.collectionName).toBe('eu_jwks');
+  });
+
+  describe('the users-permissions columns of the user', () => {
+    const LEGACY = 'plugin::end-users.compat.usersPermissions';
+    const FROM = 'plugin::end-users.migration.fromUsersPermissions';
+    const CLEANUP = 'plugin::end-users.migration.cleanup';
+    const has = (config: Record<string, unknown>) =>
+      'password' in setup({ config }).registered.user.schema.attributes;
+
+    it('carries them while compat is on', () => {
+      expect(has({ [LEGACY]: true })).toBe(true);
+    });
+
+    it('keeps carrying them with compat off after a migration, until migration.cleanup is set', () => {
+      // Dropping them would take the old data with the schema sync, whatever migration.cleanup says
+      expect(has({ [FROM]: true })).toBe(true);
+      expect(has({ [FROM]: true, [CLEANUP]: true })).toBe(false);
+    });
+
+    it('does not add them to a project that never migrated', () => {
+      expect(has({})).toBe(false);
+      expect(has({ [FROM]: false })).toBe(false);
+    });
   });
 });

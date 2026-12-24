@@ -2,8 +2,8 @@
 
 /**
  * An email provider for development: it sends nothing, it writes each email to
- * `.tmp/emails/<timestamp>-<to>.json` as `{ to, subject, html, text }`, so a person (or the e2e
- * suite of the example front end) can open the file and follow the link in it. No SMTP is needed.
+ * `.tmp/emails/<timestamp>-<to>.json` as `{ to, subject, html, text }`, so a person or a test
+ * can open the file and follow the link in it. No SMTP is needed.
  *
  * Example code only: a real project installs a provider such as `@strapi/provider-email-nodemailer`.
  * `config/plugins.ts` points the email plugin at this file.

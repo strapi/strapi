@@ -1,6 +1,6 @@
 /**
  * The data move when an earlier start left work behind: a start that stopped after the renames,
- * and end-users that ran beside Users & Permissions first. The start control is in
+ * and a project table whose name starts with the plugin's prefix. The start control is in
  * `migrate-start.api-test.ts`, the cases after the schema sync in `migrate-schema-sync.api-test.ts`
  * and the starts that stop part way in `migrate-stops-*.api-test.ts`.
  *
@@ -10,7 +10,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { stopAllServers } from '@strapi/tests-shared';
 
-import { checkMode, dbOf, migrate, migrationRecord, migrationReport } from '../utils/migration-app';
+import { dbOf, migrate, migrationRecord } from '../utils/migration-app';
 import { RECORD_KEY } from '../utils/migrate-kit';
 import {
   reseedUsersPermissionsProject,
@@ -73,18 +73,9 @@ describe('migration from users-permissions: a start that stopped after the renam
   });
 });
 
-describe('migration from users-permissions: end-users ran beside it first', () => {
+describe('migration from users-permissions: a project table with the plugin prefix', () => {
   beforeAll(async () => {
     await reseedUsersPermissionsProject(ctx);
-
-    // Both plugins on, nothing asked for: end-users makes its own, empty, tables
-    await checkMode(ctx, false);
-    await ctx.server.stop();
-
-    const empty = { users: await db().count('eu_users'), kept: await db().count('up_users') };
-
-    expect(empty.users).toBe(0);
-    expect(empty.kept).toBeGreaterThan(0);
 
     // A table of the project's own whose name starts with the plugin's prefix
     await db().createTable('eu_countries', { id: 'integer', name: 'string' });
@@ -99,7 +90,7 @@ describe('migration from users-permissions: end-users ran beside it first', () =
     ]);
   });
 
-  it('migrates over the empty end-users tables without losing a user, a role or the memo author', async () => {
+  it('migrates without losing a user, a role or the memo author', async () => {
     const users = await db().rows({ table: 'eu_users', select: ['id', 'document_id'] });
     const fixtures = Object.values(project().users);
 
@@ -121,15 +112,5 @@ describe('migration from users-permissions: end-users ran beside it first', () =
     });
 
     expect(author?.user_id).toBe(project().users.alice.id);
-  });
-
-  it('says in the report that the end-users roles from before were replaced', async () => {
-    const report = (await migrationReport(ctx.server)) as {
-      items: Array<{ id: string; severity: string }>;
-    };
-
-    expect(report.items).toContainEqual(
-      expect.objectContaining({ id: 'compat-note:end-users-tables-replaced', severity: 'info' })
-    );
   });
 });

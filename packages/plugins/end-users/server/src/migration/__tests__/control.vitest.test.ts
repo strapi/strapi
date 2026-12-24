@@ -29,6 +29,7 @@ const state = (patch: Partial<Omit<MigrationState, 'config'>> & { config?: objec
       duplicates: 'keep-oldest',
       registrationFields: null,
       rollback: false,
+      cleanup: false,
       ...config,
     },
     compat: true,
@@ -37,6 +38,7 @@ const state = (patch: Partial<Omit<MigrationState, 'config'>> & { config?: objec
     upUsersTable: false,
     euUsersRows: null,
     euRows: null,
+    legacyUserColumns: false,
     ...rest,
   } as MigrationState;
 };
@@ -201,7 +203,7 @@ describe('decideMigration', () => {
           state({ config: { rollback: true }, record: record({ cleanedUpAt: '2026-11-02' }) })
         )
       )
-    ).toContain('cleaned up');
+    ).toContain('migration.cleanup');
   });
 
   it('migrates attempt two after a rollback when asked again', () => {
@@ -236,15 +238,34 @@ describe('decideMigration', () => {
     ).toBe('refuse');
   });
 
-  it('cleans up a completed migration once the compatibility mode is off', () => {
+  it('cleans up a completed migration only when migration.cleanup is set and the compatibility mode is off', () => {
+    expect(
+      decideMigration(state({ compat: false, config: { cleanup: true }, record: record() }))
+    ).toEqual({ kind: 'cleanup' });
+  });
+
+  it('keeps the old data of a completed migration with the compatibility mode off and no migration.cleanup, and says so', () => {
     expect(decideMigration(state({ compat: false, record: record() }))).toEqual({
-      kind: 'cleanup',
+      kind: 'none',
+      note: 'kept',
     });
+  });
+
+  it('does not clean up with the compatibility mode on, even when migration.cleanup is set, and says why', () => {
+    expect(
+      decideMigration(state({ compat: true, config: { cleanup: true }, record: record() }))
+    ).toEqual({ kind: 'none', note: 'compat-needs-data' });
   });
 
   it('does nothing once a completed migration was cleaned up', () => {
     expect(
-      decideMigration(state({ compat: false, record: record({ cleanedUpAt: '2026-11-02' }) }))
+      decideMigration(
+        state({
+          compat: false,
+          config: { cleanup: true },
+          record: record({ cleanedUpAt: '2026-11-02' }),
+        })
+      )
     ).toEqual({ kind: 'none' });
   });
 
@@ -258,22 +279,18 @@ describe('decideMigration', () => {
     ).toEqual({ kind: 'migrate', attempt: 3 });
   });
 
-  it('refuses when eu_users already holds users', () => {
+  it.each([2, 0])('refuses when eu_users already exists next to up_users, with %i rows', (rows) => {
     const decision = decideMigration(
-      state({ upUsersTable: true, euUsersRows: 2, config: { fromUsersPermissions: true } })
+      state({ upUsersTable: true, euUsersRows: rows, config: { fromUsersPermissions: true } })
     );
 
     expect(refusal(decision)).toContain('eu_users');
   });
 
-  it('migrates attempt one when asked and eu_users is empty or absent', () => {
-    const asked = { upUsersTable: true, config: { fromUsersPermissions: true } };
-
-    expect(decideMigration(state({ ...asked, euUsersRows: 0 }))).toEqual({
-      kind: 'migrate',
-      attempt: 1,
-    });
-    expect(decideMigration(state(asked))).toEqual({ kind: 'migrate', attempt: 1 });
+  it('migrates attempt one when asked and eu_users is absent', () => {
+    expect(
+      decideMigration(state({ upUsersTable: true, config: { fromUsersPermissions: true } }))
+    ).toEqual({ kind: 'migrate', attempt: 1 });
   });
 
   it('refuses when users-permissions tables exist and the migration was not asked for', () => {
@@ -286,6 +303,80 @@ describe('decideMigration', () => {
     expect(
       decideMigration(state({ upUsersTable: true, config: { fromUsersPermissions: false } }))
     ).toEqual({ kind: 'none' });
+  });
+
+  describe('the legacy user columns', () => {
+    // compat is off and the columns exist unless a row says otherwise
+    const base = { compat: false, legacyUserColumns: true };
+
+    it.each([
+      // status, config, expected decision (a refusal is shown as 'refuse')
+      ['completed', { fromUsersPermissions: null }, 'refuse'],
+      ['completed', { fromUsersPermissions: false }, 'refuse'],
+      ['completed', { fromUsersPermissions: true }, 'none'],
+      ['completed', { fromUsersPermissions: null, cleanup: true }, 'cleanup'],
+      ['completed', { fromUsersPermissions: true, cleanup: true }, 'cleanup'],
+      ['in-progress', { fromUsersPermissions: null }, 'refuse'],
+      ['in-progress', { fromUsersPermissions: null, cleanup: true }, 'refuse'],
+      ['in-progress', { fromUsersPermissions: true, cleanup: true }, 'refuse'],
+      ['in-progress', { fromUsersPermissions: true }, 'migrate'],
+    ] as const)('%s with %j: %s', (status, config, expected) => {
+      expect(decideMigration(state({ ...base, config, record: record({ status }) })).kind).toBe(
+        expected
+      );
+    });
+
+    it('names both ways out for a completed migration, and only the setting for one in progress', () => {
+      const completed = refusal(
+        decideMigration(state({ ...base, record: record({ status: 'completed' }) }))
+      );
+      const inProgress = refusal(
+        decideMigration(state({ ...base, record: record({ status: 'in-progress' }) }))
+      );
+
+      expect(completed).toContain('migration.fromUsersPermissions: true');
+      expect(completed).toContain('migration.cleanup: true');
+      expect(inProgress).toContain('migration.fromUsersPermissions: true');
+      expect(inProgress).not.toContain('migration.cleanup: true');
+    });
+
+    it('tells a migration in progress to drop migration.cleanup when that is what undeclares the columns', () => {
+      const message = refusal(
+        decideMigration(
+          state({
+            ...base,
+            config: { fromUsersPermissions: true, cleanup: true },
+            record: record({ status: 'in-progress' }),
+          })
+        )
+      );
+
+      expect(message).toContain('Remove migration.cleanup');
+    });
+
+    it('never refuses for the columns with compat on, once cleaned up, after a rollback, or when none is left', () => {
+      const config = { fromUsersPermissions: null };
+
+      for (const status of ['completed', 'in-progress'] as const) {
+        expect(
+          decideMigration(state({ ...base, compat: true, config, record: record({ status }) })).kind
+        ).not.toBe('refuse');
+        expect(
+          decideMigration(
+            state({ ...base, legacyUserColumns: false, config, record: record({ status }) })
+          ).kind
+        ).not.toBe('refuse');
+      }
+
+      expect(
+        decideMigration(state({ ...base, config, record: record({ cleanedUpAt: '2026-11-02' }) }))
+      ).toEqual({ kind: 'none' });
+      expect(
+        refusal(
+          decideMigration(state({ ...base, config, record: record({ status: 'rolled-back' }) }))
+        )
+      ).not.toContain('columns');
+    });
   });
 
   it('does nothing when there is nothing to migrate', () => {
@@ -321,7 +412,12 @@ describe('countEndUsersRows', () => {
   });
 });
 
-const claim = vi.hoisted(() => ({ held: true, calls: [] as string[] }));
+const claim = vi.hoisted(() => ({
+  held: true,
+  calls: [] as string[],
+  cleanup: true,
+  columns: false,
+}));
 
 vi.mock('../record', () => ({
   claimMigration: vi.fn(async () => {
@@ -340,12 +436,14 @@ vi.mock('../record', () => ({
   })),
 }));
 
-vi.mock('../config', () => ({
+vi.mock('../config', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../config')>()),
   readMigrationConfig: () => ({
     fromUsersPermissions: false,
     duplicates: 'keep-oldest',
     registrationFields: null,
     rollback: false,
+    cleanup: claim.cleanup,
   }),
 }));
 
@@ -354,7 +452,7 @@ vi.mock('../../compat/config', () => ({
 }));
 
 describe('start control cleanup', () => {
-  const register = (cleanup: () => Promise<void>) => {
+  const register = (cleanup: () => Promise<void>, warn = vi.fn()) => {
     let handler: (() => Promise<void>) | undefined;
     const strapi = {
       hook: () => ({
@@ -362,11 +460,15 @@ describe('start control cleanup', () => {
           handler = fn;
         },
       }),
-      log: { warn: vi.fn(), info: vi.fn() },
+      log: { warn, info: vi.fn() },
       plugin: () => undefined,
       db: {
         transaction: async (fn: (ctx: { trx: unknown }) => Promise<void>) => fn({ trx: {} }),
-        getSchemaConnection: () => ({ hasTable: async () => true }),
+        getSchemaConnection: () => ({
+          hasTable: async () => true,
+          hasColumn: async (_table: string, column: string) =>
+            claim.columns && column === 'password',
+        }),
         dialect: { schemaInspector: { getTables: async () => ['eu_users'] } },
         connection: () => ({ count: () => ({ first: async () => ({ count: 0 }) }) }),
       },
@@ -380,6 +482,7 @@ describe('start control cleanup', () => {
   it('takes the claim, runs the cleanup inside it and releases it', async () => {
     claim.calls.length = 0;
     claim.held = true;
+    claim.cleanup = true;
     const cleanup = vi.fn(async () => {
       claim.calls.push('cleanup');
     });
@@ -390,6 +493,7 @@ describe('start control cleanup', () => {
   });
 
   it('releases the claim when the cleanup fails', async () => {
+    claim.cleanup = true;
     claim.calls.length = 0;
     claim.held = true;
     const cleanup = vi.fn().mockRejectedValue(new Error('boom'));
@@ -399,6 +503,7 @@ describe('start control cleanup', () => {
   });
 
   it('stops without cleaning up when another start holds the claim', async () => {
+    claim.cleanup = true;
     claim.calls.length = 0;
     claim.held = false;
     const cleanup = vi.fn();
@@ -406,5 +511,37 @@ describe('start control cleanup', () => {
     await expect(register(cleanup)()).rejects.toThrow('Another start holds the migration');
     expect(cleanup).not.toHaveBeenCalled();
     expect(claim.calls).toEqual(['claim']);
+  });
+  it('leaves the old data alone without migration.cleanup, and logs once that it is still there', async () => {
+    claim.calls.length = 0;
+    claim.held = true;
+    claim.cleanup = false;
+    const cleanup = vi.fn();
+    const warn = vi.fn();
+
+    await register(cleanup, warn)();
+
+    expect(cleanup).not.toHaveBeenCalled();
+    expect(claim.calls).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain('password hashes');
+    expect(warn.mock.calls[0][0]).toContain('migration.cleanup');
+  });
+
+  it('stops before the schema sync when the old columns exist and the config no longer declares them', async () => {
+    claim.calls.length = 0;
+    claim.held = true;
+    claim.cleanup = false;
+    claim.columns = true;
+
+    const cleanup = vi.fn();
+
+    try {
+      await expect(register(cleanup)()).rejects.toThrow(/would drop them/);
+      expect(cleanup).not.toHaveBeenCalled();
+      expect(claim.calls).toEqual([]);
+    } finally {
+      claim.columns = false;
+    }
   });
 });

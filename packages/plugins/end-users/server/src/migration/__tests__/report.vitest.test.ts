@@ -147,7 +147,7 @@ describe('buildReport', () => {
     expect(facebook).toContain(
       'Each one who confirmed their address and is not blocked gets a pending link'
     );
-    expect(facebook).toContain('until compatibility mode is turned off');
+    expect(facebook).toContain('for as long as compatibility mode is on');
     expect(github).toContain('as long as github reports the address as verified');
     expect(github).not.toContain('pending link');
   });
@@ -170,7 +170,7 @@ describe('buildReport', () => {
       '6 users who signed up with a provider that never says an address is verified have a pending link'
     );
     expect(pending?.message).toContain('facebook: 1, vk: 5');
-    expect(pending?.message).toContain('dropped when compatibility mode is turned off');
+    expect(pending?.message).toContain('deleted when migration.cleanup deletes the old data');
     expect(pendingLinkItem({ facebook: 1 })?.message).toContain('verified has a pending link');
   });
 
@@ -318,7 +318,7 @@ describe('buildReport', () => {
 });
 
 describe('GraphQL nullability', () => {
-  it('announces in the check that the switch makes required output fields nullable on every type', () => {
+  it('announces in the check what the switch does to required output fields, which depends on relaxRequiredOutput', () => {
     const required = [{ uid: 'api::article.article', fields: ['title', 'slug'] }];
     const report = buildReport(emptySnapshot(), context({ graphqlRequired: required }));
     const announced = find(report, 'graphql-nullable:required');
@@ -329,8 +329,11 @@ describe('GraphQL nullability', () => {
       count: 2,
       refs: ['api::article.article'],
     });
-    expect(announced?.message).toContain('on every content type and component');
-    expect(announced?.message).toContain('because a field rule can hide a field');
+    expect(announced?.message).toContain('relaxRequiredOutput');
+    expect(announced?.message).toContain('off by default');
+    expect(announced?.message).toContain('error on the parent');
+    expect(announced?.message).not.toContain('becomes nullable');
+    expect(announced?.message).toContain('a field rule can hide a required field');
     expect(announced?.message).toContain('2 required fields on 1 type');
   });
 

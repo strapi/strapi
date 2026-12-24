@@ -24,8 +24,8 @@ const toEngineField = (field: DBFieldAttribute): EngineField => {
 };
 
 /**
- * Turns Better Auth's `getAuthTables(options)` output into the engine-neutral tables the rest of
- * the plugin works with (`AuthEngine.schema()`).
+ * Turns Better Auth's `getAuthTables(options)` output into the plain table descriptions the rest of
+ * the plugin works with, so it does not import Better Auth's types (`AuthEngine.schema()`).
  */
 export const fromAuthTables = (tables: BetterAuthDBSchema): EngineTable[] => {
   return Object.entries(tables).map(([name, table]) => {

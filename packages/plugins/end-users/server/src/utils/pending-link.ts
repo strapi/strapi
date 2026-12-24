@@ -10,7 +10,7 @@ import { normalizeEmail } from './normalize-email';
  * was not blocked. Users & Permissions never stored the provider's account id. The first sign-in
  * with that provider, with the address the user had, links the provider to their account, once
  * (the engine's `pending-link` plugin). The links exist only while the compatibility mode is on: no
- * link is written or honored without it, and the cleanup that follows it drops them, as a rollback
+ * link is written or honored without it, and the cleanup (`migration.cleanup`) deletes them, as a rollback
  * does.
  *
  * It is a row of the engine's verification table, which the plugin already uses for its own marks:

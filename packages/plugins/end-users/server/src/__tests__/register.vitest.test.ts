@@ -55,6 +55,11 @@ const setup = ({
   const shadowCRUD = vi.fn(() => ({ disable, disableQueries }));
   const graphqlService = vi.fn(() => ({ shadowCRUD }));
   const plugin = vi.fn((name: string) => {
+    // Users & Permissions is not enabled: the plugin refuses to start next to it
+    if (name === 'users-permissions') {
+      return undefined;
+    }
+
     if (name !== 'graphql') {
       return { service };
     }

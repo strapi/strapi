@@ -174,6 +174,7 @@ describe('MigrationSection', () => {
     expect(screen.getByText('Migration settings')).toBeInTheDocument();
     expect(screen.getByText('Keep the oldest')).toBeInTheDocument();
     expect(screen.getByText('displayName')).toBeInTheDocument();
+    expect(screen.getByText('Delete old users-permissions data')).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
 

@@ -310,7 +310,7 @@ const toContentType = (
   });
 
   if (singularName === USER_TYPE && carryLegacyColumns) {
-    // users-permissions' columns, carried while compatibility is on (never over an attribute the
+    // users-permissions' columns, carried while compatibility is on or the migration is not cleaned up (never over an attribute the
     // engine generated)
     for (const [name, attribute] of Object.entries(LEGACY_USER_ATTRIBUTES)) {
       attributes[name] ??= { ...attribute };
@@ -353,7 +353,7 @@ const toContentType = (
  * `plugin::end-users.<key>` is built from.
  *
  * `db` defaults to `strapi.db.metadata`; it is a parameter so the function stays a pure one.
- * `carryLegacyColumns` adds users-permissions' five columns to the user (compatibility on).
+ * `carryLegacyColumns` adds users-permissions' five columns to the user (compatibility on, or a migration not yet cleaned up).
  */
 export const toContentTypes = (
   tables: EngineTable[],

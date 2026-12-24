@@ -364,7 +364,7 @@ describe('register', () => {
       ...base,
       // The plugin's own services; GraphQL is optional and not installed here
       plugin: (name: string) =>
-        name === 'graphql'
+        name === 'graphql' || name === 'users-permissions'
           ? undefined
           : { service: () => ({ get: () => engine, register: vi.fn() }) },
       config: { get: () => undefined, set: vi.fn() },
@@ -409,16 +409,26 @@ describe('assertNoUsersPermissions', () => {
   it('refuses compat while the users-permissions plugin is enabled', () => {
     const strapi = compatStrapi({ usersPermissions: true }, ['users-permissions']);
 
+    expect(() => assertNoUsersPermissions(strapi)).toThrow(/users-permissions/s);
+  });
+
+  it('refuses the plugin with compat off too: both serve /api/auth', () => {
+    const strapi = compatStrapi({ usersPermissions: false }, ['users-permissions']);
+
+    expect(() => assertNoUsersPermissions(strapi)).toThrow(/\/api\/auth/);
+  });
+
+  it('names both ways out: disable users-permissions, or check mode to preview a migration', () => {
+    const strapi = compatStrapi({ usersPermissions: false }, ['users-permissions']);
+
     expect(() => assertNoUsersPermissions(strapi)).toThrow(
-      /compat\.usersPermissions.*users-permissions/s
+      /Disable users-permissions.*migration\.fromUsersPermissions.*"check"/s
     );
   });
 
-  it('allows compat without the plugin, and the plugin without compat', () => {
+  it('allows the plugin to be absent, with compat on or off', () => {
     expect(() => assertNoUsersPermissions(compatStrapi({ usersPermissions: true }))).not.toThrow();
-    expect(() =>
-      assertNoUsersPermissions(compatStrapi({ usersPermissions: false }, ['users-permissions']))
-    ).not.toThrow();
+    expect(() => assertNoUsersPermissions(compatStrapi({ usersPermissions: false }))).not.toThrow();
   });
 });
 

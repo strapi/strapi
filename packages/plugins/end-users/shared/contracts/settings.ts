@@ -71,6 +71,7 @@ export interface ConfigSummary {
     duplicates: 'keep-oldest' | 'abort';
     registrationFields: string[] | null;
     rollback: boolean;
+    cleanup: boolean;
   };
   explain: boolean;
   /**

@@ -259,6 +259,8 @@ const profileScalars = (strapi: Core.Strapi): string[] => {
 
 /** What a rollback cannot bring back, as counts */
 interface Lost {
+  /** Users whose password was changed or removed after the move: they must reset it */
+  passwords: number;
   profileAttributes: number;
   accounts: number;
   roleLinks: number;
@@ -326,6 +328,47 @@ const restoreUsers = async ({ strapi, db, trx, lost, record }: Run, userTable: s
           .update({ blocked: false });
       }
     }
+  }
+
+  // The user row keeps the password it had at the move, and is only copied to while the
+  // compatibility mode is on. A user who changed or removed their password since has it in their
+  // password account only, so the old hash must not come back to Users & Permissions: it is
+  // cleared, with a reset token that could still be used to set a new one, and the user resets it.
+  // This runs before the providers below are rewritten, which look at the password accounts too.
+  if (
+    hasAccounts &&
+    columns.includes('password') &&
+    columns.includes('provider') &&
+    record.completedSteps.includes('accounts')
+  ) {
+    const accountPassword = account.attributes.password?.columnName ?? 'password';
+    const credentials = (alias: string) =>
+      trx(`${qualified(db, account.tableName)} as ${alias}`)
+        .select(trx.raw('1'))
+        .where(`${alias}.${providerId}`, 'credential')
+        .whereRaw('?? = ??', [`${alias}.${accountIdColumn}`, `${userTable}.document_id`]);
+    // A stored password with no password account that carries it. A user with no password account
+    // at all is one whose password was removed only if they signed in with a password (a user of
+    // another provider never had one that was used, and keeps what the old tables held)
+    const stale = () =>
+      users()
+        .whereNotNull('password')
+        .where('password', '<>', '')
+        .whereNotExists(
+          credentials('same').whereRaw('?? = ??', [
+            `same.${accountPassword}`,
+            `${userTable}.password`,
+          ])
+        )
+        .where((qb) =>
+          qb.whereExists(credentials('any')).orWhere(`${userTable}.provider`, 'local')
+        );
+
+    lost.passwords += await countOf(stale());
+    await stale().update({
+      password: null,
+      ...(columns.includes('reset_password_token') ? { reset_password_token: null } : {}),
+    });
   }
 
   if (hasAccounts && columns.includes('provider')) {
@@ -462,8 +505,8 @@ const restoreUsers = async ({ strapi, db, trx, lost, record }: Run, userTable: s
 /**
  * Drops the pending links the migration recorded (`utils/pending-link`), and answers how many. A
  * rollback drops them because Users & Permissions has no use for them, and a later migration
- * records them again from its own state; the cleanup after the compatibility mode drops them
- * because they last only as long as the mode. A user a pending link was spent for keeps the account
+ * records them again from its own state; the cleanup (`migration.cleanup`, with the compatibility
+ * mode off) deletes them because they last only as long as the mode. A user a pending link was spent for keeps the account
  * it made, which a rollback reads as their provider.
  */
 export const dropPendingLinks = async (trx: Knex, db: Database): Promise<number> => {
@@ -831,7 +874,14 @@ export const runRollback: MigrationStepFn = async (trx, db, ctx: MigrationContex
     client: db.dialect.client as DbClient,
     record,
     copied: copiedOriginals(record),
-    lost: { profileAttributes: 0, accounts: 0, roleLinks: 0, permissionRows: 0, adminActions: 0 },
+    lost: {
+      passwords: 0,
+      profileAttributes: 0,
+      accounts: 0,
+      roleLinks: 0,
+      permissionRows: 0,
+      adminActions: 0,
+    },
   };
   // MySQL commits each rename on its own: a run that stopped after them finds the tables renamed
   const nameNow = async (up: string, eu: string) => ((await hasTable(trx, db, eu)) ? eu : up);
@@ -893,6 +943,7 @@ export const runRollback: MigrationStepFn = async (trx, db, ctx: MigrationContex
 
   strapi.log.info(
     `${PLUGIN_ID}: rolled back to users-permissions: ${users} users and ${roles} roles; not brought back: ` +
+      `${lost.passwords} passwords to reset (changed or removed since the move; those users must reset their password), ` +
       `${lost.profileAttributes} profile attributes added after the move, ` +
       `${lost.accounts} accounts beyond a user's first, ` +
       `${lost.roleLinks} roles beyond a user's first, ` +

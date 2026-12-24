@@ -31,7 +31,9 @@ type Env = {
  * is `true` to migrate when the application starts, `'check'` to only report what it would do, and
  * `false` or unset to leave it alone. `migration.duplicates` (`'keep-oldest'` or `'abort'`),
  * `migration.registrationFields` (a list of field names, or `null` to decide from the profile) and
- * `migration.rollback` (undo it on the next start) shape the run.
+ * `migration.rollback` (undo it on the next start) shape the run. `migration.cleanup` (`false` by
+ * default) deletes the old users-permissions data kept for the way back, once the migration is
+ * complete and `compat.usersPermissions` is off.
  *
  * `rateLimit.enabled` is `true` in every environment (Better Auth itself only limits in production).
  * `rateLimit.window` (seconds), `rateLimit.max` and `rateLimit.customRules` have no default here:
@@ -94,6 +96,7 @@ export default {
       duplicates: 'keep-oldest',
       registrationFields: null as string[] | null,
       rollback: false,
+      cleanup: false,
     },
     rateLimit: { enabled: true },
     providers: [] as unknown[],

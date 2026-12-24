@@ -334,6 +334,11 @@ const MigrationBody = ({ status }: { status: MigrationStatus }) => {
               : none
           )}
           {row('migration.settings.rollback', 'Roll back', config.rollback ? yes : no)}
+          {row(
+            'migration.settings.cleanup',
+            'Delete old users-permissions data',
+            config.cleanup ? yes : no
+          )}
         </ReadOnlyList>
       </Flex>
 

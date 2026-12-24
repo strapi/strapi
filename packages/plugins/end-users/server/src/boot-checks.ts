@@ -113,15 +113,18 @@ export const assertProfileUser = (contentTypes: ContentTypesLike): void => {
 };
 
 /**
- * Compatibility mode answers on the routes Users & Permissions owns, so the two cannot be enabled
- * together: refusing at boot names both, instead of the routes colliding at request time.
+ * Both plugins serve `/api/auth` (this one as a catch-all, users-permissions with its own routes),
+ * so which answers would depend on the order they registered in. They are never enabled together,
+ * with compatibility mode on or off. Check mode, the one way to run both, registers none of this
+ * (`index.ts`), so it never gets here.
  */
 export const assertNoUsersPermissions = (strapi: Core.Strapi): void => {
-  if (readCompatConfig(strapi).usersPermissions && strapi.plugin('users-permissions')) {
+  if (strapi.plugin('users-permissions')) {
     throw new Error(
-      'The end-users plugin has `compat.usersPermissions` on, which takes over the routes of the ' +
-        'users-permissions plugin, and that plugin is still enabled. Disable users-permissions ' +
-        "(`'users-permissions': { enabled: false }` in config/plugins.ts) or turn compat off."
+      'The end-users plugin and the users-permissions plugin both serve /api/auth, so they cannot ' +
+        'be enabled together. Disable users-permissions ' +
+        "(`'users-permissions': { enabled: false }` in config/plugins.ts), or, to preview a " +
+        'migration while both are installed, set `migration.fromUsersPermissions` to "check".'
     );
   }
 };

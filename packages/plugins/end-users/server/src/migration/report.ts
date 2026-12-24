@@ -264,7 +264,7 @@ const providerItems = (snapshot: UpSnapshot, ctx: ReportContext): MigrationRepor
     }
 
     const message = PROVIDERS_WITHOUT_EMAIL_VERIFICATION.includes(provider)
-      ? `${plural(users, 'user')} signed up with ${provider}, which never says an address is verified. Each one who confirmed their address and is not blocked gets a pending link: their first sign-in with ${provider}, with the address they have here, links it to their account, until compatibility mode is turned off. ` +
+      ? `${plural(users, 'user')} signed up with ${provider}, which never says an address is verified. Each one who confirmed their address and is not blocked gets a pending link: their first sign-in with ${provider}, with the address they have here, links it to their account, for as long as compatibility mode is on. ` +
         `The others sign in with ${provider} once an administrator trusts it for account linking. ${redirectNote(provider, ctx.compat)}`
       : `${plural(users, 'user')} signed up with ${provider}. They are linked to their account when they next sign in with it, as long as ${provider} reports the address as verified and the user's address is confirmed here; ` +
         `otherwise the sign-in is refused with account_not_linked. ${redirectNote(provider, ctx.compat)}`;
@@ -291,7 +291,7 @@ export const pendingLinkItem = (byProvider: Record<string, number>): MigrationRe
     'provider-pending-links',
     'all',
     `${plural(total, 'user')} who signed up with a provider that never says an address is verified ${total === 1 ? 'has' : 'have'} a pending link (${providers.map((provider) => `${provider}: ${byProvider[provider]}`).join(', ')}). ` +
-      'Their first sign-in with that provider, with the address they have here, links it to their account. The links that are left are dropped when compatibility mode is turned off. Refs are the providers.',
+      'Their first sign-in with that provider, with the address they have here, links it to their account. They work only while compatibility mode is on, and the links that are left are deleted when migration.cleanup deletes the old data. Refs are the providers.',
     { count: total, refs: providers }
   );
 };
@@ -556,7 +556,9 @@ const graphqlItems = (ctx: ReportContext): MigrationReportItem[] => {
       item(
         'graphql-nullable',
         'required',
-        'Once the project switches to end-users, every output field that is required in the GraphQL schema becomes nullable, on every content type and component, because a field rule can hide a field from a caller. ' +
+        'Once the project switches to end-users, a field rule can hide a required field from a caller, and the field comes back null. ' +
+          'The GraphQL plugin keeps required output fields non-null unless `relaxRequiredOutput` is on in its config (it is off by default), so a hidden required field then makes GraphQL return an error on the parent of that field. ' +
+          'With `relaxRequiredOutput` on, every required output field is nullable instead, on every content type and component. ' +
           'Input types keep their required fields, and check mode changes nothing. ' +
           `The project's own types have ${plural(required, 'required field')}${types > 0 ? ` on ${plural(types, 'type')}` : ''}; a client typed on a non-null value for them needs a check. Refs are those types.`,
         { count: required, refs: ctx.graphqlRequired.map((type) => type.uid) }

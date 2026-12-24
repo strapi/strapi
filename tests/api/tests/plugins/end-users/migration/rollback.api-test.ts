@@ -1,6 +1,7 @@
 /**
  * The way back and the end: a rollback while the compatibility mode is on returns the project to
- * Users & Permissions from its state now, and the first start with the mode off cleans up after it.
+ * Users & Permissions from its state now, and a start with the mode off and `migration.cleanup` set
+ * cleans up after it.
  */
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -19,6 +20,7 @@ import {
   usersPermissionsAgain,
 } from '../utils/migration-app';
 import {
+  ORIGIN,
   setupUsersPermissionsProject,
   type UsersPermissionsProjectApp,
 } from '../utils/users-permissions-project';
@@ -36,6 +38,7 @@ describe('rollback and cleanup', () => {
   // Built at run time: no password-shaped literal in the source
   const changedPassword = `${randomBytes(9).toString('base64url')}Aa1`;
   const ginaPassword = `${randomBytes(9).toString('base64url')}Aa1`;
+  const erinPassword = `${randomBytes(9).toString('base64url')}Aa1`;
 
   const db = () => dbOf(ctx);
   /** The record as the database holds it, which needs no server */
@@ -335,8 +338,107 @@ describe('rollback and cleanup', () => {
     await ctx.server.stop();
   });
 
-  it('cleans up on the first start with compat off and refuses a rollback after it', async () => {
+  it('keeps the old data with compat off and no migration.cleanup, and rolls back once compat is on again', async () => {
     await migrate(ctx, { pluginConfig: { compat: { usersPermissions: false } } });
+
+    const kept = await migrationRecord(ctx.server);
+    const stagedPermissions = Object.entries(kept.staged).find(
+      ([, from]) => from === 'up_permissions'
+    )?.[0] as string;
+
+    expect(kept).toMatchObject({ status: 'completed', cleanedUpAt: null });
+    expect(await db().hasTable(stagedPermissions)).toBe(true);
+    // Columns the cleanup drops
+    expect(await db().hasColumn('eu_users', 'password')).toBe(true);
+    expect(await db().hasColumn('eu_users', 'provider')).toBe(true);
+
+    // Erin changes her password while the mode is off: only her password account learns of it,
+    // and the user row keeps the old hash
+    const { erin, frank } = ctx.project.users;
+    const erinIn = await rq.post('/api/auth/sign-in/email', {
+      headers: { Origin: ORIGIN },
+      body: { email: erin.email, password: TEST_PASSWORD },
+    });
+
+    expect(erinIn.body).toMatchObject({ user: { email: erin.email } });
+
+    const changed = await rq.post('/api/auth/change-password', {
+      headers: { ...bearer(erinIn.headers.get('set-auth-token') as string), Origin: ORIGIN },
+      body: { currentPassword: TEST_PASSWORD, newPassword: erinPassword },
+    });
+
+    expect(changed.status).toBe(200);
+
+    await ctx.server.stop();
+
+    // A rollback needs compat on: sign-ups and password changes made without it are not in the old tables
+    expect(
+      await migrateFails(ctx, {
+        migration: { rollback: true },
+        pluginConfig: { compat: { usersPermissions: false } },
+      })
+    ).toMatch(/compat\.usersPermissions/);
+
+    expect(await migrateFails(ctx, { migration: { rollback: true } })).toMatch(/rolled back/);
+    expect(await storedRecord()).toMatchObject({ status: 'rolled-back' });
+
+    // The old hash of the password erin replaced is not brought back, so it cannot be used again,
+    // and a user who changed nothing signs in as before
+    expect(
+      (await db().first({ table: 'up_users', where: { email: erin.email } }))?.password
+    ).toBeNull();
+    expect(
+      (await db().first({ table: 'up_users', where: { email: frank.email } }))?.password
+    ).toEqual(expect.any(String));
+
+    await usersPermissionsAgain(ctx);
+
+    for (const password of [TEST_PASSWORD, erinPassword]) {
+      const res = await rq.post('/api/auth/local', {
+        body: { identifier: erin.email, password },
+      });
+
+      expect(res.status).toBe(400);
+    }
+
+    expect(
+      (
+        await rq.post('/api/auth/local', {
+          body: { identifier: frank.email, password: TEST_PASSWORD },
+        })
+      ).status
+    ).toBe(200);
+
+    // Back to a completed migration for the next test
+    await migrate(ctx);
+    expect(await migrationRecord(ctx.server)).toMatchObject({ status: 'completed' });
+
+    await ctx.server.stop();
+  });
+
+  it('refuses to start with compat off once migration.fromUsersPermissions is removed, and keeps the old columns', async () => {
+    const message = await migrateFails(ctx, {
+      migration: { fromUsersPermissions: undefined },
+      pluginConfig: { compat: { usersPermissions: false } },
+    });
+
+    // The way out is the setting again, or deleting the data on purpose
+    expect(message).toMatch(/migration\.fromUsersPermissions: true/);
+    expect(message).toMatch(/migration\.cleanup: true/);
+
+    for (const column of ['password', 'provider', 'confirmed', 'blocked', 'confirmation_token']) {
+      expect(await db().hasColumn('eu_users', column)).toBe(true);
+    }
+
+    expect(await storedRecord()).toMatchObject({ cleanedUpAt: null });
+  });
+
+  it('cleans up on the first start with compat off and migration.cleanup set, with or without migration.fromUsersPermissions, and refuses a rollback after it', async () => {
+    // The setting is still removed: migration.cleanup is the way out of the refusal above
+    await migrate(ctx, {
+      migration: { fromUsersPermissions: undefined, cleanup: true },
+      pluginConfig: { compat: { usersPermissions: false } },
+    });
 
     const record = await migrationRecord(ctx.server);
     const staged = Object.entries(record.staged);

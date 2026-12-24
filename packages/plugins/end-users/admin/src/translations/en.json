@@ -543,6 +543,7 @@
   "migration.settings.duplicates": "Duplicate emails",
   "migration.settings.registration-fields": "Registration fields",
   "migration.settings.rollback": "Roll back",
+  "migration.settings.cleanup": "Delete old users-permissions data",
   "migration.report.download": "Download report",
   "settings.config.secret": "Secret",
   "settings.config.trusted-origins": "Trusted origins",

@@ -11,7 +11,6 @@ import type { MigrationConfig } from './config';
 import type { MigrationContext, MigrationStepFn } from './control';
 import {
   CLAIM_MS,
-  addReportItems,
   claimMigration,
   readRecord,
   readReport,
@@ -248,104 +247,6 @@ const tablesStartingWith = async (
   }
 
   return rows.map((row) => String(row.name));
-};
-
-/**
- * The tables the plugin's own models own: each model's table and the join, link and component
- * tables of its attributes. Never decided by a name: a project table that starts with `eu_` is not
- * the plugin's.
- */
-const endUsersTables = (db: Database): string[] => {
-  const tables = new Set<string>();
-
-  for (const [uid, meta] of db.metadata.entries()) {
-    if (uid.startsWith(`plugin::${PLUGIN_ID}.`)) {
-      tables.add(meta.tableName);
-
-      for (const attribute of Object.values(meta.attributes) as Array<Record<string, any>>) {
-        const joined = attribute.joinTable?.name;
-
-        // The other side of a relation another type owns is that type's table
-        if (typeof joined === 'string' && joined.startsWith(`${meta.tableName}_`)) {
-          tables.add(joined);
-        }
-      }
-    }
-  }
-
-  return [...tables];
-};
-
-/** The tables in an order that drops each before the ones it points at */
-const dropOrder = (names: string[], pointsAt: Map<string, string[]>): string[] => {
-  const ordered: string[] = [];
-  let rest = [...names];
-
-  while (rest.length > 0) {
-    const left = rest;
-    const free = left.filter(
-      (name) => !left.some((other) => other !== name && pointsAt.get(other)?.includes(name))
-    );
-    // A cycle has no free table: those that are left go as they are
-    const next = free.length > 0 ? free : left;
-
-    ordered.push(...next);
-    rest = left.filter((name) => !next.includes(name));
-  }
-
-  return ordered;
-};
-
-/**
- * With no users in `eu_users` (end-users ran beside users-permissions before the migration) the
- * tables the plugin made are empty of anything worth keeping, and they are in the way of the
- * renames: they go, with their keys. Staged tables stay.
- */
-const dropEndUsersTables = async (trx: Knex, db: Database, client: DbClient): Promise<number> => {
-  let names: string[] = [];
-
-  for (const name of endUsersTables(db)) {
-    if (await tableHas(trx, db, name)) {
-      names.push(name);
-    }
-  }
-
-  const schema = db.getSchemaName();
-
-  // The connection's own switches, since the transaction holds the only connection SQLite has
-  if (client === 'sqlite') {
-    // Foreign keys stay on inside a transaction: a table goes only once no other one points at it
-    const pointsAt = new Map<string, string[]>();
-
-    for (const name of names) {
-      const keys = (await trx.raw('pragma foreign_key_list(??)', [name])) as Row[];
-
-      pointsAt.set(
-        name,
-        keys.map((key) => String(key.table))
-      );
-    }
-
-    names = dropOrder(names, pointsAt);
-  } else if (client === 'mysql') {
-    await trx.raw('set foreign_key_checks = 0');
-  }
-
-  try {
-    for (const name of names) {
-      if (client === 'postgres') {
-        await trx.raw('drop table if exists ?? cascade', [schema ? `${schema}.${name}` : name]);
-      } else {
-        await db.getSchemaConnection(trx).dropTableIfExists(name);
-      }
-    }
-  } finally {
-    if (client === 'mysql') {
-      await trx.raw('set foreign_key_checks = 1');
-    }
-  }
-
-  return names.length;
 };
 
 const renameTables = async (
@@ -657,16 +558,13 @@ export const runPreSync: MigrationStepFn = async (trx, db, ctx) => {
     return;
   }
 
-  let replaced = 0;
-
+  // Users & Permissions and end-users are never loaded together outside check mode, which creates
+  // no tables, so a database that holds both user tables did not come from a supported start
   if ((await tableHas(trx, db, 'up_users')) && (await tableHas(trx, db, 'eu_users'))) {
-    const users = Number((await tableOf(trx, db, 'eu_users').count({ c: '*' }).first())?.c ?? 0);
-
-    if (users > 0) {
-      throw new Error('eu_users already holds users, so the migration would mix two user tables.');
-    }
-
-    replaced = await dropEndUsersTables(trx, db, client);
+    throw new Error(
+      'The database holds both up_users and eu_users, so the migration would mix two user tables. ' +
+        'Restore a database that has only the users-permissions tables.'
+    );
   }
 
   // Once the tables have moved, the data this reads is gone: the report stays as it was
@@ -674,21 +572,6 @@ export const runPreSync: MigrationStepFn = async (trx, db, ctx) => {
 
   if (snapshot.tables.includes('up_users') || !(await readReport(strapi))) {
     await writeReport(strapi, buildReport(snapshot, reportContext(strapi, ctx, client)));
-
-    if (replaced > 0) {
-      await addReportItems(strapi, [
-        {
-          id: 'compat-note:end-users-tables-replaced',
-          kind: 'compat-note',
-          severity: 'info',
-          message:
-            'The end-users plugin had run beside users-permissions before the migration. It had no ' +
-            'users, so its own roles and permissions from before were replaced by the migrated ones.',
-          count: replaced,
-          resolved: false,
-        },
-      ]);
-    }
   }
 
   if (ctx.attempt > 1) {

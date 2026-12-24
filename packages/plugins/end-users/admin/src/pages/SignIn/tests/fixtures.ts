@@ -40,6 +40,7 @@ export const SETTINGS: SettingsResponse = {
         duplicates: 'keep-oldest',
         registrationFields: null,
         rollback: false,
+        cleanup: false,
       },
       explain: false,
       auth: { plugins: ['username'], senders: ['end-users.welcome'] },

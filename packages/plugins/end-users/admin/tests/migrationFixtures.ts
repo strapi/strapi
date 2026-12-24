@@ -55,6 +55,7 @@ export const CONFIG: Status['config'] = {
   duplicates: 'keep-oldest',
   registrationFields: ['displayName'],
   rollback: false,
+  cleanup: false,
 };
 
 export const ACTIVE: Status = {

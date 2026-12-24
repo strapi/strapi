@@ -5,7 +5,7 @@ import type { Database } from '@strapi/database';
 
 import { readCompatConfig } from '../compat/config';
 import { PLUGIN_ID } from '../constants';
-import { readMigrationConfig } from './config';
+import { declaresLegacyUserColumns, LEGACY_USER_COLUMNS, readMigrationConfig } from './config';
 import type { MigrationConfig } from './config';
 import { runCleanup } from './cleanup';
 import { claimPreSync, runPreSync } from './pre-sync';
@@ -30,10 +30,19 @@ export interface MigrationState {
   euUsersRows: number | null;
   /** Rows across every `eu_` table, so roles and permissions count too; `null` when there is none */
   euRows: number | null;
+  /** The user table holds at least one of the columns Users & Permissions made (`LEGACY_USER_COLUMNS`) */
+  legacyUserColumns: boolean;
 }
 
 export type MigrationDecision =
-  | { kind: 'none' }
+  | {
+      kind: 'none';
+      /**
+       * Set for a completed migration whose old data is still there: `kept` when compat is off and
+       * `migration.cleanup` is not set, `compat-needs-data` when it is set but compat is on
+       */
+      note?: 'kept' | 'compat-needs-data';
+    }
   | { kind: 'check' }
   | { kind: 'migrate'; attempt: number }
   | { kind: 'rollback' }
@@ -50,15 +59,45 @@ const ROLLED_BACK =
   'The migration was rolled back. Revert the commit that switched the config to end-users, or, to ' +
   'migrate again, set migration.fromUsersPermissions to true, then deploy again.';
 
+const COLUMNS_WOULD_BE_DROPPED =
+  'The old users-permissions columns of the user table (password, provider, confirmed, blocked ' +
+  'and confirmation_token) are still there, and starting now would drop them with the schema ' +
+  'sync, taking the password hashes with them. ';
+
+/**
+ * The start would drop the columns the compatibility mode and a rollback need: the migration is
+ * not cleaned up, compat is off and the config no longer declares them. A completed migration may
+ * go on with `migration.cleanup`; one in progress needs the hashes to finish, so only the setting
+ * brings the columns back.
+ */
+const droppedColumns = (status: 'completed' | 'in-progress', cleanupSet: boolean) => {
+  if (status === 'completed') {
+    return refuse(
+      `${COLUMNS_WOULD_BE_DROPPED}Set migration.fromUsersPermissions: true again to keep them, or ` +
+        'set migration.cleanup: true to delete them on purpose, then deploy again.'
+    );
+  }
+
+  const way = cleanupSet
+    ? 'Remove migration.cleanup until the migration has finished: it needs them to finish.'
+    : 'Set migration.fromUsersPermissions: true again: the migration needs them to finish.';
+
+  return refuse(`${COLUMNS_WOULD_BE_DROPPED}${way} Then deploy again.`);
+};
+
 const ROLLBACK_INTERRUPTED =
   'The migration cannot start: a rollback was interrupted; set migration.rollback: true to finish it, ' +
   'then deploy again.';
 
 export const decideMigration = (state: MigrationState): MigrationDecision => {
-  const { config, compat, upLoaded, record, upUsersTable, euUsersRows, euRows } = state;
+  const { config, compat, upLoaded, record, upUsersTable, euUsersRows, euRows, legacyUserColumns } =
+    state;
   const from = config.fromUsersPermissions;
   const notCleanedUp = record !== null && record.cleanedUpAt === null;
   // The rollback marks its start before its first rename, which MySQL commits on its own
+  // The schema sync that follows drops every column the config no longer declares. With compat off,
+  // the old data kept and its columns undeclared, it would delete the old password hashes
+  const atRisk = notCleanedUp && !compat && legacyUserColumns && !declaresLegacyUserColumns(config);
   const interrupted =
     record !== null && record.rollbackStartedAt !== null && record.status !== 'rolled-back';
 
@@ -72,8 +111,8 @@ export const decideMigration = (state: MigrationState): MigrationDecision => {
       return refuse(
         'migration.fromUsersPermissions is "check", but this database already holds end-users data ' +
           '(a table such as eu_users or eu_roles has rows, or a migration is recorded), and check mode would drop those tables. ' +
-          'Set migration.fromUsersPermissions to false or remove it to keep running end-users, or ' +
-          'restore a database without them.'
+          'Set migration.fromUsersPermissions to false or remove it, and disable users-permissions, ' +
+          'to keep running end-users, or restore a database without them.'
       );
     }
 
@@ -113,7 +152,7 @@ export const decideMigration = (state: MigrationState): MigrationDecision => {
             '(compat.usersPermissions) is off, so sign-ups and password changes since are not in ' +
             'the old tables. Restore a backup instead.'
         : 'migration.rollback is set but cannot be honored: the old users-permissions tables were ' +
-            'cleaned up when the compatibility mode was turned off. Restore a backup instead.'
+            'cleaned up (migration.cleanup was set). Restore a backup instead.'
     );
   }
 
@@ -128,19 +167,40 @@ export const decideMigration = (state: MigrationState): MigrationDecision => {
   }
 
   if (record?.status === 'completed') {
-    return compat === false && notCleanedUp ? { kind: 'cleanup' } : { kind: 'none' };
+    if (!notCleanedUp) {
+      return { kind: 'none' };
+    }
+
+    // The compatibility mode still reads the old data, and the cleanup is the only thing that
+    // makes the way back a backup, so it waits for both: compat off and the setting on
+    if (compat) {
+      return config.cleanup ? { kind: 'none', note: 'compat-needs-data' } : { kind: 'none' };
+    }
+
+    if (config.cleanup) {
+      return { kind: 'cleanup' };
+    }
+
+    return atRisk ? droppedColumns('completed', false) : { kind: 'none', note: 'kept' };
   }
 
   if (record?.status === 'in-progress') {
+    if (atRisk) {
+      return droppedColumns('in-progress', config.cleanup);
+    }
+
     return { kind: 'migrate', attempt: Math.max(record.attempt, 1) };
   }
 
   if (upUsersTable) {
     if (from === true) {
-      return euUsersRows !== null && euUsersRows > 0
+      // The two plugins are never loaded together outside check mode, which creates no tables:
+      // an eu_users table next to up_users, empty or not, did not come from a supported start
+      return euUsersRows !== null
         ? refuse(
-            'migration.fromUsersPermissions is true, but eu_users already holds users, so the ' +
-              'migration would mix two user tables. Empty eu_users, or set it to false.'
+            'migration.fromUsersPermissions is true, but eu_users already exists next to the ' +
+              'users-permissions tables, so the migration would mix two user tables. Restore a ' +
+              'database that has only the users-permissions tables, or set it to false.'
           )
         : { kind: 'migrate', attempt: 1 };
     }
@@ -258,6 +318,18 @@ const readState = async (strapi: Core.Strapi): Promise<MigrationState> => {
     euUsersRows = Number(row?.count ?? 0);
   }
 
+  // Whether the user table still holds any of the columns Users & Permissions made
+  let legacyUserColumns = false;
+
+  if (euUsersRows !== null) {
+    for (const column of LEGACY_USER_COLUMNS) {
+      if (await strapi.db.getSchemaConnection().hasColumn(EU_USERS_TABLE, column)) {
+        legacyUserColumns = true;
+        break;
+      }
+    }
+  }
+
   return {
     config: readMigrationConfig(strapi),
     compat: readCompatConfig(strapi).usersPermissions,
@@ -267,6 +339,7 @@ const readState = async (strapi: Core.Strapi): Promise<MigrationState> => {
     upUsersTable,
     euUsersRows,
     euRows: await countEndUsersRows(strapi),
+    legacyUserColumns,
   };
 };
 
@@ -358,6 +431,22 @@ export const registerMigrationControl = (
       case 'refuse':
         throw new MigrationStop(decision.message);
       default:
+        if (decision.kind === 'none' && decision.note === 'kept') {
+          strapi.log.warn(
+            `${PLUGIN_ID}: the old users-permissions data (including password hashes and reset ` +
+              'tokens) is still in the database. Set migration.cleanup to true to delete it; ' +
+              'after that the way back is a backup.'
+          );
+        }
+
+        if (decision.kind === 'none' && decision.note === 'compat-needs-data') {
+          strapi.log.warn(
+            `${PLUGIN_ID}: migration.cleanup is true, but the old users-permissions data is not ` +
+              'deleted while compat.usersPermissions is on, because the compatibility mode still ' +
+              'needs it. Turn compat.usersPermissions off to let the cleanup run.'
+          );
+        }
+
         if (
           decision.kind === 'none' &&
           !state.upLoaded &&

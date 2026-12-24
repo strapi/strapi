@@ -22,8 +22,8 @@ const LEGACY_USER_COLUMNS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The first start with the compatibility mode off after a completed migration: what the way back
- * needed goes. The staged permission tables go, and a staged table the profile never declared only
+ * The first start after a completed migration with `migration.cleanup` set and the compatibility
+ * mode off: what the way back needed goes, password hashes and reset tokens included. The staged permission tables go, and a staged table the profile never declared only
  * once its report item is resolved (the others stay, and the log says how many). Columns the
  * models do not declare go from the roles link table, and from the user table when they are
  * Users & Permissions' own or the profile took their values; any other column the models do not

@@ -1,11 +1,13 @@
 /**
  * The engine boundary.
  *
- * Everything outside `engine/better-auth/` talks to the authentication engine through `AuthEngine`;
- * nothing else imports `better-auth`. These types are therefore engine-neutral: no Better Auth
- * imports, and nothing here names a Better Auth concept that another engine could not provide.
+ * `AuthEngine` is an internal wrapper around Better Auth. Everything outside `engine/better-auth/`
+ * talks to Better Auth through it, so the `better-auth` imports stay in that one folder. The types
+ * here carry no Better Auth imports for that reason.
  *
- * Swapping engines means re-implementing `AuthEngine` and the schema mapping.
+ * It is not a point where another engine can be plugged in: `/api/auth/*` hands requests straight
+ * to Better Auth, and the `./auth`, `./auth/plugins` and `./auth/passkey` exports are Better
+ * Auth's own API, which projects use directly.
  */
 
 import type { StartupInputs } from './startup-inputs';

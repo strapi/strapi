@@ -3,6 +3,7 @@ import type { Core } from '@strapi/types';
 import { PLUGIN_ID } from '../constants';
 import { readCompatConfig } from '../compat/config';
 import type { AuthEngine } from '../engine/types';
+import { keepsLegacyUserColumns } from '../migration/config';
 import { toContentTypes } from '../engine/better-auth/schema/to-content-types';
 
 /** `end-users` and `two-factor` are `EndUsersTwoFactor`: the global id Strapi gives a plugin type. */
@@ -83,7 +84,7 @@ export const registerGeneratedContentTypes = (
   const contentTypes = toContentTypes(
     engine.schema(),
     strapi.db.metadata,
-    readCompatConfig(strapi).usersPermissions
+    readCompatConfig(strapi).usersPermissions || keepsLegacyUserColumns(strapi)
   );
 
   for (const [singularName, { schema }] of Object.entries(contentTypes)) {

@@ -128,6 +128,7 @@ const models = [
       providerId: col('provider_id'),
       userId: col('user_id'),
       accountId: col('account_id'),
+      password: col('password'),
     },
   },
   {
@@ -167,6 +168,8 @@ const project = async (renamed: boolean, permissions: Row[]) => {
     t.boolean('confirmed');
     t.boolean('blocked');
     t.string('provider');
+    t.string('password');
+    t.string('reset_password_token');
     t.string('company');
   });
   await knex.schema.createTable(roles, (t) => {
@@ -193,6 +196,7 @@ const project = async (renamed: boolean, permissions: Row[]) => {
     t.string('provider_id');
     t.string('user_id');
     t.string('account_id');
+    t.string('password');
   });
 
   await knex(users).insert([
@@ -523,5 +527,102 @@ describe('runRollback', () => {
     expect(logs.filter((line) => line.includes('not merged'))).toHaveLength(1);
     expect(logs.find((line) => line.includes('not merged'))).toContain('company');
     await knex.destroy();
+  });
+  describe('passwords', () => {
+    /**
+     * Alice changed her password after the move (compat was off, so the user row kept the old hash),
+     * Bob did not, Carl has no password account any more, Dave signs in with GitHub and keeps the
+     * password he never used
+     */
+    const withPasswords = async (renamed: boolean) => {
+      const made = await project(renamed, []);
+      const { knex } = made;
+      const users = renamed ? 'up_users' : 'eu_users';
+
+      await knex(users)
+        .where({ id: 1 })
+        .update({ password: 'old-a', reset_password_token: 'ra', provider: 'local' });
+      await knex(users)
+        .where({ id: 2 })
+        .update({ password: 'hash-b', reset_password_token: 'rb', provider: 'local' });
+      await knex(users)
+        .where({ id: 3 })
+        .update({ password: 'hash-c', reset_password_token: 'rc', provider: 'local' });
+      await knex(users).insert({
+        id: 4,
+        document_id: 'd4',
+        username: 'dave',
+        provider: 'github',
+        password: 'hash-d',
+        reset_password_token: 'rd',
+      });
+      await knex('eu_accounts').where({ user_id: 'd1' }).update({ password: 'new-a' });
+      await knex('eu_accounts').insert({
+        provider_id: 'credential',
+        user_id: 'd2',
+        account_id: 'd2',
+        password: 'hash-b',
+      });
+
+      record.completedSteps = ['pre-sync', 'users', 'roles', 'accounts'];
+
+      return made;
+    };
+
+    const passwords = async (knex: any) =>
+      (await knex('up_users').orderBy('id').select('id', 'password', 'reset_password_token')).map(
+        (user: Row) => [user.id, user.password, user.reset_password_token]
+      );
+
+    it('clears a password that no longer matches the password account, with its reset token, and keeps the others', async () => {
+      const { knex, db, ctx, logs } = await withPasswords(true);
+
+      await runRollback(knex as never, db, ctx);
+
+      expect(await passwords(knex)).toEqual([
+        [1, null, null],
+        [2, 'hash-b', 'rb'],
+        [3, null, null],
+        [4, 'hash-d', 'rd'],
+      ]);
+      expect(logs.find((line) => line.startsWith('end-users: rolled back'))).toContain(
+        '2 passwords to reset'
+      );
+      await knex.destroy();
+    });
+
+    it('does the same from the names a first run leaves, and a second run changes nothing more', async () => {
+      const { knex, db, ctx } = await withPasswords(false);
+
+      await runRollback(knex as never, db, ctx);
+
+      const first = await passwords(knex);
+
+      record.status = 'completed';
+      record.claim = { by: 'me' };
+      await runRollback(knex as never, db, ctx);
+
+      expect(await passwords(knex)).toEqual(first);
+      expect(
+        first.filter(([, password]: any[]) => password === null).map(([id]: any[]) => id)
+      ).toEqual([1, 3]);
+      await knex.destroy();
+    });
+
+    it('leaves every password alone when the accounts step never ran', async () => {
+      const { knex, db, ctx } = await withPasswords(true);
+
+      record.completedSteps = ['pre-sync', 'users'];
+
+      await runRollback(knex as never, db, ctx);
+
+      expect((await passwords(knex)).map(([, password]: any[]) => password)).toEqual([
+        'old-a',
+        'hash-b',
+        'hash-c',
+        'hash-d',
+      ]);
+      await knex.destroy();
+    });
   });
 });

@@ -51,6 +51,7 @@ export const server = setupServer(
           duplicates: 'keep-oldest',
           registrationFields: null,
           rollback: false,
+          cleanup: false,
         },
         record: null,
         report: null,
