@@ -387,6 +387,18 @@ describe('Admin credential changes with two-factor authentication on', { timeout
       for (const id of targetIds) {
         await runMfaAction(ctx.server, 'updateUser', { id, data: { isActive: false } });
       }
+
+      // Each invitation below spends a step-up too: a fresh set of recovery codes for them
+      const regenerated = await http().post('/admin/mfa/recovery-codes', {
+        headers: await withStepUp(
+          ctx.server,
+          superHeaders,
+          'mfa.recovery-codes.regenerate',
+          nextCode()
+        ),
+      });
+      expect(regenerated.statusCode).toBe(200);
+      recoveryCodes = regenerated.body.data.recoveryCodes;
     });
 
     /** An invited user who has not registered, created through the panel's route. */
@@ -396,7 +408,7 @@ describe('Admin credential changes with two-factor authentication on', { timeout
         (role: { code: string }) => role.code === 'strapi-editor'
       );
       const res = await http().post('/admin/users', {
-        headers: superHeaders,
+        headers: await withStepUp(ctx.server, superHeaders, 'users.create', nextCode()),
         body: {
           firstname: 'Invited',
           lastname: 'User',

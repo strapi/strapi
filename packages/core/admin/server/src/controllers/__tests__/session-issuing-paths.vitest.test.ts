@@ -21,7 +21,7 @@ const DECIDED_CALL_SITES = [
   'login', // gated: issues a challenge instead
   'loginMfa', // the gate itself
   'loginMfaWebauthn', // the same gate, satisfied by a passkey instead of a code
-  'register', // no gate: invite acceptance, the user cannot be enrolled yet
+  'register', // gated: an invited user who already has a second factor is refused
   'registerAdmin', // no gate: first admin bootstrap, no mfa can exist
   'resetPassword', // gated: issues a challenge instead
 ];
@@ -182,6 +182,7 @@ const buildPath = (
         user: {
           sanitizeUser,
           register: vi.fn(() => Promise.resolve(user)),
+          findByRegistrationToken: vi.fn(() => Promise.resolve(user)),
           createFirstAdmin: vi.fn(() => Promise.resolve(user)),
         },
         auth: {
@@ -195,6 +196,7 @@ const buildPath = (
             Promise.resolve({ token: 'path-challenge-token', expiresIn: 300 })
           ),
           enforce: vi.fn(() => Promise.resolve({ outcome: 'none' })),
+          wouldRefuseSession: vi.fn(() => Promise.resolve(false)),
           challengeFactors: vi.fn(() =>
             Promise.resolve({ totp: true, passkey: false, recoveryCode: true })
           ),
