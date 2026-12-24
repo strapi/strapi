@@ -716,7 +716,9 @@ describe('Schema', () => {
     });
 
     afterEach(() => {
-      if (previousStrapi !== undefined) {
+      if (previousStrapi === undefined) {
+        delete (global as any).strapi;
+      } else {
         (global as any).strapi = previousStrapi;
       }
     });
