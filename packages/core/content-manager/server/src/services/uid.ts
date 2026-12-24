@@ -1,7 +1,7 @@
 import _ from 'lodash';
 import slugify from '@sindresorhus/slugify';
 
-import type { Core, Schema, UID } from '@strapi/types';
+import type { Core, Data, Schema, UID } from '@strapi/types';
 
 export default ({ strapi }: { strapi: Core.Strapi }) => ({
   async generateUIDField({
@@ -9,11 +9,13 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
     field,
     data,
     locale,
+    documentId,
   }: {
     contentTypeUID: UID.ContentType;
     field: string;
     data: Record<string, any>;
     locale?: string;
+    documentId?: Data.DocumentID;
   }) {
     const contentType = strapi.contentTypes[contentTypeUID];
     const { attributes } = contentType;
@@ -37,6 +39,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
         field,
         value: targetSlug,
         locale,
+        documentId,
       });
     }
 
@@ -48,6 +51,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
         options
       ),
       locale,
+      documentId,
     });
   },
 
@@ -56,33 +60,38 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
     field,
     value,
     locale,
+    documentId,
   }: {
     contentTypeUID: UID.ContentType;
     field: string;
     value: string;
     locale?: string;
+    documentId?: Data.DocumentID;
   }) {
-    const foundDocuments = await strapi.documents(contentTypeUID).findMany({
-      filters: {
-        [field]: { $startsWith: value },
-      },
-      locale,
-      // TODO: Check UX. When modifying an entry, it only makes sense to check for collisions with other drafts
-      // However, when publishing this "available" UID might collide with another published entry
-      status: 'draft',
-    });
+    // Look at drafts and published versions: publishing is refused when a published entry
+    // already uses the value, so a value only held by a published version is not free either
+    const foundDocuments = (
+      await Promise.all(
+        (['draft', 'published'] as const).map((status) =>
+          strapi.documents(contentTypeUID).findMany({
+            filters: {
+              [field]: { $startsWith: value },
+              // The document being edited may keep the value its own published version uses
+              ...(status === 'published' && documentId ? { documentId: { $ne: documentId } } : {}),
+            },
+            locale,
+            status,
+          })
+        )
+      )
+    ).flat();
 
-    if (!foundDocuments || foundDocuments.length === 0) {
+    if (foundDocuments.length === 0) {
       // If there are no documents found we can return the value as is
       return value;
     }
 
-    let possibleCollisions: string[];
-    if (!Array.isArray(foundDocuments)) {
-      possibleCollisions = [foundDocuments[field]];
-    } else {
-      possibleCollisions = foundDocuments.map((doc: any) => doc[field]);
-    }
+    const possibleCollisions: string[] = foundDocuments.map((doc: any) => doc[field]);
 
     // If there are no documents sharing the proposed UID, we can return the value as is
     if (!possibleCollisions.includes(value)) {
@@ -106,27 +115,38 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
     field,
     value,
     locale,
+    documentId,
   }: {
     contentTypeUID: UID.ContentType;
     field: string;
     value: string;
     locale?: string;
+    documentId?: Data.DocumentID;
   }) {
-    const documentCount = await strapi.documents(contentTypeUID).count({
+    const draftCount = await strapi.documents(contentTypeUID).count({
       filters: {
         [field]: value,
       },
       locale,
-      // TODO: Check UX. When modifying an entry, it only makes sense to check for collisions with other drafts
-      // However, when publishing this "available" UID might collide with another published entry
       status: 'draft',
     });
 
-    if (documentCount && documentCount > 0) {
+    if (draftCount && draftCount > 0) {
       // If there are documents sharing the proposed UID, we can return false
       return false;
     }
 
-    return true;
+    // Publishing is refused when another published entry already uses the value,
+    // even if its draft has moved on to a new one. The document being edited may keep its own value.
+    const publishedCount = await strapi.documents(contentTypeUID).count({
+      filters: {
+        [field]: value,
+        ...(documentId ? { documentId: { $ne: documentId } } : {}),
+      },
+      locale,
+      status: 'published',
+    });
+
+    return !(publishedCount && publishedCount > 0);
   },
 });

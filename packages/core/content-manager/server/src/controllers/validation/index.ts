@@ -1,5 +1,5 @@
 import _ from 'lodash';
-import { Schema, UID } from '@strapi/types';
+import { Data, Schema, UID } from '@strapi/types';
 import { z, errors } from '@strapi/utils';
 import { validateZodAsync, strapiID } from '../../validation/zod';
 import createModelConfigurationSchema from './model-configuration';
@@ -20,6 +20,7 @@ const generateUIDInputSchema = z.object({
   contentTypeUID: z.string(),
   field: z.string(),
   data: z.looseObject({}),
+  documentId: z.string().optional(),
 });
 
 const createCheckUIDAvailabilityInputSchema = (regex?: string) => {
@@ -30,6 +31,7 @@ const createCheckUIDAvailabilityInputSchema = (regex?: string) => {
     value: z.string().refine((value) => value === '' || pattern.test(value), {
       error: `Must match the custom regex or the default one "/^[A-Za-z0-9-_.~]*$/"`,
     }),
+    documentId: z.string().optional(),
   });
 };
 
@@ -67,6 +69,7 @@ const validateCheckUIDAvailabilityInput = (body: {
   contentTypeUID: UID.ContentType;
   field: string;
   value: string;
+  documentId?: Data.DocumentID;
 }) => {
   let regex: string | undefined;
 
