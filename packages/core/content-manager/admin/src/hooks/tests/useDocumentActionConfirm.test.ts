@@ -36,6 +36,24 @@ describe('useDocumentActionConfirm', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('stays open and allows another confirmation when the action resolves to false', async () => {
+    const onConfirm = jest.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(undefined);
+    const onClose = jest.fn();
+    const { result } = renderHook(() =>
+      useDocumentActionConfirm({ onConfirm, onClose, isOpen: true })
+    );
+
+    await act(() => result.current.handleConfirm());
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(result.current.isPending).toBe(false);
+
+    await act(() => result.current.handleConfirm());
+
+    expect(onConfirm).toHaveBeenCalledTimes(2);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores synchronous repeated confirmations before a rerender', async () => {
     const onConfirm = jest.fn().mockResolvedValue(undefined);
     const onClose = jest.fn();
