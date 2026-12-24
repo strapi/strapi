@@ -1245,40 +1245,8 @@ describe('SessionManager login families', () => {
     });
   });
 
-  describe('invalidateFamily', () => {
-    it('removes every row of the family and nothing else', async () => {
-      await sessionManager('admin').invalidateFamily('u1', 'F2');
-
-      expect(mockQuery.deleteMany).toHaveBeenCalledTimes(1);
-      expect(remaining()).toEqual([
-        'f1-a',
-        'f1-b',
-        'f1-c',
-        'legacy-1',
-        'legacy-1-child',
-        'legacy-2',
-        'other-user',
-        'other-origin',
-      ]);
-    });
-
-    it('removes a family that began before families existed', async () => {
-      await sessionManager('admin').invalidateFamily('u1', 'legacy-1');
-
-      expect(remaining()).not.toContain('legacy-1');
-      expect(remaining()).not.toContain('legacy-1-child');
-      expect(remaining()).toContain('legacy-2');
-    });
-
-    it('refuses an empty family id', async () => {
-      await expect(sessionManager('admin').invalidateFamily('u1', '')).rejects.toThrow();
-      expect(mockQuery.deleteMany).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('DatabaseSessionProvider family deletes', () => {
-    it('scopes both deletes to the user and origin', async () => {
-      await provider.deleteFamily({ userId: 'u1', origin: 'admin', familyId: 'F2' });
+  describe('DatabaseSessionProvider deleteOtherFamilies', () => {
+    it('scopes the delete to the user and origin', async () => {
       await provider.deleteOtherFamilies({ userId: 'u1', origin: 'admin', keepFamilyId: 'F1' });
 
       for (const [{ where }] of mockQuery.deleteMany.mock.calls) {

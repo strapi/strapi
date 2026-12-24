@@ -37,7 +37,6 @@ Each origin stores session rows in `admin::session` (hidden content-type) using 
 - `revokeSessionById(userId, sessionId)`
 - `isSessionActive(sessionId)`
 - `findSession(sessionId)`, the row of this origin (any status) with its `familyId` resolved, or null
-- `invalidateFamily(userId, familyId)`
 - `invalidateOtherFamilies(userId, keepFamilyId)`
 
 ### Login families
@@ -52,22 +51,21 @@ Rows created before families existed have no `familyId`. Each is its own family,
 `sessionId`, and a rotation of such a row gives the child that `sessionId` as its family.
 `findSession` applies the same rule, so its `familyId` is always set.
 
-`invalidateFamily(userId, familyId)` and `invalidateOtherFamilies(userId, keepFamilyId)` delete
-whole families of one user and origin, whatever the status of each row (a rotated row still backs
-the access tokens issued from it until they expire, since `isSessionActive` does not read status).
-Each is one `DELETE` statement through the `SessionProvider`, so it removes the family, or every
-other one, in one step, and runs inside the caller's transaction when there is one. Both refuse an
-empty `userId` or family id rather than widen the delete. The admin two-factor code signs other
-logins out with them (see [Admin two-factor authentication](./12-admin-two-factor.md#signing-other-logins-out)).
+`invalidateOtherFamilies(userId, keepFamilyId)` deletes every family of one user and origin but the
+kept one, whatever the status of each row (a rotated row still backs the access tokens issued from
+it until they expire, since `isSessionActive` does not read status). It is one `DELETE` statement
+through the `SessionProvider`, so the other families go in one step, and it runs inside the caller's
+transaction when there is one. It refuses an empty `userId` or family id rather than widen the
+delete. The admin two-factor code signs other logins out with it (see
+[Admin two-factor authentication](./12-admin-two-factor.md#signing-other-logins-out)).
 
 ### SessionProvider
 
 The session manager reaches storage only through a `SessionProvider`. The default one,
 `DatabaseSessionProvider`, queries `admin::session` with the query engine. Its methods: `create`,
 `findBySessionId`, `findByUser`, `updateBySessionId`, `deleteBySessionId`, `deleteExpired`,
-`deleteBy({ userId?, origin?, deviceId? })`, `deleteFamily({ userId, origin, familyId })` and
-`deleteOtherFamilies({ userId, origin, keepFamilyId })`. The two family deletes spell the null
-case out: `<>` never matches a null `familyId`, so a negated match would keep every row created
+`deleteBy({ userId?, origin?, deviceId? })` and
+`deleteOtherFamilies({ userId, origin, keepFamilyId })`. The family delete spells the null case out: `<>` never matches a null `familyId`, so a negated match would keep every row created
 before families existed.
 
 Locations:

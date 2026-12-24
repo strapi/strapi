@@ -17,14 +17,9 @@ export interface SessionProvider {
   deleteExpired(): Promise<void>;
   deleteBy(criteria: { userId?: string; origin?: string; deviceId?: string }): Promise<void>;
   /**
-   * Deletes every row of one login family of a user, whatever its status. A row's family is its
-   * `familyId`, or its own `sessionId` when it has none (rows created before families existed).
-   * One statement, so the family goes as a whole or not at all.
-   */
-  deleteFamily(criteria: { userId: string; origin: string; familyId: string }): Promise<void>;
-  /**
    * Deletes every row of a user for an origin, whatever its status, except the rows of family
-   * `keepFamilyId` (same family rule as `deleteFamily`). One statement.
+   * `keepFamilyId`. A row's family is its `familyId`, or its own `sessionId` when it has none (rows
+   * created before families existed). One statement.
    */
   deleteOtherFamilies(criteria: {
     userId: string;
@@ -93,11 +88,6 @@ export interface ValidateRefreshTokenResult {
 const familyIdOf = (session: Pick<SessionData, 'sessionId' | 'familyId'>): string =>
   session.familyId || session.sessionId;
 
-/** The rows of family `familyId`, as `familyIdOf` decides it. */
-const familyWhere = (familyId: string) => ({
-  $or: [{ familyId }, { familyId: null, sessionId: familyId }],
-});
-
 class DatabaseSessionProvider implements SessionProvider {
   private db: Database;
 
@@ -164,18 +154,8 @@ class DatabaseSessionProvider implements SessionProvider {
     });
   }
 
-  async deleteFamily(criteria: { userId: string; origin: string; familyId: string }) {
-    await this.db.query(this.contentType).deleteMany({
-      where: {
-        userId: criteria.userId,
-        origin: criteria.origin,
-        ...familyWhere(criteria.familyId),
-      },
-    });
-  }
-
   async deleteOtherFamilies(criteria: { userId: string; origin: string; keepFamilyId: string }) {
-    // Spelled out rather than `$not: familyWhere(...)`: in SQL, NOT over a comparison with a null
+    // Spelled out rather than negating a match on the kept family: in SQL, NOT over a comparison with a null
     // `familyId` is null, which would keep every row created before families existed. `<>` never
     // matches a null, so the second branch only sees rows that have a family.
     await this.db.query(this.contentType).deleteMany({
@@ -280,11 +260,6 @@ class OriginSessionManager {
    */
   async findSession(sessionId: string): Promise<(SessionData & { familyId: string }) | null> {
     return this.sessionManager.findSession(this.origin, sessionId);
-  }
-
-  /** Signs one login family of the user out: every row of the family, whatever its status. */
-  async invalidateFamily(userId: string, familyId: string): Promise<void> {
-    return this.sessionManager.invalidateFamily(this.origin, userId, familyId);
   }
 
   /**
@@ -586,12 +561,6 @@ class SessionManager {
     }
 
     return { ...session, familyId: familyIdOf(session) };
-  }
-
-  async invalidateFamily(origin: string, userId: string, familyId: string): Promise<void> {
-    this.assertOrigin(origin);
-    this.assertFamilyCriteria(userId, familyId);
-    await this.provider.deleteFamily({ userId, origin, familyId });
   }
 
   async invalidateOtherFamilies(origin: string, userId: string, keepFamilyId: string) {

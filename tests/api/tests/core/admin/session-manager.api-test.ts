@@ -76,8 +76,6 @@ describe('SessionManager API Integration', () => {
       rotateRefreshToken: (token: string) => call<TokenResult>('rotateRefreshToken', token),
       findSession: (sessionId: string) =>
         call<(StoredSession & { familyId: string }) | null>('findSession', sessionId),
-      invalidateFamily: (userId: string, familyId: string) =>
-        call<void>('invalidateFamily', userId, familyId),
       invalidateOtherFamilies: (userId: string, keepFamilyId: string) =>
         call<void>('invalidateOtherFamilies', userId, keepFamilyId),
     };
@@ -675,15 +673,6 @@ describe('SessionManager API Integration', () => {
         await sessionManager('admin').invalidateOtherFamilies(testUserId, kept!.familyId);
 
         expect(await remainingIds()).toEqual([legacy.sessionId, child.sessionId!].sort());
-      });
-
-      it('invalidateFamily signs one login out, rotated rows included', async () => {
-        const gone = await rotatedLogin('device-a');
-        const stays = await rotatedLogin('device-a');
-
-        await sessionManager('admin').invalidateFamily(testUserId, gone.familyId);
-
-        expect(await remainingIds()).toEqual([...stays.ids].sort());
       });
     });
   });

@@ -54,8 +54,6 @@ export interface OriginSessionManagerService {
    * resolved: a row created before families existed is its own family.
    */
   findSession(sessionId: string): Promise<(SessionEntry & { familyId: string }) | null>;
-  /** Deletes every row of one login family of the user, whatever its status, in one statement. */
-  invalidateFamily(userId: string, familyId: string): Promise<void>;
   /**
    * Deletes every row of the user for this origin, whatever its status, except the rows of family
    * `keepFamilyId`, in one statement.
