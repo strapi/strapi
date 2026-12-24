@@ -100,7 +100,13 @@ export default {
       path: '/settings',
       handler: 'settings.updateSettings',
       config: {
-        policies: ['admin::isAuthenticatedAdmin'],
+        policies: [
+          'admin::isAuthenticatedAdmin',
+          {
+            name: 'plugin::content-manager.hasPermissions',
+            config: { actions: ['plugin::i18n.locale.update'] },
+          },
+        ],
       },
     },
     {
