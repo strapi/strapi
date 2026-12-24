@@ -57,6 +57,7 @@
   "Providers.status": "상태",
   "Roles.empty": "아직 역할이 없습니다.",
   "Roles.empty.search": "검색과 일치하는 역할이 없습니다.",
+  "Settings.roles.created": "역할이 생성되었습니다",
   "Settings.roles.deleted": "Role deleted",
   "Settings.roles.edited": "Role edited",
   "Settings.section-label": "사용자 & 권한 플러그인",
@@ -79,5 +80,8 @@
   "popUpWarning.button.confirm": "확인",
   "popUpWarning.title": "Please confirm",
   "popUpWarning.warning.cancel": "수정 사항을 취소하시겠습니까?",
+  "notification.error": "에러가 발생했습니다.",
+  "notification.success.saved": "저장되었습니다.",
+  "List.button.roles": "새 역할 추가",
   "Email.template.reset_password": "비밀번호 재설정"
 }
