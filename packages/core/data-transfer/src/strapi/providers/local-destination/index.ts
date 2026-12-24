@@ -153,6 +153,8 @@ class LocalStrapiDestinationProvider implements IDestinationProvider {
       .queryBuilder('plugin::upload.file')
       // Fetch all columns
       .select('*')
+      // Ensure deterministic order for pagination
+      .orderBy('id')
       // Attach the transaction
       .transacting(trx)
       // Get a readable stream

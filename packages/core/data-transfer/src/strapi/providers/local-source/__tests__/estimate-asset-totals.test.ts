@@ -14,12 +14,16 @@ jest.mock('../assets', () => {
 });
 
 describe('estimateAssetTotals', () => {
-  const getStrapiMock = (rows: Record<string, unknown>[]) => ({
+  const getStrapiMock = (
+    rows: Record<string, unknown>[],
+    orderBy = jest.fn().mockReturnThis()
+  ) => ({
     dirs: { static: { public: '/data/public' } },
     log: { warn: jest.fn() },
     db: {
       queryBuilder: jest.fn(() => ({
         select: jest.fn().mockReturnThis(),
+        orderBy,
         stream: jest.fn(() => Readable.from(rows)),
       })),
     },
@@ -42,28 +46,33 @@ describe('estimateAssetTotals', () => {
 
   test('sums sizes and counts for local files (no formats)', async () => {
     jest.mocked(assets.getFileStatsForTransfer).mockResolvedValue({ size: 50 });
-    const strapi = getStrapiMock([
-      {
-        provider: 'local',
-        url: '/uploads/a.png',
-        hash: 'h1',
-        ext: '.png',
-        id: 1,
-      },
-      {
-        provider: 'local',
-        url: '/uploads/b.png',
-        hash: 'h2',
-        ext: '.png',
-        id: 2,
-      },
-    ]);
+    const orderBy = jest.fn().mockReturnThis();
+    const strapi = getStrapiMock(
+      [
+        {
+          provider: 'local',
+          url: '/uploads/a.png',
+          hash: 'h1',
+          ext: '.png',
+          id: 1,
+        },
+        {
+          provider: 'local',
+          url: '/uploads/b.png',
+          hash: 'h2',
+          ext: '.png',
+          id: 2,
+        },
+      ],
+      orderBy
+    );
 
     await expect(estimateAssetTotals(strapi as any)).resolves.toEqual({
       totalBytes: 100,
       totalCount: 2,
     });
     expect(assets.getFileStatsForTransfer).toHaveBeenCalledTimes(2);
+    expect(orderBy).toHaveBeenCalledWith('id');
   });
 
   test('includes format rows in totals', async () => {

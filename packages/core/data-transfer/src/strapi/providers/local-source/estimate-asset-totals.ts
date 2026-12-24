@@ -40,7 +40,11 @@ export async function estimateAssetTotals(strapi: Core.Strapi): Promise<StageTot
   let totalBytes = 0;
   let totalCount = 0;
 
-  const stream: Readable = strapi.db.queryBuilder('plugin::upload.file').select('*').stream();
+  const stream: Readable = strapi.db
+    .queryBuilder('plugin::upload.file')
+    .select('*')
+    .orderBy('id')
+    .stream();
 
   for await (const file of stream) {
     const isLocalProvider = file.provider === 'local';
