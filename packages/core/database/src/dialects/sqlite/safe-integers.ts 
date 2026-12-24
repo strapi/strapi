@@ -1,0 +1,35 @@
+const MIN_SAFE = BigInt(Number.MIN_SAFE_INTEGER);
+const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
+
+// Not a prototype check: rows can come from another realm (e.g. a test runner's sandbox)
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  Object.prototype.toString.call(value) === '[object Object]';
+
+/**
+ * better-sqlite3 reads every INTEGER as a JS number, which rounds values above 2^53.
+ * The dialect turns on `safeIntegers` so the driver returns exact BigInts, and this converts them
+ * back before they reach the rest of Strapi: a BigInt in the safe range becomes a number (what
+ * callers got before, e.g. ids and counts), anything larger becomes a decimal string, which is what
+ * PostgreSQL and MySQL return for a `biginteger` and what `BigIntegerField.fromDB` expects.
+ */
+export const normalizeSafeIntegers = (value: unknown): unknown => {
+  if (typeof value === 'bigint') {
+    return value >= MIN_SAFE && value <= MAX_SAFE ? Number(value) : value.toString();
+  }
+
+  if (Array.isArray(value)) {
+    return value.map(normalizeSafeIntegers);
+  }
+
+  if (isPlainObject(value)) {
+    const result: Record<string, unknown> = {};
+
+    for (const key of Object.keys(value)) {
+      result[key] = normalizeSafeIntegers(value[key]);
+    }
+
+    return result;
+  }
+
+  return value;
+};
