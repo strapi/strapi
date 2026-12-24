@@ -85,6 +85,9 @@ export const STEP_UP_ACTIONS = [
   'security-settings.downgrade',
   'users.me.credentials',
   'users.credentials',
+  // Creating a user takes no subject: the user has no id until it is created. Its own action
+  // keeps a creation token from being spent on an existing user's credentials, and the reverse.
+  'users.create',
   'sso.providers.options.update',
 ] as const;
 

@@ -56,6 +56,7 @@ describe('User Controller', () => {
               create,
               sanitizeUser,
             },
+            mfa: { isEnabled: () => false },
           },
         },
       } as any;
@@ -84,6 +85,7 @@ describe('User Controller', () => {
               create,
               sanitizeUser,
             },
+            mfa: { isEnabled: () => false },
           },
         },
       } as any;
@@ -119,6 +121,7 @@ describe('User Controller', () => {
               })),
               sanitizeUser: realUserService.sanitizeUser,
             },
+            mfa: { isEnabled: () => false },
           },
         },
       } as any;
@@ -128,6 +131,122 @@ describe('User Controller', () => {
       const [{ data }] = created.mock.calls[0];
       expect(data.registrationToken).toBe('plaintext-token');
       expect(data).not.toHaveProperty('registrationTokenExpiresAt');
+    });
+  });
+
+  describe('Create User with two-factor authentication', () => {
+    const body = { firstname: 'Kai', lastname: 'Doe', email: 'kaidoe@email.com', roles: [2] };
+
+    const setup = ({
+      actor = { id: 1, password: 'hash' } as object,
+      adminToken = false,
+      mfaEnabled = true,
+      enrolled = true,
+      stepUp = true,
+    } = {}) => {
+      const create = vi.fn(async () => ({ id: 9, ...body, registrationToken: 'token' }));
+      const consumeStepUp = vi.fn(() =>
+        stepUp
+          ? Promise.resolve()
+          : Promise.reject(
+              new errors.ValidationError('This action needs a step-up re-authentication', {
+                code: 'MFA_REAUTH_REQUIRED',
+              })
+            )
+      );
+      const created = vi.fn();
+      const forbidden = vi.fn();
+      const ctx = createContext(
+        { body },
+        {
+          created,
+          forbidden,
+          state: {
+            user: actor,
+            ...(adminToken ? { auth: { strategy: { name: 'admin-token' }, credentials: {} } } : {}),
+          },
+        }
+      ) as any;
+
+      global.strapi = {
+        admin: {
+          services: {
+            user: {
+              exists: vi.fn(async () => false),
+              create,
+              sanitizeUser: vi.fn((user) => user),
+            },
+            mfa: {
+              isEnabled: () => mfaEnabled,
+              isEnrolled: vi.fn(async () => enrolled),
+              consumeStepUp,
+            },
+          },
+        },
+      } as any;
+
+      return { ctx, create, consumeStepUp, created, forbidden };
+    };
+
+    test('an enrolled admin spends a users.create step-up, which names no subject', async () => {
+      const { ctx, create, consumeStepUp, created } = setup();
+
+      await userController.create(ctx);
+
+      expect(consumeStepUp).toHaveBeenCalledWith(ctx, 'users.create', {});
+      expect(consumeStepUp.mock.invocationCallOrder[0]).toBeLessThan(
+        create.mock.invocationCallOrder[0]
+      );
+      expect(created).toHaveBeenCalled();
+    });
+
+    test('without a step-up the user is not created', async () => {
+      const { ctx, create } = setup({ stepUp: false });
+
+      await expect(userController.create(ctx)).rejects.toMatchObject({
+        details: { code: 'MFA_REAUTH_REQUIRED' },
+      });
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    test('an admin with a password and no factor needs no step-up', async () => {
+      const { ctx, consumeStepUp, created } = setup({ enrolled: false });
+
+      await userController.create(ctx);
+
+      expect(consumeStepUp).not.toHaveBeenCalled();
+      expect(created).toHaveBeenCalled();
+    });
+
+    test('an admin with no local password steps up', async () => {
+      const { ctx, consumeStepUp } = setup({ actor: { id: 1, password: null }, enrolled: false });
+
+      await userController.create(ctx);
+
+      expect(consumeStepUp).toHaveBeenCalledWith(ctx, 'users.create', {});
+    });
+
+    test('an admin API token is refused and spends nothing', async () => {
+      const { ctx, create, consumeStepUp, forbidden } = setup({ adminToken: true });
+
+      await userController.create(ctx);
+
+      expect(forbidden).toHaveBeenCalledWith('An API token cannot create a user');
+      expect(consumeStepUp).not.toHaveBeenCalled();
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    test('with the feature off, nothing is asked, of an admin API token either', async () => {
+      const { ctx, consumeStepUp, created, forbidden } = setup({
+        mfaEnabled: false,
+        adminToken: true,
+      });
+
+      await userController.create(ctx);
+
+      expect(forbidden).not.toHaveBeenCalled();
+      expect(consumeStepUp).not.toHaveBeenCalled();
+      expect(created).toHaveBeenCalled();
     });
   });
 

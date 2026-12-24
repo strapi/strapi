@@ -14,6 +14,7 @@ import { normalizeEmail } from '../utils/normalize-email';
 import {
   afterUserCredentialChange,
   checkInvitationLinkRegeneration,
+  checkUserCreation,
   checkUserCredentialChange,
 } from '../utils/user-credential-change';
 import {
@@ -117,6 +118,12 @@ export default {
 
     if (userAlreadyExists) {
       throw new ApplicationError('Email already taken');
+    }
+
+    // Last before the save, so a request refused above spends no step-up
+    const refuse = await checkUserCreation(ctx);
+    if (refuse !== null) {
+      return refuse();
     }
 
     const createdUser = await save(

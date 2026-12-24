@@ -96,6 +96,7 @@ describe('EE user controller', () => {
               deleteById,
               getCurrentActiveUserCount: vi.fn(() => Promise.resolve(1)),
             },
+            mfa: { isEnabled: () => false },
           },
         },
       } as any;
@@ -109,6 +110,89 @@ describe('EE user controller', () => {
         'the afterSave step of "spaces" failed after core saved entity 9, which core deleted'
       );
       expect(deleteById).toHaveBeenCalledWith(9);
+    });
+
+    describe('with two-factor authentication on', () => {
+      const setup = ({ adminToken = false, stepUp = true } = {}) => {
+        const create = vi.fn(() => Promise.resolve({ id: 9, registrationToken: 'token' }));
+        const consumeStepUp = vi.fn(() =>
+          stepUp
+            ? Promise.resolve()
+            : Promise.reject(
+                new errors.ValidationError('This action needs a step-up re-authentication', {
+                  code: 'MFA_REAUTH_REQUIRED',
+                })
+              )
+        );
+        const forbidden = vi.fn();
+        const created = vi.fn();
+
+        global.strapi = {
+          EE: true,
+          ee: { seats: 5, features: { isEnabled: () => false } },
+          admin: {
+            services: {
+              'form-extensions': formExtensionsService({
+                strapi: { log: { error: vi.fn() } } as any,
+              }),
+              user: {
+                exists: vi.fn(() => Promise.resolve(false)),
+                create,
+                sanitizeUser: vi.fn((user) => user),
+                getCurrentActiveUserCount: vi.fn(() => Promise.resolve(1)),
+              },
+              mfa: {
+                isEnabled: () => true,
+                isEnrolled: vi.fn(() => Promise.resolve(true)),
+                consumeStepUp,
+              },
+            },
+          },
+        } as any;
+
+        const ctx = {
+          state: {
+            user: { id: 1, password: 'hash' },
+            ...(adminToken ? { auth: { strategy: { name: 'admin-token' }, credentials: {} } } : {}),
+          },
+          request: { body: { firstname: 'Ana', email: 'ana@example.com', roles: [1] } },
+          forbidden,
+          created,
+        } as any;
+
+        return { ctx, create, consumeStepUp, forbidden, created };
+      };
+
+      test('an enrolled admin spends a users.create step-up before the user is saved', async () => {
+        const { ctx, create, consumeStepUp, created } = setup();
+
+        await userController.create(ctx);
+
+        expect(consumeStepUp).toHaveBeenCalledWith(ctx, 'users.create', {});
+        expect(consumeStepUp.mock.invocationCallOrder[0]).toBeLessThan(
+          create.mock.invocationCallOrder[0]
+        );
+        expect(created).toHaveBeenCalled();
+      });
+
+      test('without a step-up the user is not created', async () => {
+        const { ctx, create } = setup({ stepUp: false });
+
+        await expect(userController.create(ctx)).rejects.toMatchObject({
+          details: { code: 'MFA_REAUTH_REQUIRED' },
+        });
+        expect(create).not.toHaveBeenCalled();
+      });
+
+      test('an admin API token is refused and spends nothing', async () => {
+        const { ctx, create, consumeStepUp, forbidden } = setup({ adminToken: true });
+
+        await userController.create(ctx);
+
+        expect(forbidden).toHaveBeenCalledWith('An API token cannot create a user');
+        expect(consumeStepUp).not.toHaveBeenCalled();
+        expect(create).not.toHaveBeenCalled();
+      });
     });
   });
 

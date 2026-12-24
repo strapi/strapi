@@ -107,7 +107,7 @@ export const checkUserCredentialChange = async (
   }
 
   if (!actor.password) {
-    await consumeStepUpIfRequired(ctx, actor, target);
+    await consumeStepUpIfRequired(ctx, actor, 'users.credentials', target);
     return { ...change, refuse: null };
   }
 
@@ -134,7 +134,7 @@ export const checkUserCredentialChange = async (
   }
 
   // After the password, so a wrong password burns no token
-  await consumeStepUpIfRequired(ctx, actor, target);
+  await consumeStepUpIfRequired(ctx, actor, 'users.credentials', target);
 
   return { ...change, refuse: null };
 };
@@ -168,20 +168,53 @@ export const checkInvitationLinkRegeneration = async (
     return () => ctx.forbidden('Only a super admin can issue an invitation link for a super admin');
   }
 
-  await consumeStepUpIfRequired(ctx, actor, target);
+  await consumeStepUpIfRequired(ctx, actor, 'users.credentials', target);
 
   return null;
 };
 
 /**
- * Spends the actor's step-up for `users.credentials` naming the target, when two-factor
- * authentication is on and the actor has a second factor or no local password. With the feature
- * off nothing changes: no step-up can be obtained then.
+ * Who may create a user (`POST /users`), with two-factor authentication on. A new user arrives with
+ * roles and, unless they register through SSO, an invitation link: what a role change and a new
+ * invitation link on an existing user are checked for. So creating one is held to the same rules:
+ *
+ * - An admin API token cannot create a user.
+ * - An acting admin who has a second factor or no local password spends a step-up for
+ *   `users.create`.
+ *
+ * The step-up names no subject, as the user has no id until it is created. `users.create` is its
+ * own action rather than `users.credentials` without a subject, so a token obtained to create a
+ * user cannot be spent on an existing user's credentials, nor the reverse.
+ *
+ * With the feature off nothing is checked here, admin API tokens included, as before.
+ *
+ * Call it after the body is validated and before the user is saved. Resolves to a function that
+ * answers the request with the refusal, or null when the user may be created. A missing or
+ * unusable step-up throws.
+ */
+export const checkUserCreation = async (ctx: Context): Promise<(() => unknown) | null> => {
+  if (!getService('mfa').isEnabled()) {
+    return null;
+  }
+
+  if (getCallingAdminToken(ctx) !== null) {
+    return () => ctx.forbidden('An API token cannot create a user');
+  }
+
+  await consumeStepUpIfRequired(ctx, ctx.state.user as AdminUser, 'users.create');
+
+  return null;
+};
+
+/**
+ * Spends the actor's step-up for `action` (naming `target`, for `users.credentials`), when
+ * two-factor authentication is on and the actor has a second factor or no local password. With
+ * the feature off nothing changes: no step-up can be obtained then.
  */
 const consumeStepUpIfRequired = async (
   ctx: Context,
   actor: AdminUser,
-  target: AdminUser
+  ...[action, target]: ['users.credentials', AdminUser] | ['users.create']
 ): Promise<void> => {
   const mfa = getService('mfa');
   if (!mfa.isEnabled()) {
@@ -190,7 +223,7 @@ const consumeStepUpIfRequired = async (
   if (actor.password && !(await mfa.isEnrolled(String(actor.id)))) {
     return;
   }
-  await mfa.consumeStepUp(ctx, 'users.credentials', { subjectId: target.id });
+  await mfa.consumeStepUp(ctx, action, target ? { subjectId: target.id } : {});
 };
 
 /**

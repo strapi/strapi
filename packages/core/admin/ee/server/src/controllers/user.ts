@@ -9,6 +9,7 @@ import { normalizeEmail } from '../../../../server/src/utils/normalize-email';
 import { parseRouteId } from '../../../../server/src/utils/route-id';
 import {
   afterUserCredentialChange,
+  checkUserCreation,
   checkUserCredentialChange,
 } from '../../../../server/src/utils/user-credential-change';
 import { getService } from '../utils';
@@ -67,6 +68,12 @@ export default {
     // Checked again after the plugin steps: another user may have taken the last seat meanwhile
     if (!(await hasAdminSeatsAvaialble())) {
       throw new ForbiddenError('Your license user limit is reached. You cannot create a new user.');
+    }
+
+    // Last before the save, so a request refused above spends no step-up
+    const refuse = await checkUserCreation(ctx);
+    if (refuse !== null) {
+      return refuse();
     }
 
     const createdUser = await save(
