@@ -58,6 +58,8 @@ A plugin adds items to the content type modal with `forms.extendContentType({ va
 
 `GET /content-type-builder/schema` returns `settings` next to the schemas: the `renameMigrations` plugin setting, and `strictRelations`, which is `true` only when `api.documents.strictRelations` is the literal `true` (the document service rejects other non-boolean values). The document service enforces `required` on relations and media only under that flag. When `strictRelations` is `false`, the advanced form of relation attributes disables the **Required** checkbox, with a hint and a tooltip explaining the flag. Media attributes, single or multiple, keep an editable checkbox because the Content Manager already requires them on publish. A `required: true` already in the schema stays checked, and the save keeps it.
 
+`GET /content-type-builder/reserved-names` returns `models`, `attributes` (all reserved attribute names, including Draft & Publish ones), and `draftAndPublishAttributes` (attribute names reserved only when Draft & Publish is enabled, such as `status`). On `POST /content-type-builder/update-schema`, content-type attribute creation and renames allow `draftAndPublishAttributes` when `draftAndPublish` is `false` and reject them when it is `true`. In the admin form, `draftAndPublishAttributes` are filtered out when `draftAndPublish` is `false`, and relation `targetAttribute` names are checked against the target content type's `draftAndPublish` setting.
+
 ## Related
 
 - [Schema sync](../../../architecture/07-schema-sync.md): what happens to the tables after CTB writes a file.

@@ -39,9 +39,26 @@ export type SchemaParams = {
   customFieldValidator: CustomFieldValidator;
   reservedNames: {
     attributes: Array<string>;
+    draftAndPublishAttributes?: Array<string>;
   };
+  draftAndPublish?: boolean;
   schemaData: SchemaData;
-  ctbFormsAPI: FormAPI;
+  ctbFormsAPI: Pick<FormAPI, 'makeCustomFieldValidator'>;
+};
+
+const getFilteredReservedAttributes = (
+  reservedNames: {
+    attributes: Array<string>;
+    draftAndPublishAttributes?: Array<string>;
+  },
+  draftAndPublish?: boolean
+) => {
+  if (draftAndPublish === false && reservedNames.draftAndPublishAttributes) {
+    const dpOnly = new Set(reservedNames.draftAndPublishAttributes);
+    return reservedNames.attributes.filter((name) => !dpOnly.has(name));
+  }
+
+  return reservedNames.attributes;
 };
 
 type Base<TAttributesFormType extends 'base' | 'advanced'> = {
@@ -68,31 +85,28 @@ export const forms = {
       attributeType,
       customFieldValidator,
       reservedNames,
+      draftAndPublish,
       schemaData,
       ctbFormsAPI,
     }: SchemaParams) {
       const usedAttributeNames = getUsedAttributeNames(schemaAttributes, schemaData);
+      const reservedAttributes = getFilteredReservedAttributes(reservedNames, draftAndPublish);
 
       let attributeShape;
       if (attributeType === 'relation') {
-        attributeShape = attributeTypes[attributeType](
-          usedAttributeNames,
-          reservedNames.attributes,
-          [],
-          { initialData: {}, modifiedData: {} }
-        );
+        attributeShape = attributeTypes[attributeType](usedAttributeNames, reservedAttributes, [], {
+          initialData: {},
+          modifiedData: {},
+        });
       } else {
-        attributeShape = attributeTypes[attributeType](
-          usedAttributeNames,
-          reservedNames.attributes
-        );
+        attributeShape = attributeTypes[attributeType](usedAttributeNames, reservedAttributes);
       }
 
       return ctbFormsAPI.makeCustomFieldValidator(
         attributeShape,
         customFieldValidator,
         usedAttributeNames,
-        reservedNames.attributes,
+        reservedAttributes,
         schemaData
       );
     },
@@ -159,13 +173,15 @@ export const forms = {
   },
   attribute: {
     schema(
-      currentSchema: { attributes?: Attribute[] } | null | undefined,
+      currentSchema:
+        { attributes?: Attribute[]; options?: { draftAndPublish?: boolean } } | null | undefined,
       attributeType: AttributeType,
       reservedNames: {
         attributes: Array<string>;
+        draftAndPublishAttributes?: Array<string>;
       },
       alreadyTakenTargetContentTypeAttributes: Array<Attribute>,
-      options: SchemaData,
+      options: SchemaData & { targetDraftAndPublish?: boolean },
       extensions: {
         makeValidator: FormAPI['makeValidator'];
       }
@@ -173,27 +189,47 @@ export const forms = {
       // Get the attributes object on the schema
       const attributes: Array<Attribute> = currentSchema?.attributes ?? [];
       const usedAttributeNames = getUsedAttributeNames(attributes, options);
+      const reservedAttributes = getFilteredReservedAttributes(
+        reservedNames,
+        currentSchema?.options?.draftAndPublish
+      );
+      const targetReservedAttributes = getFilteredReservedAttributes(
+        reservedNames,
+        options.targetDraftAndPublish
+      );
 
       try {
-        const attributeShape = attributeTypes[attributeType](
-          usedAttributeNames,
-          reservedNames.attributes,
-          alreadyTakenTargetContentTypeAttributes,
-          options as never
-        );
+        const buildAttributeShape = attributeTypes[attributeType] as (
+          ...args: unknown[]
+        ) => ReturnType<typeof attributeTypes.default>;
 
+        const attributeShape =
+          attributeType === 'relation'
+            ? attributeTypes.relation(
+                usedAttributeNames,
+                reservedAttributes,
+                alreadyTakenTargetContentTypeAttributes,
+                options as never,
+                targetReservedAttributes
+              )
+            : buildAttributeShape(
+                usedAttributeNames,
+                reservedAttributes,
+                alreadyTakenTargetContentTypeAttributes,
+                options
+              );
         return extensions.makeValidator(
           ['attribute', attributeType],
           attributeShape,
           usedAttributeNames,
-          reservedNames.attributes,
+          reservedAttributes,
           alreadyTakenTargetContentTypeAttributes,
           options
         );
       } catch (err) {
         console.error('Error yup build schema', err);
 
-        return attributeTypes.default(usedAttributeNames, reservedNames.attributes);
+        return attributeTypes.default(usedAttributeNames, reservedAttributes);
       }
     },
     form: {

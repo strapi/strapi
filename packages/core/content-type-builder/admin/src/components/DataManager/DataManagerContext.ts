@@ -174,6 +174,7 @@ export interface DataManagerContextValue {
   reservedNames: {
     models: string[];
     attributes: string[];
+    draftAndPublishAttributes?: string[];
   };
   allComponentsCategories: string[];
   saveSchema(): Promise<void>;
