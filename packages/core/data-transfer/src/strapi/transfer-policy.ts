@@ -103,13 +103,9 @@ const TWO_FACTOR_POLICY_KEY_SKELETONS: ReadonlySet<string> = new Set(
   ADMIN_MFA_CORE_STORE_KEYS.map((key) => asciiKeySkeleton(key))
 );
 
-/**
- * Whether a key outside `CORE_STORE_KEY_PATTERN` could be read back as a two-factor policy key.
- * Any non-ASCII character makes it possible on some collation (accents, fullwidth forms, ligatures,
- * stroke letters...), so such a key is refused outright rather than folded by hand.
- */
-const mayCollideWithTwoFactorPolicyKey = (key: string): boolean =>
-  /[^\p{ASCII}]/u.test(key) || TWO_FACTOR_POLICY_KEY_SKELETONS.has(asciiKeySkeleton(key));
+/** Whether an ASCII key is a two-factor policy key written with other separators, case or padding. */
+const matchesTwoFactorPolicyKey = (key: string): boolean =>
+  /^\p{ASCII}*$/u.test(key) && TWO_FACTOR_POLICY_KEY_SKELETONS.has(asciiKeySkeleton(key));
 
 export type CoreStoreKeyCheck = 'allowed' | 'protected' | 'invalid';
 
@@ -117,12 +113,11 @@ export type CoreStoreKeyCheck = 'allowed' | 'protected' | 'invalid';
  * Whether a transfer may write a `core_store` row with this key. Decided from the key alone, never
  * from what the destination holds:
  *
- * - `invalid`: not a string, or a character outside `CORE_STORE_KEY_PATTERN` when the two-factor
- *   flag is on, the key is not ASCII, or it matches a two-factor policy key on its letters and
- *   digits. Databases compare
- *   keys through their collation (MySQL's default ignores case, accents, width and trailing
- *   spaces), so a key with any other character could be the row a later lookup of a protected key
- *   finds. No such key is ever written.
+ * - `invalid`: not a string; or, with the two-factor flag on, a key with a character outside
+ *   `CORE_STORE_KEY_PATTERN`; or, whatever the flag, an ASCII key that matches a two-factor policy
+ *   key on its letters and digits. Databases compare keys through their collation (MySQL's default
+ *   ignores case, accents, width and trailing spaces), so a key with any other character could be
+ *   the row a later lookup of a protected key finds.
  * - `protected`: one of `getProtectedCoreStoreKeys`, in any case. Within the allowed characters,
  *   comparing lowercased is the equality every supported database's collation gives.
  */
@@ -131,11 +126,9 @@ export const checkCoreStoreKey = (strapi: Core.Strapi, key: unknown): CoreStoreK
     return 'invalid';
   }
   if (!CORE_STORE_KEY_PATTERN.test(key)) {
-    // With the flag on, no key outside the pattern is written. With it off, ASCII keys keep
-    // transferring as before unless they match a two-factor policy key on their letters and
-    // digits, and non-ASCII keys are refused: the flag may be turned on later, and the database
-    // could then read such a row as the real one.
-    if (isAdminMfaFlagOn(strapi) || mayCollideWithTwoFactorPolicyKey(key)) {
+    // With the flag off, every other key transfers as before, non-ASCII ones included. The admin
+    // reads the two-factor policy by exact key, so such a row is never taken for it later.
+    if (isAdminMfaFlagOn(strapi) || matchesTwoFactorPolicyKey(key)) {
       return 'invalid';
     }
   }

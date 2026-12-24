@@ -569,9 +569,8 @@ mode, grace days, trusted devices, passkeys) and `core_admin_mfa-feature-state` 
 when the destination runs with the flag on. The restore neither clears nor writes them, for a remote
 push, an import and a local transfer alike, so the policy changes only through the admin, with its
 permissions and step-up. The first two exist only on an install that ran the flag. With the flag on,
-a streamed key with a character outside the ones Strapi's own keys use is skipped; with it off, only a
-non-ASCII key or one whose letters and digits match a two-factor policy key is skipped, since the flag
-may be turned on later. See the local destination page for the rules.
+a streamed key with a character outside the ones Strapi's own keys use is skipped; with it off, only an
+ASCII key whose letters and digits match a two-factor policy key is skipped. See the local destination page for the rules.
 
 **`admin::mfa-factor`.** `status` is `pending` or `active`. A TOTP row holds the encrypted secret
 (`secret`) and the replay guard (`lastUsedStep`, a `biginteger` that some dialects read back as a

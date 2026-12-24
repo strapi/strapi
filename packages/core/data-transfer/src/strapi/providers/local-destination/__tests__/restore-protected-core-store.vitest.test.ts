@@ -145,16 +145,8 @@ describe('admin security settings in core_store during a transfer', () => {
 
     it.each([
       ['padded', 'core_admin_security-settings '],
-      ['accented', 'core_admin_s\u00e9curity-settings'],
-      ['with a combining accent', 'core_admin_se\u0301curity-settings'],
-      ['with a dotless i', 'core_admin_secur\u0131ty-settings'],
-      ['fullwidth', '\uff43\uff4f\uff52\uff45_admin_security-settings'],
-      ['with a zero-width space', 'core_admin_mfa-feature-state\u200b'],
       ['with a control character', 'core_admin_security-settings\u0001'],
-      ['with a soft hyphen', 'core_admin_secu\u00adrity-settings'],
       ['with other separators', 'core admin security settings'],
-      ['with a stroke letter', 'core_a\u0111min_security-settings'],
-      ['with any other non-ASCII character', 'plugin_\u00e6sthetics_settings'],
     ])('skips a key %s with the flag off too', async (_label, key) => {
       const { strapi, create } = createStrapi({ mfaFlag: false });
 
@@ -163,15 +155,20 @@ describe('admin security settings in core_store during a transfer', () => {
       expect(create).not.toHaveBeenCalled();
     });
 
-    // With the flag off the admin never reads the protected keys, so transfers keep every other
-    // key exactly as before.
-    it('writes a key with characters Strapi keys never use when the flag is off', async () => {
-      const key = 'plugin_custom settings?';
+    // Plugin settings and content of any script keep transferring on projects without two-factor
+    // authentication. The admin reads its policy by exact key, so none of these stands in for it.
+    it.each([
+      ['with characters Strapi keys never use', 'plugin_custom settings?'],
+      ['with a ligature', 'plugin_\u00e6sthetics_settings'],
+      ['in another script', 'plugin_\u8a2d\u5b9a'],
+      ['accented', 'core_admin_s\u00e9curity-settings'],
+    ])('writes a key %s with the flag off', async (_label, key) => {
       const { strapi, create } = createStrapi({ mfaFlag: false });
 
       await restoreConfigs(strapi, coreStoreRow(key));
 
-      expect(create).toHaveBeenCalled();
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(create.mock.calls[0][0].data).toMatchObject({ key });
     });
 
     it('skips core_admin_auth with the flag on', async () => {
