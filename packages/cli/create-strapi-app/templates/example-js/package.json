@@ -12,7 +12,7 @@
     "seed:example": "node ./scripts/seed.js"
   },
   "dependencies": {
-    "fs-extra": "^10.0.0",
+    "fs-extra": "^11.4.1",
     "mime-types": "^2.1.27"
   }
 }
