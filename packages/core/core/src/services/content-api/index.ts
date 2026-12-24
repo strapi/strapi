@@ -16,6 +16,7 @@ import { areRoutesRegistered } from '../server/routes-registration';
 import { warnAboutRoutesAddedAfterRouting } from '../server/late-routes';
 
 import instantiatePermissionsUtilities from './permissions';
+import { createEntryMatcher } from './match-entries';
 
 const transformRoutePrefixFor = (pluginName: string) => (route: Core.Route) => {
   const prefix = route.config && route.config.prefix;
@@ -324,28 +325,7 @@ const createContentAPI = (strapi: Core.Strapi) => {
   // Built first: the sanitizers and validators ask its checker about the caller's data rules
   const permissions = instantiatePermissionsUtilities(strapi);
 
-  /**
-   * Which of some documents match a filter, for the fields of a caller's conditioned rows. The
-   * filter is the resolved condition (never sanitized: it may name private fields), asked of the
-   * Document Service like the stored-entry check.
-   */
-  const matchEntries: sanitize.APIOptions['matchEntries'] = async ({
-    uid,
-    documentIds,
-    filter,
-    status,
-    locale,
-  }) => {
-    const entries = await strapi.documents(uid as UID.ContentType).findMany({
-      filters: { $and: [{ documentId: { $in: documentIds } }, filter] } as never,
-      fields: ['documentId'] as never,
-      limit: -1,
-      ...(status === undefined ? {} : { status }),
-      ...(locale === undefined ? {} : { locale }),
-    });
-
-    return entries.map((entry) => entry.documentId);
-  };
+  const matchEntries = createEntryMatcher(strapi);
 
   const sanitizer = sanitize.createAPISanitizers({
     getModel(uid: string) {

@@ -119,8 +119,16 @@ export type TypedContexts = [
   // The same hook runs the handlers untyped code registers, so its result stays `unknown`
   Expect<Equal<[Awaited<ReturnType<Hooks['format.permission']['call']>>], [unknown]>>,
   Expect<
-    Equal<[Parameters<Hooks['format.permission']['call']>], [[permission: engine.TypedPermission]]>
+    Equal<
+      [Parameters<Hooks['format.permission']['call']>],
+      [[permission: engine.TypedPermission<ConditionRef>]]
+    >
   >,
+  // The engine's hooks see the conditions a row names, with or without params
+  Expect<Equal<[engine.ValidateContext['permission']['conditions']], [ConditionRef[] | undefined]>>,
+  // On its own a typed permission has string conditions, like a `Permission`
+  Expect<Equal<[engine.TypedPermission['conditions']], [string[] | undefined]>>,
+  Expect<Equal<[engine.TypedPermission<ConditionRef>['conditions']], [ConditionRef[] | undefined]>>,
 ];
 
 declare const typedEngine: engine.TypedEngine;

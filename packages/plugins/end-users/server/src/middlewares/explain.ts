@@ -57,11 +57,11 @@ export const toHeaderValue = (entries: ExplainEntry[], max = MAX_HEADER_BYTES): 
 };
 
 interface RouteState {
-  info?: { type?: string };
+  info?: { type?: string; apiName?: string; pluginName?: string };
   handler?: unknown;
   method?: string;
   path?: string;
-  config?: { auth?: unknown };
+  config?: { auth?: unknown; entryCheck?: unknown };
 }
 
 /**
@@ -89,13 +89,21 @@ const WRITE_ACTIONS: Record<string, 'create' | 'update' | 'delete'> = {
   DELETE: 'delete',
 };
 
-/** The content type a core-style handler (`api::note.note.update`) belongs to, if it names one */
-const contentTypeOf = (strapi: Core.Strapi, handler: unknown) => {
+/**
+ * The content type a core-style handler belongs to, if it names one: `api::note.note.update`, or
+ * the short form of a route under `src/api` (`note.update`), which is the controller
+ * `api::<apiName>.note`
+ */
+const contentTypeOf = (strapi: Core.Strapi, { handler, info }: RouteState) => {
   if (typeof handler !== 'string') {
     return undefined;
   }
 
-  const uid = handler.slice(0, handler.lastIndexOf('.'));
+  const name = handler.slice(0, handler.lastIndexOf('.'));
+  const uid =
+    !name.includes('::') && !info?.pluginName && info?.apiName
+      ? `api::${info.apiName}.${name}`
+      : name;
 
   return strapi.contentType(uid as never)?.uid;
 };
@@ -123,9 +131,11 @@ export const createExplainMiddleware = (strapi: Core.Strapi): Core.MiddlewareHan
   const warned = new Set<string>();
 
   /**
-   * Whether an end user's write on an action with a condition finished and core's entry check never
-   * ran: a project's own controller wrote through the Document Service, so the ownership rule did
-   * not apply to it. The answer names the type and action, and the route to warn about.
+   * Whether an end user's write on an action with a condition finished and no entry check ran: a
+   * project's own controller wrote through the Document Service, so the ownership rule did not
+   * apply to it (the check that runs before an `update` or `delete` handler, and the one in
+   * `permissions.write`, both count as the entry check). The answer names the type and action, and
+   * the route to warn about.
    */
   const skippedEntryCheck = (
     ctx: Parameters<Core.MiddlewareHandler>[0],
@@ -135,11 +145,12 @@ export const createExplainMiddleware = (strapi: Core.Strapi): Core.MiddlewareHan
   ) => {
     const action = WRITE_ACTIONS[ctx.method];
 
-    if (!action || entryChecked || ctx.status >= 400) {
+    // A route that opted out of the entry check did so on purpose: its controller checks the entry
+    if (!action || entryChecked || ctx.status >= 400 || route.config?.entryCheck === false) {
       return undefined;
     }
 
-    const uid = contentTypeOf(strapi, route.handler);
+    const uid = contentTypeOf(strapi, route);
 
     if (uid === undefined) {
       return undefined;
@@ -173,8 +184,8 @@ export const createExplainMiddleware = (strapi: Core.Strapi): Core.MiddlewareHan
     strapi.log.warn(
       `${key} wrote ${uid} for an end user whose ${action} permission has a condition, but ` +
         'the ownership check did not run in this request. A custom controller that calls the ' +
-        'Document Service directly skips it: call strapi.contentAPI.permissions.assertEntry ' +
-        'before the write (see the end-users README, "Custom controllers and routes").'
+        `Document Service directly skips it: write with strapi.contentAPI.permissions.write ({ action: '${action}' }) ` +
+        'instead (see the end-users README, "Custom controllers and routes").'
     );
   };
 

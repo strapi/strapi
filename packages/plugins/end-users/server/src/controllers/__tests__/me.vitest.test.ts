@@ -221,11 +221,10 @@ describe('me controller', () => {
       expect(profileService.findForUser).toHaveBeenCalledWith('user-1', {
         fields: ['profile-field'],
       });
-      // Found by who the caller is, not through their `find` filter: no group is taken as matched
       expect(contentAPI.sanitize.output).toHaveBeenCalledWith(
         { documentId: 'profile-1', company: 'Acme' },
         PROFILE_SCHEMA,
-        { ...options, unfiltered: true }
+        { ...options }
       );
       expect(profiles.transformResponse).toHaveBeenCalledOnce();
       expect(answer).toEqual({
@@ -270,29 +269,7 @@ describe('me controller', () => {
         action: 'findOne',
         route: ROUTE,
         strictParams: strict,
-        unfiltered: true,
       });
-    });
-
-    it('checks the profile against each conditional field group: only its output is unfiltered', async () => {
-      const { me, ctx, contentAPI } = setup();
-
-      await me.findProfile(ctx());
-      await me.updateProfile(ctx({ request: { body: { data: { company: 'New' } } } }));
-
-      expect(contentAPI.sanitize.output.mock.calls.map(([, , options]) => options)).toEqual([
-        expect.objectContaining({ action: 'findOne', unfiltered: true }),
-        expect.objectContaining({ action: 'findOne', unfiltered: true }),
-      ]);
-
-      for (const [, , options] of [
-        ...contentAPI.validate.query.mock.calls,
-        ...contentAPI.sanitize.query.mock.calls,
-        ...contentAPI.validate.input.mock.calls,
-        ...contentAPI.sanitize.input.mock.calls,
-      ]) {
-        expect(options).not.toHaveProperty('unfiltered');
-      }
     });
 
     it.each([undefined, 'true', 1, null])(
@@ -425,7 +402,7 @@ describe('me controller', () => {
       expect(contentAPI.sanitize.output).toHaveBeenCalledWith(
         { documentId: 'profile-1', company: 'New' },
         PROFILE_SCHEMA,
-        { ...UPDATE, action: 'findOne', unfiltered: true }
+        { ...UPDATE, action: 'findOne' }
       );
     });
 

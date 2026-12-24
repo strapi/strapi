@@ -8,8 +8,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * The columns users-permissions kept on its user, which the user type carries while compatibility is
- * on: the migration copies them (and hashes the confirmation tokens), and an old `?confirmation=`
- * link is read from `confirmationToken`.
+ * on and, after a migration, until `migration.cleanup` deletes them: the migration copies them (and
+ * hashes the confirmation tokens), a rollback reads them, and an old `?confirmation=` link is read
+ * from `confirmationToken`. A column being there does not mean compatibility is on.
  * Types match users-permissions' own so schema sync never alters a carried column. All are private,
  * hidden in the Content Manager and not writable: none is written by a request, and what writes them
  * on purpose (the migration, the mirrored password, the confirmation link) goes through the database

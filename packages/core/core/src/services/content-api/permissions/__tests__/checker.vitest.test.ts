@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DENY_ALL_FILTER } from '@strapi/utils';
+import { DENY_ALL_FILTER, validate } from '@strapi/utils';
 import type { Core } from '@strapi/types';
 
 import instantiatePermissionsUtilities from '..';
@@ -48,7 +48,7 @@ const createStrapi = () => {
 
   return {
     isLoaded: false,
-    log: { debug: vi.fn() },
+    log: { debug: vi.fn(), warn: vi.fn() },
     contentTypes,
     contentType: (uid: string) => contentTypes[uid],
     getModel: (uid: string) => contentTypes[uid],
@@ -91,6 +91,18 @@ describe('Content API permissions: the checker', () => {
         query: { email: { $eq: '$user.email' } },
         stamp: () => ({ source: 'api' }),
         lockedFields: () => ['email'],
+      },
+      {
+        name: 'test.component-lock',
+        displayName: 'Component lock',
+        query: () => true,
+        lockedFields: () => ['seo'],
+      },
+      {
+        name: 'test.nested-lock',
+        displayName: 'Nested lock',
+        query: () => true,
+        lockedFields: () => ['seo.title'],
       },
       {
         name: 'test.shared',
@@ -689,6 +701,77 @@ describe('Content API permissions: the checker', () => {
       const auth = await authOf([update([{ name: 'test.mine' }]), update()]);
 
       expect(p.checker.lockedFields(auth, NOTE)).toEqual([]);
+    });
+
+    const updateFields = (fields: string[], conditions?: ContentApiPermission['conditions']) => ({
+      action: `${NOTE}.update`,
+      properties: { fields },
+      ...(conditions ? { conditions } : {}),
+    });
+
+    it('keeps a lock when the unconditioned update row grants only other fields', async () => {
+      const auth = await authOf([updateFields(['title']), update([{ name: 'test.mine' }])]);
+
+      expect(p.checker.lockedFields(auth, NOTE)).toEqual(['owner']);
+    });
+
+    it('locks nothing when an unconditioned update row grants every field', async () => {
+      const auth = await authOf([update(), update([{ name: 'test.mine' }])]);
+
+      expect(p.checker.lockedFields(auth, NOTE)).toEqual([]);
+    });
+
+    it('lifts a lock on a field an unconditioned update row grants', async () => {
+      const auth = await authOf([updateFields(['owner']), update([{ name: 'test.mine' }])]);
+
+      expect(p.checker.lockedFields(auth, NOTE)).toEqual([]);
+    });
+
+    it('lifts only the locks an unconditioned update row grants', async () => {
+      const auth = await authOf([
+        updateFields(['owner']),
+        update([{ name: 'test.mine' }, { name: 'test.my-email' }]),
+      ]);
+
+      expect(p.checker.lockedFields(auth, NOTE)).toEqual(['email']);
+    });
+
+    it('lifts the lock on a nested field when the unconditioned row grants its component', async () => {
+      const auth = await authOf([updateFields(['seo']), update([{ name: 'test.nested-lock' }])]);
+
+      expect(p.checker.lockedFields(auth, NOTE)).toEqual([]);
+    });
+
+    it('keeps the lock on a component when the unconditioned row grants one of its fields', async () => {
+      const auth = await authOf([
+        updateFields(['seo.title']),
+        update([{ name: 'test.component-lock' }]),
+      ]);
+
+      expect(p.checker.lockedFields(auth, NOTE)).toEqual(['seo']);
+    });
+
+    it('refuses a body with a locked field the unconditioned row does not grant', async () => {
+      const model = {
+        uid: NOTE,
+        modelType: 'contentType' as const,
+        kind: 'collectionType' as const,
+        info: { singularName: 'note', pluralName: 'notes', displayName: 'Note' },
+        options: {},
+        attributes: { title: { type: 'string' }, owner: { type: 'string' } },
+      };
+      const validators = validate.createAPIValidators({
+        getModel: () => model as never,
+        permissions: p.checker,
+      });
+      const auth = await authOf([updateFields(['title']), update([{ name: 'test.mine' }])]);
+
+      await expect(
+        validators.input({ title: 'a', owner: 'u2' }, model as never, { auth, action: 'update' })
+      ).rejects.toThrow('Invalid key owner: it can not be changed');
+      await expect(
+        validators.input({ title: 'a' }, model as never, { auth, action: 'update' })
+      ).resolves.toBeUndefined();
     });
 
     it('keeps the locks of a condition that holds with no filter', async () => {

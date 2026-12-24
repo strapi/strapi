@@ -145,6 +145,8 @@ type ActionProvider = {
  * The key under which an ability built by {@link PermissionUtilities.generateAbility} carries its
  * {@link CompiledPermissions}. Declared here for typing only: the runtime value is `DATA_ABILITY`
  * from `@strapi/utils` (`Symbol.for('strapi.content-api.data-ability')`), and this is its type.
+ *
+ * @internal Used by Strapi's own packages, not for project code.
  */
 export declare const DATA_ABILITY: typeof DATA_ABILITY_KEY;
 
@@ -172,7 +174,11 @@ export interface ContentApiPermission {
   origin?: { role?: string };
 }
 
-/** Who conditions are evaluated for: `$user.<attribute>` placeholders read this object. */
+/**
+ * Who conditions are evaluated for: `$user.<attribute>` placeholders read this object.
+ *
+ * @experimental May change in a minor release.
+ */
 export interface ConditionUser {
   uid: string;
   id: number;
@@ -192,7 +198,11 @@ export interface ConditionUser {
   [attribute: string]: unknown;
 }
 
-/** What a condition's `query`, `stamp` and `lockedFields` are called with. */
+/**
+ * What a condition's `query`, `stamp` and `lockedFields` are called with.
+ *
+ * @experimental May change in a minor release.
+ */
 export interface ConditionContext {
   /** null for Public */
   user: ConditionUser | null;
@@ -203,7 +213,11 @@ export interface ConditionContext {
   now: Date;
 }
 
-/** A param a condition declares. An `attribute` param names an attribute of the subject */
+/**
+ * A param a condition declares. An `attribute` param names an attribute of the subject
+ *
+ * @experimental May change in a minor release.
+ */
 export interface ContentApiConditionParam {
   type: 'string' | 'number' | 'boolean' | 'attribute';
   required?: boolean;
@@ -219,6 +233,8 @@ export interface ContentApiConditionParam {
  * `$user.roles.documentId`, `$user.<attribute>`, `$now`, `$params.<name>`. Conditions match on
  * `documentId`, never on numeric `id`, so `$user.id` is not a placeholder. A placeholder that
  * can't be resolved (no user, a missing attribute) makes the condition false.
+ *
+ * @experimental May change in a minor release.
  */
 export interface ContentApiConditionDefinition {
   /** 'plugin::end-users.is-owner', 'api::shared-notes' */
@@ -263,10 +279,18 @@ export interface ContentApiConditionDefinition {
   source?: 'builtin' | 'plugin' | 'code' | 'builder';
 }
 
-/** How a permission row names a condition: by name, or by name with the params it binds */
+/**
+ * How a permission row names a condition: by name, or by name with the params it binds
+ *
+ * @internal Used by Strapi's own packages, not for project code.
+ */
 export type ConditionRef = string | { name: string; params?: Record<string, unknown> };
 
-/** A registered condition with a permission row's params bound to it. */
+/**
+ * A registered condition with a permission row's params bound to it.
+ *
+ * @internal Used by Strapi's own packages, not for project code.
+ */
 export interface BoundCondition {
   name: string;
   definition: ContentApiConditionDefinition;
@@ -282,7 +306,11 @@ export interface BoundCondition {
   }) => Record<string, unknown> | boolean;
 }
 
-/** A {@link ContentApiPermission} whose subject is resolved, with its short (data) action. */
+/**
+ * A {@link ContentApiPermission} whose subject is resolved, with its short (data) action.
+ *
+ * @internal Used by Strapi's own packages, not for project code.
+ */
 export interface MaterializedPermission {
   /** The full action, as stored: `api::article.article.find` */
   action: string;
@@ -299,7 +327,11 @@ export interface MaterializedPermission {
   origin?: { role?: string };
 }
 
-/** What an ability built by `generateAbility` carries under {@link DATA_ABILITY}. */
+/**
+ * What an ability built by `generateAbility` carries under {@link DATA_ABILITY}.
+ *
+ * @internal Used by Strapi's own packages, not for project code.
+ */
 export interface CompiledPermissions {
   /** `can(dataAction, subject, field)`: the data rules, which route checks never read */
   ability: Ability;
@@ -317,7 +349,11 @@ export interface CompiledPermissions {
   user: ConditionUser | null;
 }
 
-/** What a caller holds, as `describe` lists it for a front end */
+/**
+ * What a caller holds, as `describe` lists it for a front end
+ *
+ * @internal Used by Strapi's own packages, not for project code.
+ */
 export interface PermissionsDescription {
   /** The route scopes the caller may call: `api::note.note.find` */
   routes: string[];
@@ -341,12 +377,93 @@ export type ContentApiAbility = Ability & { [DATA_ABILITY]?: CompiledPermissions
 /** The writes checked against the stored entry: the Document Service ignores `filters` on them */
 export type EntryAction = 'update' | 'delete' | 'publish';
 
+/**
+ * What {@link PermissionUtilities.write} writes. A request's query must be validated and sanitized
+ * before its values are put in `params`, `locale` or `status`: they reach the Document Service as given.
+ *
+ * @experimental May change in a minor release.
+ */
+export interface WriteOptions {
+  action: 'create' | 'update' | 'delete';
+  /**
+   * The document an `update` or `delete` of a collection type writes: a non-empty string, or the
+   * write is refused. A single type finds its own document, and this is ignored.
+   */
+  documentId?: string;
+  /** The data of a `create` or `update`; validated and sanitized for the caller before it is written */
+  data?: Record<string, unknown>;
+  locale?: string;
+  /**
+   * The publication status the caller asks for. Leave it out when the request names none: a caller
+   * without the `publish` permission then gets a draft. `'published'` asked for without that permission
+   * is refused (403) before anything is written.
+   */
+  status?: 'draft' | 'published';
+  /**
+   * Other Document Service params, such as `fields` and `populate`, passed as given. They can never
+   * override `documentId`, `data`, `locale` or `status`.
+   */
+  params?: Record<string, unknown>;
+}
+
+/**
+ * The reads and writes a {@link PermissionUtilities.write} makes on a document. The default is the
+ * Document Service; the core controllers pass the core service of the type, which projects override.
+ *
+ * @internal Used by Strapi's own packages, not for project code.
+ */
+export interface Writer {
+  create: (params: Record<string, unknown>) => Promise<unknown>;
+  /** A single type is updated with no `documentId` to find its own document, creating it when there is none */
+  update: (documentId: string | undefined, params: Record<string, unknown>) => Promise<unknown>;
+  delete: (documentId: string | undefined, params: Record<string, unknown>) => Promise<unknown>;
+  read: (documentId: string | undefined, params: Record<string, unknown>) => Promise<unknown>;
+}
+
+/**
+ * What a hook of {@link WriteInternalOptions} is told about the write.
+ *
+ * @internal Used by Strapi's own packages, not for project code.
+ */
+export interface WriteStep {
+  action: 'create' | 'update' | 'delete';
+  /** The status the write got, once the caller's `publish` permission is applied */
+  status: 'draft' | 'published' | undefined;
+  /** The write creates an entry: a create, a single type's first document, or a locale the document had none in */
+  creates: boolean;
+  documentId: string | undefined;
+}
+
+/**
+ * What the core controllers and GraphQL give {@link PermissionUtilities.write} on top of
+ * {@link WriteOptions}: their own query and input validation, run at the points the checks need
+ * them, and the writer. A caller without a hook gets the default: `data` validated and sanitized.
+ *
+ * @internal Used by Strapi's own packages, not for project code.
+ */
+export interface WriteInternalOptions {
+  /**
+   * Validates and sanitizes the request's query, after the status is resolved and before the stored
+   * entry is checked. Answers the Document Service params of the write: the sanitized query, with
+   * its `locale` (the one the stored entry is checked in), and its `status` for a caller that is not
+   * subject-aware.
+   */
+  prepareQuery?: (step: WriteStep) => Promise<Record<string, unknown>>;
+  /** Validates and sanitizes the data, after the stored entry is checked */
+  prepareInput?: (step: WriteStep) => Promise<Record<string, unknown>>;
+  writer?: Writer;
+}
+
 export interface PermissionUtilities {
   engine: ReturnType<typeof engine.new>;
   providers: {
     /** Actions bound to Content API routes: what API tokens may be granted */
     action: ActionProvider;
-    /** `<uid>.read-drafts` and `<uid>.publish` for each content type with draft & publish */
+    /**
+     * `<uid>.read-drafts` and `<uid>.publish` for each content type with draft & publish
+     *
+     * @internal Used by Strapi's own packages, not for project code.
+     */
     syntheticAction: ActionProvider;
     condition: ConditionProvider;
   };
@@ -354,6 +471,8 @@ export interface PermissionUtilities {
    * What a plugin needs to work with a condition definition it holds, such as a permission
    * editor's: the same checks and answers the registry gives, without registering anything, so
    * all three work after Strapi has loaded.
+   *
+   * @experimental May change in a minor release.
    */
   conditions: {
     /**
@@ -387,18 +506,36 @@ export interface PermissionUtilities {
   /**
    * Builds the route ability of these permissions, with their data rules attached under
    * {@link DATA_ABILITY}. API tokens and Users & Permissions keep using `engine.generateAbility`.
+   *
+   * @internal Used by Strapi's own packages, not for project code.
    */
   generateAbility: (
     permissions: ContentApiPermission[],
     options: { user: ConditionUser | null }
   ) => Promise<ContentApiAbility>;
-  /** Whether `auth.ability` was built by `generateAbility`, and so carries data rules */
+  /**
+   * Whether `auth.ability` was built by `generateAbility`, and so carries data rules
+   *
+   * @internal Used by Strapi's own packages, not for project code.
+   */
   isSubjectAware: (auth: unknown) => boolean;
-  /** The content type whose controller owns the action, or null when it isn't a content type's */
+  /**
+   * The content type whose controller owns the action, or null when it isn't a content type's
+   *
+   * @internal Used by Strapi's own packages, not for project code.
+   */
   subjectOf: (action: string) => UID.ContentType | null;
-  /** What the Content API sanitizers and validators ask about a caller's data rules */
+  /**
+   * What the Content API sanitizers and validators ask about a caller's data rules
+   *
+   * @experimental May change in a minor release.
+   */
   checker: PermissionChecker;
-  /** The route scopes and data rows the caller holds */
+  /**
+   * The route scopes and data rows the caller holds
+   *
+   * @internal Used by Strapi's own packages, not for project code.
+   */
   describe: (auth: unknown) => PermissionsDescription;
   /**
    * What the permission checks did to the caller's request so far, for explain mode:
@@ -408,6 +545,8 @@ export interface PermissionUtilities {
    * is not subject-aware has nothing to explain: `{ checked: false, entryChecked: false, entries: [] }`.
    * `entryChecked` is true once `assertEntry`, `entryMatches` or `assertWritten` ran for the caller's
    * request: the write went through the core controllers' guard, not straight to the Document Service.
+   *
+   * @internal Used by Strapi's own packages, not for project code.
    */
   readExplain: (auth: unknown) => {
     checked: boolean;
@@ -435,6 +574,8 @@ export interface PermissionUtilities {
    *
    * A `locale` that is not a string, `'*'` or a list of strings is `false`, and so is an `action`
    * other than `update`, `delete` or `publish` (for every caller, a token included).
+   *
+   * @experimental May change in a minor release.
    */
   entryMatches: (
     auth: unknown,
@@ -447,6 +588,8 @@ export interface PermissionUtilities {
    * {@link PermissionUtilities.entryMatches}, throwing a `NotFoundError` (404, the answer for an
    * entry that doesn't exist, so a caller can't tell the two apart) when it is `false`. Call it
    * before an update or delete: the Document Service applies no filters to them.
+   *
+   * @experimental May change in a minor release.
    */
   assertEntry: (
     auth: unknown,
@@ -474,6 +617,8 @@ export interface PermissionUtilities {
    *   don't change the result.
    *
    * Each draft the caller's rights force is noted for explain mode as `write-as-draft`.
+   *
+   * @internal Used by Strapi's own packages, not for project code.
    */
   resolveWriteStatus: (
     auth: unknown,
@@ -493,6 +638,8 @@ export interface PermissionUtilities {
    * nothing for an ability that is not subject-aware, or when the caller's rows for the action
    * carry no entry filter. Deletes are not judged. A write that publishes is judged once per
    * version, `draft` and `published`.
+   *
+   * @experimental May change in a minor release.
    */
   assertWritten: (
     auth: unknown,
@@ -508,6 +655,8 @@ export interface PermissionUtilities {
    * it did. Nothing is published, and it is `false`, when the ability is not
    * subject-aware or the type has no draft & publish: such a write had its status resolved as it
    * was requested. A draft that stays one is noted as `write-as-draft`.
+   *
+   * @internal Used by Strapi's own packages, not for project code.
    */
   publishIfAllowed: (
     auth: unknown,
@@ -515,6 +664,40 @@ export interface PermissionUtilities {
     documentId: string,
     opts?: { locale?: string | string[] }
   ) => Promise<boolean>;
+  /**
+   * Writes a document the way the core controllers do, for custom code that must not skip the
+   * permission checks of an end user: `create`, `update` or `delete` of `uid` for `auth`. Anything
+   * else for `action` throws, for every caller.
+   *
+   * For a caller whose permissions are subject-aware (end users) it runs, in this order and failing
+   * closed: whether the write adds a locale, the `create` permission (403), the status (a caller
+   * without `publish` writes a draft, and one who asked for `published` without it is refused with a
+   * 403 before anything is written), the stored entry check of an update, or of a delete (404), the
+   * validation and sanitizing of `data` (so the owner stamp and the locked fields apply), and then,
+   * in one transaction, the write, the conditions of the data written, and the publish when the
+   * conditioned `publish` permission matches the draft as written (a refusal rolls the write
+   * back). API tokens and Users & Permissions callers get the write as they did without it: no
+   * entry check and no transaction.
+   *
+   * Returns the entry as the write left it (for a delete, what the write returned), unsanitized:
+   * sanitize it for the caller with `strapi.contentAPI.sanitize.output` before it leaves the
+   * server. Validate and sanitize a request's query before it goes into `params`, `locale` or `status`.
+   *
+   * @example
+   * async update(ctx) {
+   *   const { auth } = ctx.state;
+   *   const entry = await strapi.contentAPI.permissions.write(auth, 'api::note.note', {
+   *     action: 'update',
+   *     documentId: ctx.params.id,
+   *     data: ctx.request.body.data,
+   *   });
+   *
+   *   return this.sanitizeOutput(entry, ctx);
+   * }
+   *
+   * @experimental May change in a minor release.
+   */
+  write: (auth: unknown, uid: UID.ContentType, options: WriteOptions) => Promise<unknown>;
 }
 
 export interface ContentApi {

@@ -73,7 +73,7 @@ export interface Engine {
  */
 export type TypedEngine = Omit<Engine, 'hooks' | 'on' | 'generateAbility'> & {
   hooks: TypedPermissionEngineHooks;
-  generateAbility(permissions: TypedPermission[], options?: object): Promise<Ability>;
+  generateAbility(permissions: TypedPermission<ConditionRef>[], options?: object): Promise<Ability>;
   on<THook extends HookName>(
     hook: THook,
     handler: Parameters<TypedPermissionEngineHooks[THook]['register']>[0]

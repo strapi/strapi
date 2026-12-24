@@ -345,11 +345,14 @@ describe('explain middleware: a write that skipped the ownership check', () => {
   interface Write {
     method?: string;
     handler?: unknown;
+    /** The route's info: the api a route under `src/api` belongs to */
+    info?: Record<string, unknown>;
     status?: number;
     entryChecked?: boolean;
     filters?: Record<string, unknown> | null;
     autoReload?: boolean;
     nodeEnv?: string;
+    config?: Record<string, unknown>;
   }
 
   /** One middleware, so a second request of the same route can be told from a first */
@@ -380,6 +383,8 @@ describe('explain middleware: a write that skipped the ownership check', () => {
       status = 200,
       entryChecked = false,
       nodeEnv = 'development',
+      config,
+      info = {},
     }: Write = {}) => {
       const previous = process.env.NODE_ENV;
 
@@ -390,7 +395,13 @@ describe('explain middleware: a write that skipped the ownership check', () => {
 
       await middleware(ctx, async () => {
         Object.assign(ctx.state, {
-          route: { info: { type: 'content-api' }, handler, method, path: '/api/notes/:id' },
+          route: {
+            info: { type: 'content-api', ...info },
+            handler,
+            method,
+            path: '/api/notes/:id',
+            config,
+          },
           auth: { strategy: { name: 'end-users' }, ability: {} },
         });
         ctx.status = status;
@@ -414,11 +425,46 @@ describe('explain middleware: a write that skipped the ownership check', () => {
     expect(filtersFor).toHaveBeenCalledWith(expect.anything(), 'update', NOTE);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0][0]).toContain('PUT api::note.note.update');
-    expect(warn.mock.calls[0][0]).toContain('assertEntry');
+    // It names the operation that does the checks, and the README section that explains it
+    expect(warn.mock.calls[0][0]).toContain('strapi.contentAPI.permissions.write');
+    expect(warn.mock.calls[0][0]).toContain("action: 'update'");
+    expect(warn.mock.calls[0][0]).toContain('"Custom controllers and routes"');
 
     await send({ method: 'DELETE', handler: `${NOTE}.delete` });
 
     expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn.mock.calls[1][0]).toContain("action: 'delete'");
+  });
+
+  it('warns for the short handler of a route under src/api, resolved by its api', async () => {
+    const { send, warn, filtersFor } = setup();
+
+    await send({ handler: 'note.update', info: { apiName: 'note' } });
+
+    expect(filtersFor).toHaveBeenCalledWith(expect.anything(), 'update', NOTE);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain('PUT note.update');
+  });
+
+  it('does not resolve a short handler with no api, or one of a plugin', async () => {
+    const { send, warn } = setup();
+
+    await send({ handler: 'note.update' });
+    await send({ handler: 'note.update', info: { pluginName: 'x', apiName: 'note' } });
+
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('warns for a create that skipped everything, naming the create action', async () => {
+    const { send, warn, filtersFor } = setup();
+
+    await send({ method: 'POST', handler: `${NOTE}.create` });
+
+    expect(filtersFor).toHaveBeenCalledWith(expect.anything(), 'create', NOTE);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain('POST api::note.note.create');
+    expect(warn.mock.calls[0][0]).toContain("action: 'create'");
+    expect(warn.mock.calls[0][0]).toContain('strapi.contentAPI.permissions.write');
   });
 
   it('says so in the explain output too, in production as well when explain is on', async () => {
@@ -434,6 +480,11 @@ describe('explain middleware: a write that skipped the ownership check', () => {
 
   it.each([
     ['the entry check ran', { entryChecked: true }],
+    ['the route opted out of the entry check', { config: { entryCheck: false } }],
+    [
+      'the create route opted out',
+      { method: 'POST', handler: `${NOTE}.create`, config: { entryCheck: false } },
+    ],
     ['the write was refused', { status: 404 }],
     ['the request is a read', { method: 'GET', handler: `${NOTE}.find` }],
     ['the permission has no condition', { filters: {} }],

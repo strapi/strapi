@@ -166,10 +166,11 @@ describe('Core controllers: the options they give the content API', () => {
     await controller.sanitizeQuery(ctx);
     expect(contentAPI.sanitize.query.mock.calls[0][2]).not.toHaveProperty('documentId');
   });
-  describe('the status and locale of the request', () => {
-    const optionsOf = async (query: Record<string, unknown>, handler = 'api::note.note.find') => {
+
+  describe('the locale of the request', () => {
+    const optionsOf = async (query: Record<string, unknown>) => {
       const controller = createController({ contentType: note });
-      const ctx = ctxFor(handler);
+      const ctx = ctxFor('api::note.note.find');
 
       ctx.query = query;
 
@@ -177,142 +178,37 @@ describe('Core controllers: the options they give the content API', () => {
       await controller.sanitizeInput({ title: 'b' }, ctx);
       await controller.sanitizeOutput({ title: 'b' }, ctx);
 
-      return [
-        contentAPI.sanitize.query.mock.calls[0][2],
-        contentAPI.sanitize.input.mock.calls[0][2],
-        contentAPI.sanitize.output.mock.calls[0][2],
-      ];
+      return {
+        query: contentAPI.sanitize.query.mock.calls[0][2],
+        input: contentAPI.sanitize.input.mock.calls[0][2],
+        output: contentAPI.sanitize.output.mock.calls[0][2],
+      };
     };
 
-    it('gives the content API what the request names', async () => {
-      for (const options of await optionsOf({ status: 'draft', locale: 'fr' })) {
-        expect(options).toMatchObject({ status: 'draft', locale: 'fr' });
-      }
+    it('gives the query and input steps the locale the request names', async () => {
+      const { query, input } = await optionsOf({ locale: 'fr' });
+
+      expect(query).toMatchObject({ locale: 'fr' });
+      expect(input).toMatchObject({ locale: 'fr' });
     });
 
-    it('reads any status other than exactly published as draft, as the Document Service does, and takes a locale list for all of them', async () => {
-      for (const status of ['archived', 'DRAFT', 'Published', '']) {
-        vi.clearAllMocks();
+    it.each([[['fr', 'en']], ['']])('takes %j for all of them', async (locale) => {
+      const { input } = await optionsOf({ locale });
 
-        for (const options of await optionsOf({ status, locale: ['fr', 'en'] })) {
-          expect(options).toMatchObject({ status: 'draft', locale: '*' });
-        }
-      }
-
-      vi.clearAllMocks();
-
-      for (const options of await optionsOf({ status: 'published' })) {
-        expect(options).toMatchObject({ status: 'published' });
-      }
+      expect(input).toMatchObject({ locale: '*' });
     });
 
     it('names none when the request names none', async () => {
-      for (const options of await optionsOf({ filters: { title: 'a' } })) {
-        expect(options).not.toHaveProperty('status');
-        expect(options).not.toHaveProperty('locale');
-      }
+      const { query, input } = await optionsOf({ filters: { title: 'a' } });
+
+      expect(query).not.toHaveProperty('locale');
+      expect(input).not.toHaveProperty('locale');
     });
 
-    describe('for the output, resolved the way the Document Service does', () => {
-      const localized = {
-        ...note,
-        options: { draftAndPublish: true },
-        pluginOptions: { i18n: { localized: true } },
-      } as unknown as Struct.CollectionTypeSchema;
+    it('gives the output step the auth and action only: an entry is judged by its row', async () => {
+      const { output } = await optionsOf({ status: 'draft', locale: 'fr' });
 
-      const outputOf = async (query: Record<string, unknown>, handler: string) => {
-        const getDefaultLocale = vi.fn(async () => 'en');
-
-        (global.strapi as unknown as Record<string, unknown>).localization = {
-          isLocalizedContentType: () => true,
-          getDefaultLocale,
-        };
-
-        const ctx = ctxFor(handler);
-
-        ctx.query = query;
-
-        await createController({ contentType: localized }).sanitizeOutput({ title: 'b' }, ctx);
-
-        return { options: contentAPI.sanitize.output.mock.calls[0][2], getDefaultLocale };
-      };
-
-      it.each(['api::note.note.find', 'api::note.note.findOne'])(
-        'reads published in the default locale on %s',
-        async (handler) => {
-          const { options } = await outputOf({}, handler);
-
-          expect(options).toMatchObject({ status: 'published', locale: 'en' });
-        }
-      );
-
-      it('names no status for a write: the write guard resolves it, or the entry is unplaced', async () => {
-        const { options } = await outputOf({}, 'api::note.note.update');
-
-        expect(options).not.toHaveProperty('status');
-        expect(options).toMatchObject({ locale: 'en' });
-      });
-
-      it('keeps what the request names, and asks for no default locale then', async () => {
-        const { options, getDefaultLocale } = await outputOf(
-          { status: 'draft', locale: 'fr' },
-          'api::note.note.find'
-        );
-
-        expect(options).toMatchObject({ status: 'draft', locale: 'fr' });
-        expect(getDefaultLocale).not.toHaveBeenCalled();
-      });
-
-      it('reads the scope from the query the service received, as the core sanitizeQuery gave it', async () => {
-        const getDefaultLocale = vi.fn(async () => 'en');
-
-        (global.strapi as unknown as Record<string, unknown>).localization = {
-          isLocalizedContentType: () => true,
-          getDefaultLocale,
-        };
-
-        const controller = createController({ contentType: localized });
-        const ctx = ctxFor('api::note.note.find');
-
-        ctx.query = { status: 'published', locale: 'en' };
-        contentAPI.sanitize.query.mockResolvedValueOnce({ status: 'draft', locale: 'fr' });
-
-        await controller.sanitizeQuery(ctx);
-        await controller.sanitizeOutput({ title: 'b' }, ctx);
-
-        expect(contentAPI.sanitize.output.mock.calls[0][2]).toMatchObject({
-          status: 'draft',
-          locale: 'fr',
-        });
-      });
-
-      it('resolves no scope, and looks up no default locale, for a caller that is not subject-aware', async () => {
-        isSubjectAware.mockReturnValueOnce(false);
-
-        const { options, getDefaultLocale } = await outputOf(
-          { status: 'draft', locale: 'fr' },
-          'api::note.note.find'
-        );
-
-        expect(options).toStrictEqual({ auth, action: 'find' });
-        expect(getDefaultLocale).not.toHaveBeenCalled();
-      });
-
-      it('adds neither to a type with no draft & publish and no locales', async () => {
-        const controller = createController({ contentType: note });
-
-        (global.strapi as unknown as Record<string, unknown>).localization = {
-          isLocalizedContentType: () => false,
-          getDefaultLocale: vi.fn(),
-        };
-
-        await controller.sanitizeOutput({ title: 'b' }, ctxFor('api::note.note.find'));
-
-        const options = contentAPI.sanitize.output.mock.calls[0][2];
-
-        expect(options).not.toHaveProperty('status');
-        expect(options).not.toHaveProperty('locale');
-      });
+      expect(output).toStrictEqual({ auth, action: 'find' });
     });
   });
 });

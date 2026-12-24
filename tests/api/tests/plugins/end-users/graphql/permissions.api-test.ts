@@ -347,10 +347,24 @@ describe('end-users: the content api permissions on GraphQL', () => {
       expect(stored.owner.documentId).toBe(a.documentId);
     });
 
-    it('creates a draft through createArticle without publish even when PUBLISHED is asked, and rejects a field outside the create list', async () => {
-      const res = await gql(
+    it('refuses createArticle with FORBIDDEN, leaving no draft, when PUBLISHED is asked without publish, creates a draft when no status is asked, and rejects a field outside the create list', async () => {
+      const draftsBefore = await documents(ctx.server, ARTICLE_UID, 'count', { status: 'draft' });
+
+      const asked = await gql(
         a.token,
         'mutation { createArticle(status: PUBLISHED, data: { title: "mine" }) { documentId publishedAt } }'
+      );
+
+      expect(asked.body.errors[0].extensions.code).toBe('FORBIDDEN');
+      expect(asked.body.data?.createArticle ?? null).toBeNull();
+      expect(await documents(ctx.server, ARTICLE_UID, 'count', { status: 'draft' })).toBe(
+        draftsBefore
+      );
+
+      // The schema defaults the argument to published: leaving it out is still a draft
+      const res = await gql(
+        a.token,
+        'mutation { createArticle(data: { title: "mine" }) { documentId publishedAt } }'
       );
 
       expect(res.body.errors).toBeUndefined();

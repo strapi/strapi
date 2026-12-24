@@ -46,7 +46,7 @@ const contentApi = (...names: string[]) =>
 const createStrapi = () =>
   ({
     isLoaded: false,
-    log: { debug: vi.fn(), error: vi.fn() },
+    log: { debug: vi.fn(), error: vi.fn(), warn: vi.fn() },
     contentTypes: {
       [NOTE]: { uid: NOTE, options: { draftAndPublish: false } },
       [ARTICLE]: { uid: ARTICLE, options: { draftAndPublish: true } },

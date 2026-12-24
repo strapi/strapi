@@ -82,24 +82,23 @@ describe('end-users: the Content API rules, over REST', () => {
     });
 
     describe('the publish gate', () => {
-      it('creates a draft without publish, even with ?status=published or no status at all', async () => {
+      it('creates a draft without publish when no status is asked, and refuses ?status=published with a 403 before anything is written', async () => {
         await grant(...ARTICLE_WRITES);
 
         const publishedBefore = await articlesCount('published');
+        const draftsBefore = await articlesCount('draft');
 
-        const res = await rq.post('/api/articles?status=published', {
+        const asked = await rq.post('/api/articles?status=published', {
           headers: bearer(a.token),
           body: { data: { title: 'd' } },
         });
 
-        expect(res.statusCode).toBe(201);
-        expect(res.body.data.publishedAt).toBeNull();
+        expect(asked.statusCode).toBe(403);
+        expect(asked.body.error.name).toBe('ForbiddenError');
         expect(await articlesCount('published')).toBe(publishedBefore);
-        expect(await versionsOf(ARTICLE_UID, res.body.data.documentId, 'author')).toEqual([
-          { published: false, title: 'd', owner: a.documentId },
-        ]);
+        expect(await articlesCount('draft')).toBe(draftsBefore);
 
-        // The REST default is published, which publish gates
+        // The REST default is published, which publish gates: no status asked is a draft
         const bare = await rq.post('/api/articles', {
           headers: bearer(a.token),
           body: { data: { title: 'bare' } },
@@ -107,6 +106,10 @@ describe('end-users: the Content API rules, over REST', () => {
 
         expect(bare.statusCode).toBe(201);
         expect(bare.body.data.publishedAt).toBeNull();
+        expect(await articlesCount('published')).toBe(publishedBefore);
+        expect(await versionsOf(ARTICLE_UID, bare.body.data.documentId, 'author')).toEqual([
+          { published: false, title: 'bare', owner: a.documentId },
+        ]);
       });
 
       it("publishes on create with publish, and the caller's new entry under publish with is-owner", async () => {
@@ -168,14 +171,17 @@ describe('end-users: the Content API rules, over REST', () => {
           { published: true, title: 'published', owner: a.documentId },
         ]);
 
-        // Asking for it does not change that
+        // Asking for it is refused, and nothing is written
         const asked = await rq.put(`/api/articles/${documentId}?status=published`, {
           headers: bearer(a.token),
           body: { data: { title: 'edited again' } },
         });
 
-        expect(asked.statusCode).toBe(200);
-        expect((await versionsOf(ARTICLE_UID, documentId, 'author'))[1].title).toBe('published');
+        expect(asked.statusCode).toBe(403);
+        expect(await versionsOf(ARTICLE_UID, documentId, 'author')).toEqual([
+          { published: false, title: 'edited', owner: a.documentId },
+          { published: true, title: 'published', owner: a.documentId },
+        ]);
 
         await grant(...ARTICLE_WRITES, owned(`${ARTICLE_UID}.publish`, ARTICLE_UID, 'author'));
 
@@ -285,7 +291,13 @@ describe('end-users: the Content API rules, over REST', () => {
         it('sets the owner on the update that creates the document, and publishes only with publish', async () => {
           await grant(...BANNER_WRITES);
 
-          const first = await putBanner(a.token, 'first', '?status=published');
+          // Published is asked for without the permission: refused, and no document is created
+          const asked = await putBanner(a.token, 'first', '?status=published');
+
+          expect(asked.statusCode).toBe(403);
+          expect(await bannerVersions()).toEqual([]);
+
+          const first = await putBanner(a.token, 'first');
 
           expect(first.statusCode).toBe(200);
           expect(first.body.data.publishedAt).toBeNull();

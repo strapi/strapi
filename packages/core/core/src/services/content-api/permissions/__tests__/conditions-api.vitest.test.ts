@@ -22,7 +22,7 @@ describe('Content API conditions: the utilities an editor calls', () => {
   beforeEach(() => {
     global.strapi = {
       isLoaded: false,
-      log: { debug: vi.fn(), error: vi.fn() },
+      log: { debug: vi.fn(), error: vi.fn(), warn: vi.fn() },
       contentTypes: {},
       apis: {},
       plugins: {},
@@ -179,6 +179,17 @@ describe('Content API conditions: the utilities an editor calls', () => {
 
       expect(p.providers.condition.get('plugin::legacy.always')).toBe(legacy);
       expect(p.providers.condition.has('plugin::legacy.bare')).toBe(true);
+    });
+
+    it('warns when a definition without a query registers, and still registers it', async () => {
+      await p.providers.condition.register({ name: 'plugin::legacy.always', handler: () => true });
+      await p.providers.condition.register(mine);
+
+      expect(global.strapi.log.warn).toHaveBeenCalledTimes(1);
+      expect(global.strapi.log.warn).toHaveBeenCalledWith(
+        expect.stringMatching(/plugin::legacy\.always.*no `query`.*grant nothing/)
+      );
+      expect(p.providers.condition.has('plugin::legacy.always')).toBe(true);
     });
 
     it('gives no bound condition for one without a query, so it grants nothing', async () => {

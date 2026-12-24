@@ -121,6 +121,8 @@ export interface SetupPermissionsAppOptions {
   graphql?: boolean;
   /** Merged over the default plan: the super admin and the two locales */
   seed?: SetupEndUsersAppOptions['seed'];
+  /** More files for the app, written after the types above (a controller or route of the project) */
+  scaffold?: (app: App) => void;
 }
 
 /**
@@ -135,6 +137,7 @@ export const setupPermissionsApp = ({
   name,
   graphql = false,
   seed,
+  scaffold: scaffoldMore,
 }: SetupPermissionsAppOptions): Promise<TestApp> =>
   setupEndUsersApp({
     name,
@@ -160,6 +163,7 @@ export const setupPermissionsApp = ({
       scaffoldPermissionTypes(app);
       scaffoldEndUsersFixtures(app);
       scaffoldServerScript(app, path.join(__dirname, 'server', `${PERMISSIONS_SCRIPT}.js`));
+      scaffoldMore?.(app);
     },
   });
 

@@ -2,7 +2,7 @@ import { extendType, nonNull, idArg } from 'nexus';
 import type * as Nexus from 'nexus';
 import type { Struct } from '@strapi/types';
 import type { Context } from '../../types';
-import { createWriteGuard, isSubjectAware, statusArg, stringArg } from '../permissions';
+import { createWriteGuard, isSubjectAware, requestedStatus, stringArg } from '../permissions';
 import { respondToWrite } from '../nested-output';
 
 export default ({ strapi }: Context) => {
@@ -18,6 +18,20 @@ export default ({ strapi }: Context) => {
     getContentTypeInputName,
     getTypeName,
   } = naming;
+
+  /** The data of a write for the caller, as the Content API validates and sanitizes it */
+  const validateAndSanitize = async (
+    contentType: Struct.ContentTypeSchema,
+    data: Record<string, unknown>,
+    options: Record<string, unknown>
+  ) => {
+    await strapi.contentAPI.validate.input(data, contentType, options as never);
+
+    return (await strapi.contentAPI.sanitize.input(data, contentType, options as never)) as Record<
+      string,
+      unknown
+    >;
+  };
 
   const addCreateMutation = (
     t: Nexus.blocks.ObjectDefinitionBlock<'Mutation'>,
@@ -64,51 +78,35 @@ export default ({ strapi }: Context) => {
 
         const guard = createWriteGuard(strapi, contentType);
         const locale = stringArg(args.locale);
-
-        // An empty body would make an entry with no owner
-        guard.assertCanCreate(auth);
-
-        // A caller without `publish` writes a draft, whatever `status` asks for
-        const resolved = await strapi.contentAPI.permissions.resolveWriteStatus(auth, uid, {
-          requested: statusArg(args.status),
-          locale,
-        });
-
-        // The relations the response selects are read in that status: judged before the write
-        await guard.assertSelectionDrafts(auth, resolved.status, info);
-
-        const options = { auth, action: 'create', ...(locale === undefined ? {} : { locale }) };
-
-        await strapi.contentAPI.validate.input(args.data, contentType, options);
-        const sanitizedInputData = await strapi.contentAPI.sanitize.input(
-          args.data,
-          contentType,
-          options
-        );
+        let status: 'draft' | 'published' | undefined;
 
         const { data: _data, status: _status, locale: _locale, ...rest } = args;
-        const params = {
-          ...rest,
-          ...(locale === undefined ? {} : { locale }),
-          ...(resolved.status === undefined ? {} : { status: resolved.status }),
-          data: sanitizedInputData,
-        };
 
-        // The data written must match the caller's `create` conditions, and a conditioned `publish`
-        // can only be checked against the entry once it exists: both are judged in the transaction
-        // that writes it, so a refusal leaves nothing behind
-        const entity = await strapi.db.transaction(async () => {
-          const written = await strapi.documents!(uid).create(params);
+        // The checks of the write (an empty body would make an entry with no owner, a caller
+        // without `publish` writes a draft, the data is judged in the transaction that writes it)
+        // are `permissions.write`'s
+        const entity = await guard.write(auth, {
+          action: 'create',
+          locale,
+          status: requestedStatus(args.status, info),
+          params: rest,
 
-          await guard.assertWritten(auth, 'create', written, locale, resolved);
+          async prepareInput(step) {
+            status = step.status;
 
-          return resolved.publishAfterCreate
-            ? guard.publishCreated(auth, written, locale)
-            : written;
+            // The relations the response selects are read in that status: judged before the write
+            await guard.assertSelectionDrafts(auth, step.status, info);
+
+            return validateAndSanitize(contentType, args.data, {
+              auth,
+              action: 'create',
+              ...(locale === undefined ? {} : { locale }),
+            });
+          },
         });
 
         return respondToWrite(strapi, contentType, 'create', entity, {
-          status: resolved.status,
+          status,
           locale,
           context,
           info,
@@ -158,81 +156,38 @@ export default ({ strapi }: Context) => {
           });
         }
 
-        const { permissions } = strapi.contentAPI;
         const guard = createWriteGuard(strapi, contentType);
         const { documentId } = args;
         const locale = stringArg(args.locale);
-
-        // An update of a locale the document has none in creates it: it is checked once written,
-        // and is written as a create (a conditioned `publish` has no stored entry to match before)
-        const adds = await guard.addsLocale(documentId, locale);
-
-        if (adds) {
-          guard.assertCanCreate(auth);
-        }
-
-        // A caller without `publish` writes a draft, whatever `status` asks for
-        const resolved = await permissions.resolveWriteStatus(auth, uid, {
-          requested: statusArg(args.status),
-          ...(adds ? {} : { documentId }),
-          locale,
-        });
-
-        // The Document Service's `update` ignores filters: the stored entry must be the caller's
-        await permissions.assertEntry(auth, 'update', uid, documentId, { locale });
-
-        // An update that publishes replaces the published version: it must be the caller's too. A
-        // new locale has none to replace
-        if (!adds && guard.publishes(resolved)) {
-          await permissions.assertEntry(auth, 'publish', uid, documentId, { locale });
-        }
-
-        // The relations the response selects are read in that status: judged before the write
-        await guard.assertSelectionDrafts(auth, resolved.status, info);
-
-        const options = {
-          auth,
-          action: 'update',
-          documentId,
-          ...(locale === undefined ? {} : { locale }),
-          ...(adds ? { creates: true } : {}),
-        };
-
-        await strapi.contentAPI.validate.input(data, contentType, options);
-        const sanitizedInputData = await strapi.contentAPI.sanitize.input(
-          data,
-          contentType,
-          options
-        );
+        let status: 'draft' | 'published' | undefined;
 
         const { status: _status, locale: _locale, ...rest } = restParams;
-        const params = {
-          ...rest,
-          ...(locale === undefined ? {} : { locale }),
-          ...(resolved.status === undefined ? {} : { status: resolved.status }),
-          data: sanitizedInputData,
-        };
 
-        // The entry the update adds must be the caller's to write once it exists, as the others
-        // are before; the data written must match the caller's conditions for the action (`create`
-        // for an added locale); and a conditioned `publish` is decided on the draft as written. All
-        // are judged in the transaction that writes it, so a mismatch leaves nothing behind
-        const entity = await strapi.db.transaction(async () => {
-          const written = await strapi.documents!(uid).update(params);
+        const entity = await guard.write(auth, {
+          action: 'update',
+          documentId,
+          locale,
+          status: requestedStatus(args.status, info),
+          params: rest,
 
-          if (adds) {
-            await permissions.assertEntry(auth, 'update', uid, documentId, { locale });
-          }
+          async prepareInput(step) {
+            status = step.status;
 
-          await guard.assertWritten(auth, adds ? 'create' : 'update', written, locale, resolved);
+            // The relations the response selects are read in that status: judged before the write
+            await guard.assertSelectionDrafts(auth, step.status, info);
 
-          return resolved.publishAfterCreate
-            ? guard.publishCreated(auth, written, locale)
-            : written;
+            return validateAndSanitize(contentType, data, {
+              auth,
+              action: 'update',
+              documentId,
+              ...(locale === undefined ? {} : { locale }),
+              ...(step.creates ? { creates: true } : {}),
+            });
+          },
         });
 
         return respondToWrite(strapi, contentType, 'update', entity, {
-          status: resolved.status,
+          status,
           locale,
           context,
           info,
@@ -272,17 +227,10 @@ export default ({ strapi }: Context) => {
 
           // The Document Service's `delete` ignores filters: every version it removes must be the
           // caller's, in the locale it removes (the one asked for, or the default locale)
-          await strapi.contentAPI.permissions.assertEntry(
-            context.state.auth,
-            'delete',
-            uid,
+          await createWriteGuard(strapi, contentType).write(context.state.auth, {
+            action: 'delete',
             documentId,
-            { locale }
-          );
-
-          await strapi.documents!(uid).delete({
-            documentId,
-            ...(locale === undefined ? {} : { locale }),
+            locale,
           });
 
           return { documentId };

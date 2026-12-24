@@ -16,10 +16,11 @@ import {
   permissionsKit,
   setupPermissionsApp,
   SHELF_UID,
+  TITLE_STARTS_OK,
 } from '../utils/content-api-permissions';
 import { setRolePermissions } from '../utils/end-users-fixtures';
 import { ARTICLE_UID, FOLDER_UID, NOTE_UID, TAG_UID } from '../utils/fixtures';
-import { owned, unconditioned } from '../utils/permissions';
+import { owned, row, unconditioned } from '../utils/permissions';
 
 /** The drafts gate's refusal, as a REST client sees it */
 const draftsForbidden = (uid: string) => ({
@@ -610,6 +611,105 @@ describe('end-users: the Content API rules, over REST', () => {
         expect((await homepageWhere('draft of a')).statusCode).toBe(200);
         expect((await get('/api/shelves?sort=articles.title')).statusCode).toBe(200);
       });
+    });
+  });
+
+  describe('the conditional fields of a populated target read with `fields`', () => {
+    /** Articles list their title and body only when the title starts with "ok" */
+    const GRANTS = [
+      unconditioned(`${SHELF_UID}.find`, SHELF_UID),
+      row(`${ARTICLE_UID}.find`, ARTICLE_UID, { fields: ['title', 'body'] }, [TITLE_STARTS_OK]),
+      unconditioned(`${ARTICLE_UID}.read-drafts`, ARTICLE_UID),
+    ];
+    const POPULATE = 'populate[articles][fields][0]=title&populate[articles][fields][1]=body';
+
+    let a: { token: string };
+    let shelf: string;
+    let matching: string;
+    let other: string;
+
+    /** The shelf's populated articles by `documentId` */
+    const articlesOf = async (query: string) => {
+      const res = await rq.get(`/api/shelves?${query}`, { headers: bearer(a.token) });
+
+      expect(res.statusCode).toBe(200);
+
+      const found = res.body.data.find((item: { documentId: string }) => item.documentId === shelf);
+
+      return Object.fromEntries(
+        (found.articles ?? []).map((article: Record<string, unknown>) => [
+          article.documentId,
+          article,
+        ])
+      ) as Record<string, Record<string, unknown>>;
+    };
+
+    beforeAll(async () => {
+      await reset();
+      await grant(...GRANTS);
+
+      a = await createSignedInUser('populate-fields@example.com');
+
+      matching = (
+        await data.documents(ARTICLE_UID).create({
+          data: { title: 'ok one', body: 'first body' },
+          status: 'published',
+        })
+      ).documentId;
+
+      other = (
+        await data.documents(ARTICLE_UID).create({
+          data: { title: 'no two', body: 'second body' },
+          status: 'published',
+        })
+      ).documentId;
+
+      shelf = (
+        await data.documents(SHELF_UID).create({
+          data: {
+            name: 'fields shelf',
+            articles: { connect: [{ documentId: matching }, { documentId: other }] },
+          },
+        })
+      ).documentId;
+    });
+
+    it('keeps the fields of the condition for the entry that matches it, and the populate drops the one that does not', async () => {
+      const articles = await articlesOf(POPULATE);
+
+      expect(articles[matching]).toMatchObject({ title: 'ok one', body: 'first body' });
+      expect(articles).not.toHaveProperty(other);
+    });
+
+    it('judges each version by its own row: the draft that matches keeps the fields, the published version that does not is left out', async () => {
+      // The draft starts with "ok" and the published version does not: only the draft matches
+      const draftOnly = (
+        await data.documents(ARTICLE_UID).create({
+          data: { title: 'ok draft', body: 'draft body' },
+        })
+      ).documentId;
+      const changed = (
+        await data.documents(ARTICLE_UID).create({
+          data: { title: 'no published', body: 'published body' },
+          status: 'published',
+        })
+      ).documentId;
+
+      await data
+        .documents(ARTICLE_UID)
+        .update({ documentId: changed, data: { title: 'ok edited' } });
+      await data.documents(SHELF_UID).update({
+        documentId: shelf,
+        data: { articles: { connect: [{ documentId: draftOnly }, { documentId: changed }] } },
+      });
+
+      const published = await articlesOf(POPULATE);
+      const drafts = await articlesOf(`status=draft&${POPULATE}`);
+
+      expect(published).not.toHaveProperty(draftOnly);
+      expect(published).not.toHaveProperty(changed);
+      expect(drafts[draftOnly]).toMatchObject({ title: 'ok draft', body: 'draft body' });
+      expect(drafts[changed]).toMatchObject({ title: 'ok edited', body: 'published body' });
     });
   });
 });

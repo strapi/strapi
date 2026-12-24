@@ -277,8 +277,11 @@ export const createPermissionChecker = ({ providers }: CheckerParams): Permissio
     writableFields: (auth, action, uid) => fieldsFor(auth, action, uid).always,
 
     /**
-     * The union of the locked fields of every condition that holds on the update rows; none when an
-     * update row has no condition, since that row lets the caller update every entry freely.
+     * The union of the locked fields of every condition that holds on the update rows, less the
+     * fields an update row with no condition grants: that row lets the caller change them on every
+     * entry freely, so a lock on them would never hold. A row with no field restriction grants every
+     * field and so lifts every lock. A row granting `seo.title` doesn't lift a lock on `seo`, only
+     * one granting `seo` lifts a lock on `seo.title`.
      */
     lockedFields(auth, uid) {
       const compiled = compiledFor(auth);
@@ -288,14 +291,19 @@ export const createPermissionChecker = ({ providers }: CheckerParams): Permissio
       }
 
       const grants = grantsFor(compiled, 'update', uid);
-
-      if (grants.some(({ row }) => row.conditions.length === 0)) {
-        return [];
-      }
-
-      return [
+      const unconditioned = grants.filter(({ row }) => row.conditions.length === 0);
+      const locked = [
         ...new Set(grants.flatMap(({ applied }) => applied.flatMap((a) => a.lockedFields ?? []))),
       ];
+
+      if (unconditioned.length === 0) {
+        return locked;
+      }
+
+      // null: a row with no field restriction grants every field
+      const free = unionFields(unconditioned.map(({ row }) => row.fields ?? null));
+
+      return free === null ? [] : locked.filter((field) => !covers(free, field));
     },
 
     /** The stamps of every condition that holds on the create rows, merged in row order */

@@ -89,7 +89,7 @@ const createStrapi = () => {
 
   return {
     isLoaded: false,
-    log: { debug: vi.fn() },
+    log: { debug: vi.fn(), warn: vi.fn() },
     contentTypes,
     components,
     // What toFilters reads the attributes of a condition's type from

@@ -1,25 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DENY_ALL_FILTER, errors } from '@strapi/utils';
+import { errors } from '@strapi/utils';
 import type { Core, Struct } from '@strapi/types';
 import type Koa from 'koa';
 
 import { createWriteGuard, localeOf } from '../write-guard';
 
 const ARTICLE = 'api::article.article';
-const NOTE = 'api::note.note';
+const HOME = 'api::home.home';
 
-const schemaOf = (uid: string, name: string, draftAndPublish: boolean) =>
+const schemaOf = (uid: string, kind: string, name: string) =>
   ({
     uid,
     modelType: 'contentType',
-    kind: 'collectionType',
+    kind,
     info: { singularName: name, pluralName: `${name}s`, displayName: name },
-    options: { draftAndPublish },
+    options: { draftAndPublish: true },
     attributes: { title: { type: 'string' } },
   }) as unknown as Struct.CollectionTypeSchema;
 
-const article = schemaOf(ARTICLE, 'article', true);
-const note = schemaOf(NOTE, 'note', false);
+const article = schemaOf(ARTICLE, 'collectionType', 'article');
+const home = schemaOf(HOME, 'singleType', 'home');
 
 const auth = { strategy: { name: 'end-users' }, credentials: { id: 1 } };
 
@@ -30,197 +30,131 @@ const ctxOf = (query: Record<string, unknown> = {}, state: Record<string, unknow
 
 describe('Core controllers: the write guard', () => {
   let subjectAware: boolean;
-  let localized: boolean;
-  let stored: number;
-  let permissions: {
-    isSubjectAware: Mock;
-    assertWritten: Mock;
-    resolveWriteStatus: Mock;
-    publishIfAllowed: Mock;
-    checker: { filtersFor: Mock };
-  };
-  let count: Mock;
+  let service: Record<string, Mock>;
+  let permissions: { isSubjectAware: Mock; write: Mock };
 
   beforeEach(() => {
     subjectAware = true;
-    localized = false;
-    stored = 1;
-    count = vi.fn(async () => stored);
+    service = {
+      create: vi.fn(async () => 'created'),
+      update: vi.fn(async () => 'updated'),
+      createOrUpdate: vi.fn(async () => 'createdOrUpdated'),
+      delete: vi.fn(async () => 'deleted'),
+      findOne: vi.fn(async () => 'one'),
+      find: vi.fn(async () => 'found'),
+    };
     permissions = {
       isSubjectAware: vi.fn(() => subjectAware),
-      assertWritten: vi.fn(async () => {}),
-      resolveWriteStatus: vi.fn(async (_auth, _uid, opts) => ({
-        status: opts.requested,
-        publishAfterCreate: false,
-      })),
-      publishIfAllowed: vi.fn(async () => false),
-      checker: { filtersFor: vi.fn(() => ({})) },
+      write: vi.fn(async () => 'written'),
     };
 
     global.strapi = {
       contentAPI: { permissions },
-      documents: vi.fn(() => ({ count })),
-      localization: { isLocalizedContentType: vi.fn(() => localized) },
+      service: vi.fn(() => service),
     } as unknown as Core.Strapi;
   });
 
-  describe('assertCanCreate', () => {
-    it('refuses with 403 when the create rows give no entry', () => {
-      permissions.checker.filtersFor.mockReturnValue(DENY_ALL_FILTER);
+  describe('write', () => {
+    it('goes through permissions.write with the request as it came: caller, locale, status and the core service', async () => {
+      const prepareQuery = vi.fn();
+      const ctx = ctxOf({ locale: ['fr', 'de'], status: 'published' });
 
-      expect(() => createWriteGuard(article).assertCanCreate(ctxOf())).toThrow(
-        errors.ForbiddenError
-      );
-      expect(permissions.checker.filtersFor).toHaveBeenCalledWith(auth, 'create', ARTICLE);
+      await expect(
+        createWriteGuard(article).write(ctx, { action: 'update', documentId: 'a1', prepareQuery })
+      ).resolves.toBe('written');
+
+      expect(permissions.write).toHaveBeenCalledWith(auth, ARTICLE, {
+        action: 'update',
+        documentId: 'a1',
+        prepareQuery,
+        locale: ['fr', 'de'],
+        status: 'published',
+        writer: expect.any(Object),
+      });
     });
 
-    it('refuses when the caller holds no create rule at all', () => {
-      permissions.checker.filtersFor.mockReturnValue(null);
+    it("writes with the type's core service, looked up for each call because projects override it", async () => {
+      await createWriteGuard(article).write(ctxOf(), { action: 'create', prepareQuery: vi.fn() });
 
-      expect(() => createWriteGuard(article).assertCanCreate(ctxOf())).toThrow(
-        errors.ForbiddenError
-      );
+      const { writer } = permissions.write.mock.calls[0][2];
+
+      await writer.create({ a: 1 });
+      await writer.update('a1', { b: 2 });
+      await writer.delete('a1', { c: 3 });
+      await writer.read('a1', { d: 4 });
+
+      expect(service.create).toHaveBeenCalledWith({ a: 1 });
+      expect(service.update).toHaveBeenCalledWith('a1', { b: 2 });
+      expect(service.delete).toHaveBeenCalledWith('a1', { c: 3 });
+      expect(service.findOne).toHaveBeenCalledWith('a1', { d: 4 });
     });
 
-    it('lets a create with a filter or an empty filter through', () => {
-      permissions.checker.filtersFor.mockReturnValue({ owner: { id: 1 } });
-      expect(() => createWriteGuard(article).assertCanCreate(ctxOf())).not.toThrow();
+    it('writes a single type with createOrUpdate, delete and find, which take no document id', async () => {
+      await createWriteGuard(home).write(ctxOf(), { action: 'update', prepareQuery: vi.fn() });
 
-      permissions.checker.filtersFor.mockReturnValue({});
-      expect(() => createWriteGuard(article).assertCanCreate(ctxOf())).not.toThrow();
-    });
+      const { writer } = permissions.write.mock.calls[0][2];
 
-    it('asks nothing of a caller that is not subject-aware', () => {
-      subjectAware = false;
-      permissions.checker.filtersFor.mockReturnValue(DENY_ALL_FILTER);
+      await writer.update(undefined, { b: 2 });
+      await writer.delete(undefined, { c: 3 });
+      await writer.read('h1', { d: 4 });
 
-      expect(() => createWriteGuard(article).assertCanCreate(ctxOf())).not.toThrow();
-      expect(permissions.checker.filtersFor).not.toHaveBeenCalled();
+      expect(service.createOrUpdate).toHaveBeenCalledWith({ b: 2 });
+      expect(service.delete).toHaveBeenCalledWith({ c: 3 });
+      expect(service.find).toHaveBeenCalledWith({ d: 4 });
+      expect(service.update).not.toHaveBeenCalled();
+      expect(service.findOne).not.toHaveBeenCalled();
     });
   });
 
-  describe('resolveStatus', () => {
-    it('puts the resolved status in the query, where the later steps read it', async () => {
-      permissions.resolveWriteStatus.mockResolvedValue({
-        status: 'draft',
-        publishAfterCreate: true,
-      });
+  describe('putStatusInQuery', () => {
+    const step = (status: 'draft' | 'published' | undefined, action = 'create') =>
+      ({ action, status, creates: false, documentId: undefined }) as never;
+
+    it('puts the resolved status in the query, where the later steps read it', () => {
       const ctx = ctxOf({ status: 'published' });
 
-      const resolved = await createWriteGuard(article).resolveStatus(ctx, { documentId: 'a1' });
+      createWriteGuard(article).putStatusInQuery(ctx, step('draft'));
 
-      expect(resolved).toEqual({ status: 'draft', publishAfterCreate: true });
       expect(ctx.query.status).toBe('draft');
-      expect(permissions.resolveWriteStatus).toHaveBeenCalledWith(auth, ARTICLE, {
-        requested: 'published',
-        documentId: 'a1',
-      });
     });
 
-    it('leaves the query as it came when the status did not change', async () => {
+    it('leaves the query as it came when the status did not change', () => {
       const query = { status: 'draft' };
       const ctx = ctxOf(query);
 
-      await createWriteGuard(article).resolveStatus(ctx, {});
+      createWriteGuard(article).putStatusInQuery(ctx, step('draft'));
 
       expect(ctx.query).toBe(query);
       expect(query).toEqual({ status: 'draft' });
     });
 
-    it('adds no status to a query that sent none and got none', async () => {
-      const ctx = ctxOf({});
+    it('adds no status to a query that sent none and got none', () => {
+      const query = {};
 
-      await createWriteGuard(note).resolveStatus(ctx, {});
+      createWriteGuard(article).putStatusInQuery(ctxOf(query), step(undefined));
 
-      expect(ctx.query).not.toHaveProperty('status');
+      expect(query).toEqual({});
+    });
+
+    it('leaves the query of a delete alone', () => {
+      const query = { status: 'published' };
+
+      createWriteGuard(article).putStatusInQuery(ctxOf(query), step(undefined, 'delete'));
+
+      expect(query).toEqual({ status: 'published' });
     });
   });
 
-  describe('statusParam and publishes', () => {
-    it('hands the service the resolved status of a subject-aware caller', () => {
+  describe('bodyData', () => {
+    it('gives the data of the body, and refuses a body without any', () => {
       const guard = createWriteGuard(article);
+      const withBody = (body: unknown) => ({ request: { body } }) as unknown as Koa.Context;
 
-      expect(guard.statusParam(ctxOf(), { status: 'draft', publishAfterCreate: false })).toEqual({
-        status: 'draft',
-      });
-    });
+      expect(guard.bodyData(withBody({ data: { title: 't' } }))).toEqual({ title: 't' });
 
-    it('hands nothing over when there is no status, or the caller is not subject-aware', () => {
-      const guard = createWriteGuard(article);
-
-      expect(guard.statusParam(ctxOf(), { status: undefined, publishAfterCreate: false })).toEqual(
-        {}
-      );
-
-      subjectAware = false;
-      expect(guard.statusParam(ctxOf(), { status: 'draft', publishAfterCreate: false })).toEqual(
-        {}
-      );
-    });
-
-    it('publishes only a published status of a draft and publish type', () => {
-      const published = { status: 'published' as const, publishAfterCreate: false };
-      const draft = { status: 'draft' as const, publishAfterCreate: false };
-
-      expect(createWriteGuard(article).publishes(ctxOf(), published)).toBe(true);
-      expect(createWriteGuard(article).publishes(ctxOf(), draft)).toBe(false);
-      expect(createWriteGuard(note).publishes(ctxOf(), published)).toBe(false);
-
-      subjectAware = false;
-      expect(createWriteGuard(article).publishes(ctxOf(), published)).toBe(false);
-    });
-  });
-
-  describe('addsLocale', () => {
-    beforeEach(() => {
-      localized = true;
-    });
-
-    it('is true when the document has no entry in the locale yet', async () => {
-      stored = 0;
-
-      await expect(
-        createWriteGuard(article).addsLocale(ctxOf({ locale: 'fr' }), 'a1')
-      ).resolves.toBe(true);
-      expect(count).toHaveBeenCalledWith({
-        filters: { documentId: 'a1' },
-        status: 'draft',
-        locale: 'fr',
-      });
-    });
-
-    it('is false when the entry exists', async () => {
-      stored = 1;
-
-      await expect(
-        createWriteGuard(article).addsLocale(ctxOf({ locale: 'fr' }), 'a1')
-      ).resolves.toBe(false);
-    });
-
-    it('asks about no status for a type without draft and publish', async () => {
-      stored = 0;
-
-      await createWriteGuard(note).addsLocale(ctxOf({}), 'n1');
-
-      expect(count).toHaveBeenCalledWith({ filters: { documentId: 'n1' } });
-    });
-
-    it('adds no locale for a list, a wildcard, a malformed value or a type that is not localized', async () => {
-      stored = 0;
-      const guard = createWriteGuard(article);
-
-      await expect(guard.addsLocale(ctxOf({ locale: '*' }), 'a1')).resolves.toBe(false);
-      await expect(guard.addsLocale(ctxOf({ locale: ['fr', 'de'] }), 'a1')).resolves.toBe(false);
-      await expect(guard.addsLocale(ctxOf({ locale: { x: 1 } }), 'a1')).resolves.toBe(false);
-
-      localized = false;
-      await expect(guard.addsLocale(ctxOf({ locale: 'fr' }), 'a1')).resolves.toBe(false);
-
-      subjectAware = false;
-      localized = true;
-      await expect(guard.addsLocale(ctxOf({ locale: 'fr' }), 'a1')).resolves.toBe(false);
-
-      expect(count).not.toHaveBeenCalled();
+      for (const body of [{}, { data: 'x' }, { data: null }, undefined]) {
+        expect(() => guard.bodyData(withBody(body))).toThrow(errors.ValidationError);
+      }
     });
   });
 
@@ -248,169 +182,6 @@ describe('Core controllers: the write guard', () => {
       createWriteGuard(article).markInputAction(ctx, 'create');
 
       expect(ctx.state).not.toHaveProperty('inputAction');
-    });
-  });
-
-  describe('assertWritten', () => {
-    const resolved = (status: 'draft' | 'published' | undefined) => ({
-      status,
-      publishAfterCreate: false,
-    });
-
-    it('judges the draft, and the published version too when the write publishes', async () => {
-      const guard = createWriteGuard(article);
-      const written = { documentId: 'a1', locale: 'fr' };
-
-      await guard.assertWritten(ctxOf(), 'update', written, {}, resolved('published'));
-
-      expect(permissions.assertWritten.mock.calls).toEqual([
-        [auth, 'update', ARTICLE, 'a1', { locale: 'fr', status: 'draft' }],
-        [auth, 'update', ARTICLE, 'a1', { locale: 'fr', status: 'published' }],
-      ]);
-    });
-
-    it('judges the draft alone for a write that does not publish', async () => {
-      await createWriteGuard(article).assertWritten(
-        ctxOf(),
-        'create',
-        { documentId: 'a1', locale: 'en' },
-        {},
-        resolved('draft')
-      );
-
-      expect(permissions.assertWritten).toHaveBeenCalledTimes(1);
-    });
-
-    it('judges the only version of a type without draft and publish, with no status', async () => {
-      await createWriteGuard(note).assertWritten(
-        ctxOf(),
-        'create',
-        { documentId: 'n1', locale: 'en' },
-        {},
-        resolved('published')
-      );
-
-      expect(permissions.assertWritten.mock.calls).toEqual([
-        [auth, 'create', NOTE, 'n1', { locale: 'en', status: undefined }],
-      ]);
-    });
-
-    it("takes the request's one locale when `fields` left it out of the entity", async () => {
-      await createWriteGuard(article).assertWritten(
-        ctxOf({ locale: 'de' }),
-        'update',
-        { documentId: 'a1' },
-        { locale: 'de' },
-        resolved('draft')
-      );
-
-      expect(permissions.assertWritten).toHaveBeenCalledWith(auth, 'update', ARTICLE, 'a1', {
-        locale: 'de',
-        status: 'draft',
-      });
-    });
-
-    it('names no locale for a wildcard or a list', async () => {
-      await createWriteGuard(article).assertWritten(
-        ctxOf({ locale: '*' }),
-        'update',
-        { documentId: 'a1' },
-        { locale: '*' },
-        resolved('draft')
-      );
-
-      expect(permissions.assertWritten).toHaveBeenCalledWith(auth, 'update', ARTICLE, 'a1', {
-        locale: undefined,
-        status: 'draft',
-      });
-    });
-
-    it('lets the failure of a judgment through, to roll the write back', async () => {
-      permissions.assertWritten.mockRejectedValue(new errors.ForbiddenError());
-
-      await expect(
-        createWriteGuard(article).assertWritten(
-          ctxOf(),
-          'update',
-          { documentId: 'a1' },
-          {},
-          resolved('draft')
-        )
-      ).rejects.toThrow(errors.ForbiddenError);
-    });
-
-    it('judges nothing for a caller that is not subject-aware', async () => {
-      subjectAware = false;
-
-      await createWriteGuard(article).assertWritten(
-        ctxOf(),
-        'update',
-        { documentId: 'a1' },
-        {},
-        resolved('draft')
-      );
-
-      expect(permissions.assertWritten).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('publishCreated', () => {
-    const read = vi.fn();
-
-    beforeEach(() => {
-      read.mockReset();
-      read.mockResolvedValue({ documentId: 'a1', title: 'published' });
-    });
-
-    it('answers with the published version, read as the request asked, when the row matches', async () => {
-      permissions.publishIfAllowed.mockResolvedValue(true);
-      const draft = { documentId: 'a1', locale: 'fr' };
-
-      const result = await createWriteGuard(article).publishCreated(
-        ctxOf(),
-        draft,
-        { fields: ['title'], populate: ['tags'] },
-        read
-      );
-
-      expect(permissions.publishIfAllowed).toHaveBeenCalledWith(auth, ARTICLE, 'a1', {
-        locale: 'fr',
-      });
-      expect(read).toHaveBeenCalledWith('a1', {
-        fields: ['title'],
-        populate: ['tags'],
-        locale: 'fr',
-        status: 'published',
-      });
-      expect(result).toEqual({ documentId: 'a1', title: 'published' });
-    });
-
-    it('answers with the draft when the conditioned publish row does not match', async () => {
-      const draft = { documentId: 'a1', locale: 'en' };
-
-      const result = await createWriteGuard(article).publishCreated(ctxOf(), draft, {}, read);
-
-      expect(result).toBe(draft);
-      expect(read).not.toHaveBeenCalled();
-    });
-
-    it('answers with the draft when the published version cannot be read back', async () => {
-      permissions.publishIfAllowed.mockResolvedValue(true);
-      read.mockResolvedValue(null);
-      const draft = { documentId: 'a1', locale: 'en' };
-
-      await expect(
-        createWriteGuard(article).publishCreated(ctxOf(), draft, {}, read)
-      ).resolves.toBe(draft);
-    });
-
-    it('publishes nothing for an entity without a document id', async () => {
-      const entity = { title: 'no id' };
-
-      await expect(
-        createWriteGuard(article).publishCreated(ctxOf(), entity, {}, read)
-      ).resolves.toBe(entity);
-      expect(permissions.publishIfAllowed).not.toHaveBeenCalled();
     });
   });
 

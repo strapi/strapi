@@ -99,7 +99,7 @@ describe('Content API permissions: resolveWriteStatus and publishIfAllowed', () 
 
     global.strapi = {
       isLoaded: false,
-      log: { debug: vi.fn() },
+      log: { debug: vi.fn(), warn: vi.fn() },
       contentTypes,
       contentType: (uid: string) => contentTypes[uid],
       documents,

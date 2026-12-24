@@ -45,7 +45,7 @@ describe('Content API permissions: assertWritten', () => {
 
     global.strapi = {
       isLoaded: false,
-      log: { debug: vi.fn() },
+      log: { debug: vi.fn(), warn: vi.fn() },
       contentTypes,
       contentType: (uid: string) => (contentTypes as Record<string, unknown>)[uid],
       db: { query },

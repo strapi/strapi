@@ -13,6 +13,14 @@ export type RouteConfig = {
   middlewares?: Array<string | MiddlewareHandler>;
   policies?: Array<string | { name: string; config: unknown }>;
   auth?: false | { scope?: string[]; strategies?: string[] };
+  /**
+   * Content API `update` and `delete` routes of a content type: whether the stored entry is checked
+   * against the caller's permission conditions before the handler runs (end users only). On unless
+   * `false`.
+   *
+   * @experimental May change in a minor release.
+   */
+  entryCheck?: boolean;
 };
 
 export type HandlerReference = string;

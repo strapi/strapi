@@ -72,6 +72,34 @@ const makeStrapi = ({ active }: { active: boolean }) => {
     }),
     assertWritten: vi.fn(async () => {}),
     publishIfAllowed: vi.fn(async () => false),
+    // The write operation is the core's, with its own tests: this one runs the hook a resolver gives
+    // it, the way the operation does once the status and the stored entry are judged, and answers
+    // with the entity the test sets
+    write: vi.fn(async (_auth: unknown, _uid: string, options: any) => {
+      order.push('write');
+
+      if (options.prepareInput) {
+        await options.prepareInput({
+          action: options.action,
+          status: writing.status,
+          creates: writing.creates,
+          documentId: writing.documentId ?? options.documentId,
+        });
+      }
+
+      return writing.entity;
+    }),
+  } as Record<string, any>;
+  const writing: {
+    status: 'draft' | 'published' | undefined;
+    creates: boolean;
+    documentId: string | undefined;
+    entity: any;
+  } = {
+    status: 'draft',
+    creates: false,
+    documentId: undefined,
+    entity: { documentId: 'new', publishedAt: null },
   };
   const contentAPI = {
     permissions,
@@ -150,7 +178,7 @@ const makeStrapi = ({ active }: { active: boolean }) => {
     })),
   } as any;
 
-  return { strapi, documents, permissions, contentAPI, order, query };
+  return { strapi, documents, permissions, contentAPI, order, query, writing };
 };
 
 /** The resolvers a mutations builder registers, by field name */
@@ -209,39 +237,46 @@ describe('collection type mutations', () => {
   });
 
   describe('for a subject-aware caller', () => {
-    it('create writes the resolved status, validates then sanitizes the input as a create, and sanitizes the output', async () => {
-      const { strapi, documents, permissions, contentAPI, order } = makeStrapi({ active: true });
-      permissions.resolveWriteStatus.mockResolvedValue({
-        status: 'draft',
-        publishAfterCreate: false,
-      });
-      const fields = mutationsOf(
-        createCollectionMutations({ strapi } as any),
+    /** A literal `status` argument, as a client writes it in the document */
+    const statusNode = { arguments: [{ name: { value: 'status' }, value: { kind: 'EnumValue' } }] };
+    const sent = { path: { key: 'root' }, fieldNodes: [statusNode] };
+
+    const collection = (build: any) =>
+      mutationsOf(
+        createCollectionMutations({ strapi: build } as any),
         'buildCollectionTypeMutations',
         article
       );
+
+    it('create goes through permissions.write: the data validated then sanitized as a create in its hook, the output sanitized for the status written', async () => {
+      const { strapi, documents, permissions, contentAPI, order, writing } = makeStrapi({
+        active: true,
+      });
+      writing.status = 'draft';
       const ctx = context();
 
-      await fields.createX.resolve(
+      await collection(strapi).createX.resolve(
         {},
-        { status: 'published', locale: null, data: { title: 't' } },
+        { status: 'published', locale: null, data: { title: 't' }, extra: 1 },
         ctx,
-        info
+        sent
       );
 
-      expect(permissions.resolveWriteStatus).toHaveBeenCalledWith(ctx.state.auth, ARTICLE, {
-        requested: 'published',
+      expect(permissions.write).toHaveBeenCalledWith(ctx.state.auth, ARTICLE, {
+        action: 'create',
         locale: undefined,
+        status: 'published',
+        params: { extra: 1 },
+        prepareInput: expect.any(Function),
       });
-      expect(order).toEqual(['validate.input', 'sanitize.input']);
+      expect(order).toEqual(['write', 'validate.input', 'sanitize.input']);
       expect(contentAPI.validate.input).toHaveBeenCalledWith({ title: 't' }, article, {
         auth: ctx.state.auth,
         action: 'create',
       });
-      expect(documents.create).toHaveBeenCalledWith({
-        status: 'draft',
-        data: { title: 't', sanitized: true },
-      });
+      // What a write writes is the operation's: nothing here goes to the Document Service
+      expect(documents.create).not.toHaveBeenCalled();
+      expect(strapi.db.transaction).not.toHaveBeenCalled();
       expect(contentAPI.sanitize.output).toHaveBeenCalledWith(expect.anything(), article, {
         auth: ctx.state.auth,
         action: 'create',
@@ -250,212 +285,142 @@ describe('collection type mutations', () => {
       expect(ctx.writeScopeByPath.get('root')).toEqual({ status: 'draft' });
     });
 
-    it('create is refused before anything is written when the create rows give no entry', async () => {
-      const { strapi, documents, permissions } = makeStrapi({ active: true });
-      permissions.checker.filtersFor.mockReturnValue(null);
-      const fields = mutationsOf(
-        createCollectionMutations({ strapi } as any),
-        'buildCollectionTypeMutations',
-        note
-      );
-
-      await expect(fields.createX.resolve({}, { data: {} }, context(), info)).rejects.toThrow();
-      expect(documents.create).not.toHaveBeenCalled();
-    });
-
-    it("create publishes in the same transaction when the caller's conditioned publish row matches", async () => {
-      const { strapi, documents, permissions } = makeStrapi({ active: true });
-      permissions.resolveWriteStatus.mockResolvedValue({
-        status: 'draft',
-        publishAfterCreate: true,
-      });
-      permissions.publishIfAllowed.mockResolvedValue(true);
-      const fields = mutationsOf(
-        createCollectionMutations({ strapi } as any),
-        'buildCollectionTypeMutations',
-        article
-      );
-
-      await fields.createX.resolve({}, { data: { title: 't' } }, context(), info);
-
-      expect(strapi.db.transaction).toHaveBeenCalledTimes(1);
-      expect(permissions.publishIfAllowed).toHaveBeenCalledWith(expect.anything(), ARTICLE, 'new', {
-        locale: undefined,
-      });
-      expect(documents.findOne).toHaveBeenCalledWith({ documentId: 'new', status: 'published' });
-    });
-
-    it('update checks the stored entry before it validates, sanitizes or writes, and treats null locale as none', async () => {
-      const { strapi, documents, permissions, contentAPI, order } = makeStrapi({ active: true });
-      permissions.resolveWriteStatus.mockResolvedValue({
-        status: 'draft',
-        publishAfterCreate: false,
-      });
-      const fields = mutationsOf(
-        createCollectionMutations({ strapi } as any),
-        'buildCollectionTypeMutations',
-        article
-      );
+    it('answers with what the write returned, a published version a conditioned publish made included', async () => {
+      const { strapi, contentAPI, writing } = makeStrapi({ active: true });
+      writing.entity = { documentId: 'new', publishedAt: 'now', title: 'p' };
       const ctx = context();
 
-      await fields.updateX.resolve(
+      await collection(strapi).createX.resolve({}, { data: { title: 't' } }, ctx, info);
+
+      expect(contentAPI.sanitize.output.mock.calls[0][0]).toEqual({
+        documentId: 'new',
+        publishedAt: 'now',
+        title: 'p',
+      });
+      expect(ctx.writeScopeByPath.get('root')).toEqual({ status: 'published' });
+    });
+
+    it('lets a refusal of the write through, and answers nothing', async () => {
+      const { strapi, permissions, contentAPI } = makeStrapi({ active: true });
+      permissions.write.mockRejectedValue(new Error('Forbidden'));
+
+      for (const field of ['createX', 'updateX', 'deleteX']) {
+        await expect(
+          collection(strapi)[field].resolve({}, { documentId: 'd', data: {} }, context(), info)
+        ).rejects.toThrow('Forbidden');
+      }
+
+      expect(contentAPI.sanitize.output).not.toHaveBeenCalled();
+    });
+
+    describe('the status it asks for', () => {
+      it.each([
+        ['a literal published', 'published', sent, 'published'],
+        ['a literal draft', 'draft', sent, 'draft'],
+        ['an omitted one, which the schema defaults to published', 'published', info, undefined],
+        ['null', null, sent, undefined],
+      ])('is %s: %s', async (_name, value, whichInfo, expected) => {
+        const { strapi, permissions } = makeStrapi({ active: true });
+
+        await collection(strapi).createX.resolve(
+          {},
+          { status: value, data: {} },
+          context(),
+          whichInfo
+        );
+        await collection(strapi).updateX.resolve(
+          {},
+          { documentId: 'd', status: value, data: {} },
+          context(),
+          whichInfo
+        );
+
+        expect(permissions.write.mock.calls.map((call: any[]) => call[2].status)).toEqual([
+          expected,
+          expected,
+        ]);
+      });
+
+      it('is published for a variable the request gave, and none for one it left out', async () => {
+        const { strapi, permissions } = makeStrapi({ active: true });
+        const viaVariable = (variableValues: Record<string, unknown>) => ({
+          path: { key: 'root' },
+          fieldNodes: [
+            {
+              arguments: [
+                { name: { value: 'status' }, value: { kind: 'Variable', name: { value: 's' } } },
+              ],
+            },
+          ],
+          variableValues,
+        });
+
+        await collection(strapi).createX.resolve(
+          {},
+          { status: 'published', data: {} },
+          context(),
+          viaVariable({ s: 'published' })
+        );
+        await collection(strapi).createX.resolve(
+          {},
+          { status: 'published', data: {} },
+          context(),
+          viaVariable({})
+        );
+
+        expect(permissions.write.mock.calls.map((call: any[]) => call[2].status)).toEqual([
+          'published',
+          undefined,
+        ]);
+      });
+    });
+
+    it('update goes through permissions.write with the document and locale (null is none), validating the data for it in its hook', async () => {
+      const { strapi, permissions, contentAPI, order, writing } = makeStrapi({ active: true });
+      writing.status = 'draft';
+      const ctx = context();
+
+      await collection(strapi).updateX.resolve(
         {},
-        { documentId: 'd', status: null, locale: null, data: { title: 't' } },
+        { documentId: 'd', status: null, locale: null, data: { title: 't' }, extra: 1 },
         ctx,
         info
       );
 
-      expect(permissions.assertEntry).toHaveBeenCalledWith(ctx.state.auth, 'update', ARTICLE, 'd', {
+      expect(permissions.write).toHaveBeenCalledWith(ctx.state.auth, ARTICLE, {
+        action: 'update',
+        documentId: 'd',
         locale: undefined,
+        status: undefined,
+        params: { documentId: 'd', extra: 1 },
+        prepareInput: expect.any(Function),
       });
-      expect(order).toEqual(['assertEntry', 'validate.input', 'sanitize.input']);
+      expect(order).toEqual(['write', 'validate.input', 'sanitize.input']);
       expect(contentAPI.validate.input).toHaveBeenCalledWith({ title: 't' }, article, {
         auth: ctx.state.auth,
         action: 'update',
         documentId: 'd',
       });
-      expect(documents.update).toHaveBeenCalledWith({
-        documentId: 'd',
-        status: 'draft',
-        data: { title: 't', sanitized: true },
-      });
     });
 
-    it("update refuses an entry that is not the caller's and writes nothing", async () => {
-      const { strapi, documents, permissions } = makeStrapi({ active: true });
-      permissions.assertEntry.mockRejectedValue(new Error('Not Found'));
-      const fields = mutationsOf(
-        createCollectionMutations({ strapi } as any),
-        'buildCollectionTypeMutations',
-        note
-      );
+    it('update that adds a locale is validated as a create (stamp), as the write says it is', async () => {
+      const { strapi, contentAPI, writing } = makeStrapi({ active: true });
+      writing.creates = true;
 
-      await expect(
-        fields.updateX.resolve({}, { documentId: 'd', data: {} }, context(), info)
-      ).rejects.toThrow('Not Found');
-      expect(documents.update).not.toHaveBeenCalled();
-    });
-
-    it('update that publishes also checks the publish row against the stored entry', async () => {
-      const { strapi, permissions } = makeStrapi({ active: true });
-      permissions.resolveWriteStatus.mockResolvedValue({
-        status: 'published',
-        publishAfterCreate: false,
-      });
-      const fields = mutationsOf(
-        createCollectionMutations({ strapi } as any),
-        'buildCollectionTypeMutations',
-        article
-      );
-      const ctx = context();
-
-      await fields.updateX.resolve(
-        {},
-        { documentId: 'd', status: 'published', data: {} },
-        ctx,
-        info
-      );
-
-      expect(permissions.assertEntry.mock.calls.map((call: unknown[]) => call[1])).toEqual([
-        'update',
-        'publish',
-      ]);
-    });
-
-    it('update that adds a locale is a create (stamp), checked again in its transaction after the write', async () => {
-      const { strapi, documents, permissions, contentAPI } = makeStrapi({ active: true });
-      strapi.localization.isLocalizedContentType.mockReturnValue(true);
-      documents.count.mockResolvedValue(0);
-      const fields = mutationsOf(
-        createCollectionMutations({ strapi } as any),
-        'buildCollectionTypeMutations',
-        article
-      );
-
-      await fields.updateX.resolve(
+      await collection(strapi).updateX.resolve(
         {},
         { documentId: 'd', locale: 'fr', data: {} },
         context(),
         info
       );
 
-      expect(permissions.resolveWriteStatus.mock.calls[0][2]).toEqual({
-        requested: undefined,
-        locale: 'fr',
-      });
       expect(contentAPI.validate.input.mock.calls[0][2]).toMatchObject({
         creates: true,
         locale: 'fr',
       });
-      expect(strapi.db.transaction).toHaveBeenCalledTimes(1);
-      expect(permissions.assertEntry).toHaveBeenCalledTimes(2);
-      expect(documents.update.mock.invocationCallOrder[0]).toBeLessThan(
-        permissions.assertEntry.mock.invocationCallOrder[1]
-      );
-      // The data written is judged in the same transaction, as a create, after the write
-      expect(permissions.assertWritten).toHaveBeenCalledTimes(1);
-      expect((permissions.assertWritten.mock.calls[0] as unknown[])[1]).toBe('create');
-      expect(documents.update.mock.invocationCallOrder[0]).toBeLessThan(
-        permissions.assertWritten.mock.invocationCallOrder[0]
-      );
     });
 
-    it('update under a conditioned publish writes the draft, then publishes it as written, in one transaction', async () => {
-      const { strapi, documents, permissions } = makeStrapi({ active: true });
-      permissions.resolveWriteStatus.mockResolvedValue({
-        status: 'draft',
-        publishAfterCreate: true,
-      });
-      permissions.publishIfAllowed.mockResolvedValue(true);
-      const fields = mutationsOf(
-        createCollectionMutations({ strapi } as any),
-        'buildCollectionTypeMutations',
-        article
-      );
-
-      await fields.updateX.resolve({}, { documentId: 'd', data: { title: 't' } }, context(), info);
-
-      // No publish check on the stored versions before the write
-      expect(permissions.assertEntry.mock.calls.map((call: unknown[]) => call[1])).toEqual([
-        'update',
-      ]);
-      expect(strapi.db.transaction).toHaveBeenCalledTimes(1);
-      expect(documents.update).toHaveBeenCalledWith({
-        documentId: 'd',
-        status: 'draft',
-        data: { title: 't', sanitized: true },
-      });
-      expect(documents.update.mock.invocationCallOrder[0]).toBeLessThan(
-        permissions.publishIfAllowed.mock.invocationCallOrder[0]
-      );
-      expect(permissions.publishIfAllowed).toHaveBeenCalledWith(expect.anything(), ARTICLE, 'd', {
-        locale: undefined,
-      });
-    });
-
-    it('update that adds a locale is refused, with nothing written, when the create rows give no entry', async () => {
-      const { strapi, documents, permissions } = makeStrapi({ active: true });
-      strapi.localization.isLocalizedContentType.mockReturnValue(true);
-      documents.count.mockResolvedValue(0);
-      permissions.checker.filtersFor.mockReturnValue(null);
-      const fields = mutationsOf(
-        createCollectionMutations({ strapi } as any),
-        'buildCollectionTypeMutations',
-        article
-      );
-
-      await expect(
-        fields.updateX.resolve({}, { documentId: 'd', locale: 'fr', data: {} }, context(), info)
-      ).rejects.toThrow();
-      expect(permissions.checker.filtersFor).toHaveBeenCalledWith(
-        expect.anything(),
-        'create',
-        ARTICLE
-      );
-      expect(documents.update).not.toHaveBeenCalled();
-    });
-
-    it("delete checks the stored entry first, and leaves it in place when it is not the caller's", async () => {
+    it('delete goes through permissions.write, which checks the stored entry in the locale it removes', async () => {
       const { strapi, documents, permissions } = makeStrapi({ active: true });
       const fields = mutationsOf(
         createCollectionMutations({ strapi } as any),
@@ -467,17 +432,11 @@ describe('collection type mutations', () => {
       await expect(
         fields.deleteX.resolve({}, { documentId: 'd', locale: 'fr' }, ctx)
       ).resolves.toEqual({ documentId: 'd' });
-      expect(permissions.assertEntry).toHaveBeenCalledWith(ctx.state.auth, 'delete', NOTE, 'd', {
+      expect(permissions.write).toHaveBeenCalledWith(ctx.state.auth, NOTE, {
+        action: 'delete',
+        documentId: 'd',
         locale: 'fr',
       });
-      expect(documents.delete).toHaveBeenCalledWith({ documentId: 'd', locale: 'fr' });
-
-      documents.delete.mockClear();
-      permissions.assertEntry.mockRejectedValue(new Error('Not Found'));
-
-      await expect(fields.deleteX.resolve({}, { documentId: 'd' }, ctx)).rejects.toThrow(
-        'Not Found'
-      );
       expect(documents.delete).not.toHaveBeenCalled();
     });
   });
@@ -502,94 +461,107 @@ describe('single type mutations', () => {
     expect(permissions.assertEntry).not.toHaveBeenCalled();
   });
 
-  it('create the document as a create for a subject-aware caller: stamp, create rows, no entry to check', async () => {
-    const { strapi, documents, query, permissions, contentAPI } = makeStrapi({ active: true });
-    query.findOne.mockResolvedValue(null as any);
-    permissions.resolveWriteStatus.mockResolvedValue({
-      status: 'draft',
-      publishAfterCreate: false,
+  it("goes through permissions.write for a subject-aware caller: the document is the write's to find", async () => {
+    const { strapi, documents, permissions, contentAPI, query, writing } = makeStrapi({
+      active: true,
     });
     const fields = mutationsOf(
       createSingleMutations({ strapi } as any),
       'buildSingleTypeMutations',
       homepage
     );
+    const ctx = context();
 
+    await fields.updateX.resolve({}, { status: 'draft', data: { title: 't' } }, ctx, info);
+
+    expect(permissions.write).toHaveBeenCalledWith(ctx.state.auth, homepage.uid, {
+      action: 'update',
+      locale: undefined,
+      status: 'draft',
+      params: {},
+      prepareInput: expect.any(Function),
+    });
+    // It looks nothing up itself, and writes nothing
+    expect(query.findOne).not.toHaveBeenCalled();
+    expect(documents.create).not.toHaveBeenCalled();
+    expect(documents.update).not.toHaveBeenCalled();
+    expect(contentAPI.validate.input).toHaveBeenCalledWith({ title: 't' }, homepage, {
+      auth: ctx.state.auth,
+      action: 'update',
+    });
+    expect(writing).toBeDefined();
+  });
+
+  it('validates the first document of the type as a create, with no document to name, and an existing one for its id', async () => {
+    const { strapi, contentAPI, writing } = makeStrapi({ active: true });
+    const fields = mutationsOf(
+      createSingleMutations({ strapi } as any),
+      'buildSingleTypeMutations',
+      homepage
+    );
+
+    writing.creates = true;
+    writing.documentId = undefined;
     await fields.updateX.resolve({}, { data: { title: 't' } }, context(), info);
 
-    expect(permissions.checker.filtersFor).toHaveBeenCalledWith(
-      expect.anything(),
-      'create',
-      homepage.uid
-    );
-    expect(permissions.assertEntry).not.toHaveBeenCalled();
+    writing.creates = false;
+    writing.documentId = 'doc';
+    await fields.updateX.resolve({}, { data: { title: 't' } }, context(), info);
+
     expect(contentAPI.validate.input.mock.calls[0][2]).toMatchObject({
       action: 'update',
       creates: true,
     });
     expect(contentAPI.validate.input.mock.calls[0][2]).not.toHaveProperty('documentId');
-    expect(documents.create).toHaveBeenCalledWith({
-      status: 'draft',
-      data: { title: 't', sanitized: true },
-    });
-  });
-
-  it('update the existing document after the stored entry is checked', async () => {
-    const { strapi, documents, permissions, contentAPI } = makeStrapi({ active: true });
-    permissions.resolveWriteStatus.mockResolvedValue({
-      status: 'draft',
-      publishAfterCreate: false,
-    });
-    const fields = mutationsOf(
-      createSingleMutations({ strapi } as any),
-      'buildSingleTypeMutations',
-      homepage
-    );
-
-    await fields.updateX.resolve({}, { data: { title: 't' } }, context(), info);
-
-    expect(permissions.assertEntry).toHaveBeenCalledWith(
-      expect.anything(),
-      'update',
-      homepage.uid,
-      'doc',
-      { locale: undefined }
-    );
-    expect(contentAPI.validate.input.mock.calls[0][2]).toMatchObject({
+    expect(contentAPI.validate.input.mock.calls[1][2]).toMatchObject({
       action: 'update',
       documentId: 'doc',
     });
-    expect(documents.update).toHaveBeenCalledWith({
-      documentId: 'doc',
-      status: 'draft',
-      data: { title: 't', sanitized: true },
-    });
   });
 
-  it("delete the document only when it is the caller's", async () => {
-    const { strapi, documents, permissions } = makeStrapi({ active: true });
+  it('asks for the status the client sent, and none when the schema default filled it in', async () => {
+    const { strapi, permissions } = makeStrapi({ active: true });
     const fields = mutationsOf(
       createSingleMutations({ strapi } as any),
       'buildSingleTypeMutations',
       homepage
     );
+    const sent = {
+      path: { key: 'root' },
+      fieldNodes: [{ arguments: [{ name: { value: 'status' }, value: { kind: 'EnumValue' } }] }],
+    };
 
-    await fields.deleteX.resolve({}, {}, context());
+    await fields.updateX.resolve({}, { status: 'published', data: {} }, context(), sent);
+    await fields.updateX.resolve({}, { status: 'published', data: {} }, context(), info);
 
-    expect(permissions.assertEntry).toHaveBeenCalledWith(
-      expect.anything(),
-      'delete',
-      homepage.uid,
-      'doc',
-      { locale: undefined }
+    expect(permissions.write.mock.calls.map((call: any[]) => call[2].status)).toEqual([
+      'published',
+      undefined,
+    ]);
+  });
+
+  it('delete the document through permissions.write, after the document is found as before (404 for none)', async () => {
+    const { strapi, documents, permissions, query } = makeStrapi({ active: true });
+    const fields = mutationsOf(
+      createSingleMutations({ strapi } as any),
+      'buildSingleTypeMutations',
+      homepage
     );
-    expect(documents.delete).toHaveBeenCalledWith({ documentId: 'doc' });
+    const ctx = context();
 
-    documents.delete.mockClear();
-    permissions.assertEntry.mockRejectedValue(new Error('Not Found'));
+    await expect(fields.deleteX.resolve({}, {}, ctx)).resolves.toEqual({ documentId: 'doc' });
 
-    await expect(fields.deleteX.resolve({}, {}, context())).rejects.toThrow('Not Found');
+    expect(permissions.write).toHaveBeenCalledWith(ctx.state.auth, homepage.uid, {
+      action: 'delete',
+      locale: undefined,
+    });
     expect(documents.delete).not.toHaveBeenCalled();
+
+    permissions.write.mockClear();
+    query.findOne.mockResolvedValue(null as any);
+
+    await expect(fields.deleteX.resolve({}, {}, ctx)).rejects.toThrow('Document not found');
+    expect(permissions.write).not.toHaveBeenCalled();
   });
 });
 
@@ -1135,12 +1107,9 @@ describe('the selection set of a mutation and the drafts gate', () => {
     fragments: {},
   });
 
-  it('refuses a draft write whose response selects relations the caller may not read drafts of, before writing', async () => {
-    const { strapi, documents, permissions } = makeStrapi({ active: true });
-    permissions.resolveWriteStatus.mockResolvedValue({
-      status: 'draft',
-      publishAfterCreate: false,
-    });
+  it('refuses a draft write whose response selects relations the caller may not read drafts of, before the data is validated', async () => {
+    const { strapi, contentAPI, permissions, writing } = makeStrapi({ active: true });
+    writing.status = 'draft';
     // Drafts of the related type are not the caller's to read
     permissions.checker.canReadDrafts.mockReturnValue(false);
     strapi.getModel = (uid: string) => ({ [ARTICLE]: article, [TAG]: tag })[uid] as any;
@@ -1161,11 +1130,12 @@ describe('the selection set of a mutation and the drafts gate', () => {
         )
       )
     ).rejects.toThrow();
-    expect(documents.update).not.toHaveBeenCalled();
+    // The operation's hook refused it: nothing was validated, and the operation wrote nothing
+    expect(contentAPI.validate.input).not.toHaveBeenCalled();
   });
 
   it('lets the write through when the response selects no such relation, or the write is published', async () => {
-    const { strapi, documents, permissions } = makeStrapi({ active: true });
+    const { strapi, contentAPI, permissions, writing } = makeStrapi({ active: true });
     permissions.checker.canReadDrafts.mockReturnValue(false);
     strapi.getModel = (uid: string) => ({ [ARTICLE]: article, [TAG]: tag })[uid] as any;
     const fields = mutationsOf(
@@ -1174,10 +1144,7 @@ describe('the selection set of a mutation and the drafts gate', () => {
       article
     );
 
-    permissions.resolveWriteStatus.mockResolvedValue({
-      status: 'draft',
-      publishAfterCreate: false,
-    });
+    writing.status = 'draft';
     await fields.updateX.resolve(
       {},
       { documentId: 'd', data: {} },
@@ -1185,10 +1152,7 @@ describe('the selection set of a mutation and the drafts gate', () => {
       infoSelecting(field('title'))
     );
 
-    permissions.resolveWriteStatus.mockResolvedValue({
-      status: 'published',
-      publishAfterCreate: false,
-    });
+    writing.status = 'published';
     await fields.updateX.resolve(
       {},
       { documentId: 'd', data: {} },
@@ -1196,7 +1160,7 @@ describe('the selection set of a mutation and the drafts gate', () => {
       infoSelecting(field('tags', [field('documentId')]))
     );
 
-    expect(documents.update).toHaveBeenCalledTimes(2);
+    expect(contentAPI.validate.input).toHaveBeenCalledTimes(2);
   });
 });
 

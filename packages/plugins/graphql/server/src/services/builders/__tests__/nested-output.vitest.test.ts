@@ -170,25 +170,26 @@ describe('readsAttribute for an entry no resolver output', () => {
   });
 });
 
-describe('an entry no resolver output is not known to have matched the read filter', () => {
-  it('has an unfiltered scope, which the entry is judged by when its fields and its rows are', async () => {
+describe('an entry no resolver output', () => {
+  it('is a root entry read by `find`, judged by its own identity', async () => {
     const { strapi, output } = makeStrapi();
     const context = ctx();
     const parent = { id: 3, documentId: 'x', publishedAt: null };
     const scope = (await nestedScopeOf(strapi, context, parent, article))!;
 
-    expect(scope.unfiltered).toBe(true);
+    expect(scope.action).toBe('find');
+    expect(scope.identity).toEqual(parent);
 
     await readsAttribute(strapi, context, scope, article, 'seo');
     await sanitizeNested(strapi, context, scope, 'seo', [{ id: 1 }]);
 
     expect(output.mock.calls.map((call) => call[2])).toEqual([
-      { auth: { id: 1 }, action: 'find', unfiltered: true },
-      { auth: { id: 1 }, action: 'find', unfiltered: true },
+      expect.objectContaining({ auth: { id: 1 }, action: 'find' }),
+      expect.objectContaining({ auth: { id: 1 }, action: 'find' }),
     ]);
   });
 
-  it('keeps it for what is nested in the rows', async () => {
+  it('keeps its scope for what is nested in the rows', async () => {
     const { strapi, output } = makeStrapi();
     const context = ctx();
     const scope = (await nestedScopeOf(strapi, context, { id: 3, documentId: 'x' }, article))!;
@@ -196,44 +197,12 @@ describe('an entry no resolver output is not known to have matched the read filt
     const [row] = (await sanitizeNested(strapi, context, scope, 'seo', [{ id: 1 }])) as any[];
     const rowScope = (await nestedScopeOf(strapi, context, row, seo))!;
 
-    expect(rowScope.unfiltered).toBe(true);
+    expect(rowScope.action).toBe('find');
 
     output.mockClear();
     await readsAttribute(strapi, context, rowScope, seo, 'image');
 
-    expect(output.mock.calls[0][2]).toMatchObject({ unfiltered: true });
-  });
-
-  it('is judged with no documentId when it has none, so only the always-readable fields can be granted', async () => {
-    const { strapi, output } = makeStrapi();
-    const context = ctx();
-    const scope = (await nestedScopeOf(strapi, context, { id: 3 }, article))!;
-
-    await readsAttribute(strapi, context, scope, article, 'tags');
-
-    expect(output.mock.calls[0][0]).not.toHaveProperty('documentId');
-    expect(output.mock.calls[0][2]).toMatchObject({ unfiltered: true });
-  });
-
-  it('is not said of an entry a resolver output through the read filter', async () => {
-    const { strapi, output } = makeStrapi();
-    const context = ctx();
-    const entry = (await sanitizeEntries(
-      strapi,
-      context,
-      article,
-      { documentId: 'a' },
-      {
-        action: 'find',
-      }
-    )) as any;
-    const scope = (await nestedScopeOf(strapi, context, entry, article))!;
-
-    expect(scope.unfiltered).toBeUndefined();
-
-    await sanitizeNested(strapi, context, scope, 'seo', [{ id: 1 }]);
-
-    expect(output.mock.calls.at(-1)![2]).toEqual({ auth: { id: 1 }, action: 'find' });
+    expect(output.mock.calls[0][2]).toMatchObject({ action: 'find' });
   });
 });
 

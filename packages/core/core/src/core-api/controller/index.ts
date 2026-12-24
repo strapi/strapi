@@ -12,6 +12,17 @@ const isSingleType = (
   contentType: Struct.ContentTypeSchema
 ): contentType is Struct.SingleTypeSchema => contentTypeUtils.isSingleType(contentType);
 
+/**
+ * The `update` and `delete` actions this module made, by function: the ones that check the stored
+ * entry themselves (`permissions.write`). A project's override is another function, so it isn't one,
+ * even when it calls the core action.
+ */
+const coreWriteActions = new WeakSet<object>();
+
+/** Whether the action is a core controller's own `update` or `delete`, not overridden */
+export const isCoreWriteAction = (action: unknown): boolean =>
+  typeof action === 'function' && coreWriteActions.has(action);
+
 const getAuthFromKoaContext = (ctx: Koa.Context) => get(ctx, 'state.auth') ?? {};
 
 /**
@@ -32,67 +43,21 @@ export const getRouteAction = (route: unknown): string | undefined => {
 };
 
 /**
- * The query each request's service call receives, as the core `sanitizeQuery` gave it: the field
- * rules ask about an output entry in the version and locale the service read it in.
+ * The locale the request writes, as the input rules need it to ask about the entry an update
+ * writes. A `locale` that is not one string (a list) is `'*'`: several. An absent one is left out,
+ * which is the Document Service's default.
  */
-const sanitizedQueries = new WeakMap<object, unknown>();
+const getRequestLocale = (ctx: Koa.Context): { locale?: string } => {
+  const { locale } = (ctx.query ?? {}) as Record<string, unknown>;
 
-/**
- * The status and locale the request reads or writes, as the field rules need them to ask about an
- * entry in the version and locale it was read in. A `status` is the Document Service's: exactly
- * `'published'` reads the published version, and any other one (`'draft'`, `'DRAFT'`, `''`) the
- * draft. A `locale` that is not one string (a list) is `'*'`: several. Absent ones are left out,
- * which is the Document Service's default (the default locale, and published for a read).
- */
-export const getRequestScope = (ctx: Koa.Context, from?: unknown) => {
-  const query = (from ?? ctx.query ?? {}) as Record<string, unknown>;
-  const scope: { status?: 'draft' | 'published'; locale?: string } = {};
-
-  if (query.status !== undefined) {
-    scope.status = query.status === 'published' ? 'published' : 'draft';
+  if (locale === undefined) {
+    return {};
   }
 
-  if (query.locale !== undefined) {
-    scope.locale = typeof query.locale === 'string' && query.locale !== '' ? query.locale : '*';
-  }
-
-  return scope;
+  return { locale: typeof locale === 'string' && locale !== '' ? locale : '*' };
 };
 
-/**
- * {@link getRequestScope} of the query the service received, with what the Document Service does
- * for the ones it leaves out: a read of a draft & publish type reads published, and a localized type
- * is read in the default locale. The field rules ask about an output entry in the version and
- * locale it was read in, and only a resolved scope says them when the response lacks `publishedAt`
- * or `locale` (`fields=`).
- */
-const getResolvedScope = async (
-  ctx: Koa.Context,
-  contentType: Struct.ContentTypeSchema,
-  action: string | undefined
-) => {
-  const scope = getRequestScope(ctx, sanitizedQueries.get(ctx));
-
-  if (
-    scope.status === undefined &&
-    (action === 'find' || action === 'findOne') &&
-    contentTypeUtils.hasDraftAndPublish(contentType)
-  ) {
-    scope.status = 'published';
-  }
-
-  if (scope.locale === undefined && strapi.localization?.isLocalizedContentType(contentType)) {
-    const defaultLocale = await strapi.localization.getDefaultLocale();
-
-    if (typeof defaultLocale === 'string') {
-      scope.locale = defaultLocale;
-    }
-  }
-
-  return scope;
-};
-
-/** Build options for contentAPI.sanitize/validate from the request context (auth, route, action, strictParams, status, locale). */
+/** Build options for contentAPI.sanitize/validate from the request context (auth, route, action, strictParams, locale). */
 export const getContentAPIOptions = (ctx: Koa.Context) => {
   const auth = getAuthFromKoaContext(ctx);
   const route = ctx.state?.route;
@@ -102,9 +67,8 @@ export const getContentAPIOptions = (ctx: Koa.Context) => {
     strictParams?: boolean;
     route?: typeof route;
     action?: string;
-    status?: 'draft' | 'published';
     locale?: string;
-  } = { auth, route, ...getRequestScope(ctx) };
+  } = { auth, route, ...getRequestLocale(ctx) };
   if (action !== undefined) {
     options.action = action;
   }
@@ -174,16 +138,9 @@ function createController({
       const auth = getAuthFromKoaContext(ctx);
       const action = getRouteAction(ctx.state?.route);
 
-      // The scope is for the field rules, which only a subject-aware caller has: API tokens and
-      // Users & Permissions pay no default-locale lookup for it
-      const scope = strapi.contentAPI.permissions.isSubjectAware(auth)
-        ? await getResolvedScope(ctx, contentType, action)
-        : {};
-
       return strapi.contentAPI.sanitize.output(data, contentType, {
         auth,
         ...(action === undefined ? {} : { action }),
-        ...scope,
       });
     },
 
@@ -192,17 +149,7 @@ function createController({
     },
 
     async sanitizeQuery(ctx) {
-      const sanitized = await strapi.contentAPI.sanitize.query(
-        ctx.query,
-        contentType,
-        getContentAPIOptions(ctx)
-      );
-
-      if (ctx && typeof ctx === 'object') {
-        sanitizedQueries.set(ctx, sanitized);
-      }
-
-      return sanitized;
+      return strapi.contentAPI.sanitize.query(ctx.query, contentType, getContentAPIOptions(ctx));
     },
 
     async validateQuery(ctx) {
@@ -220,6 +167,14 @@ function createController({
     ctrl = createSingleTypeController({ contentType });
   } else {
     ctrl = createCollectionTypeController({ contentType });
+  }
+
+  for (const name of ['update', 'delete'] as const) {
+    const action = (ctrl as Record<string, unknown>)[name];
+
+    if (typeof action === 'function') {
+      coreWriteActions.add(action);
+    }
   }
 
   return Object.assign(Object.create(proto), ctrl);

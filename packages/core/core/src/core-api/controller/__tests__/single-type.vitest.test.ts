@@ -3,6 +3,7 @@ import { errors } from '@strapi/utils';
 import type { Core, Struct } from '@strapi/types';
 
 import { createController } from '..';
+import { createWrite } from '../../../services/content-api/permissions/write';
 
 const HOME = 'api::home.home';
 const NOTE = 'api::note.note';
@@ -32,6 +33,7 @@ describe('Core controllers: the stored entry is checked before a write', () => {
     resolveWriteStatus: ReturnType<typeof vi.fn>;
     publishIfAllowed: ReturnType<typeof vi.fn>;
     checker: { filtersFor: ReturnType<typeof vi.fn> };
+    write?: unknown;
   };
   let findOne: ReturnType<typeof vi.fn>;
   let dbQuery: ReturnType<typeof vi.fn>;
@@ -73,7 +75,19 @@ describe('Core controllers: the stored entry is checked before a write', () => {
       db: { query: dbQuery, transaction: vi.fn(async (callback: () => unknown) => callback()) },
       localization: { isLocalizedContentType: vi.fn(() => false) },
       service: vi.fn(() => service),
+      contentType: vi.fn((uid: string) => ({ [NOTE]: note, [HOME]: home })[uid]),
     } as unknown as Core.Strapi;
+
+    // The controllers write through `permissions.write`: the real operation, over the same mocks
+    permissions.write = createWrite({
+      strapi: global.strapi,
+      checker: permissions.checker as never,
+      isSubjectAware: permissions.isSubjectAware as never,
+      resolveWriteStatus: permissions.resolveWriteStatus as never,
+      assertEntry: permissions.assertEntry as never,
+      assertWritten: permissions.assertWritten as never,
+      publishIfAllowed: permissions.publishIfAllowed as never,
+    });
   });
 
   const ctxFor = (handler: string, query: Record<string, unknown> = { locale: 'fr' }) =>

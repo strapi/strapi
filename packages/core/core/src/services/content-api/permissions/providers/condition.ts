@@ -20,7 +20,9 @@ const isContentApiDefinition = (
  * `get(name)`, `values()` and the rest of the provider behave as they always have: `get` gives the
  * registered definition. A definition of the shape `{ name, ...anything }` registers as it did
  * before (it is stored as given, since nothing about it is known). It has no `query`, so it grants
- * nothing on the Content API: `getBound` gives undefined for it, as the checker drops it.
+ * nothing on the Content API: `getBound` gives undefined for it, as the checker drops it. Registering
+ * one logs a warning naming it, since a permission that uses it would otherwise grant nothing
+ * without a trace.
  *
  * A definition with a `query` is the Content API's own shape. It is validated, and a validated,
  * frozen copy is stored, so nobody can change a registered condition afterwards.
@@ -114,6 +116,10 @@ export default (options = {}) => {
             `Condition "${definition.name}": ${stray.join(', ')} can only be declared with a query`
           );
         }
+
+        strapi.log.warn(
+          `Condition "${definition.name}" has no \`query\`, so permissions that use it grant nothing on the Content API. Give it a \`query\` to use it there.`
+        );
 
         return provider.register(definition.name, definition);
       }

@@ -3,6 +3,7 @@ import { DENY_ALL_FILTER, errors } from '@strapi/utils';
 import type { Core, Struct } from '@strapi/types';
 
 import { createController } from '..';
+import { createWrite } from '../../../services/content-api/permissions/write';
 
 const ARTICLE = 'api::article.article';
 const HOME = 'api::home.home';
@@ -49,6 +50,7 @@ describe('Core controllers: the publish gate, the owner stamp and the first writ
     resolveWriteStatus: Mock;
     publishIfAllowed: Mock;
     checker: { filtersFor: Mock };
+    write?: unknown;
   };
   let validate: { query: Mock; input: Mock };
   let sanitize: { query: Mock; input: Mock; output: Mock };
@@ -117,7 +119,21 @@ describe('Core controllers: the publish gate, the owner stamp and the first writ
       documents: vi.fn(() => ({ count })),
       localization: { isLocalizedContentType: vi.fn(() => localized) },
       service: vi.fn(() => service),
+      contentType: vi.fn(
+        (uid: string) => ({ [ARTICLE]: article, [NOTE]: note, [HOME]: home })[uid]
+      ),
     } as unknown as Core.Strapi;
+
+    // The controllers write through `permissions.write`: the real operation, over the same mocks
+    permissions.write = createWrite({
+      strapi: global.strapi,
+      checker: permissions.checker as never,
+      isSubjectAware: permissions.isSubjectAware as never,
+      resolveWriteStatus: permissions.resolveWriteStatus as never,
+      assertEntry: permissions.assertEntry as never,
+      assertWritten: permissions.assertWritten as never,
+      publishIfAllowed: permissions.publishIfAllowed as never,
+    });
   });
 
   const ctxFor = (handler: string, query: Record<string, unknown> = {}) =>
@@ -137,12 +153,14 @@ describe('Core controllers: the publish gate, the owner stamp and the first writ
       resolved = { status: 'draft', publishAfterCreate: false };
 
       const controller = createController({ contentType: article });
-      const ctx = ctxFor(`${ARTICLE}.create`, { status: 'published', populate: 'tags' });
+      // The request names no status: a caller without `publish` gets a draft (one who asks for
+      // `published` is refused, see the write operation's tests)
+      const ctx = ctxFor(`${ARTICLE}.create`, { populate: 'tags' });
 
       await controller.create(ctx, next);
 
       expect(permissions.resolveWriteStatus).toHaveBeenCalledWith(auth, ARTICLE, {
-        requested: 'published',
+        requested: undefined,
       });
       // The drafts gate and the population of related types read this status
       expect(statusSeen).toEqual({ validate: 'draft', sanitize: 'draft' });
@@ -153,6 +171,36 @@ describe('Core controllers: the publish gate, the owner stamp and the first writ
         data: { title: 'b' },
       });
       expect(ctx.status).toBe(201);
+    });
+
+    it('refuses with 403, before the query is validated and with nothing written, a create that asks for published without the permission', async () => {
+      resolved = { status: 'draft', publishAfterCreate: false };
+
+      const controller = createController({ contentType: article });
+      const ctx = ctxFor(`${ARTICLE}.create`, { status: 'published' });
+
+      await expect(controller.create(ctx, next)).rejects.toBeInstanceOf(errors.ForbiddenError);
+
+      expect(validate.query).not.toHaveBeenCalled();
+      expect(service.create).not.toHaveBeenCalled();
+      expect(transaction).not.toHaveBeenCalled();
+      // The request's own status is left as it came
+      expect(ctx.query.status).toBe('published');
+    });
+
+    it('refuses with 403, rolling the create back, when published was asked and the conditioned publish does not match', async () => {
+      resolved = { status: 'draft', publishAfterCreate: true };
+      permissions.publishIfAllowed.mockResolvedValue(false);
+
+      const controller = createController({ contentType: article });
+
+      await expect(
+        controller.create(ctxFor(`${ARTICLE}.create`, { status: 'published' }), next)
+      ).rejects.toBeInstanceOf(errors.ForbiddenError);
+
+      // Written inside the transaction, so the refusal takes it back
+      expect(service.create).toHaveBeenCalledTimes(1);
+      expect(transaction).toHaveBeenCalledTimes(1);
     });
 
     it('gives a request that names no status the one the caller is allowed', async () => {
@@ -314,12 +362,12 @@ describe('Core controllers: the publish gate, the owner stamp and the first writ
       resolved = { status: 'draft', publishAfterCreate: false };
 
       const controller = createController({ contentType: article });
-      const ctx = ctxFor(`${ARTICLE}.update`, { locale: 'fr', status: 'published' });
+      const ctx = ctxFor(`${ARTICLE}.update`, { locale: 'fr' });
 
       await controller.update(ctx, next);
 
       expect(permissions.resolveWriteStatus).toHaveBeenCalledWith(auth, ARTICLE, {
-        requested: 'published',
+        requested: undefined,
         documentId: 'a1',
         locale: 'fr',
       });
@@ -331,6 +379,36 @@ describe('Core controllers: the publish gate, the owner stamp and the first writ
       });
       // A draft publishes nothing: only the draft is checked
       expect(permissions.assertEntry.mock.calls.map(([, action]) => action)).toEqual(['update']);
+    });
+
+    it('refuses with 403, and writes nothing, an update that asks for published without the permission', async () => {
+      resolved = { status: 'draft', publishAfterCreate: false };
+
+      const controller = createController({ contentType: article });
+
+      await expect(
+        controller.update(ctxFor(`${ARTICLE}.update`, { status: 'published' }), next)
+      ).rejects.toBeInstanceOf(errors.ForbiddenError);
+
+      expect(permissions.assertEntry).not.toHaveBeenCalled();
+      expect(service.update).not.toHaveBeenCalled();
+    });
+
+    it('keeps the 404 of the publish check for an update of an entry that is not the caller', async () => {
+      resolved = { status: 'published', publishAfterCreate: false };
+      permissions.assertEntry.mockImplementation(async (_auth, action) => {
+        if (action === 'publish') {
+          throw new errors.NotFoundError('Not Found');
+        }
+      });
+
+      await expect(
+        createController({ contentType: article }).update(
+          ctxFor(`${ARTICLE}.update`, { status: 'published' }),
+          next
+        )
+      ).rejects.toBeInstanceOf(errors.NotFoundError);
+      expect(service.update).not.toHaveBeenCalled();
     });
 
     it('checks the versions a publish replaces when the update will publish', async () => {

@@ -24,13 +24,6 @@ export interface EntryScope {
   action: string;
   status?: Status;
   locale?: string;
-  /**
-   * Nothing is known to have matched the caller's read filter, because no resolver of ours read
-   * the entry (a custom resolver returned it): every conditional field group is checked against
-   * it, and one that has no `documentId` to be checked by gets the always-readable fields only
-   *
-   */
-  unfiltered?: boolean;
   /** What places the root entry for the conditional field groups */
   identity: Record<string, unknown>;
   steps: Step[];
@@ -56,8 +49,8 @@ const NESTED_TYPES = new Set(['relation', 'component', 'dynamiczone', 'media']);
 
 const IDENTITY_KEYS = ['id', 'documentId', 'publishedAt', 'locale'];
 
-/** What `sanitize.output` is given besides the auth: the action, the scope the root was read in, and whether it was filtered */
-const optionsOf = (scope: EntryScope) => pick(scope, ['action', 'status', 'locale', 'unfiltered']);
+/** What `sanitize.output` is given besides the auth: the action and the scope the root was read in */
+const optionsOf = (scope: EntryScope) => pick(scope, ['action', 'status', 'locale']);
 
 const nestedAttributesOf = (model: Struct.Schema) =>
   Object.entries(model.attributes ?? {})
@@ -191,8 +184,7 @@ export const sanitizeEntries = async (
 
 /**
  * The scope of a parent entry a nested resolver is given. One a resolver of ours output has its
- * own. An entry no resolver output (a custom resolver's) is a root entry read by `find`, and
- * `unfiltered`: nothing says it matched the caller's read filter. A
+ * own. An entry no resolver output (a custom resolver's) is a root entry read by `find`. A
  * component row nobody output has no root to judge it by, and is `null`: it is not readable.
  */
 export const nestedScopeOf = async (
@@ -214,9 +206,6 @@ export const nestedScopeOf = async (
   const scope: EntryScope = {
     contentType: parentType,
     action: 'find',
-    // Not read by a resolver of ours: the one-group shortcut ("it matched the read filter") does
-    // not hold, so the entry is checked against every conditional group
-    unfiltered: true,
     ...(await getOutputScope(strapi, parentType, {})),
     identity: pick(parent, IDENTITY_KEYS) as Record<string, unknown>,
     steps: [],

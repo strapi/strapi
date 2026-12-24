@@ -42,7 +42,7 @@ const createStrapi = (onContentTypesRead: () => void = () => {}) => {
 
   return {
     isLoaded: false,
-    log: { debug: vi.fn() },
+    log: { debug: vi.fn(), warn: vi.fn() },
     // Reading the map builds a copy of every schema in the real registry
     get contentTypes() {
       onContentTypesRead();

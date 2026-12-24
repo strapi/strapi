@@ -122,16 +122,18 @@ const createWillRegisterContext = ({ permission, options }: WillRegisterContextP
 
 /**
  * A permission whose properties a typed handler reads as `unknown`, except `fields`, which the
- * engine passes to CASL as a list of field names ({@link PermissionRule}).
+ * engine passes to CASL as a list of field names ({@link PermissionRule}). Its conditions are
+ * `string`s like a {@link Permission}'s, unless `TCondition` says otherwise: the engine's hooks use
+ * {@link ConditionRef}.
  */
-export type TypedPermission = Omit<Permission<ConditionRef>, 'properties'> & {
+export type TypedPermission<TCondition = string> = Omit<Permission<TCondition>, 'properties'> & {
   properties?: Record<string, unknown> & NonNullable<PermissionRule['properties']>;
 };
 
 /** The context of `before-format::validate.permission` and `before-evaluate.permission`. */
 export interface BeforeEvaluateContext {
   /** A copy of the permission. */
-  readonly permission: Readonly<TypedPermission>;
+  readonly permission: Readonly<TypedPermission<ConditionRef>>;
   /** Adds a condition to the permission. */
   addCondition(condition: string): BeforeEvaluateContext;
 }
@@ -139,7 +141,7 @@ export interface BeforeEvaluateContext {
 /** The context of `after-format::validate.permission`. */
 export interface ValidateContext {
   /** A copy of the permission. */
-  readonly permission: Readonly<TypedPermission>;
+  readonly permission: Readonly<TypedPermission<ConditionRef>>;
 }
 
 /** Builds the CASL condition of the permission being registered. */
@@ -161,8 +163,8 @@ export type WillRegisterContext = {
 
 /** A typed `format.permission` handler: it resolves to the permission the next handler receives. */
 type FormatPermissionHandler = (
-  permission: TypedPermission
-) => TypedPermission | Promise<TypedPermission>;
+  permission: TypedPermission<ConditionRef>
+) => TypedPermission<ConditionRef> | Promise<TypedPermission<ConditionRef>>;
 
 /**
  * The engine hooks with typed handlers. {@link PermissionEngineHooks}, what the engine exposes,
@@ -179,7 +181,7 @@ export interface TypedPermissionEngineHooks {
    * untyped code registers, which can resolve to anything.
    */
   'format.permission': Omit<hooks.AsyncSeriesWaterfallHook<FormatPermissionHandler>, 'call'> & {
-    call(permission: TypedPermission): Promise<unknown>;
+    call(permission: TypedPermission<ConditionRef>): Promise<unknown>;
   };
   'after-format::validate.permission': hooks.AsyncBailHook<(context: ValidateContext) => unknown>;
   'before-evaluate.permission': hooks.AsyncSeriesHook<(context: BeforeEvaluateContext) => unknown>;

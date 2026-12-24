@@ -5,6 +5,7 @@ import {
   getOutputScope,
   isSubjectAware,
   recordWriteScope,
+  requestedStatus,
   statusArg,
   stringArg,
 } from '../permissions';
@@ -109,77 +110,71 @@ describe('recordWriteScope', () => {
   });
 });
 
+describe('requestedStatus', () => {
+  const node = (value: { kind: string; name?: { value: string } }) => ({
+    arguments: [{ name: { value: 'status' }, value }],
+  });
+  const literal = { kind: 'EnumValue', value: 'PUBLISHED' };
+  const variable = (name: string) => ({ kind: 'Variable', name: { value: name } });
+
+  it('is the draft a client asked for, which is never the schema default', () => {
+    expect(requestedStatus('draft', { fieldNodes: [node({ kind: 'EnumValue' })] })).toBe('draft');
+    expect(requestedStatus('draft', undefined)).toBe('draft');
+  });
+
+  it('is none for a value that is not a status, null included', () => {
+    expect(requestedStatus(null, { fieldNodes: [node(literal)] })).toBeUndefined();
+    expect(requestedStatus('DRAFT', { fieldNodes: [node(literal)] })).toBeUndefined();
+    expect(requestedStatus(undefined, { fieldNodes: [node(literal)] })).toBeUndefined();
+  });
+
+  it('is published when the client wrote the argument as a literal', () => {
+    expect(requestedStatus('published', { fieldNodes: [node(literal)] })).toBe('published');
+  });
+
+  it('is none when the client left the argument out and the schema default filled it in', () => {
+    expect(requestedStatus('published', { fieldNodes: [{ arguments: [] }] })).toBeUndefined();
+    expect(requestedStatus('published', { fieldNodes: [{}] })).toBeUndefined();
+    expect(requestedStatus('published', { fieldNodes: [] })).toBeUndefined();
+    expect(requestedStatus('published', undefined)).toBeUndefined();
+  });
+
+  it('is published for a variable the request gave a value, and none for one it left out', () => {
+    const fieldNodes = [node(variable('s'))];
+
+    expect(requestedStatus('published', { fieldNodes, variableValues: { s: 'published' } })).toBe(
+      'published'
+    );
+    expect(requestedStatus('published', { fieldNodes, variableValues: {} })).toBeUndefined();
+    expect(requestedStatus('published', { fieldNodes })).toBeUndefined();
+  });
+
+  it('reads every occurrence of the field: one that sent the argument is enough', () => {
+    const fieldNodes = [{ arguments: [] }, node(literal)];
+
+    expect(requestedStatus('published', { fieldNodes })).toBe('published');
+  });
+
+  it('ignores the other arguments', () => {
+    const other = { arguments: [{ name: { value: 'locale' }, value: { kind: 'StringValue' } }] };
+
+    expect(requestedStatus('published', { fieldNodes: [other] })).toBeUndefined();
+  });
+});
+
 describe('createWriteGuard', () => {
-  it('refuses a create when the create rows give no entry', () => {
+  it('writes through permissions.write for the type, with the options it is given', async () => {
     const strapi = makeStrapi();
-    const guard = createWriteGuard(strapi, note);
+    strapi.contentAPI.permissions.write = vi.fn(async () => ({ documentId: 'd1' }));
+    const options = { action: 'update' as const, documentId: 'd1', status: 'draft' as const };
 
-    expect(() => guard.assertCanCreate({})).not.toThrow();
-
-    strapi.contentAPI.permissions.checker.filtersFor.mockReturnValue(null);
-
-    expect(() => guard.assertCanCreate({})).toThrow();
-    expect(strapi.contentAPI.permissions.checker.filtersFor).toHaveBeenCalledWith(
-      {},
-      'create',
-      'api::note.note'
-    );
-  });
-
-  it('adds a locale only for a localized type whose document has no draft in it', async () => {
-    const strapi = makeStrapi();
-    const count = vi.fn(async () => 0);
-    strapi.documents = vi.fn(() => ({ count }));
-    const guard = createWriteGuard(strapi, article);
-
-    expect(await guard.addsLocale('d1', 'fr')).toBe(false);
-    expect(count).not.toHaveBeenCalled();
-
-    strapi.localization.isLocalizedContentType.mockReturnValue(true);
-
-    expect(await guard.addsLocale('d1', 'fr')).toBe(true);
-    expect(count).toHaveBeenCalledWith({
-      filters: { documentId: 'd1' },
-      status: 'draft',
-      locale: 'fr',
-    });
-    expect(await guard.addsLocale('d1', '*')).toBe(false);
-
-    count.mockResolvedValue(1);
-
-    expect(await guard.addsLocale('d1', undefined)).toBe(false);
-  });
-
-  it('publishes only on draft & publish with a resolved status of published', () => {
-    const strapi = makeStrapi();
-
-    expect(createWriteGuard(strapi, article).publishes({ status: 'published' })).toBe(true);
-    expect(createWriteGuard(strapi, article).publishes({ status: 'draft' })).toBe(false);
-    expect(createWriteGuard(strapi, note).publishes({ status: 'published' })).toBe(false);
-  });
-
-  it('answers the published version when the caller may publish the entry it created', async () => {
-    const strapi = makeStrapi();
-    const findOne = vi.fn(async () => ({ documentId: 'd1', publishedAt: 'now' }));
-    strapi.documents = vi.fn(() => ({ findOne }));
-    strapi.contentAPI.permissions.publishIfAllowed.mockResolvedValue(true);
-    const guard = createWriteGuard(strapi, article);
-    const draft = { documentId: 'd1', locale: 'fr', publishedAt: null };
-
-    expect(await guard.publishCreated({}, draft, undefined)).toEqual({
+    await expect(createWriteGuard(strapi, article).write({ id: 1 }, options)).resolves.toEqual({
       documentId: 'd1',
-      publishedAt: 'now',
     });
-    expect(strapi.contentAPI.permissions.publishIfAllowed).toHaveBeenCalledWith(
-      {},
+    expect(strapi.contentAPI.permissions.write).toHaveBeenCalledWith(
+      { id: 1 },
       'api::article.article',
-      'd1',
-      { locale: 'fr' }
+      options
     );
-    expect(findOne).toHaveBeenCalledWith({ documentId: 'd1', status: 'published', locale: 'fr' });
-
-    strapi.contentAPI.permissions.publishIfAllowed.mockResolvedValue(false);
-
-    expect(await guard.publishCreated({}, draft, undefined)).toBe(draft);
   });
 });

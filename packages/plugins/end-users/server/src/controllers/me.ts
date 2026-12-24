@@ -57,13 +57,12 @@ const meController = ({ strapi }: { strapi: Core.Strapi }) => {
 
   /**
    * For the output: the profile is found by who the caller is, in this controller's code, and not
-   * through the caller's `find` filter, so nothing says it matches a conditioned `findOne` row. Each
-   * conditional field group is checked against the profile itself (`unfiltered`).
+   * through the caller's `find` filter. Each conditional field group is checked against the
+   * profile itself, as it is for any output.
    */
   const profileOutputOptions = (options: ReturnType<typeof profileOptions>) => ({
     ...options,
     action: 'findOne' as const,
-    unfiltered: true,
   });
 
   /** A request that is not a signed-in end user (an API token, say) has no `me`. */

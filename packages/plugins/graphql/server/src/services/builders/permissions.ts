@@ -1,5 +1,5 @@
-import { contentTypes, deniesAll, errors, validate } from '@strapi/utils';
-import type { Core, Struct, UID } from '@strapi/types';
+import { contentTypes, validate } from '@strapi/utils';
+import type { Core, Modules, Struct, UID } from '@strapi/types';
 
 import { selectionPopulate } from './selection-populate';
 
@@ -58,21 +58,6 @@ export const getOutputScope = async (
   return scope;
 };
 
-/**
- * The versions a write leaves that are judged: the draft of a draft & publish type, and the
- * published version too when the write publishes. The only version of a type without it has no status.
- */
-const writtenStatuses = (
-  hasDraftAndPublish: boolean,
-  status: Status | undefined
-): Array<Status | undefined> => {
-  if (!hasDraftAndPublish) {
-    return [undefined];
-  }
-
-  return status === 'published' ? ['draft', 'published'] : ['draft'];
-};
-
 /** What the nested resolvers of a mutation's response read their relations in */
 export interface WriteScope {
   status: Status;
@@ -81,7 +66,7 @@ export interface WriteScope {
 /**
  * Remembers the version a mutation returned, by the response key of its root field, so the
  * association resolver reads the relations of the response the way a query's do (the drafts gate
- * included) instead of unfiltered. A type without draft & publish is read as published.
+ * included). A type without draft & publish is read as published.
  */
 export const recordWriteScope = (
   context: { writeScopeByPath?: Map<string | number, WriteScope> },
@@ -103,103 +88,70 @@ export const recordWriteScope = (
   context.writeScopeByPath.set(key, { status: isDraft ? 'draft' : 'published' });
 };
 
+/** The parts of a GraphQL AST argument the walk reads */
+interface ArgumentNode {
+  name: { value: string };
+  value: { kind: string; name?: { value: string } };
+}
+
+interface MutationInfo {
+  fieldNodes?: readonly { arguments?: readonly ArgumentNode[] }[];
+  variableValues?: Record<string, unknown>;
+  path?: { key?: string | number };
+  fragments?: Record<string, unknown>;
+}
+
 /**
- * The write helpers of the GraphQL mutations for one content type: what the core controllers'
- * write guard does for REST (`@strapi/core` `core-api/controller/write-guard.ts`), built on the
- * same `strapi.contentAPI.permissions` utilities. The caller checks `isSubjectAware` first.
+ * The publication status the client asked for, as `permissions.write` takes it: `undefined` when
+ * the client named none. The `status` argument has a schema default (`published`), so its value
+ * can't say whether the client sent it: the field nodes of the mutation do. It is sent when any
+ * occurrence of the field carries the argument as a literal or as a variable that has a value
+ * (a variable the request left out, with no default of its own, leaves the schema default).
+ * `draft` is never the default, so it is always the client's. An omitted status falls back to a
+ * draft for a caller who may not publish, and `published` asked for without the permission is refused.
+ */
+export const requestedStatus = (value: unknown, info: MutationInfo | undefined) => {
+  const status = statusArg(value);
+
+  if (status !== 'published') {
+    return status;
+  }
+
+  const sent = (info?.fieldNodes ?? []).some((node) =>
+    (node.arguments ?? []).some((argument) => {
+      if (argument.name.value !== 'status') {
+        return false;
+      }
+
+      if (argument.value.kind === 'Variable') {
+        const name = argument.value.name?.value;
+
+        return name !== undefined && info?.variableValues?.[name] !== undefined;
+      }
+
+      return true;
+    })
+  );
+
+  return sent ? status : undefined;
+};
+
+/** What a write needs of the core operation: its options, and the hooks of its internal ones */
+type InternalWrite = (
+  auth: unknown,
+  uid: UID.ContentType,
+  options: Modules.ContentAPI.WriteOptions & Modules.ContentAPI.WriteInternalOptions
+) => Promise<unknown>;
+
+/**
+ * The write helpers of the GraphQL mutations for one content type. The checks of a write are
+ * `strapi.contentAPI.permissions.write`'s, the same ones the core controllers make for REST; a
+ * mutation gives it what only GraphQL knows: the check of the drafts its response selects, which
+ * runs where the response's relations are judged, before the data is validated. The caller checks
+ * `isSubjectAware` first.
  */
 export const createWriteGuard = (strapi: Core.Strapi, contentType: Struct.ContentTypeSchema) => {
   const uid = contentType.uid as UID.ContentType;
-  const hasDraftAndPublish = contentTypes.hasDraftAndPublish(contentType);
-
-  /**
-   * Refuses (403) a create to a caller whose `create` rows give no entry: an empty body would
-   * otherwise make an entry with no owner. Without a `create` row the route's permission is all
-   * there is, and the create goes ahead.
-   */
-  const assertCanCreate = (auth: unknown) => {
-    const { permissions } = strapi.contentAPI;
-
-    if (deniesAll(permissions.checker.filtersFor(auth, 'create', uid))) {
-      throw new errors.ForbiddenError();
-    }
-  };
-
-  /**
-   * Whether an update of the document would create the entry of its locale, as the Document
-   * Service does when the document has none there. `'*'` adds no locale, and a type that is not
-   * localized has none to add.
-   */
-  const addsLocale = async (documentId: string, locale: string | undefined) => {
-    if (!strapi.localization.isLocalizedContentType(contentType) || locale === '*') {
-      return false;
-    }
-
-    const stored = await strapi.documents(uid).count({
-      filters: { documentId } as never,
-      ...(hasDraftAndPublish ? { status: 'draft' as const } : {}),
-      ...(locale === undefined ? {} : { locale }),
-    });
-
-    return stored === 0;
-  };
-
-  /** Whether an update with this resolved status goes on to publish */
-  const publishes = (resolved: { status: Status | undefined }) =>
-    hasDraftAndPublish && resolved.status === 'published';
-
-  /**
-   * Judges the data a create or update wrote against the caller's conditions for the action (see
-   * `permissions.assertWritten`): call it inside the transaction that wrote, after the write, and
-   * never catch around it. The written version is the entity's locale (the request's one when the
-   * entity has none) and the draft; a write that publishes is judged on the published version as
-   * well.
-   */
-  const assertWritten = async (
-    auth: unknown,
-    action: 'create' | 'update',
-    written: any,
-    locale: string | undefined,
-    resolved: { status: Status | undefined }
-  ) => {
-    const writtenLocale = typeof written?.locale === 'string' ? written.locale : locale;
-    const statuses = writtenStatuses(hasDraftAndPublish, resolved.status);
-
-    for (const status of statuses) {
-      await strapi.contentAPI.permissions.assertWritten(auth, action, uid, written?.documentId, {
-        locale: writtenLocale,
-        status,
-      });
-    }
-  };
-
-  /**
-   * Publishes a draft the caller just wrote (created, or updated under a conditioned `publish`)
-   * when their conditioned `publish` row matches it as written, and answers with the published
-   * version when it did, the draft otherwise.
-   */
-  const publishCreated = async (auth: unknown, entity: any, locale: string | undefined) => {
-    const documentId = entity?.documentId;
-    const entityLocale = typeof entity?.locale === 'string' ? entity.locale : locale;
-
-    if (typeof documentId !== 'string') {
-      return entity;
-    }
-
-    const { permissions } = strapi.contentAPI;
-
-    if (!(await permissions.publishIfAllowed(auth, uid, documentId, { locale: entityLocale }))) {
-      return entity;
-    }
-
-    const published = await strapi.documents(uid).findOne({
-      documentId,
-      status: 'published',
-      ...(entityLocale === undefined ? {} : { locale: entityLocale }),
-    });
-
-    return published ?? entity;
-  };
 
   /**
    * Refuses (403 `DRAFT_READ_FORBIDDEN`) a write whose response selects relations of a draft &
@@ -231,12 +183,14 @@ export const createWriteGuard = (strapi: Core.Strapi, contentType: Struct.Conten
     );
   };
 
-  return {
-    assertCanCreate,
-    addsLocale,
-    publishes,
-    assertWritten,
-    publishCreated,
-    assertSelectionDrafts,
-  };
+  /**
+   * Writes through `permissions.write`. `prepareInput` is called once the write's status and stored
+   * entry are judged: the mutation judges its selection there, then validates and sanitizes the data.
+   */
+  const write = (
+    auth: unknown,
+    options: Modules.ContentAPI.WriteOptions & Modules.ContentAPI.WriteInternalOptions
+  ) => (strapi.contentAPI.permissions.write as unknown as InternalWrite)(auth, uid, options);
+
+  return { assertSelectionDrafts, write };
 };

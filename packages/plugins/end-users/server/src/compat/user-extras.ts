@@ -70,7 +70,8 @@ export const loadUserExtras = async (
   }
 
   // A migrated user without an account keeps the provider users-permissions stored (the carried
-  // column exists only while compatibility is on)
+  // column exists while compatibility is on, and after a migration until migration.cleanup deletes
+  // it, so it is read whenever it is there)
   const carried = new Map<string, string>();
   const unlinked = ids.filter((documentId) => !providers.has(documentId));
 
@@ -124,7 +125,6 @@ export const loadUserExtras = async (
       const readable = (await strapi.contentAPI.sanitize.output(kept, schema, {
         auth: auth ?? {},
         action: 'findOne',
-        unfiltered: true,
       } as never)) as Plain;
 
       profile = Object.fromEntries(

@@ -10,6 +10,7 @@ import createPermissionEngine, { toEngineProviders } from './engine';
 import { createEntryCheck } from './assert-entry';
 import { createWrittenCheck } from './assert-written';
 import { createWriteStatus } from './write-status';
+import { createWrite } from './write';
 import { createPermissionChecker } from './checker';
 import { appliesTo, evaluateCondition, freezeConditionDefinition } from './conditions';
 import { describePermissions } from './describe';
@@ -239,6 +240,18 @@ export default (strapi: Core.Strapi) => {
     entryMatches,
   });
 
+  // One write that does the checks of a Content API write in their order, for the core
+  // controllers, GraphQL and custom code
+  const write = createWrite({
+    strapi,
+    checker,
+    isSubjectAware,
+    resolveWriteStatus,
+    assertEntry,
+    assertWritten,
+    publishIfAllowed,
+  });
+
   return {
     engine,
     providers,
@@ -257,5 +270,6 @@ export default (strapi: Core.Strapi) => {
     assertWritten,
     resolveWriteStatus,
     publishIfAllowed,
+    write,
   };
 };

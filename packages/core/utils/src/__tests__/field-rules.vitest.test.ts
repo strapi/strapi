@@ -344,11 +344,11 @@ describe('Content API permissions: field rules', () => {
 
       it('gives a conditioned row`s fields to the entries it matches, one query for a list', async () => {
         const checker = checkerOf({ [`find|${NOTE_UID}`]: rules });
-        const matcher = vi.fn<EntryMatcher>(async () => ['n1']);
+        const matcher = vi.fn<EntryMatcher>(async () => ['1']);
         const { sanitize } = apiOf(checker, matcher);
 
         const result = (await sanitize.output(
-          [entry({ documentId: 'n1' }), entry({ documentId: 'n2' })],
+          [entry({ id: 1, documentId: 'n1' }), entry({ id: 2, documentId: 'n2' })],
           note,
           { auth, action: 'find' }
         )) as Array<Record<string, unknown>>;
@@ -359,10 +359,11 @@ describe('Content API permissions: field rules', () => {
         expect(matcher).toHaveBeenCalledTimes(1);
         expect(matcher).toHaveBeenCalledWith({
           uid: NOTE_UID,
-          documentIds: ['n1', 'n2'],
+          rows: [
+            { id: 1, documentId: 'n1' },
+            { id: 2, documentId: 'n2' },
+          ],
           filter: OWN,
-          status: 'draft',
-          locale: 'en',
         });
       });
 
@@ -377,12 +378,12 @@ describe('Content API permissions: field rules', () => {
           },
         });
         const matcher = vi.fn<EntryMatcher>(async ({ filter }) =>
-          filter === OWN ? ['n1', 'n2'] : ['n2']
+          filter === OWN ? ['1', '2'] : ['2']
         );
         const { sanitize } = apiOf(checker, matcher);
 
         const [first, second] = (await sanitize.output(
-          [entry({ documentId: 'n1' }), entry({ documentId: 'n2' })],
+          [entry({ id: 1, documentId: 'n1' }), entry({ id: 2, documentId: 'n2' })],
           note,
           { auth, action: 'find' }
         )) as Array<Record<string, unknown>>;
@@ -393,7 +394,7 @@ describe('Content API permissions: field rules', () => {
         expect(second).toMatchObject({ title: 't', secret: 's', body: 'b' });
       });
 
-      it('asks nothing for a read when one group is all there is: every entry matched it', async () => {
+      it('asks the matcher for a read filtered by the one group, and keeps its fields for what matched', async () => {
         const checker = checkerOf(
           {
             [`find|${NOTE_UID}`]: { always: [], conditional: [{ filter: OWN, fields: ['title'] }] },
@@ -401,19 +402,58 @@ describe('Content API permissions: field rules', () => {
           // The read was filtered by the group's condition
           { filtersFor: vi.fn(() => OWN) }
         );
+        const matcher = vi.fn<EntryMatcher>(async () => ['1']);
+        const { sanitize } = apiOf(checker, matcher);
+
+        const result = await sanitize.output(entry(), note, { auth, action: 'find' });
+
+        expect(result).toHaveProperty('title');
+        expect(result).not.toHaveProperty('secret');
+        expect(matcher).toHaveBeenCalledTimes(1);
+      });
+
+      it('does not leak conditional fields of an entry a custom controller returned unfiltered', async () => {
+        const checker = checkerOf(
+          {
+            [`find|${NOTE_UID}`]: { always: [], conditional: [{ filter: OWN, fields: ['title'] }] },
+          },
+          { filtersFor: vi.fn(() => OWN) }
+        );
+        // The entry was read without the caller's filter: it is not one the group matches
         const matcher = vi.fn<EntryMatcher>(async () => []);
         const { sanitize } = apiOf(checker, matcher);
 
-        expect(await sanitize.output(entry(), note, { auth, action: 'find' })).not.toHaveProperty(
-          'secret'
-        );
-        expect(await sanitize.output(entry(), note, { auth, action: 'find' })).toHaveProperty(
-          'title'
-        );
-        expect(matcher).not.toHaveBeenCalled();
+        const result = await sanitize.output(entry(), note, { auth, action: 'find' });
+
+        expect(result).not.toHaveProperty('title');
       });
 
-      it('asks about each entry when the read was not filtered by the one group (an unconditioned row too)', async () => {
+      it('asks once for a whole list, not once per entry', async () => {
+        const checker = checkerOf(
+          {
+            [`find|${NOTE_UID}`]: { always: [], conditional: [{ filter: OWN, fields: ['title'] }] },
+          },
+          { filtersFor: vi.fn(() => OWN) }
+        );
+        const matcher = vi.fn<EntryMatcher>(async () => ['1', '3']);
+        const { sanitize } = apiOf(checker, matcher);
+
+        const result = (await sanitize.output(
+          [entry({ id: 1 }), entry({ id: 2 }), entry({ id: 3 })],
+          note,
+          { auth, action: 'find' }
+        )) as Array<Record<string, unknown>>;
+
+        expect(matcher).toHaveBeenCalledTimes(1);
+        expect(matcher.mock.calls[0][0].rows).toEqual([
+          { id: 1, documentId: 'n1' },
+          { id: 2, documentId: 'n1' },
+          { id: 3, documentId: 'n1' },
+        ]);
+        expect(result.map((item) => 'title' in item)).toEqual([true, false, true]);
+      });
+
+      it('asks about each entry when the read was not filtered by the one group', async () => {
         const checker = checkerOf({
           [`find|${NOTE_UID}`]: { always: [], conditional: [{ filter: OWN, fields: ['title'] }] },
         });
@@ -422,7 +462,6 @@ describe('Content API permissions: field rules', () => {
 
         const result = await sanitize.output(entry(), note, { auth, action: 'find' });
 
-        expect(checker.filtersFor).toHaveBeenCalledWith(auth, 'find', NOTE_UID);
         expect(matcher).toHaveBeenCalledTimes(1);
         expect(result).not.toHaveProperty('title');
       });
@@ -464,7 +503,7 @@ describe('Content API permissions: field rules', () => {
             conditional: [{ filter: { label: 'l' }, fields: ['name'] }],
           },
         });
-        const matcher = vi.fn<EntryMatcher>(async ({ uid }) => (uid === FOLDER_UID ? ['f1'] : []));
+        const matcher = vi.fn<EntryMatcher>(async ({ uid }) => (uid === FOLDER_UID ? ['2'] : []));
         const { sanitize } = apiOf(checker, matcher);
 
         const result = (await sanitize.output(
@@ -481,63 +520,51 @@ describe('Content API permissions: field rules', () => {
 
     describe('the entry a group is checked against (Rulings 102 to 104)', () => {
       const OWN = { owner: { documentId: 'u1' } };
-      const IN_FOLDER = { folder: { label: 'x' } };
       const oneGroup: FieldRules = {
         always: [],
         conditional: [{ filter: OWN, fields: ['title', 'secret'] }],
       };
-      const twoGroups: FieldRules = {
-        always: ['title'],
-        conditional: [
-          { filter: OWN, fields: ['secret'] },
-          { filter: IN_FOLDER, fields: ['body'] },
-        ],
-      };
-      /** What `fields=title,secret,body` leaves: no `publishedAt`, no `locale` */
-      const shaped = { id: 1, documentId: 'n1', title: 't', secret: 's', body: 'b' };
 
-      it('checks the group against the entry when the route found it in its own code (me)', async () => {
+      it('checks the group against the entry, whether or not the read was filtered by it', async () => {
         const rules = {
           [`find|${NOTE_UID}`]: oneGroup,
           [`findOne|${NOTE_UID}`]: oneGroup,
         };
-        const options = { auth, action: 'findOne', status: 'draft', locale: 'en' } as const;
+        const options = { auth, action: 'findOne' } as const;
 
         // The condition does not hold for this entry: the group's fields are not granted
         const refusing = vi.fn<EntryMatcher>(async () => []);
-        const refused = await apiOf(checkerOf(rules), refusing).sanitize.output(entry(), note, {
-          ...options,
-          unfiltered: true,
-        });
+        const refused = await apiOf(checkerOf(rules), refusing).sanitize.output(
+          entry(),
+          note,
+          options
+        );
 
         expect(refusing).toHaveBeenCalledTimes(1);
         expect(refused).not.toHaveProperty('title');
         expect(refused).not.toHaveProperty('secret');
 
         // It holds: they are
-        const matching = vi.fn<EntryMatcher>(async () => ['n1']);
+        const matching = vi.fn<EntryMatcher>(async () => ['1']);
 
         expect(
-          await apiOf(checkerOf(rules), matching).sanitize.output(entry(), note, {
-            ...options,
-            unfiltered: true,
-          })
+          await apiOf(checkerOf(rules), matching).sanitize.output(entry(), note, options)
         ).toMatchObject({ title: 't', secret: 's' });
 
-        // A read that went through the caller's filter does not ask
-        const skipped = vi.fn<EntryMatcher>(async () => []);
+        // A read that went through the caller's filter is asked about too
+        const filtered = vi.fn<EntryMatcher>(async () => ['1']);
 
         expect(
-          await apiOf(checkerOf(rules, { filtersFor: vi.fn(() => OWN) }), skipped).sanitize.output(
+          await apiOf(checkerOf(rules, { filtersFor: vi.fn(() => OWN) }), filtered).sanitize.output(
             entry(),
             note,
             options
           )
         ).toMatchObject({ title: 't', secret: 's' });
-        expect(skipped).not.toHaveBeenCalled();
+        expect(filtered).toHaveBeenCalledTimes(1);
       });
 
-      it('asks about the populated targets too when nothing is known to have matched', async () => {
+      it('asks about the populated targets too', async () => {
         const rules = {
           [`find|${NOTE_UID}`]: { always: null, conditional: [] },
           [`find|${FOLDER_UID}`]: {
@@ -549,142 +576,217 @@ describe('Content API permissions: field rules', () => {
         const result = (await apiOf(checkerOf(rules), matcher).sanitize.output(
           entry({ folder: { id: 2, documentId: 'f1', label: 'l', name: 'n' } }),
           note,
-          { auth, action: 'find', unfiltered: true }
+          { auth, action: 'find' }
         )) as { folder: Record<string, unknown> };
 
         expect(matcher).toHaveBeenCalledWith(expect.objectContaining({ uid: FOLDER_UID }));
         expect(result.folder).not.toHaveProperty('label');
       });
+    });
 
-      it('asks in the locale each entry was read in: a condition that holds in another grants nothing', async () => {
-        const matcher = vi.fn<EntryMatcher>(async ({ locale }) => (locale === 'en' ? ['n1'] : []));
-        const [english, french] = (await apiOf(
-          checkerOf({ [`find|${NOTE_UID}`]: twoGroups }),
-          matcher
-        ).sanitize.output(
-          [entry({ documentId: 'n1', locale: 'en' }), entry({ documentId: 'n1', locale: 'fr' })],
-          note,
-          { auth, action: 'find' }
-        )) as Array<Record<string, unknown>>;
-
-        expect(english).toHaveProperty('secret', 's');
-        expect(french).not.toHaveProperty('secret');
-        expect(matcher.mock.calls.map(([query]) => query.locale).sort()).toEqual([
-          'en',
-          'en',
-          'fr',
-          'fr',
-        ]);
+    describe('placing an entry by its row id', () => {
+      const OWN = { owner: { documentId: 'u1' } };
+      const rules = {
+        [`find|${NOTE_UID}`]: { always: null, conditional: [] },
+        [`find|${FOLDER_UID}`]: {
+          always: ['label'],
+          conditional: [{ filter: OWN, fields: ['name'] }],
+        },
+      } as Record<string, FieldRules>;
+      /** A populated folder with `fields[0]=label,name`: no `publishedAt`, no `locale` */
+      const withFolder = (folderEntry: Record<string, unknown>) => ({
+        id: 1,
+        documentId: 'n1',
+        title: 't',
+        folder: { documentId: 'f1', label: 'l', name: 'n', ...folderEntry },
       });
 
-      it('asks about the version each entry is, the draft and the published one apart', async () => {
-        const matcher = vi.fn<EntryMatcher>(async ({ status }) =>
-          status === 'draft' ? ['n1'] : []
+      it('keeps the conditional fields of a populated target with `fields` when its row matches', async () => {
+        const matcher = vi.fn<EntryMatcher>(async ({ rows }) =>
+          (rows ?? []).map((row) => String(row.id))
         );
+        const result = (await apiOf(checkerOf(rules), matcher).sanitize.output(
+          withFolder({ id: 5 }),
+          note,
+          { auth, action: 'find' }
+        )) as { folder: Record<string, unknown> };
+
+        expect(matcher).toHaveBeenCalledTimes(1);
+        expect(matcher).toHaveBeenCalledWith({
+          uid: FOLDER_UID,
+          rows: [{ id: 5, documentId: 'f1' }],
+          filter: OWN,
+        });
+        expect(result.folder).toMatchObject({ label: 'l', name: 'n' });
+      });
+
+      it('asks about the row of an entry that carries no documentId by its id alone', async () => {
+        const matcher = vi.fn<EntryMatcher>(async () => ['5']);
+
+        await apiOf(checkerOf(rules), matcher).sanitize.output(
+          { id: 1, documentId: 'n1', title: 't', folder: { label: 'l', name: 'n', id: 5 } },
+          note,
+          { auth, action: 'find' }
+        );
+
+        expect(matcher.mock.calls[0][0]).toMatchObject({ rows: [{ id: 5 }] });
+        expect(matcher.mock.calls[0][0].rows).toEqual([{ id: 5 }]);
+      });
+
+      it.each([
+        ['a string of digits', '5'],
+        ['a number', 5],
+      ])('places an entry whose id is %s', async (_name, id) => {
+        const matcher = vi.fn<EntryMatcher>(async () => ['5']);
+        const result = (await apiOf(checkerOf(rules), matcher).sanitize.output(
+          withFolder({ id }),
+          note,
+          { auth, action: 'find' }
+        )) as { folder: Record<string, unknown> };
+
+        expect(matcher).toHaveBeenCalledTimes(1);
+        expect(result.folder).toHaveProperty('name', 'n');
+      });
+
+      it.each([
+        ['zero', 0],
+        ['a negative number', -1],
+        ['a fraction', 1.5],
+        ['not a number', Number.NaN],
+        ['infinite', Number.POSITIVE_INFINITY],
+        ['an empty string', ''],
+        ['a string with a letter', '5a'],
+        ['a string with a space', ' 5'],
+        ['a string with an exponent', '5e0'],
+        ['a signed string', '-5'],
+        ['a string with a point', '5.0'],
+        ['an object', { toString: () => '5' }],
+      ])(
+        'leaves an entry whose id is %s unplaced: it gets the always-readable fields',
+        async (_name, id) => {
+          const matcher = vi.fn<EntryMatcher>(async () => ['5', '0', '-1', '1.5', '5a', ' 5']);
+          const result = (await apiOf(checkerOf(rules), matcher).sanitize.output(
+            withFolder({ id }),
+            note,
+            { auth, action: 'find' }
+          )) as { folder: Record<string, unknown> };
+
+          expect(result.folder).toMatchObject({ label: 'l' });
+          expect(result.folder).not.toHaveProperty('name');
+          // The folder is the only node that could have been asked about
+          expect(matcher.mock.calls.every((call) => call[0].uid !== FOLDER_UID)).toBe(true);
+        }
+      );
+
+      it('passes the documentId of the entry, for the matcher to match the pair', async () => {
+        const matcher = vi.fn<EntryMatcher>(async () => []);
+
+        await apiOf(checkerOf(rules), matcher).sanitize.output(
+          withFolder({ id: 5, documentId: 'other' }),
+          note,
+          { auth, action: 'find' }
+        );
+
+        expect(matcher.mock.calls[0][0]).toMatchObject({
+          uid: FOLDER_UID,
+          rows: [{ id: 5, documentId: 'other' }],
+        });
+      });
+
+      it('gives nothing to entries that share a row id and name different documents', async () => {
+        const matcher = vi.fn<EntryMatcher>(async () => ['5']);
+        const result = (await apiOf(checkerOf(rules), matcher).sanitize.output(
+          [
+            { id: 1, documentId: 'n1', folder: { id: 5, documentId: 'f1', label: 'l', name: 'n' } },
+            { id: 2, documentId: 'n2', folder: { id: 5, documentId: 'f2', label: 'l', name: 'n' } },
+          ],
+          note,
+          { auth, action: 'find' }
+        )) as Array<{ folder: Record<string, unknown> }>;
+
+        expect(result.map((item) => 'name' in item.folder)).toEqual([false, false]);
+      });
+
+      it('drops them when the row does not match', async () => {
+        const matcher = vi.fn<EntryMatcher>(async () => []);
+        const result = (await apiOf(checkerOf(rules), matcher).sanitize.output(
+          withFolder({ id: 5 }),
+          note,
+          { auth, action: 'find' }
+        )) as { folder: Record<string, unknown> };
+
+        expect(result.folder).toMatchObject({ label: 'l' });
+        expect(result.folder).not.toHaveProperty('name');
+      });
+
+      it('judges the draft and the published version of a document by their own rows', async () => {
+        const matcher = vi.fn<EntryMatcher>(async () => ['1']);
         const [draft, published] = (await apiOf(
-          checkerOf({ [`find|${NOTE_UID}`]: twoGroups }),
+          checkerOf({
+            [`find|${NOTE_UID}`]: {
+              always: ['title'],
+              conditional: [{ filter: OWN, fields: ['secret'] }],
+            },
+          }),
           matcher
         ).sanitize.output(
-          [entry({ publishedAt: null }), entry({ publishedAt: '2026-01-01' })],
+          [
+            { id: 1, documentId: 'n1', title: 't', secret: 's' },
+            { id: 2, documentId: 'n1', title: 't', secret: 's' },
+          ],
           note,
           { auth, action: 'find' }
         )) as Array<Record<string, unknown>>;
 
+        expect(matcher).toHaveBeenCalledTimes(1);
+        expect(matcher.mock.calls[0][0]).toMatchObject({
+          rows: [
+            { id: 1, documentId: 'n1' },
+            { id: 2, documentId: 'n1' },
+          ],
+        });
         expect(draft).toHaveProperty('secret', 's');
         expect(published).not.toHaveProperty('secret');
       });
 
-      it('grants only `always` when `fields` dropped publishedAt and locale and the request names none', async () => {
-        const matcher = vi.fn<EntryMatcher>(async () => ['n1']);
-        const result = (await apiOf(
-          checkerOf({ [`find|${NOTE_UID}`]: twoGroups }),
+      it('judges each locale of a document by its own row', async () => {
+        const matcher = vi.fn<EntryMatcher>(async () => ['2']);
+        const [english, french] = (await apiOf(
+          checkerOf({
+            [`find|${NOTE_UID}`]: {
+              always: ['title'],
+              conditional: [{ filter: OWN, fields: ['secret'] }],
+            },
+          }),
           matcher
-        ).sanitize.output(shaped, note, { auth, action: 'find' })) as Record<string, unknown>;
-
-        expect(result).toMatchObject({ title: 't' });
-        expect(result).not.toHaveProperty('secret');
-        expect(result).not.toHaveProperty('body');
-        expect(matcher).not.toHaveBeenCalled();
-      });
-
-      it('places the root by the request`s status and locale when the entry does not say', async () => {
-        const matcher = vi.fn<EntryMatcher>(async ({ filter }) => (filter === OWN ? ['n1'] : []));
-        const result = (await apiOf(
-          checkerOf({ [`find|${NOTE_UID}`]: twoGroups }),
-          matcher
-        ).sanitize.output(shaped, note, {
-          auth,
-          action: 'find',
-          status: 'published',
-          locale: 'fr',
-        })) as Record<string, unknown>;
-
-        expect(matcher).toHaveBeenCalledWith({
-          uid: NOTE_UID,
-          documentIds: ['n1'],
-          filter: OWN,
-          status: 'published',
-          locale: 'fr',
-        });
-        expect(result).toMatchObject({ title: 't', secret: 's' });
-        expect(result).not.toHaveProperty('body');
-      });
-
-      it('prefers what the entry says to what the request names', async () => {
-        const matcher = vi.fn<EntryMatcher>(async () => []);
-
-        await apiOf(checkerOf({ [`find|${NOTE_UID}`]: twoGroups }), matcher).sanitize.output(
-          entry({ publishedAt: null, locale: 'de' }),
+        ).sanitize.output(
+          [
+            { id: 1, documentId: 'n1', title: 't', secret: 's' },
+            { id: 2, documentId: 'n1', title: 't', secret: 's' },
+          ],
           note,
-          { auth, action: 'find', status: 'published', locale: 'fr' }
-        );
+          { auth, action: 'find' }
+        )) as Array<Record<string, unknown>>;
 
-        expect(matcher).toHaveBeenCalledWith(
-          expect.objectContaining({ status: 'draft', locale: 'de' })
-        );
+        expect(english).not.toHaveProperty('secret');
+        expect(french).toHaveProperty('secret', 's');
       });
 
-      it.each(['*', undefined])('places no entry by a request locale of %s', async (locale) => {
-        const matcher = vi.fn<EntryMatcher>(async () => ['n1']);
-        const result = (await apiOf(
-          checkerOf({ [`find|${NOTE_UID}`]: twoGroups }),
-          matcher
-        ).sanitize.output(shaped, note, {
-          auth,
-          action: 'find',
-          status: 'draft',
-          locale,
-        })) as Record<string, unknown>;
+      it.each([undefined, null, '', NaN, {}])(
+        'gives `always` only to an entry whose id is %s',
+        async (id) => {
+          const matcher = vi.fn<EntryMatcher>(async () => ['1']);
+          const result = (await apiOf(checkerOf(rules), matcher).sanitize.output(
+            withFolder({ id }),
+            note,
+            { auth, action: 'find' }
+          )) as { folder: Record<string, unknown> };
 
-        expect(result).not.toHaveProperty('secret');
-        expect(matcher).not.toHaveBeenCalled();
-      });
-
-      it('does not place a populated target by the request: it has to say itself', async () => {
-        const matcher = vi.fn<EntryMatcher>(async () => ['n9']);
-        const rules = {
-          [`find|${NOTE_UID}`]: { always: null, conditional: [] },
-          [`find|${FOLDER_UID}`]: { always: null, conditional: [] },
-        } as Record<string, FieldRules>;
-
-        // A folder's notes: the target type is draft & publish and localized, the entry says neither
-        rules[`find|${NOTE_UID}`] = twoGroups;
-
-        const result = (await apiOf(checkerOf(rules), matcher).sanitize.output(
-          {
-            id: 2,
-            documentId: 'f1',
-            label: 'l',
-            notes: [{ id: 9, documentId: 'n9', title: 't', secret: 's' }],
-          },
-          folder,
-          { auth, action: 'find', status: 'published', locale: 'en' }
-        )) as { notes: Array<Record<string, unknown>> };
-
-        expect(matcher).not.toHaveBeenCalled();
-        expect(result.notes[0]).toMatchObject({ title: 't' });
-        expect(result.notes[0]).not.toHaveProperty('secret');
-      });
+          expect(matcher).not.toHaveBeenCalled();
+          expect(result.folder).toMatchObject({ label: 'l' });
+          expect(result.folder).not.toHaveProperty('name');
+        }
+      );
     });
 
     it('asks an inactive checker nothing but isActive', async () => {
@@ -819,7 +921,7 @@ describe('Content API permissions: field rules', () => {
           [`create|${NOTE_UID}`]: { always: ['title', 'folder'], conditional: [] },
         }),
         // the folder it links to is one the caller may read
-        async ({ documentIds }) => documentIds
+        async ({ documentIds }) => documentIds ?? []
       );
 
       await expect(

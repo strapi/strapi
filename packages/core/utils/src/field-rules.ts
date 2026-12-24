@@ -1,5 +1,5 @@
 import { hasDraftAndPublish } from './content-types';
-import { readActionFor, restrictsEntries } from './content-api-permissions';
+import { readActionFor } from './content-api-permissions';
 import type { FieldRules, PermissionChecker } from './content-api-permissions';
 import { traverseQueryFilters, traverseQuerySort } from './traverse';
 import traverseEntity from './traverse-entity';
@@ -140,18 +140,38 @@ export const fieldsOfEntry = (rules: FieldRules, matched: readonly number[]): Fi
   unionFields([rules.always, ...matched.map((index) => rules.conditional[index].fields)]);
 
 /**
- * Which of the documents of a content type match a filter. `@strapi/core` answers it from the
- * Document Service: this package reads no database. `status` and `locale`, when given, are those of
- * the entries asked about.
+ * Which stored entries of a content type match a filter. `@strapi/core` answers it from the
+ * Document Service: this package reads no database. It gives back the ids it was given that match,
+ * as strings.
+ *
+ * Asked by document: `documentIds`, in the `status` and `locale` of the entries asked about, when
+ * given. Asked by row: `rows` are stored versions, each one exact version (the draft or the
+ * published one, in one locale), so the answer covers every status and every locale and a condition
+ * that holds on another version of the same document grants nothing. A row is its `id`, and its
+ * `documentId` when the entry carries one: the row is a match only when it is stored under that
+ * document, so an entry that holds another document's row id gains nothing. The answer is the `id`s
+ * of the rows that match.
  */
 export interface EntryMatcher {
-  (query: {
-    uid: string;
-    documentIds: string[];
-    filter: Record<string, unknown>;
-    status?: 'draft' | 'published';
-    locale?: string;
-  }): Promise<Iterable<string>>;
+  (
+    query:
+      | {
+          uid: string;
+          documentIds: string[];
+          rows?: undefined;
+          filter: Record<string, unknown>;
+          status?: 'draft' | 'published';
+          locale?: string;
+        }
+      | {
+          uid: string;
+          rows: Array<{ id: number | string; documentId?: string }>;
+          documentIds?: undefined;
+          filter: Record<string, unknown>;
+          status?: undefined;
+          locale?: undefined;
+        }
+  ): Promise<Iterable<string>>;
 }
 
 /**
@@ -187,16 +207,6 @@ export interface EntryFields {
   compiledFor(action: string, uid: string, data: unknown): CompiledFields;
 }
 
-const statusOf = (data: Record<string, unknown>): 'draft' | 'published' | undefined => {
-  const { publishedAt } = data;
-
-  if (publishedAt === null) {
-    return 'draft';
-  }
-
-  return publishedAt === undefined ? undefined : 'published';
-};
-
 /** Whether the type is localized (i18n), so its entries are read in one locale */
 const isLocalized = (model: Model): boolean =>
   (model as { pluginOptions?: { i18n?: { localized?: boolean } } }).pluginOptions?.i18n
@@ -205,38 +215,49 @@ const isLocalized = (model: Model): boolean =>
 const asRecord = (data: unknown): Record<string, unknown> =>
   data !== null && typeof data === 'object' ? (data as Record<string, unknown>) : {};
 
-const entryKey = (data: Record<string, unknown>) =>
-  `${String(data.documentId)}|${statusOf(data) ?? ''}|${
-    typeof data.locale === 'string' ? data.locale : ''
-  }`;
+/** A usable row id: a positive whole number, or a string of digits and nothing else */
+const rowIdOf = (data: Record<string, unknown>): number | string | undefined => {
+  const { id } = data;
+
+  if (
+    (typeof id === 'number' && Number.isInteger(id) && id > 0) ||
+    (typeof id === 'string' && /^\d+$/.test(id))
+  ) {
+    return id;
+  }
+
+  return undefined;
+};
+
+/** The document an entry says it belongs to, when it carries one */
+const documentIdOf = (data: Record<string, unknown>): string | undefined =>
+  typeof data.documentId === 'string' && data.documentId !== '' ? data.documentId : undefined;
+
+/** What the matches of an entry are kept under: its row id, one stored version */
+const entryKey = (data: Record<string, unknown>) => String(rowIdOf(data));
 
 /**
  * Works out the fields of each entry of a response. An entry gets `always` and the
  * fields of the conditional groups it matches. Which groups it matches is one `matcher` query per
- * group per type and status and locale, with the ids of the entries of the response.
+ * group per type, asked by the row ids of the entries of the response.
  *
- * No query when the rules are the same for every entry: no conditional group, or a read whose
- * entries all matched the caller's one conditioned row already (`filtersFor` narrowed the query
- * and the populates) and with no unconditioned row beside it. A write response always asks: it can
- * show an entry the caller can't read.
+ * No query when the rules are the same for every entry: no conditional group. Otherwise every entry
+ * is asked about, whatever the route: the data may not be what the caller's read filter returned (a
+ * custom controller can return any entry), so nothing is assumed to have matched a group.
  *
  * Without a `matcher` an entry matches no group: it gets `always` only.
  *
- * Each entry is asked about in the status and the locale it was read in, and nowhere else (a group
- * whose condition holds in another locale or on the other version grants nothing here). They come
- * from the entry (`publishedAt`, `locale`), which the caller can drop with `fields` but not forge,
- * and for the root, from the request's own (`status`, `locale`). An entry of a draft & publish or
- * localized type with neither is unplaced: it gets `always` only.
+ * An entry is judged by its row `id`, which names one stored version: the draft or the published
+ * one, in one locale. So the version and locale it was read in are not needed, and an entry whose
+ * `fields` dropped `publishedAt` or `locale` is placed as well as any other (the query layer always
+ * selects `id`). A condition that holds on another version or locale grants nothing. When the entry
+ * also carries a `documentId`, the row must be stored under that document: an entry that holds
+ * another document's row id is not a match. An entry with no usable `id` (not a positive whole
+ * number or a string of digits) is unplaced: it gets `always` only. So does a set of entries of one
+ * response that share a row id but name different documents.
  *
  * @param action the request's action (`find`, `findOne`, `create`, `update`, custom); the root of
  * `data` reads by `readActionFor(action)` and every relation target by `find`
- * @param status the status the request reads or writes, resolved: a read that names none reads
- * published, which the caller says by passing it
- * @param locale the locale the request reads or writes, resolved: the default locale when it names
- * none (the caller passes that); `'*'` for several, which tells nothing about one entry
- * @param unfiltered nothing in `data` is known to have matched the caller's read filter, so every
- * conditional group is asked of the matcher. A route that finds its entry in its own code (the `me`
- * routes) is one
  */
 export const resolveEntryFields = async ({
   checker,
@@ -246,9 +267,6 @@ export const resolveEntryFields = async ({
   schema,
   getModel,
   matcher,
-  status,
-  locale,
-  unfiltered = false,
 }: {
   checker: PermissionChecker;
   auth: unknown;
@@ -257,53 +275,16 @@ export const resolveEntryFields = async ({
   schema: Model;
   getModel(uid: string): Model;
   matcher?: EntryMatcher;
-  status?: 'draft' | 'published';
-  locale?: string;
-  unfiltered?: boolean;
 }): Promise<EntryFields> => {
   const rootAction = readActionFor(action);
-  const rootIsFiltered = action === 'find' || action === 'findOne';
-
-  /**
-   * The status and locale an entry was read in, null when they can't be told: the type has draft &
-   * publish and the entry doesn't say which version it is (and the request, for the root, doesn't
-   * either), or it is localized and the entry doesn't say which locale it is in
-   */
-  const scopeOf = (
-    record: Record<string, unknown>,
-    model: Model,
-    root: boolean
-  ): { status?: 'draft' | 'published'; locale?: string } | null => {
-    const scope: { status?: 'draft' | 'published'; locale?: string } = {};
-
-    if (hasDraftAndPublish(model)) {
-      const entryStatus = statusOf(record) ?? (root ? status : undefined);
-
-      if (entryStatus === undefined) {
-        return null;
-      }
-
-      scope.status = entryStatus;
-    }
-
-    if (isLocalized(model)) {
-      if (typeof record.locale === 'string') {
-        scope.locale = record.locale;
-      } else if (root && typeof locale === 'string' && locale !== '*') {
-        scope.locale = locale;
-      } else {
-        return null;
-      }
-    }
-
-    return scope;
-  };
 
   interface Bucket {
     ruleAction: string;
     uid: string;
     root: boolean;
     entries: Map<string, Record<string, unknown>>;
+    /** The row ids that entries of different documents claim: never matched */
+    conflicts: Set<string>;
   }
 
   const buckets = new Map<string, Bucket>();
@@ -312,8 +293,8 @@ export const resolveEntryFields = async ({
   const collect: Visitor = ({ schema: node, data: nodeData, key, path }) => {
     const record = asRecord(nodeData);
 
-    // A node of a content type with a document id; its keys all come with the same `data`
-    if (node.modelType !== 'contentType' || typeof record.documentId !== 'string') {
+    // A node of a content type with a row id; its keys all come with the same `data`
+    if (node.modelType !== 'contentType' || rowIdOf(record) === undefined) {
       return;
     }
 
@@ -329,11 +310,20 @@ export const resolveEntryFields = async ({
     let bucket = buckets.get(id);
 
     if (bucket === undefined) {
-      bucket = { ruleAction, uid: node.uid, root, entries: new Map() };
+      bucket = { ruleAction, uid: node.uid, root, entries: new Map(), conflicts: new Set() };
       buckets.set(id, bucket);
     }
 
-    bucket.entries.set(entryKey(record), record);
+    const rowKey = entryKey(record);
+    const known = bucket.entries.get(rowKey);
+
+    if (known !== undefined && documentIdOf(known) !== documentIdOf(record)) {
+      bucket.conflicts.add(rowKey);
+    }
+
+    if (known === undefined) {
+      bucket.entries.set(rowKey, record);
+    }
   };
 
   for (const item of Array.isArray(data) ? data : [data]) {
@@ -342,7 +332,7 @@ export const resolveEntryFields = async ({
 
   interface Resolved {
     rules: FieldRules;
-    /** The groups each entry matches, by entry key */
+    /** The groups each entry matches, by row id */
     matches: Map<string, number[]>;
     compiled: Map<string, CompiledFields>;
   }
@@ -373,71 +363,31 @@ export const resolveEntryFields = async ({
       return;
     }
 
-    // One group and nothing always readable: an entry the read returned matched the group's
-    // condition, since the read was filtered by it. Only when it was: a role holding the action
-    // with no condition as well reads entries the group's condition doesn't match
-    const known =
-      rules.always !== null &&
-      rules.always.length === 0 &&
-      conditional.length === 1 &&
-      restrictsEntries(checker.filtersFor(auth, bucket.ruleAction, bucket.uid));
-
-    if (known && !unfiltered && (!bucket.root || rootIsFiltered)) {
-      for (const key of bucket.entries.keys()) {
-        matches.set(key, [0]);
-      }
-
-      return;
-    }
-
     if (matcher === undefined) {
       return;
     }
 
-    // Entries read in the same status and locale are asked about together. One that can't be
-    // placed is asked about nowhere, and so matches no group
-    const model = getModel(bucket.uid);
-    const scopes = new Map<
-      string,
-      {
-        scope: { status?: 'draft' | 'published'; locale?: string };
-        entries: Array<[string, Record<string, unknown>]>;
-      }
-    >();
+    const rows = [...bucket.entries.values()].map((entry) => {
+      const documentId = documentIdOf(entry);
 
-    for (const entry of bucket.entries) {
-      const scope = scopeOf(entry[1], model, bucket.root);
-
-      if (scope !== null) {
-        const id = `${scope.status ?? ''}|${scope.locale ?? ''}`;
-        const held = scopes.get(id) ?? { scope, entries: [] };
-
-        held.entries.push(entry);
-        scopes.set(id, held);
-      }
-    }
+      return {
+        id: rowIdOf(entry) as number | string,
+        ...(documentId === undefined ? {} : { documentId }),
+      };
+    });
 
     await Promise.all(
-      [...scopes.values()].flatMap(({ scope, entries }) =>
-        conditional.map(async (group, index) => {
-          const documentIds = [...new Set(entries.map(([, entry]) => String(entry.documentId)))];
+      conditional.map(async (group, index) => {
+        const matched = new Set(
+          [...(await matcher({ uid: bucket.uid, rows, filter: group.filter }))].map(String)
+        );
 
-          const ids = new Set(
-            await matcher({
-              uid: bucket.uid,
-              documentIds,
-              filter: group.filter,
-              ...scope,
-            })
-          );
-
-          for (const [key, entry] of entries) {
-            if (ids.has(String(entry.documentId))) {
-              matches.set(key, [...(matches.get(key) ?? []), index]);
-            }
+        for (const key of bucket.entries.keys()) {
+          if (matched.has(key) && !bucket.conflicts.has(key)) {
+            matches.set(key, [...(matches.get(key) ?? []), index]);
           }
-        })
-      )
+        }
+      })
     );
   };
 
@@ -448,7 +398,7 @@ export const resolveEntryFields = async ({
       const state = stateOf(ruleAction, uid);
       const record = asRecord(node);
       const groups =
-        typeof record.documentId === 'string'
+        rowIdOf(record) !== undefined
           ? [...(state.matches.get(entryKey(record)) ?? [])].sort((a, b) => a - b)
           : [];
       const id = groups.join(',');

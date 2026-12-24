@@ -78,7 +78,7 @@ const matcherOf = () =>
     const ownOnly = JSON.stringify(filter).includes('"me"');
 
     return rows
-      .filter((row) => documentIds.includes(row.documentId))
+      .filter((row) => (documentIds ?? []).includes(row.documentId))
       .filter((row) => (status === undefined ? true : row.status === status))
       .filter((row) => !ownOnly || row.mine)
       .map((row) => row.documentId);

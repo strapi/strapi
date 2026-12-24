@@ -67,25 +67,10 @@ export interface Options {
    */
   documentId?: string;
   /**
-   * For output: the status the request reads or writes, resolved (published for a read that names
-   * none). Entries of a draft & publish type say which version they are with `publishedAt`, which
-   * the `fields` param can drop: this is the root's answer then. Without it such an entry is
-   * unplaced, and the conditional field groups grant it nothing.
-   */
-  status?: 'draft' | 'published';
-  /**
-   * The locale the request reads or writes: for output, resolved (the default locale for a request
-   * that names none) and `'*'` for several, which places no entry; for an update's input, as the
-   * request names it, none being the default locale. Output entries of a localized type say theirs
-   * with `locale`, which `fields` can drop: this is the root's answer then.
+   * The locale an update's input is written in, as the request names it, none being the default
+   * locale. Input only: an output entry is judged by its row `id`.
    */
   locale?: string;
-  /**
-   * For output: nothing in the data is known to have matched the caller's read filter, because the
-   * route found it in its own code (the `me` routes), so every conditional field group is checked
-   * against the entry.
-   */
-  unfiltered?: boolean;
 }
 
 /** What registry sanitizers are called with, besides the schema */
@@ -371,11 +356,7 @@ const createAPISanitizers = (opts: APIOptions) => {
     return pipeAsync(...transforms)(data as Data);
   };
 
-  const sanitizeOutput: SanitizeFunc = async (
-    data,
-    schema: Model,
-    { auth, action, status, locale, unfiltered } = {}
-  ) => {
+  const sanitizeOutput: SanitizeFunc = async (data, schema: Model, { auth, action } = {}) => {
     if (!schema) {
       throw new Error('Missing schema in sanitizeOutput');
     }
@@ -392,9 +373,6 @@ const createAPISanitizers = (opts: APIOptions) => {
           schema,
           getModel,
           matcher: opts.matchEntries,
-          status,
-          locale,
-          unfiltered,
         })
       : undefined;
 

@@ -139,7 +139,7 @@ describe('explain: through the checker', () => {
 
     return {
       isLoaded: false,
-      log: { debug: vi.fn() },
+      log: { debug: vi.fn(), warn: vi.fn() },
       contentTypes,
       contentType: (uid: string) => contentTypes[uid],
       getModel: (uid: string) => contentTypes[uid],
