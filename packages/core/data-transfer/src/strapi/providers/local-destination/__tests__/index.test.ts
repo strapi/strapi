@@ -370,11 +370,6 @@ describe('Local Strapi Source Destination', () => {
               delete: deleteAsset,
             },
           })),
-          plugin: jest.fn(() => ({
-            provider: {
-              delete: deleteAsset,
-            },
-          })),
           db: {
             query,
             transaction,
