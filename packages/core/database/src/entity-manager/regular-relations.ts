@@ -234,6 +234,80 @@ const deleteRelations = async ({
 };
 
 /**
+ * Maximum number of rows renumbered by a single MySQL `UPDATE ... CASE` statement.
+ * Each row adds three bindings (CASE WHEN/THEN + IN list), so this keeps statements
+ * well below `max_allowed_packet` even for large join tables.
+ */
+const ORDER_UPDATE_CHUNK_SIZE = 500;
+
+type OrderValue = number | string | null | undefined;
+
+/**
+ * Compare two order values the way MySQL does for `ORDER BY col ASC`: NULLs first.
+ */
+const compareOrderValues = (a: OrderValue, b: OrderValue) => {
+  const aIsNull = a === null || a === undefined;
+  const bIsNull = b === null || b === undefined;
+
+  if (aIsNull || bIsNull) {
+    if (aIsNull && bIsNull) return 0;
+    return aIsNull ? -1 : 1;
+  }
+
+  return Number(a) - Number(b);
+};
+
+const compareIds = (a: ID, b: ID) => {
+  const aNum = Number(a);
+  const bNum = Number(b);
+
+  if (!Number.isNaN(aNum) && !Number.isNaN(bNum)) {
+    return aNum - bNum;
+  }
+
+  return String(a).localeCompare(String(b));
+};
+
+/**
+ * MySQL / MariaDB only.
+ * Renumber order columns with single-table, PK-keyed `UPDATE ... CASE` statements, applied
+ * in bounded chunks. A multi-table UPDATE joined to a derived ROW_NUMBER() table is rejected
+ * by MariaDB Galera Cluster (errno 4165, "Galera replication not supported").
+ */
+const applyMysqlOrderUpdates = async ({
+  db,
+  tableName,
+  columnName,
+  ranked,
+  transaction: trx,
+}: {
+  db: Database;
+  tableName: string;
+  columnName: string;
+  ranked: { id: ID; order: number }[];
+  transaction?: Knex.Transaction;
+}) => {
+  for (let i = 0; i < ranked.length; i += ORDER_UPDATE_CHUNK_SIZE) {
+    const chunk = ranked.slice(i, i + ORDER_UPDATE_CHUNK_SIZE);
+
+    const cases = chunk.map(() => 'WHEN ? THEN ?').join(' ');
+    const casesBindings = chunk.flatMap((row) => [row.id, row.order]);
+    const ids = chunk.map((row) => row.id);
+    const placeholders = ids.map(() => '?').join(', ');
+
+    await db
+      .getConnection()
+      .raw(`UPDATE ?? SET ?? = CASE id ${cases} END WHERE id IN (${placeholders})`, [
+        tableName,
+        columnName,
+        ...casesBindings,
+        ...ids,
+      ])
+      .transacting(trx);
+  }
+};
+
+/**
  * Clean the order columns by ensuring the order value are continuous (ex: 1, 2, 3 and not 1, 5, 10)
  */
 const cleanOrderColumns = async ({
@@ -287,30 +361,30 @@ const cleanOrderColumns = async ({
     switch (strapi.db.dialect.client) {
       case 'mysql': {
         // Here it's MariaDB and MySQL 8
-        // NOTE: A multi-table UPDATE joined to a derived ROW_NUMBER() table is rejected by
-        // MariaDB Galera Cluster (errno 4165, "Galera replication not supported"). Compute the
-        // ranking app-side and apply it as a single-table, PK-keyed UPDATE instead.
-        const rows: { id: ID }[] = await db
+        // Lock the rows in primary-key order inside the current transaction, rank them in
+        // memory and apply the ranking with chunked single-table UPDATEs (Galera-safe).
+        const rows: { id: ID; [key: string]: OrderValue }[] = await db
           .connection(joinTable.name)
-          .select('id')
+          .select('id', orderColumnName)
           .where(joinColumn.name, id)
-          .orderBy([{ column: orderColumnName }, { column: 'id' }])
+          .orderBy('id')
+          .forUpdate()
           .transacting(trx);
 
-        if (rows.length > 0) {
-          const ids = rows.map((row) => row.id);
-          const cases = ids.map(() => 'WHEN ? THEN ?').join(' ');
-          const casesBindings = ids.flatMap((rowId, index) => [rowId, index + 1]);
-          const placeholders = ids.map(() => '?').join(', ');
+        const ranked = [...rows]
+          .sort(
+            (a, b) =>
+              compareOrderValues(a[orderColumnName], b[orderColumnName]) || compareIds(a.id, b.id)
+          )
+          .map((row, index) => ({ id: row.id, order: index + 1 }));
 
-          await db
-            .getConnection()
-            .raw(
-              `UPDATE ?? SET ?? = CASE id ${cases} END WHERE id IN (${placeholders})`,
-              [joinTable.name, orderColumnName, ...casesBindings, ...ids]
-            )
-            .transacting(trx);
-        }
+        await applyMysqlOrderUpdates({
+          db,
+          tableName: joinTable.name,
+          columnName: orderColumnName,
+          ranked,
+          transaction: trx,
+        });
 
         break;
       }
@@ -358,42 +432,40 @@ const cleanOrderColumns = async ({
     switch (strapi.db.dialect.client) {
       case 'mysql': {
         // Here it's MariaDB and MySQL 8
-        // NOTE: A multi-table UPDATE joined to a derived ROW_NUMBER() table is rejected by
-        // MariaDB Galera Cluster (errno 4165, "Galera replication not supported"). Compute the
-        // per-partition ranking app-side and apply it as a single-table, PK-keyed UPDATE instead.
-        const rows: { id: ID; [key: string]: ID }[] = await db
+        // Lock the rows in primary-key order inside the current transaction, rank them in
+        // memory per partition and apply the ranking with chunked single-table UPDATEs
+        // (Galera-safe).
+        const rows: { id: ID; [key: string]: OrderValue }[] = await db
           .connection(joinTable.name)
-          .select('id', inverseJoinColumn.name)
+          .select('id', inverseJoinColumn.name, inverseOrderColumnName)
           .where(inverseJoinColumn.name, 'in', inverseRelIds)
-          .orderBy([
-            { column: inverseJoinColumn.name },
-            { column: inverseOrderColumnName },
-            { column: 'id' },
-          ])
+          .orderBy('id')
+          .forUpdate()
           .transacting(trx);
 
-        if (rows.length > 0) {
-          const counters = new Map<ID, number>();
-          const ranked = rows.map((row) => {
-            const partition = row[inverseJoinColumn.name];
+        const counters = new Map<string, number>();
+        const ranked = [...rows]
+          .sort(
+            (a, b) =>
+              compareIds(a[inverseJoinColumn.name] as ID, b[inverseJoinColumn.name] as ID) ||
+              compareOrderValues(a[inverseOrderColumnName], b[inverseOrderColumnName]) ||
+              compareIds(a.id, b.id)
+          )
+          .map((row) => {
+            const partition = String(row[inverseJoinColumn.name]);
             const next = (counters.get(partition) ?? 0) + 1;
             counters.set(partition, next);
             return { id: row.id, order: next };
           });
 
-          const cases = ranked.map(() => 'WHEN ? THEN ?').join(' ');
-          const casesBindings = ranked.flatMap((row) => [row.id, row.order]);
-          const ids = ranked.map((row) => row.id);
-          const placeholders = ids.map(() => '?').join(', ');
+        await applyMysqlOrderUpdates({
+          db,
+          tableName: joinTable.name,
+          columnName: inverseOrderColumnName,
+          ranked,
+          transaction: trx,
+        });
 
-          await db
-            .getConnection()
-            .raw(
-              `UPDATE ?? SET ?? = CASE id ${cases} END WHERE id IN (${placeholders})`,
-              [joinTable.name, inverseOrderColumnName, ...casesBindings, ...ids]
-            )
-            .transacting(trx);
-        }
         break;
       }
       default: {
