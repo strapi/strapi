@@ -2,7 +2,9 @@ import type { Core } from '@strapi/types';
 import { describe, expect, it, vi } from 'vitest';
 
 import stagesFactory from '../stages';
-import { STAGE_MODEL_UID } from '../../constants/workflows';
+import { STAGE_MODEL_UID, STAGE_TRANSITION_UID } from '../../constants/workflows';
+
+const { register, registerTo } = vi.hoisted(() => ({ register: vi.fn(), registerTo: vi.fn() }));
 
 vi.mock('../../utils', () => ({
   getService: vi.fn((name: string) => {
@@ -14,7 +16,7 @@ vi.mock('../../utils', () => ({
       };
     }
     if (name === 'stage-permissions') {
-      return { unregister: vi.fn() };
+      return { register, registerTo, unregister: vi.fn() };
     }
     return {};
   }),
@@ -135,6 +137,48 @@ describe('review-workflows stages service', () => {
         stagesService.replaceStages(srcStages, destStages, [productUID] as never)
       ).rejects.toThrow('move failed');
       expect(events).not.toContain('transaction:commit');
+    });
+
+    describe('role lists of an existing stage', () => {
+      const action = STAGE_TRANSITION_UID;
+      const stage = { id: 1, name: 'To do', color: '#4945FF' };
+      // Role 2 can move entries out of the stage, role 3 can move entries to it
+      const permissions = [
+        { id: 10, action, actionParameters: { from: 1 }, role: { id: 2 } },
+        { id: 11, action, actionParameters: { to: 1 }, role: { id: 3 } },
+      ];
+
+      const replaceStage = async (lists: object) => {
+        const updateStage = vi.fn();
+        const strapi = createReplaceStagesStrapiMock([]);
+        Object.assign(strapi.db, { query: () => ({ update: updateStage }) });
+        register.mockReset().mockResolvedValue([{ id: 20 }]);
+        registerTo.mockReset().mockResolvedValue([{ id: 21 }]);
+
+        await stagesFactory({ strapi }).replaceStages(
+          [{ ...stage, permissions }],
+          [{ ...stage, ...lists }]
+        );
+
+        return updateStage;
+      };
+
+      // The role of the list that is not submitted is registered again
+      it.each([
+        ['"from"', { fromPermissions: [] }, [21]],
+        ['"to"', { toPermissions: [] }, [20]],
+      ])('removes the last %s role', async (_, lists, savedPermissions) => {
+        const updateStage = await replaceStage(lists);
+
+        expect(updateStage).toHaveBeenCalledWith({
+          where: { id: 1 },
+          data: expect.objectContaining({ permissions: savedPermissions }),
+        });
+      });
+
+      it('does not update the stage when the lists are not submitted', async () => {
+        expect(await replaceStage({})).not.toHaveBeenCalled();
+      });
     });
   });
 
