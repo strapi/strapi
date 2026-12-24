@@ -1,0 +1,174 @@
+name: 'Contributor doc preview: deploy'
+
+# Deploys the contributor docs preview that contributor-doc-preview-build.yml built for a PR.
+# The deploy job waits on the `contributor-docs-preview` environment: an internal member must
+# approve it (repository settings → Environments → required reviewers) before anything is deployed.
+# The environment holds the VERCEL_TOKEN, VERCEL_ORG_ID and VERCEL_PROJECT_ID secrets.
+#
+# This workflow runs from the default branch with secrets, and the build artifact comes from PR code.
+# So it never checks out or runs PR code, and it trusts nothing in the artifact except the static
+# files of the site:
+# - the Vercel CLI is installed before the artifact is downloaded, outside the artifact directory;
+# - the deployment directory is created empty, and only the `site` folder is copied into it;
+# - the PR number comes from the GitHub API, not from the artifact.
+run-name: 'Contributor doc preview: deploy ${{ github.event.workflow_run.head_repository.owner.login }}:${{ github.event.workflow_run.head_branch }}'
+
+on:
+  workflow_run:
+    workflows: ['Contributor doc preview: build']
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  resolve:
+    name: 'Find the pull request'
+    if: github.repository == 'strapi/strapi' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      pr-number: ${{ steps.pr.outputs.number }}
+    steps:
+      # Match the open PR on head repository owner, branch and commit. A PR that has received a new
+      # push since this build does not match: the build of that push deploys instead.
+      - name: Find the PR of the build
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          number="$(gh api -X GET "repos/$REPO/pulls" -f state=open -f "head=$HEAD_OWNER:$HEAD_BRANCH" |
+            jq -r --arg sha "$HEAD_SHA" 'map(select(.head.sha == $sha)) | .[0].number // empty')"
+          if [ -z "$number" ]; then
+            echo "No open PR has $HEAD_SHA as its head commit. Nothing to deploy." >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "### Contributor doc preview"
+              echo ""
+              echo "Approving the \`contributor-docs-preview\` environment deploys a preview of:"
+              echo ""
+              echo "- PR: https://github.com/$REPO/pull/$number"
+              echo "- Commit: \`$HEAD_SHA\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: 'Deploy contributor doc preview (PR #${{ needs.resolve.outputs.pr-number }})'
+    needs: [resolve]
+    if: needs.resolve.outputs.pr-number != ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read # download the artifact of the build run
+      pull-requests: read # check the PR again after the approval
+    # A newer build of the same PR cancels this run, including a run that still waits for approval,
+    # so only the latest build of a PR waits and deploys.
+    concurrency:
+      group: contributor-doc-preview-deploy-${{ needs.resolve.outputs.pr-number }}
+      cancel-in-progress: true
+    environment:
+      name: contributor-docs-preview
+      url: ${{ steps.deploy.outputs.url }}
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+    steps:
+      # The approval can come long after the build. Deploy only if the PR is still open and this
+      # build is still its head commit.
+      - name: Check the PR again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ needs.resolve.outputs.pr-number }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          read -r state sha < <(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '"\(.state) \(.head.sha)"')
+          if [ "$state" != "open" ] || [ "$sha" != "$HEAD_SHA" ]; then
+            echo "PR #$PR_NUMBER is $state with head $sha, not $HEAD_SHA. Not deploying." >&2
+            exit 1
+          fi
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+
+      # Installed before the artifact exists, so no file from the PR can change how npm or the
+      # CLI starts (for example an .npmrc with node-options).
+      - name: Install Vercel CLI
+        working-directory: ${{ runner.temp }}
+        run: npm install --prefix "$RUNNER_TEMP/vercel-cli" --no-audit --no-fund vercel@69.6.1
+
+      - name: Download preview artifact
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: contributor-doc-preview
+          path: ${{ runner.temp }}/artifact
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      # The site uses trailingSlash: false, so /foo is served from foo.html.
+      - name: Prepare Vercel build output
+        run: |
+          set -euo pipefail
+          site="$RUNNER_TEMP/artifact/site"
+          # Accept only regular files and directories from the untrusted artifact.
+          if [ -n "$(find "$site" ! -type f ! -type d -print -quit)" ]; then
+            echo "The artifact contains something other than regular files and directories" >&2
+            find "$site" ! -type f ! -type d >&2
+            exit 1
+          fi
+          deploy_dir="$RUNNER_TEMP/deploy"
+          rm -rf "$deploy_dir"
+          mkdir -p "$deploy_dir/.vercel/output/static"
+          cp -R "$site/." "$deploy_dir/.vercel/output/static/"
+          cat > "$deploy_dir/.vercel/output/config.json" <<'EOF'
+          {
+            "version": 3,
+            "routes": [
+              { "handle": "filesystem" },
+              { "src": "^/(.+?)/?$", "dest": "/$1.html", "check": true },
+              { "handle": "error" },
+              { "src": "^/.*$", "dest": "/404.html", "status": 404 }
+            ]
+          }
+          EOF
+
+      - name: Deploy to Vercel
+        id: deploy
+        working-directory: ${{ runner.temp }}/deploy
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          VERCEL_TELEMETRY_DISABLED: '1'
+        run: |
+          set -euo pipefail
+          url="$("$RUNNER_TEMP/vercel-cli/node_modules/.bin/vercel" deploy --prebuilt --yes --token "$VERCEL_TOKEN" | tail -n 1)"
+          if ! [[ "$url" =~ ^https://[^[:space:]]+$ ]]; then
+            echo "Unexpected output from vercel deploy" >&2
+            exit 1
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+  # Separate job so the third-party comment action never runs alongside the Vercel token.
+  comment:
+    name: 'Comment preview URL'
+    runs-on: ubuntu-latest
+    needs: [resolve, deploy]
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Update preview comment
+        uses: thollander/actions-comment-pull-request@24bffb9b452ba05a4f3f77933840a6a841d1b32b # v3.0.1
+        with:
+          pr-number: ${{ needs.resolve.outputs.pr-number }}
+          comment-tag: contributor-doc-preview
+          message: |
+            Contributor doc preview: ${{ needs.deploy.outputs.url }}
+
+            Commit: `${{ github.event.workflow_run.head_sha }}`
