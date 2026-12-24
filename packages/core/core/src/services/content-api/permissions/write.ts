@@ -54,12 +54,10 @@ const writtenStatuses = (
 };
 
 /** The keys a caller's `params` can never set: the operation decides them */
-const RESERVED_PARAMS = ['documentId', 'data', 'locale', 'status'];
+const RESERVED_PARAMS = new Set(['documentId', 'data', 'locale', 'status']);
 
 const withoutReserved = (params: Params | undefined): Params =>
-  Object.fromEntries(
-    Object.entries(params ?? {}).filter(([key]) => !RESERVED_PARAMS.includes(key))
-  );
+  Object.fromEntries(Object.entries(params ?? {}).filter(([key]) => !RESERVED_PARAMS.has(key)));
 
 /**
  * The writer that goes straight to the Document Service, for custom code. A single type has one
