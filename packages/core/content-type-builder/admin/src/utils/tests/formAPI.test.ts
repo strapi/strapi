@@ -1,4 +1,5 @@
 import * as yup from 'yup';
+import * as z from 'zod/v4';
 
 import { contentTypeForm } from '../../components/FormModal/contentType/contentTypeForm';
 import { forms } from '../../components/FormModal/forms/forms';
@@ -45,6 +46,44 @@ describe('formsAPI', () => {
           pluginOptions: {
             other: 1,
             i18n: 'valid',
+          },
+        })
+      ).not.toThrow();
+    });
+
+    it('supports Zod schemas alongside Yup schemas in plugin validators', () => {
+      const initShape = yup.object();
+      const types = {
+        types: {
+          contentType: {
+            validators: [
+              () => ({
+                i18n: z.object({ localized: z.boolean() }),
+                other: yup.number().required(),
+              }),
+            ],
+          },
+        },
+      };
+
+      const schema = formsAPI.makeValidator.bind(types)(['contentType'], initShape, [
+        'api::country.country',
+      ]);
+
+      expect(() =>
+        schema.validateSync({
+          pluginOptions: {
+            i18n: { localized: 'not-a-boolean' },
+            other: 1,
+          },
+        })
+      ).toThrow();
+
+      expect(() =>
+        schema.validateSync({
+          pluginOptions: {
+            i18n: { localized: true },
+            other: 1,
           },
         })
       ).not.toThrow();
