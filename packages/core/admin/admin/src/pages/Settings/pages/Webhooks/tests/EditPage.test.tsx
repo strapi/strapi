@@ -55,22 +55,32 @@ describe('Webhooks | EditPage', () => {
     expect(screen.queryByText(/pending/i)).not.toBeInTheDocument();
   });
 
-  it('explains once why a blocked URL was not saved', async () => {
-    server.use(http.put('/admin/webhooks/:id', () => blockedDestination('blockLoopback')));
+  it.each([
+    ['created', '/settings/webhooks/create'],
+    ['updated', '/settings/webhooks/1'],
+  ])('explains on the url field why a blocked URL was not %s', async (_, path) => {
+    server.use(
+      http.post('/admin/webhooks', () => blockedDestination('blockLoopback')),
+      http.put('/admin/webhooks/:id', () => blockedDestination('blockLoopback'))
+    );
 
-    const { user } = render(<EditPage />, { initialEntries: ['/settings/webhooks/1'] });
+    const { user } = render(<EditPage />, { initialEntries: [path] });
 
-    const url = await screen.findByRole('textbox', { name: /url/i });
+    const name = await screen.findByRole('textbox', { name: /name/i });
+    await user.clear(name);
+    await user.type(name, 'deploy');
+    const url = screen.getByRole('textbox', { name: /url/i });
     await user.clear(url);
     await user.type(url, 'http://localhost:4000/hook');
     // As in the WebhookForm tests, `user.click` doesn't submit this form here and `fireEvent` does
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    expect(
-      await screen.findAllByText(
-        "This URL points to this server, so webhooks can't be sent to it. A developer can allow it in the server configuration."
-      )
-    ).toHaveLength(1);
+    const message =
+      "This URL points to this server, so webhooks can't be sent to it. A developer can allow it in the server configuration.";
+
+    // Once: on the field, and not in a notification too
+    expect(await screen.findAllByText(message)).toHaveLength(1);
+    expect(screen.getByRole('textbox', { name: /url/i })).toHaveAccessibleDescription(message);
     expect(screen.queryByText(/destinationChecks/)).not.toBeInTheDocument();
   });
 

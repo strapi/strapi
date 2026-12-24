@@ -91,12 +91,6 @@ const EditPage = () => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const stableFormatAPIError = React.useCallback(formatAPIError, []);
 
-  const formatError = (err: BaseQueryError | SerializedError) => {
-    const blockedDestination = getBlockedDestinationMessage(err);
-
-    return blockedDestination ? formatMessage(blockedDestination) : formatAPIError(err);
-  };
-
   const [isTriggering, setIsTriggering] = React.useState(false);
   const [triggerResponse, setTriggerResponse] = React.useState<TriggerWebhook.Response['data']>();
 
@@ -124,9 +118,13 @@ const EditPage = () => {
       const res = await triggerWebhook(id!);
 
       if ('error' in res) {
+        const blockedDestination = getBlockedDestinationMessage(res.error);
+
         toggleNotification({
           type: 'danger',
-          message: formatError(res.error),
+          message: blockedDestination
+            ? formatMessage(blockedDestination)
+            : formatAPIError(res.error),
         });
 
         return;
@@ -146,27 +144,42 @@ const EditPage = () => {
     }
   };
 
+  /**
+   * Shows why the webhook was not saved, next to the field when the error is about one
+   */
+  const showSaveError = (
+    err: BaseQueryError | SerializedError,
+    helpers: Parameters<WebhookFormProps['handleSubmit']>[1]
+  ) => {
+    const blockedDestination = getBlockedDestinationMessage(err);
+
+    if (blockedDestination) {
+      helpers.setErrors({ url: formatMessage(blockedDestination) });
+      return;
+    }
+
+    const fieldErrors =
+      isBaseQueryError(err) && err.name === 'ValidationError' ? formatValidationErrors(err) : {};
+
+    // A ValidationError without field details, such as one thrown in a lifecycle, has nothing to
+    // show next to the fields, so it is shown as a notification
+    if (Object.keys(fieldErrors).length > 0) {
+      helpers.setErrors(fieldErrors);
+    } else {
+      toggleNotification({
+        type: 'danger',
+        message: formatAPIError(err),
+      });
+    }
+  };
+
   const handleSubmit: WebhookFormProps['handleSubmit'] = async (data, helpers) => {
     try {
       if (isCreating) {
         const res = await createWebhook(cleanData(data));
 
         if ('error' in res) {
-          const fieldErrors =
-            isBaseQueryError(res.error) && res.error.name === 'ValidationError'
-              ? formatValidationErrors(res.error)
-              : {};
-
-          // A ValidationError without field details, such as one thrown in a lifecycle, has
-          // nothing to show next to the fields, so it is shown as a notification
-          if (Object.keys(fieldErrors).length > 0) {
-            helpers.setErrors(fieldErrors);
-          } else {
-            toggleNotification({
-              type: 'danger',
-              message: formatError(res.error),
-            });
-          }
+          showSaveError(res.error, helpers);
 
           return;
         }
@@ -181,21 +194,7 @@ const EditPage = () => {
         const res = await updateWebhook({ id: id!, ...cleanData(data) });
 
         if ('error' in res) {
-          const fieldErrors =
-            isBaseQueryError(res.error) && res.error.name === 'ValidationError'
-              ? formatValidationErrors(res.error)
-              : {};
-
-          // A ValidationError without field details, such as one thrown in a lifecycle, has
-          // nothing to show next to the fields, so it is shown as a notification
-          if (Object.keys(fieldErrors).length > 0) {
-            helpers.setErrors(fieldErrors);
-          } else {
-            toggleNotification({
-              type: 'danger',
-              message: formatError(res.error),
-            });
-          }
+          showSaveError(res.error, helpers);
 
           return;
         }
