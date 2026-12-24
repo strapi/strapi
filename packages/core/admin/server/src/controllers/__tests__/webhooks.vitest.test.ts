@@ -27,7 +27,13 @@ const body = {
 };
 
 const setStrapi = (store: Record<string, Mock>) => {
-  const runner = { add: vi.fn(), update: vi.fn(), remove: vi.fn(), run: vi.fn() };
+  const runner = {
+    add: vi.fn(),
+    update: vi.fn(),
+    remove: vi.fn(),
+    run: vi.fn(),
+    checkDestination: vi.fn(async (): Promise<unknown> => undefined),
+  };
   global.strapi = {
     get: (name: string) => (name === 'webhookStore' ? store : runner),
   } as any;
@@ -232,6 +238,101 @@ describe('Webhooks controller content type events', () => {
   });
 });
 
+describe('Webhooks controller destination checks', () => {
+  const blocked = {
+    hostname: 'internal.example.com',
+    address: '10.0.0.5',
+    option: 'blockPrivateNetworks',
+    message:
+      'internal.example.com resolves to 10.0.0.5, which server.webhooks.destinationChecks.blockPrivateNetworks blocks. Set it to false to allow it.',
+  };
+
+  beforeEach(() => {
+    emitAuditMock.mockClear();
+  });
+
+  // The controller has no environment rule of its own: the runner's checks decide, and their
+  // defaults depend on NODE_ENV (see webhook-runner.vitest.test.ts)
+  test('createWebhook saves a local URL in production when the checks allow it', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+
+    try {
+      const url = 'http://localhost:1337/hook';
+      const created = { ...webhook, url };
+      const runner = setStrapi({ createWebhook: vi.fn(async () => created) });
+      const ctx = createCtx({ body: { ...body, url } });
+
+      await webhooksController.createWebhook(ctx as any);
+
+      expect(runner.checkDestination).toHaveBeenCalledWith(url);
+      expect(ctx.created).toHaveBeenCalledWith({ data: created });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  test('createWebhook saves a URL the checks allow', async () => {
+    const createWebhook = vi.fn(async () => webhook);
+    const runner = setStrapi({ createWebhook });
+    const ctx = createCtx({ body });
+
+    await webhooksController.createWebhook(ctx as any);
+
+    expect(runner.checkDestination).toHaveBeenCalledWith(webhook.url);
+    expect(ctx.created).toHaveBeenCalledWith({ data: webhook });
+  });
+
+  test('createWebhook rejects a URL a check blocks, with the reason', async () => {
+    const createWebhook = vi.fn();
+    const runner = setStrapi({ createWebhook });
+    runner.checkDestination.mockResolvedValue(blocked);
+    const ctx = createCtx({ body: { ...body, url: 'https://internal.example.com/hook' } });
+
+    const error = await webhooksController.createWebhook(ctx as any).catch((e) => e);
+
+    expect(error).toBeInstanceOf(errors.ApplicationError);
+    expect(error.message).toBe(blocked.message);
+    // The admin shows a translated message for the option
+    expect(error.details).toEqual({
+      hostname: 'internal.example.com',
+      address: '10.0.0.5',
+      option: 'blockPrivateNetworks',
+    });
+    expect(createWebhook).not.toHaveBeenCalled();
+    expect(emitAuditMock).not.toHaveBeenCalled();
+  });
+
+  test('updateWebhook rejects a new URL a check blocks', async () => {
+    const updateWebhook = vi.fn();
+    const runner = setStrapi({ findWebhook: vi.fn(async () => webhook), updateWebhook });
+    runner.checkDestination.mockResolvedValue(blocked);
+    const ctx = createCtx({
+      params: { id: '4' },
+      body: { ...body, url: 'https://internal.example.com/hook' },
+    });
+
+    await expect(webhooksController.updateWebhook(ctx as any)).rejects.toMatchObject({
+      name: 'ApplicationError',
+      message: blocked.message,
+    });
+    expect(runner.checkDestination).toHaveBeenCalledWith('https://internal.example.com/hook');
+    expect(updateWebhook).not.toHaveBeenCalled();
+  });
+
+  test('updateWebhook does not check a URL that did not change, so the webhook can still be disabled', async () => {
+    const disabled = { ...webhook, isEnabled: false };
+    const updateWebhook = vi.fn(async () => disabled);
+    const runner = setStrapi({ findWebhook: vi.fn(async () => webhook), updateWebhook });
+    runner.checkDestination.mockResolvedValue(blocked);
+    const ctx = createCtx({ params: { id: '4' }, body: { ...body, isEnabled: false } });
+
+    await webhooksController.updateWebhook(ctx as any);
+
+    expect(runner.checkDestination).not.toHaveBeenCalled();
+    expect(ctx.send).toHaveBeenCalledWith({ data: disabled });
+  });
+});
+
 describe('Webhooks controller name length', () => {
   // The webhook `name` is stored in a varchar(255) column
   const tooLong = 'a'.repeat(256);
@@ -306,16 +407,25 @@ describe('Webhooks controller URL validation in production', () => {
 
     expect(ctx.send).toHaveBeenCalledWith({ data: updated });
   });
+});
 
-  test('createWebhook rejects localhost URLs in production', async () => {
-    const createWebhook = vi.fn();
-    setStrapi({ createWebhook });
-    const ctx = createCtx({ body: { ...body, url: 'http://127.0.0.1:1337/hook' } });
+describe('Webhooks controller URLs that can not be parsed', () => {
+  test.each(['production', 'development'])('are rejected in %s', async (nodeEnv) => {
+    vi.stubEnv('NODE_ENV', nodeEnv);
 
-    await expect(webhooksController.createWebhook(ctx as any)).rejects.toMatchObject({
-      name: 'ValidationError',
-      details: { errors: [expect.objectContaining({ path: ['url'] })] },
-    });
-    expect(createWebhook).not.toHaveBeenCalled();
+    try {
+      const createWebhook = vi.fn();
+      const runner = setStrapi({ createWebhook });
+      const ctx = createCtx({ body: { ...body, url: 'https://example.com:99999/hook' } });
+
+      await expect(webhooksController.createWebhook(ctx as any)).rejects.toMatchObject({
+        name: 'ValidationError',
+        details: { errors: [expect.objectContaining({ path: ['url'] })] },
+      });
+      expect(runner.checkDestination).not.toHaveBeenCalled();
+      expect(createWebhook).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

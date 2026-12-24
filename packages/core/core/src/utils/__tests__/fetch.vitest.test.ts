@@ -9,7 +9,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import type { Core } from '@strapi/types';
-import { createStrapiFetch } from '../fetch';
+import { createStrapiFetch, withDispatcher } from '../fetch';
 
 // Unresolvable host: a response can only come from the proxy
 const TARGET_URL = 'http://strapi.test';
@@ -308,5 +308,25 @@ describe('createStrapiFetch', () => {
     } finally {
       await server.close();
     }
+  });
+});
+
+describe('withDispatcher', () => {
+  it('uses the given dispatcher over one in the options, and drops their Content-Length', () => {
+    const dispatcher = { name: 'given' };
+    const options = withDispatcher(
+      'http://hook.test/',
+      {
+        method: 'POST',
+        body: '{}',
+        headers: { 'Content-Length': '2', 'Content-Type': 'application/json' },
+        dispatcher: { name: 'from options' },
+      } as RequestInit,
+      dispatcher
+    );
+
+    expect(options).toHaveProperty('dispatcher', dispatcher);
+    expect(new Headers(options.headers).has('content-length')).toBe(false);
+    expect(new Headers(options.headers).get('content-type')).toBe('application/json');
   });
 });

@@ -9,7 +9,16 @@ import type { Logger } from '@strapi/logger';
 import type { Modules } from '@strapi/types';
 import WorkerQueue from './worker-queue';
 import type { EventHub } from './event-hub';
-import type { Fetch } from '../utils/fetch';
+import { createProxyDispatcher, withDispatcher, type Fetch } from '../utils/fetch';
+import { getNodeEnvProxy, isNodeEnvProxyOn } from '../utils/env-proxy';
+import {
+  createCheckingDispatcher,
+  createDestinationChecker,
+  DestinationBlockedError,
+  findDestinationBlockedError,
+  parseDestinationChecks,
+  type DestinationChecker,
+} from './webhook-destinations';
 
 type Webhook = Modules.WebhookStore.Webhook;
 type Event = Modules.WebhookRunner.Event;
@@ -17,6 +26,7 @@ type Event = Modules.WebhookRunner.Event;
 interface Config {
   defaultHeaders: Record<string, string>;
   deduplicateReleaseWebhooks: boolean;
+  destinationChecks?: unknown;
 }
 
 interface ConstructorParameters {
@@ -34,6 +44,47 @@ const debug = createdDebugger('strapi:webhook');
 const defaultConfiguration: Config = {
   defaultHeaders: {},
   deduplicateReleaseWebhooks: false,
+};
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+// The most redirects fetch follows itself, used when the runner follows them
+const MAX_REDIRECTS = 20;
+
+// Fetch drops these when a redirect turns a request into a GET without a body
+const BODY_HEADERS = [
+  'content-encoding',
+  'content-language',
+  'content-location',
+  'content-length',
+  'content-type',
+];
+
+// Fetch drops these when a redirect goes to another origin
+const CROSS_ORIGIN_HEADERS = ['authorization', 'proxy-authorization', 'cookie', 'host'];
+
+/**
+ * The request to send to a redirect's target, following the rules fetch uses when it follows
+ * redirects itself.
+ */
+const getRedirectRequest = (init: RequestInit, status: number, from: URL, to: URL): RequestInit => {
+  const headers = new Headers(init.headers);
+  const method = (init.method ?? 'GET').toUpperCase();
+  const becomesGet =
+    ([301, 302].includes(status) && method === 'POST') ||
+    (status === 303 && !['GET', 'HEAD'].includes(method));
+
+  if (becomesGet) {
+    BODY_HEADERS.forEach((name) => headers.delete(name));
+  }
+
+  if (from.origin !== to.origin) {
+    CROSS_ORIGIN_HEADERS.forEach((name) => headers.delete(name));
+  }
+
+  return becomesGet
+    ? { ...init, method: 'GET', body: undefined, headers }
+    : { ...init, method, headers };
 };
 
 /**
@@ -79,6 +130,13 @@ class WebhookRunner {
 
   private fetch: Fetch;
 
+  private destinationChecker: DestinationChecker;
+
+  private checkingDispatcher?: Fetch['dispatcher'];
+
+  // One dispatcher per proxy of Node's proxy support (NODE_USE_ENV_PROXY)
+  private envProxyDispatchers = new Map<string, Fetch['dispatcher']>();
+
   constructor({
     eventHub,
     requestContext,
@@ -99,6 +157,18 @@ class WebhookRunner {
     }
 
     this.config = _.merge({}, defaultConfiguration, configuration);
+
+    this.destinationChecker = createDestinationChecker(
+      parseDestinationChecks(this.config.destinationChecks)
+    );
+
+    const { checks, isActive } = this.destinationChecker;
+
+    if (!isActive && checks.checkOnSend) {
+      this.logger.warn(
+        'server.webhooks.destinationChecks.checkOnSend applies the blockLoopback, blockPrivateNetworks and blockLinkLocal options, and none of them is on, so it has no effect.'
+      );
+    }
 
     this.queue = new WorkerQueue({ logger, concurrency: 5 });
 
@@ -165,16 +235,141 @@ class WebhookRunner {
 
     for (const webhook of activeWebhooks) {
       await this.run(webhook, event, info).catch((error: unknown) => {
+        // run() already logged why a destination check blocked the webhook
+        if (error instanceof DestinationBlockedError) {
+          return;
+        }
+
         this.logger.error('Error running webhook');
         this.logger.error(error);
       });
     }
   }
 
+  /**
+   * Applies the address checks turned on in `server.webhooks.destinationChecks` to a URL, before a
+   * webhook is saved. Resolves to what blocks it, or to undefined when it is allowed.
+   */
+  checkDestination(url: string) {
+    return this.destinationChecker.checkUrl(url);
+  }
+
+  /**
+   * Whether the destination checks apply to the requests that are sent
+   */
+  private get checksOnSend() {
+    return this.destinationChecker.isActive && this.destinationChecker.checks.checkOnSend;
+  }
+
+  /**
+   * Sends one request, applying the destination checks to it with `checkOnSend`.
+   */
+  private async request(url: URL | string, init: RequestInit) {
+    if (!this.checksOnSend) {
+      return this.fetch(url, init);
+    }
+
+    const proxy = this.getProxy(url);
+
+    // With a proxy, the proxy resolves the hostname and opens the connection, so the address can
+    // only be checked beforehand, from here, as a best effort. The proxy is what controls where
+    // requests can go in that setup.
+    if (proxy) {
+      const blocked = await this.destinationChecker.checkUrl(url);
+
+      if (blocked) {
+        throw new DestinationBlockedError(blocked);
+      }
+
+      if (proxy === 'server') {
+        return this.fetch(url, init);
+      }
+
+      // Sent through the proxy chosen here, rather than left to Node, so that a request this
+      // decides is direct can never leave without the connection check
+      return this.fetch(url, withDispatcher(url, init, this.getEnvProxyDispatcher(proxy)));
+    }
+
+    this.checkingDispatcher ??= createCheckingDispatcher(this.destinationChecker);
+
+    return this.fetch(url, withDispatcher(url, init, this.checkingDispatcher));
+  }
+
+  /**
+   * The proxy a request to `url` goes through: 'server' for `server.proxy.fetch` or
+   * `server.proxy.global`, which every request uses, the proxy URL when Node's own proxy support
+   * (NODE_USE_ENV_PROXY) would route this URL through one, or undefined for a direct connection.
+   */
+  private getProxy(url: URL | string): 'server' | string | undefined {
+    if (this.fetch.dispatcher !== undefined) {
+      return 'server';
+    }
+
+    return getNodeEnvProxy(new URL(url));
+  }
+
+  private getEnvProxyDispatcher(proxy: string) {
+    let dispatcher = this.envProxyDispatchers.get(proxy);
+
+    if (!dispatcher) {
+      dispatcher = createProxyDispatcher(proxy);
+      this.envProxyDispatchers.set(proxy, dispatcher);
+    }
+
+    return dispatcher;
+  }
+
+  /**
+   * Sends a webhook request, applying `server.webhooks.destinationChecks.checkOnSend` and
+   * `redirects`.
+   */
+  private async send(url: string, init: RequestInit) {
+    const { redirects } = this.destinationChecker.checks;
+
+    // With checkOnSend and a proxy, redirects are followed here instead of by fetch: each target
+    // needs a check before it goes to the proxy. With Node's proxy support a redirect can also lead
+    // from a direct request to a proxied one, or back, so the first URL can't decide it.
+    const followsRedirects =
+      redirects === 'follow' &&
+      this.checksOnSend &&
+      (this.fetch.dispatcher !== undefined || isNodeEnvProxyOn());
+
+    if (!followsRedirects) {
+      return this.request(url, { ...init, redirect: redirects === 'none' ? 'manual' : 'follow' });
+    }
+
+    let target = new URL(url);
+    let request: RequestInit = { ...init, redirect: 'manual' };
+
+    for (let redirectCount = 0; ; redirectCount += 1) {
+      const response = await this.request(target, request);
+      const location = response.headers.get('location');
+
+      if (!REDIRECT_STATUSES.has(response.status) || location === null) {
+        return response;
+      }
+
+      await response.body?.cancel();
+
+      if (redirectCount === MAX_REDIRECTS) {
+        throw new Error(`The webhook was redirected more than ${MAX_REDIRECTS} times`);
+      }
+
+      const next = new URL(location, target);
+
+      if (next.protocol !== 'http:' && next.protocol !== 'https:') {
+        throw new Error("The webhook was redirected to a URL that isn't http or https");
+      }
+
+      request = getRedirectRequest(request, response.status, target, next);
+      target = next;
+    }
+  }
+
   run(webhook: Webhook, event: string, info = {}) {
     const { url, headers } = webhook;
 
-    return this.fetch(url, {
+    return this.send(url, {
       method: 'post',
       body: JSON.stringify({
         event,
@@ -202,6 +397,15 @@ class WebhookRunner {
         };
       })
       .catch((err) => {
+        const blocked = findDestinationBlockedError(err);
+
+        // Rejects instead of reporting a failed delivery, so that triggering the webhook from the
+        // admin shows the reason as an error
+        if (blocked) {
+          this.logger.warn(`Webhook "${webhook.name}" was not sent: ${blocked.message}`);
+          throw blocked;
+        }
+
         return {
           statusCode: 500,
           message: err.message,
