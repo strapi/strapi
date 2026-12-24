@@ -81,6 +81,7 @@ const articleModel = {
   attributes: {
     id: { type: 'integer' },
     title: { type: 'string' },
+    status: { type: 'string' },
     content: { type: 'text' },
     createdBy: { type: 'relation', relation: 'oneToOne', target: 'admin::user' },
     updatedBy: { type: 'relation', relation: 'oneToOne', target: 'admin::user' },
@@ -89,6 +90,12 @@ const articleModel = {
   config: {
     attributes: {},
   },
+};
+
+const generatedIdModel = {
+  uid: 'api::generated-id.generated-id',
+  attributes: { title: { type: 'string' }, status: { type: 'string' } },
+  config: { attributes: {} },
 };
 
 const sanitizeHelpers = {
@@ -101,6 +108,7 @@ const models: Record<string, any> = {
   'api::foo.foo': fooModel,
   'admin::user': adminUserModel,
   'api::article.article': articleModel,
+  'api::generated-id.generated-id': generatedIdModel,
 };
 
 describe('Permissions Manager - Sanitize', () => {
@@ -300,6 +308,91 @@ describe('Permissions Manager - Sanitize', () => {
         model: articleModel.uid,
         ability: defineAbility((can: any) => can('read', 'api::article.article', ['title'])),
       });
+    });
+
+    it.each(['id', 'documentId'])(
+      'keeps the directionless %s sort for a restricted role',
+      async (sort) => {
+        const result = await restrictedSanitizeHelpers.sanitizeQuery(
+          { sort },
+          { subject: articleModel.uid }
+        );
+        expect(result.sort).toBe(sort);
+      }
+    );
+
+    it.each(['id', 'documentId'])(
+      'keeps the directionless %s sort for a full-read role',
+      async (sort) => {
+        const helpers = createSanitizeHelpers({
+          action: 'read',
+          model: articleModel.uid,
+          ability: defineAbility((can: any) => can('read', articleModel.uid)),
+        });
+        const result: any = await helpers.sanitizeQuery({ sort }, { subject: articleModel.uid });
+        expect(result.sort).toBe(sort);
+      }
+    );
+
+    it.each(['id', 'documentId'])('keeps generated %s without a schema attribute', async (sort) => {
+      const helpers = createSanitizeHelpers({
+        action: 'read',
+        model: generatedIdModel.uid,
+        ability: defineAbility((can: any) => can('read', generatedIdModel.uid, ['title'])),
+      });
+      const result: any = await helpers.sanitizeQuery({ sort }, { subject: generatedIdModel.uid });
+      expect(result.sort).toBe(sort);
+    });
+
+    it('removes a directionless forbidden status sort while keeping documentId', async () => {
+      const result = await restrictedSanitizeHelpers.sanitizeQuery(
+        { sort: 'status,documentId' },
+        { subject: articleModel.uid }
+      );
+      expect(result.sort).toBe('documentId');
+    });
+
+    it.each(['status', 'status:asc', 'status:desc'])(
+      'removes the forbidden single sort %s',
+      async (sort) => {
+        const result = await restrictedSanitizeHelpers.sanitizeQuery(
+          { sort },
+          { subject: articleModel.uid }
+        );
+
+        expect(result).not.toHaveProperty('sort');
+      }
+    );
+
+    it('removes an unknown directionless sort', async () => {
+      const result = await restrictedSanitizeHelpers.sanitizeQuery(
+        { sort: 'unknown' },
+        { subject: articleModel.uid }
+      );
+      expect(result).not.toHaveProperty('sort');
+    });
+
+    it('keeps allowed sorting when a forbidden status sort is combined with it', async () => {
+      const result = await restrictedSanitizeHelpers.sanitizeQuery(
+        { sort: 'status:asc,title:asc' },
+        { subject: articleModel.uid }
+      );
+
+      expect(result.sort).toBe('title:asc');
+    });
+
+    it('keeps status sorting when the role can read that field', async () => {
+      const helpers = createSanitizeHelpers({
+        action: 'read',
+        model: articleModel.uid,
+        ability: defineAbility((can: any) => can('read', articleModel.uid, ['title', 'status'])),
+      });
+      const result: any = await helpers.sanitizeQuery(
+        { sort: 'status:asc' },
+        { subject: articleModel.uid }
+      );
+
+      expect(result.sort).toBe('status:asc');
     });
 
     it('removes a field the role cannot read without leaving a hole', async () => {
