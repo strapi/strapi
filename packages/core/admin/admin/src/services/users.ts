@@ -21,11 +21,17 @@ const usersService = adminApi
       /**
        * users
        */
-      createUser: builder.mutation<Users.Create.Response['data'], Users.Create.Request['body']>({
-        query: (body) => ({
+      createUser: builder.mutation<
+        Users.Create.Response['data'],
+        /** `reauthToken`: a step-up for `users.create`, when two-factor authentication asks the
+         * acting admin for one. */
+        Users.Create.Request['body'] & { reauthToken?: string }
+      >({
+        query: ({ reauthToken, ...body }) => ({
           url: '/admin/users',
           method: 'POST',
           data: body,
+          ...(reauthToken ? { config: { headers: { [REAUTH_HEADER]: reauthToken } } } : {}),
         }),
         transformResponse: (response: Users.Create.Response) => response.data,
         invalidatesTags: ['LicenseLimits', { type: 'User', id: 'LIST' }, 'HomepageKeyStatistics'],

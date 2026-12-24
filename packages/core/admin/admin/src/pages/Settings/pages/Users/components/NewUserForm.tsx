@@ -17,14 +17,18 @@ import * as yup from 'yup';
 import { Form, type FormHelpers } from '../../../../../components/Form';
 import { InputRenderer } from '../../../../../components/FormInputs/Renderer';
 import { PluginFormFields } from '../../../../../components/PluginFormFields';
+import { StepUpDialog } from '../../../../../components/StepUp/StepUpDialog';
 import { UnsavedChangesModal } from '../../../../../components/UnsavedChangesModal';
 import { useNotification } from '../../../../../features/Notifications';
 import { useStrapiApp } from '../../../../../features/StrapiApp';
 import { useAPIErrorHandler } from '../../../../../hooks/useAPIErrorHandler';
 import { useEnterprise } from '../../../../../hooks/useEnterprise';
+import { useMfaErrorMessage } from '../../../../../hooks/useMfaErrorMessage';
+import { useGetMfaStatusQuery } from '../../../../../services/mfa';
 import { useCreateUserMutation } from '../../../../../services/users';
 import { FormLayoutInputProps } from '../../../../../types/forms';
 import { isBaseQueryError } from '../../../../../utils/baseQuery';
+import { isMfaFeatureEnabled } from '../../../../../utils/mfaFeature';
 import { translatedErrors } from '../../../../../utils/translatedErrors';
 
 import { MagicLinkCE } from './MagicLinkCE';
@@ -50,6 +54,7 @@ const ModalForm = ({ onToggle }: ModalFormProps) => {
     _unstableFormatAPIError: formatAPIError,
     _unstableFormatValidationErrors: formatValidationErrors,
   } = useAPIErrorHandler();
+  const toMfaMessage = useMfaErrorMessage();
   const roleLayout = useEnterprise<FormLayout, FormLayout, FormLayout>(
     ROLE_LAYOUT,
     async () =>
@@ -92,15 +97,36 @@ const ModalForm = ({ onToggle }: ModalFormProps) => {
 
   const [createUser] = useCreateUserMutation();
 
+  // With two-factor authentication on, an admin who has a second factor, or no local password,
+  // steps up (`users.create`) before creating a user, as before a role change or a new invitation
+  // link. A 404 (the server's kill switch) leaves `mfaStatus` undefined: no step-up.
+  const mfaFeature = isMfaFeatureEnabled();
+  const { data: mfaStatus } = useGetMfaStatusQuery(undefined, { skip: !mfaFeature });
+  const needsStepUp =
+    mfaFeature && mfaStatus !== undefined && (mfaStatus.enabled || !mfaStatus.hasLocalPassword);
+  const [pendingInvite, setPendingInvite] = React.useState<{
+    body: InitialData;
+    setErrors: FormHelpers<InitialData>['setErrors'];
+  } | null>(null);
+
   const headerTitle = formatMessage({
     id: 'Settings.permissions.users.create',
     defaultMessage: 'Invite new user',
   });
 
-  const handleSubmit = async (body: InitialData, { setErrors }: FormHelpers<InitialData>) => {
+  /**
+   * Creates the user. Resolves a message when the request was refused for another reason than the
+   * form's fields, like `StepUpDialog`'s `onConfirm`; field errors go on the form.
+   */
+  const send = async (
+    body: InitialData,
+    setErrors: FormHelpers<InitialData>['setErrors'],
+    reauthToken?: string
+  ): Promise<string | undefined> => {
     const res = await createUser({
       ...body,
       roles: body.roles ?? [],
+      reauthToken,
     });
 
     if ('data' in res) {
@@ -112,16 +138,33 @@ const ModalForm = ({ onToggle }: ModalFormProps) => {
       // The user now exists, so what the form shows is saved and closing must not warn.
       setCreatedUserValues(body);
       goNext();
-    } else {
-      toggleNotification({
-        type: 'danger',
-        message: formatAPIError(res.error),
-      });
-
-      if (isBaseQueryError(res.error) && res.error.name === 'ValidationError') {
-        setErrors(formatValidationErrors(res.error));
-      }
+      return undefined;
     }
+
+    // Field errors go on the form, which the dialog would hide; anything else is retried in the
+    // dialog with a new step-up when there is one
+    const fieldErrors =
+      isBaseQueryError(res.error) && res.error.name === 'ValidationError'
+        ? formatValidationErrors(res.error)
+        : {};
+    if (Object.keys(fieldErrors).length > 0) {
+      setErrors(fieldErrors);
+      setPendingInvite(null);
+    } else if (reauthToken) {
+      return toMfaMessage(res.error);
+    }
+
+    toggleNotification({ type: 'danger', message: formatAPIError(res.error) });
+    return undefined;
+  };
+
+  const handleSubmit = async (body: InitialData, { setErrors }: FormHelpers<InitialData>) => {
+    if (needsStepUp) {
+      setPendingInvite({ body, setErrors });
+      return;
+    }
+
+    await send(body, setErrors);
   };
 
   const goNext = () => {
@@ -278,6 +321,34 @@ const ModalForm = ({ onToggle }: ModalFormProps) => {
             );
           }}
         </Form>
+        {needsStepUp && (
+          <StepUpDialog
+            open={pendingInvite !== null}
+            onClose={() => setPendingInvite(null)}
+            action="users.create"
+            variant="default"
+            iconTone="primary"
+            confirmLabel={formatMessage(STEPPER.create.buttonSubmitLabel)}
+            onConfirm={async (reauthToken) => {
+              if (!pendingInvite) {
+                return undefined;
+              }
+              const message = await send(pendingInvite.body, pendingInvite.setErrors, reauthToken);
+              if (!message) {
+                setPendingInvite(null);
+              }
+              return message;
+            }}
+          >
+            <Typography>
+              {formatMessage({
+                id: 'app.components.Users.ModalForm.stepUp',
+                defaultMessage:
+                  'The new user gets the roles you selected and, unless they sign in with SSO, an invitation link. Confirm it is you to invite them.',
+              })}
+            </Typography>
+          </StepUpDialog>
+        )}
       </Modal.Content>
     </UnsavedChangesModal>
   );
