@@ -31,8 +31,6 @@ const paragraphBlocks: Pick<BlocksStore, 'paragraph'> = {
         return;
       }
 
-      // We need to keep track of the initial position of the cursor
-      const anchorPathInitialPosition = editor.selection.anchor.path;
       /**
        * Split the nodes where the cursor is. This will create a new paragraph with the content
        * after the cursor, while retaining all the children, modifiers etc.
@@ -46,12 +44,12 @@ const paragraphBlocks: Pick<BlocksStore, 'paragraph'> = {
       // Check if the created node is empty (if there was no text after the cursor in the node)
       // This lets us know if we need to carry over the modifiers from the previous node
       const parentBlockEntry = Editor.above(editor, {
-        match: (node) => !Editor.isEditor(node) && node.type !== 'text',
+        match: (node) => !Editor.isEditor(node) && node.type !== 'text' && node.type !== 'link',
       });
       if (!parentBlockEntry) {
         return;
       }
-      const [, parentBlockPath] = parentBlockEntry;
+      const [fragmentedNode, parentBlockPath] = parentBlockEntry;
       const isNodeEnd = Editor.isEnd(editor, editor.selection.anchor, parentBlockPath);
 
       /**
@@ -61,14 +59,9 @@ const paragraphBlocks: Pick<BlocksStore, 'paragraph'> = {
        * Select the parent of the selection because we want the full block, not the leaf.
        * And copy its children to make sure we keep the modifiers.
        */
-      const [fragmentedNode] = Editor.parent(editor, editor.selection.anchor.path);
-      Transforms.removeNodes(editor);
+      Transforms.removeNodes(editor, { at: parentBlockPath });
 
-      // Check if after the current position there is another node
-      const hasNextNode = editor.children.length - anchorPathInitialPosition[0] > 1;
-
-      // Insert the new node at the right position.
-      // The next line after the editor selection if present or otherwise at the end of the editor.
+      // Insert the replacement paragraph at the same path where the fragmented block was removed.
       Transforms.insertNodes(
         editor,
         {
@@ -77,7 +70,7 @@ const paragraphBlocks: Pick<BlocksStore, 'paragraph'> = {
           children: (isNodeEnd ? [{ type: 'text', text: '' }] : fragmentedNode.children) as Text[],
         },
         {
-          at: hasNextNode ? [anchorPathInitialPosition[0] + 1] : [editor.children.length],
+          at: parentBlockPath,
         }
       );
 
@@ -86,7 +79,7 @@ const paragraphBlocks: Pick<BlocksStore, 'paragraph'> = {
        * Instead we manually move it to the start of the created node.
        * Make sure to we go to the start of the node and not the start of the leaf.
        */
-      Transforms.select(editor, editor.start([anchorPathInitialPosition[0] + 1]));
+      Transforms.select(editor, editor.start(parentBlockPath));
     },
   },
 };

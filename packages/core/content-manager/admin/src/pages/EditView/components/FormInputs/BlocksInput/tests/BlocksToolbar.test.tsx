@@ -120,7 +120,7 @@ const select = async (location: Location) => {
 const setup = (data: Descendant[] = defaultInitialValue) => {
   // Create a fresh instance of a Slate editor
   // so that we have no side effects due to the previous selection or children
-  baseEditor = createEditor();
+  baseEditor = imageBlocks.image.plugin!(linkBlocks.link.plugin!(createEditor()));
 
   return render(<BlocksToolbar />, {
     renderOptions: { wrapper: ({ children }) => <Wrapper initialValue={data}>{children}</Wrapper> },
@@ -868,5 +868,235 @@ describe('BlocksToolbar', () => {
 
     const linkButton = screen.getByLabelText(/link/i);
     expect(linkButton).toBeDisabled();
+  });
+
+  it('converts multiple selected paragraphs containing links into a bulleted list', async () => {
+    const { user } = setup([
+      {
+        type: 'paragraph',
+        children: [
+          { type: 'text', text: 'First ' },
+          {
+            type: 'link',
+            url: 'https://strapi.io',
+            rel: '',
+            target: '',
+            children: [{ type: 'text', text: 'link 1' }],
+          },
+          { type: 'text', text: '' },
+        ],
+      },
+      {
+        type: 'paragraph',
+        children: [
+          { type: 'text', text: 'Second ' },
+          {
+            type: 'link',
+            url: 'https://docs.strapi.io',
+            rel: '',
+            target: '',
+            children: [{ type: 'text', text: 'link 2' }],
+          },
+          { type: 'text', text: '' },
+        ],
+      },
+    ]);
+
+    await select({
+      anchor: { path: [0, 0], offset: 0 },
+      focus: { path: [1, 1, 0], offset: 6 },
+    });
+
+    const unorderedListButton = screen.getByLabelText(/bulleted list/i);
+    expect(unorderedListButton).toBeEnabled();
+
+    await user.click(unorderedListButton);
+
+    expect(baseEditor.children).toEqual([
+      {
+        type: 'list',
+        format: 'unordered',
+        children: [
+          {
+            type: 'list-item',
+            children: [
+              { type: 'text', text: 'First ' },
+              {
+                type: 'link',
+                url: 'https://strapi.io',
+                rel: '',
+                target: '',
+                children: [{ type: 'text', text: 'link 1' }],
+              },
+              { type: 'text', text: '' },
+            ],
+          },
+          {
+            type: 'list-item',
+            children: [
+              { type: 'text', text: 'Second ' },
+              {
+                type: 'link',
+                url: 'https://docs.strapi.io',
+                rel: '',
+                target: '',
+                children: [{ type: 'text', text: 'link 2' }],
+              },
+              { type: 'text', text: '' },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('should disable the list buttons when the selection includes an image', async () => {
+    setup([
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'First' }],
+      },
+      imageInitialValue[0],
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'Second' }],
+      },
+    ]);
+
+    await select({
+      anchor: { path: [0, 0], offset: 0 },
+      focus: { path: [2, 0], offset: 6 },
+    });
+
+    const unorderedListButton = screen.getByLabelText(/bulleted list/i);
+    const orderedListButton = screen.getByLabelText(/^numbered list/i);
+    expect(unorderedListButton).toBeDisabled();
+    expect(orderedListButton).toBeDisabled();
+
+    await select({
+      anchor: { path: [1, 0], offset: 0 },
+      focus: { path: [1, 0], offset: 0 },
+    });
+
+    expect(unorderedListButton).toBeDisabled();
+    expect(orderedListButton).toBeDisabled();
+  });
+
+  it('should keep the link button enabled when the selection starts inside a link within the same block', async () => {
+    setup([
+      {
+        type: 'paragraph',
+        children: [
+          { type: 'text', text: 'Visit ' },
+          {
+            type: 'link',
+            url: 'https://strapi.io',
+            rel: '',
+            target: '',
+            children: [{ type: 'text', text: 'Strapi' }],
+          },
+          { type: 'text', text: ' docs' },
+        ],
+      },
+    ]);
+
+    await select({
+      anchor: { path: [0, 1, 0], offset: 0 },
+      focus: { path: [0, 2], offset: 5 },
+    });
+
+    const linkButton = screen.getByLabelText(/link/i);
+    expect(linkButton).toBeEnabled();
+  });
+
+  it('toggles the list format when multiple items of a list are selected', async () => {
+    const { user } = setup([
+      {
+        type: 'list',
+        format: 'ordered',
+        children: [
+          {
+            type: 'list-item',
+            children: [{ type: 'text', text: 'Item 1' }],
+          },
+          {
+            type: 'list-item',
+            children: [{ type: 'text', text: 'Item 2' }],
+          },
+        ],
+      },
+    ]);
+
+    await select({
+      anchor: { path: [0, 0, 0], offset: 0 },
+      focus: { path: [0, 1, 0], offset: 6 },
+    });
+
+    const unorderedListButton = screen.getByLabelText(/bulleted list/i);
+    await user.click(unorderedListButton);
+
+    expect(baseEditor.children).toEqual([
+      {
+        type: 'list',
+        format: 'unordered',
+        children: [
+          {
+            type: 'list-item',
+            children: [{ type: 'text', text: 'Item 1' }],
+          },
+          {
+            type: 'list-item',
+            children: [{ type: 'text', text: 'Item 2' }],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('preserves image blocks when picking a list option from the blocks dropdown over a selection containing an image', async () => {
+    const { user } = setup([
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'First' }],
+      },
+      imageInitialValue[0],
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'Second' }],
+      },
+    ]);
+
+    await select({
+      anchor: { path: [0, 0], offset: 0 },
+      focus: { path: [2, 0], offset: 6 },
+    });
+
+    const blocksDropdown = screen.getByRole('combobox', { name: /Select a block/i });
+    await user.click(blocksDropdown);
+    await user.click(screen.getByRole('option', { name: 'Bulleted list' }));
+
+    expect(baseEditor.children).toEqual([
+      {
+        type: 'list',
+        format: 'unordered',
+        children: [
+          {
+            type: 'list-item',
+            children: [{ type: 'text', text: 'First' }],
+          },
+        ],
+      },
+      imageInitialValue[0],
+      {
+        type: 'list',
+        format: 'unordered',
+        children: [
+          {
+            type: 'list-item',
+            children: [{ type: 'text', text: 'Second' }],
+          },
+        ],
+      },
+    ]);
   });
 });
