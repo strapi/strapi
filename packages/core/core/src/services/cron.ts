@@ -1,8 +1,7 @@
-import { Job, Spec } from 'node-schedule';
+import { Job, type Spec } from 'node-schedule';
 import { isFunction } from 'lodash/fp';
 import type { Core } from '@strapi/types';
 import { isPrimary } from './cluster';
-
 
 interface JobSpec {
   job: Job;
@@ -81,10 +80,7 @@ const createCronService = () => {
     },
 
     start() {
-      if (!isPrimary()) {
-        strapi.log.info(
-          '[cron] Worker process — cron jobs disabled on non-primary instances'
-        );
+      if (running || !isPrimary()) {
         return this;
       }
       running = true;
