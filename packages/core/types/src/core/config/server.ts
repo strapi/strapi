@@ -78,6 +78,7 @@ export interface Server {
   absoluteUrl?: string;
   proxy?: boolean | Proxy;
   globalProxy?: string;
+  cluster?: { enabled?: boolean; workers?: number };
   cron?: Cron;
   dirs?: Dirs;
   logger?: Logger;
