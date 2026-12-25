@@ -18,8 +18,7 @@ import createStrapiFs from './services/fs';
 import createEventHub from './services/event-hub';
 import { createServer } from './services/server';
 import { createReloader } from './services/reloader';
-import { createClusterService, isPrimary } from './services/cluster';
-
+import { createClusterService } from './services/cluster';
 
 import { providers } from './providers';
 import createEntityService from './services/entity-service';
@@ -249,7 +248,9 @@ class Strapi extends Container implements Core.Strapi {
         await this.load();
       }
 
-      await this.listen();
+      if (!this.get('cluster').start()) {
+        await this.listen();
+      }
 
       return this;
     } catch (error) {
@@ -301,7 +302,7 @@ class Strapi extends Container implements Core.Strapi {
         );
       })
       .add('reload', () => createReloader(this))
-      this.add('cluster', () => createClusterService(this));
+      .add('cluster', () => createClusterService(this))
       .add('content-source-maps', () => createContentSourceMapsService(this));
   }
 
@@ -537,6 +538,7 @@ class Strapi extends Container implements Core.Strapi {
 
   async destroy() {
     this.log.info('Shutting down Strapi');
+    await this.get('cluster').destroy();
     await this.runPluginsLifecycles(utils.LIFECYCLES.DESTROY);
 
     for (const provider of providers) {
