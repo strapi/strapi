@@ -419,5 +419,8 @@
   "components.DynamicZone.add-item-below": "Add component below",
   "search.placeholder": "Search",
   "containers.SettingPage.edit-settings.modal-form.mainField.hint": "Set the displayed field",
-  "containers.ListSettingsView.modal-form.size": "Size"
+  "containers.ListSettingsView.modal-form.size": "Size",
+  "bulk-publish.column.name": "name",
+  "bulk-publish.column.status": "status",
+  "bulk-publish.column.publication-status": "Publication status"
 }
