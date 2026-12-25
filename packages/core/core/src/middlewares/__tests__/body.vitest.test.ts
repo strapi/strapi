@@ -6,6 +6,7 @@ import type { Core } from '@strapi/types';
 
 import createKoaApp from '../../services/server/koa';
 import { body, DEFAULT_MAX_FILE_SIZE } from '../body';
+import { getMultipartFileName } from '../../utils/multipart-filename';
 
 const strapi = { plugin: () => undefined } as unknown as Core.Strapi;
 
@@ -124,6 +125,41 @@ describe('Body middleware', () => {
     expect(receivers).toHaveLength(1);
     expect(receivers[0]).toHaveProperty('parse', expect.any(Function));
     expect(receivers[0]).toHaveProperty('openedFiles');
+  });
+
+  test('reads filenames with the linear parser in the formidable that koa-body runs', () => {
+    createApp();
+
+    const requireFromKoaBody = createRequire(require.resolve('koa-body'));
+    const formidable = requireFromKoaBody('formidable');
+
+    expect(formidable.IncomingForm.prototype._getFileName).toBe(getMultipartFileName);
+  });
+
+  test('reads the filename of a part with a long Content-Disposition header quickly', async () => {
+    const app = createApp();
+    const boundary = 'strapi-boundary';
+    const disposition = `form-data; name="files"; ${'filename="report.pdf '.repeat(16000)}`;
+    const payload = [
+      `--${boundary}`,
+      `Content-Disposition: ${disposition}`,
+      'Content-Type: text/plain',
+      '',
+      'a',
+      `--${boundary}--`,
+      '',
+    ].join('\r\n');
+
+    const start = performance.now();
+    const res = await request(app.callback())
+      .post('/upload')
+      .set('Content-Type', `multipart/form-data; boundary=${boundary}`)
+      .send(payload);
+    const elapsed = performance.now() - start;
+
+    // about 2 s with a filename reader that is quadratic in the header length, under 50 ms without
+    expect(res.status).toBe(200);
+    expect(elapsed).toBeLessThan(1000);
   });
 
   test('passes through a multipart request without files', async () => {
