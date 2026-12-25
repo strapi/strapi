@@ -24,9 +24,9 @@ const defaultConfig = {
     port: Number(process.env.PORT) || 1337,
     proxy: false,
     cluster: {
-            enabled: false,
-            workers: 0,  // 0 = use os.cpus().length automatically
-              },
+      enabled: false,
+      workers: 0, // Automatic: available parallelism minus one, with at least one worker.
+    },
     cron: { enabled: false },
     admin: { autoOpen: false },
     dirs: { public: './public' },
