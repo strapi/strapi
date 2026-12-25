@@ -384,4 +384,64 @@ describe('Paragraph', () => {
       },
     ]);
   });
+
+  it('preserves the link and trailing text when pressing enter inside a link in a heading', () => {
+    const baseEditor = withStrapiSchema(linkBlocks.link.plugin!(createEditor()));
+    baseEditor.children = [
+      {
+        type: 'heading',
+        level: 1,
+        children: [
+          { type: 'text', text: '' },
+          {
+            type: 'link',
+            url: 'https://strapi.io',
+            rel: '',
+            target: '',
+            children: [{ type: 'text', text: 'StrapiDocs' }],
+          },
+          { type: 'text', text: ' after' },
+        ],
+      },
+    ];
+
+    Transforms.select(baseEditor, {
+      anchor: { path: [0, 1, 0], offset: 6 },
+      focus: { path: [0, 1, 0], offset: 6 },
+    });
+
+    paragraphBlocks.paragraph.handleEnterKey!(baseEditor);
+
+    expect(baseEditor.children).toEqual([
+      {
+        type: 'heading',
+        level: 1,
+        children: [
+          { type: 'text', text: '' },
+          {
+            type: 'link',
+            url: 'https://strapi.io',
+            rel: '',
+            target: '',
+            children: [{ type: 'text', text: 'Strapi' }],
+          },
+          { type: 'text', text: '' },
+        ],
+      },
+      {
+        type: 'paragraph',
+        children: [
+          { type: 'text', text: '' },
+          {
+            type: 'link',
+            url: 'https://strapi.io',
+            rel: '',
+            target: '',
+            children: [{ type: 'text', text: 'Docs' }],
+          },
+          { type: 'text', text: ' after' },
+        ],
+      },
+    ]);
+  });
 });

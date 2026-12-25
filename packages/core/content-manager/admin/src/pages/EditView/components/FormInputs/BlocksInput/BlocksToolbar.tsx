@@ -23,6 +23,7 @@ import { EditorToolbarObserver, type ObservedComponent } from '../../EditorToolb
 
 import { insertLink } from './Blocks/Link';
 import { type BlocksStore, type SelectorBlock, useBlocksEditorContext } from './BlocksEditor';
+import { unhangRange } from './utils/conversions';
 import { type Block, getEntries, getKeys } from './utils/types';
 
 const ToolbarWrapper = styled<FlexComponent>(Flex)`
@@ -215,7 +216,7 @@ const BlocksDropdown = () => {
 
     // If selection is already a list block, toggle its format
     const currentListEntry = Editor.above(editor, {
-      at: editor.selection ? Editor.unhangRange(editor, editor.selection) : undefined,
+      at: editor.selection ? unhangRange(editor, editor.selection) : undefined,
       match: (node) => !Editor.isEditor(node) && node.type === 'list',
     });
 
@@ -409,7 +410,7 @@ const ListButton = ({ block, format, location = 'toolbar' }: ListButtonProps) =>
       return false;
     }
 
-    const targetRange = Editor.unhangRange(editor, editor.selection);
+    const targetRange = unhangRange(editor, editor.selection);
     const [unconvertibleBlock] = Editor.nodes(editor, {
       at: targetRange,
       match: (node) =>
@@ -425,7 +426,7 @@ const ListButton = ({ block, format, location = 'toolbar' }: ListButtonProps) =>
     let currentListEntry;
     if (editor.selection) {
       currentListEntry = Editor.above(editor, {
-        at: Editor.unhangRange(editor, editor.selection),
+        at: unhangRange(editor, editor.selection),
         match: (node) => !Editor.isEditor(node) && node.type === 'list',
       });
     } else {
@@ -501,7 +502,7 @@ const LinkButton = ({
 
     const [match] = Array.from(
       Editor.nodes(editor, {
-        at: Editor.unhangRange(editor, selection),
+        at: unhangRange(editor, selection),
         match: (node) => SlateElement.isElement(node) && node.type === 'link',
       })
     );

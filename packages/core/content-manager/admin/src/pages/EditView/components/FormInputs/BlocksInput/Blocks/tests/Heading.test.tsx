@@ -185,4 +185,37 @@ describe('Heading', () => {
       },
     ]);
   });
+
+  it('does not convert the next block when a mid-line selection ends at offset 0 of the next block', () => {
+    const baseEditor = createEditor();
+    baseEditor.children = [
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'First' }],
+      },
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'Second' }],
+      },
+    ];
+
+    Transforms.select(baseEditor, {
+      anchor: { path: [0, 0], offset: 2 },
+      focus: { path: [1, 0], offset: 0 },
+    });
+
+    headingBlocks['heading-one'].handleConvert!(baseEditor);
+
+    expect(baseEditor.children).toEqual([
+      {
+        type: 'heading',
+        level: 1,
+        children: [{ type: 'text', text: 'First' }],
+      },
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'Second' }],
+      },
+    ]);
+  });
 });

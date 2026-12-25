@@ -1989,4 +1989,114 @@ describe('List', () => {
       },
     ]);
   });
+
+  it('does not convert the next block when a mid-line selection ends at offset 0 of the next block', () => {
+    const baseEditor = withStrapiSchema(createEditor());
+    baseEditor.children = [
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'First line' }],
+      },
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'Second line' }],
+      },
+    ];
+
+    Transforms.select(baseEditor, {
+      anchor: { path: [0, 0], offset: 5 },
+      focus: { path: [1, 0], offset: 0 },
+    });
+
+    listBlocks['list-unordered'].handleConvert!(baseEditor);
+
+    expect(baseEditor.children).toEqual([
+      {
+        type: 'list',
+        format: 'unordered',
+        children: [
+          {
+            type: 'list-item',
+            children: [{ type: 'text', text: 'First line' }],
+          },
+        ],
+      },
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'Second line' }],
+      },
+    ]);
+  });
+
+  it('lifts an empty nested list item only one level when converting to a list', () => {
+    const baseEditor = withStrapiSchema(createEditor());
+    baseEditor.children = [
+      {
+        type: 'list',
+        format: 'unordered',
+        children: [
+          {
+            type: 'list-item',
+            children: [{ type: 'text', text: 'Parent' }],
+          },
+          {
+            type: 'list',
+            format: 'unordered',
+            indentLevel: 1,
+            children: [
+              {
+                type: 'list-item',
+                children: [{ type: 'text', text: 'Child A' }],
+              },
+              {
+                type: 'list-item',
+                children: [{ type: 'text', text: '' }],
+              },
+            ],
+          },
+        ],
+      },
+    ];
+
+    Transforms.select(baseEditor, {
+      anchor: { path: [0, 1, 1, 0], offset: 0 },
+      focus: { path: [0, 1, 1, 0], offset: 0 },
+    });
+
+    listBlocks['list-unordered'].handleConvert!(baseEditor);
+
+    expect(baseEditor.children).toEqual([
+      {
+        type: 'list',
+        format: 'unordered',
+        children: [
+          {
+            type: 'list-item',
+            children: [{ type: 'text', text: 'Parent' }],
+          },
+          {
+            type: 'list',
+            format: 'unordered',
+            indentLevel: 1,
+            children: [
+              {
+                type: 'list-item',
+                children: [{ type: 'text', text: 'Child A' }],
+              },
+            ],
+          },
+          {
+            type: 'list',
+            format: 'unordered',
+            children: [
+              {
+                type: 'list-item',
+                children: [{ type: 'text', text: '' }],
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
 });

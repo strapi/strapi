@@ -1008,4 +1008,95 @@ describe('BlocksToolbar', () => {
     const linkButton = screen.getByLabelText(/link/i);
     expect(linkButton).toBeEnabled();
   });
+
+  it('toggles the list format when multiple items of a list are selected', async () => {
+    const { user } = setup([
+      {
+        type: 'list',
+        format: 'ordered',
+        children: [
+          {
+            type: 'list-item',
+            children: [{ type: 'text', text: 'Item 1' }],
+          },
+          {
+            type: 'list-item',
+            children: [{ type: 'text', text: 'Item 2' }],
+          },
+        ],
+      },
+    ]);
+
+    await select({
+      anchor: { path: [0, 0, 0], offset: 0 },
+      focus: { path: [0, 1, 0], offset: 6 },
+    });
+
+    const unorderedListButton = screen.getByLabelText(/bulleted list/i);
+    await user.click(unorderedListButton);
+
+    expect(baseEditor.children).toEqual([
+      {
+        type: 'list',
+        format: 'unordered',
+        children: [
+          {
+            type: 'list-item',
+            children: [{ type: 'text', text: 'Item 1' }],
+          },
+          {
+            type: 'list-item',
+            children: [{ type: 'text', text: 'Item 2' }],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('preserves image blocks when picking a list option from the blocks dropdown over a selection containing an image', async () => {
+    const { user } = setup([
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'First' }],
+      },
+      imageInitialValue[0],
+      {
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'Second' }],
+      },
+    ]);
+
+    await select({
+      anchor: { path: [0, 0], offset: 0 },
+      focus: { path: [2, 0], offset: 6 },
+    });
+
+    const blocksDropdown = screen.getByRole('combobox', { name: /Select a block/i });
+    await user.click(blocksDropdown);
+    await user.click(screen.getByRole('option', { name: 'Bulleted list' }));
+
+    expect(baseEditor.children).toEqual([
+      {
+        type: 'list',
+        format: 'unordered',
+        children: [
+          {
+            type: 'list-item',
+            children: [{ type: 'text', text: 'First' }],
+          },
+        ],
+      },
+      imageInitialValue[0],
+      {
+        type: 'list',
+        format: 'unordered',
+        children: [
+          {
+            type: 'list-item',
+            children: [{ type: 'text', text: 'Second' }],
+          },
+        ],
+      },
+    ]);
+  });
 });
