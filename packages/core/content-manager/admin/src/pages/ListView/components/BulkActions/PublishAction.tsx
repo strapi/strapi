@@ -217,9 +217,21 @@ type BulkPublishTableHeader = Omit<InjectableBulkPublishHeader, 'label'> & { lab
 
 const TABLE_HEADERS = [
   { name: 'documentId', label: 'documentId' },
-  { name: 'name', label: 'name' },
-  { name: 'status', label: 'status' },
-  { name: 'publicationStatus', label: 'Publication status' },
+  {
+    name: 'name',
+    label: { id: getTranslation('bulk-publish.column.name'), defaultMessage: 'name' },
+  },
+  {
+    name: 'status',
+    label: { id: getTranslation('bulk-publish.column.status'), defaultMessage: 'status' },
+  },
+  {
+    name: 'publicationStatus',
+    label: {
+      id: getTranslation('bulk-publish.column.publication-status'),
+      defaultMessage: 'Publication status',
+    },
+  },
 ] satisfies InjectableBulkPublishHeader[];
 
 /**
