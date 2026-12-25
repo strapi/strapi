@@ -146,6 +146,33 @@ export const MediaLibraryInput = ({
   // Bound to the form, not to this input: a component collapsed mid-upload
   // unmounts the field, and the file must still land on the entry.
   const attachUploadedFile = (file: File) => {
+    /**
+     * The client-side filter runs on the browser's guess at the MIME, which
+     * can be wrong (an Ogg Theora video arrives as `audio/ogg`). The stored
+     * MIME is the final word: a file the field does not accept stays in the
+     * library and off the field, as the URL upload path already does.
+     */
+    if (!isMediaTypeAllowed(allowedTypes, file.mime)) {
+      toggleNotification({
+        type: 'warning',
+        timeout: 4000,
+        message: formatMessage(
+          {
+            id: getTranslationKey('content-manager.input.notification.not-attached'),
+            defaultMessage:
+              '{fileNames} {count, plural, one {was} other {were}} added to the Media Library, but this field only accepts {fileTypes}.',
+          },
+          {
+            fileNames: file.name,
+            count: 1,
+            fileTypes: (allowedTypes ?? []).join(','),
+          }
+        ),
+      });
+
+      return;
+    }
+
     const writes = unrenderedWrites.get(getValues) ?? new Map();
     unrenderedWrites.set(getValues, writes);
 
