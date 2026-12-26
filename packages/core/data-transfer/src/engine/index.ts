@@ -913,9 +913,8 @@ class TransferEngine<
         }
       }
 
-      // Providers bootstrapped before the failure may still hold resources: the local providers
-      // disable database lifecycles on bootstrap and only re-enable them on close, so skipping this
-      // would leave a programmatic caller's Strapi instance with lifecycles permanently off.
+      // Providers bootstrapped before the failure may still hold resources: the local destination
+      // opens a database transaction on bootstrap and only ends it on close.
       if (streamDepsLoaded) {
         await this.#closeAfterError();
       }

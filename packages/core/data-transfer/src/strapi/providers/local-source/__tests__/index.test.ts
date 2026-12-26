@@ -86,6 +86,21 @@ describe('Local Strapi Source Provider', () => {
         );
       }
     });
+
+    test('does not disable the database lifecycles, since it only reads', async () => {
+      const enable = jest.fn();
+      const disable = jest.fn();
+      const provider = createLocalStrapiSourceProvider({
+        getStrapi: getStrapiFactory({ db: { lifecycles: { enable, disable } } }),
+        autoDestroy: false,
+      });
+
+      await provider.bootstrap();
+      await provider.close();
+
+      expect(disable).not.toHaveBeenCalled();
+      expect(enable).not.toHaveBeenCalled();
+    });
   });
 
   describe('Close', () => {

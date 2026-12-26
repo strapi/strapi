@@ -1,4 +1,5 @@
 import { strict as assert } from 'assert';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 import * as subscriberUtils from './subscribers';
 
@@ -23,6 +24,11 @@ export interface LifecycleProvider {
   createEvent(action: Action, uid: string, properties: Properties, state: State): Event;
   disable(): void;
   enable(): void;
+  /**
+   * Runs `cb` with lifecycles disabled for the database calls made in its async context only.
+   * Calls made elsewhere at the same time still run them, unlike with `disable()`.
+   */
+  runDisabled<T>(cb: () => T): T;
 }
 
 export const createLifecyclesProvider = (db: Database): LifecycleProvider => {
@@ -32,6 +38,9 @@ export const createLifecyclesProvider = (db: Database): LifecycleProvider => {
   ];
 
   let isLifecycleHooksDisabled = false;
+  const disabledContext = new AsyncLocalStorage<true>();
+
+  const isDisabled = () => isLifecycleHooksDisabled || disabledContext.getStore() === true;
 
   return {
     subscribe(subscriber) {
@@ -63,6 +72,10 @@ export const createLifecyclesProvider = (db: Database): LifecycleProvider => {
       isLifecycleHooksDisabled = false;
     },
 
+    runDisabled(cb) {
+      return disabledContext.run(true, cb);
+    },
+
     /**
      * Whether running `action` on `uid` would reach anyone: a lifecycle declared on the model, a
      * subscriber registered for that model or for every model, or a subscriber function. The
@@ -70,7 +83,7 @@ export const createLifecyclesProvider = (db: Database): LifecycleProvider => {
      * is about to happen and observes nothing.
      */
     hasSubscribers(action, uid) {
-      if (isLifecycleHooksDisabled) {
+      if (isDisabled()) {
         return false;
       }
 
@@ -111,7 +124,7 @@ export const createLifecyclesProvider = (db: Database): LifecycleProvider => {
      * @param {Map<any, any>} states
      */
     async run(action, uid, properties, states = new Map()) {
-      if (isLifecycleHooksDisabled) return states;
+      if (isDisabled()) return states;
       for (let i = 0; i < subscribers.length; i += 1) {
         const subscriber = subscribers[i];
         if (typeof subscriber === 'function') {
