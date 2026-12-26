@@ -86,6 +86,14 @@ const ConfigurationProvider = ({
     isLoading,
   } = useInitQuery();
 
+  // Only block the first load. Showing the loader again when a refetch fails unmounts the
+  // children; their remount re-subscribes to `init`, which refetches a failed query at once,
+  // looping requests and error toasts while the server is unreachable.
+  const initSettledRef = React.useRef(false);
+  if (!isLoading) {
+    initSettledRef.current = true;
+  }
+
   React.useEffect(() => {
     if (error) {
       toggleNotification({
@@ -150,7 +158,7 @@ const ConfigurationProvider = ({
     [formatAPIError, formatMessage, toggleNotification, trackUsage, updateProjectSettingsMutation]
   );
 
-  if (isLoading) {
+  if (isLoading && !initSettledRef.current) {
     return <Page.Loading />;
   }
 
