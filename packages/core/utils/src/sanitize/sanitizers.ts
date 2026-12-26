@@ -4,12 +4,14 @@ import { pipe as pipeAsync } from '../async';
 import { curry } from '../curry';
 import traverseEntity from '../traverse-entity';
 import { isScalarAttribute, constants } from '../content-types';
+import { RAW_DATABASE_QUERY_KEYS } from '../content-api-constants';
 
 import {
   traverseQueryFilters,
   traverseQuerySort,
   traverseQueryPopulate,
   traverseQueryFields,
+  isOperatorMapSchema,
 } from '../traverse';
 
 import {
@@ -64,12 +66,12 @@ const defaultSanitizeFilters = curry((ctx: Context, filters: unknown) => {
 
   return pipeAsync(
     // Remove keys that are not attributes or valid operators
-    traverseQueryFilters(({ key, attribute }, { remove }) => {
+    traverseQueryFilters(({ key, attribute, schema }, { remove }) => {
       const isAttribute = !!attribute;
 
       // ID is not an attribute per se, so we need to make
       // an extra check to ensure we're not checking it
-      if ([ID_ATTRIBUTE, DOC_ID_ATTRIBUTE].includes(key)) {
+      if ([ID_ATTRIBUTE, DOC_ID_ATTRIBUTE].includes(key) && !isOperatorMapSchema(schema)) {
         return;
       }
 
@@ -188,31 +190,41 @@ const defaultSanitizePopulate = curry((ctx: Context, populate: unknown) => {
 
   return pipeAsync(
     traverseQueryPopulate(expandWildcardPopulate, ctx),
-    traverseQueryPopulate(async ({ key, value, schema, attribute, getModel, path }, { set }) => {
-      if (attribute) {
-        return;
-      }
+    traverseQueryPopulate(
+      async ({ key, value, schema, attribute, getModel, path }, { set, remove }) => {
+        if (attribute) {
+          return;
+        }
 
-      const parent = { key, path, schema, attribute } satisfies Parent;
+        // Same rule as the root of the query: a nested populate is often passed to the database
+        // as is when a caller spreads the sanitized query into `strapi.db.query`.
+        if ((RAW_DATABASE_QUERY_KEYS as readonly string[]).includes(key)) {
+          remove(key);
+          return;
+        }
 
-      if (key === 'sort') {
-        set(key, await defaultSanitizeSort({ schema, getModel, parent }, value));
-      }
+        const parent = { key, path, schema, attribute } satisfies Parent;
 
-      if (key === 'filters') {
-        set(key, await defaultSanitizeFilters({ schema, getModel, parent }, value));
-      }
+        if (key === 'sort') {
+          set(key, await defaultSanitizeSort({ schema, getModel, parent }, value));
+        }
 
-      if (key === 'fields') {
-        set(key, await defaultSanitizeFields({ schema, getModel, parent }, value));
-      }
+        if (key === 'filters') {
+          set(key, await defaultSanitizeFilters({ schema, getModel, parent }, value));
+        }
 
-      // A nested `populate` is not sanitized here. The populate traversal walks into it with
-      // each visitor of this pipeline (the `isPopulateKeyword` handler in
-      // traverse/query-populate.ts), also when the schema has an attribute named `populate`, so
-      // sanitizing it here as well walked every nested level twice, and the work doubled with
-      // each level of nesting.
-    }, ctx),
+        if (key === 'fields') {
+          set(key, await defaultSanitizeFields({ schema, getModel, parent }, value));
+        }
+
+        // A nested `populate` is not sanitized here. The populate traversal walks into it with
+        // each visitor of this pipeline (the `isPopulateKeyword` handler in
+        // traverse/query-populate.ts), also when the schema has an attribute named `populate`, so
+        // sanitizing it here as well walked every nested level twice, and the work doubled with
+        // each level of nesting.
+      },
+      ctx
+    ),
     // Remove private fields
     traverseQueryPopulate(removePrivate, ctx)
   )(populate);

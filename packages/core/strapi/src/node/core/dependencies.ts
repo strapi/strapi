@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import semver, { SemVer } from 'semver';
+import { normalizeXRanges } from '@strapi/utils';
 import resolveFrom from 'resolve-from';
 import execa, { CommonOptions, ExecaReturnValue } from 'execa';
 import readPkgUp, { PackageJson } from 'read-pkg-up';
@@ -147,6 +148,21 @@ const reportMissingAdminPeerDeps = (logger: Logger, missing: AdminPeerDep[]) => 
   );
 };
 
+const tryMinVersion = (range: string): SemVer | null => {
+  try {
+    return semver.minVersion(range);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The lowest version a declared range allows, or null when the declared value is not a range.
+ * Ranges that semver 7.8 rejects but earlier versions accepted, such as `18.x.0`, are read as before.
+ */
+const getMinDeclaredVersion = (range: string): SemVer | null =>
+  tryMinVersion(range) ?? tryMinVersion(normalizeXRanges(range));
+
 /**
  * Validates declared admin peer dependencies (versions and node_modules presence).
  */
@@ -163,13 +179,7 @@ const validateDeclaredAdminPeerDeps = async (cwd: string, logger: Logger) => {
   const errors: string[] = [];
 
   for (const dep of declared) {
-    let minDeclaredVersion: SemVer | null = null;
-
-    try {
-      minDeclaredVersion = semver.minVersion(dep.declaredVersion);
-    } catch {
-      // Intentional fall-through (variable will be left as null, throwing below)
-    }
+    const minDeclaredVersion = getMinDeclaredVersion(dep.declaredVersion);
 
     if (!minDeclaredVersion) {
       errors.push(

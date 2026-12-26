@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 
 import readPkgUp from 'read-pkg-up';
 
@@ -9,8 +10,12 @@ import {
   ADMIN_VITE_DEDUPE_ONLY_MODULES,
   ADMIN_VITE_SINGLETON_MODULES,
 } from '../admin-vite-alias-modules';
-import { buildAdminViteResolveAliases, getSubpathEntries } from '../admin-vite-aliases';
-import { getModulePath, getModulePathFrom } from '../resolve-module';
+import {
+  buildAdminViteResolveAliases,
+  getStrapiAdminEntries,
+  getSubpathEntries,
+} from '../admin-vite-aliases';
+import { getModulePath, getModulePathFrom, getPackageDir } from '../resolve-module';
 
 /** CJS/UMD deps on optimizeDeps.include must stay aliased for pnpm (#27014). */
 const PNPM_OPTIMIZE_ALIAS_MODULES = ['invariant', 'prismjs', 'lodash'] as const;
@@ -21,6 +26,16 @@ const PNPM_OPTIMIZE_ALIAS_MODULES = ['invariant', 'prismjs', 'lodash'] as const;
  * the Content Manager mounts against a second, empty context (#22392, #22792).
  */
 const DND_SINGLETON_MODULES = ['react-dnd', 'react-dnd-html5-backend'] as const;
+
+/**
+ * react-query keeps its QueryClient on a module-scope context. @strapi/admin mounts the only
+ * QueryClientProvider, while @strapi/content-manager, @strapi/content-releases,
+ * @strapi/content-type-builder, @strapi/email, @strapi/upload, @strapi/plugin-i18n and
+ * @strapi/plugin-users-permissions each declare react-query themselves — so it must be deduped
+ * rather than left to npm hoisting, or the Media Library mounts against an empty context
+ * (#23758, #24865).
+ */
+const QUERY_SINGLETON_MODULES = ['react-query'] as const;
 
 /**
  * resolve.dedupe forces resolution from the app root, so only packages the app itself declares
@@ -47,6 +62,16 @@ describe('ADMIN_VITE_ALIAS_MODULES contract', () => {
     for (const mod of DND_SINGLETON_MODULES) {
       expect(ADMIN_VITE_DEDUPE_MODULES).toContain(mod);
     }
+  });
+
+  it('dedupes react-query so the admin QueryClientProvider and upload share one context (#23758)', () => {
+    for (const mod of QUERY_SINGLETON_MODULES) {
+      expect(ADMIN_VITE_DEDUPE_MODULES).toContain(mod);
+    }
+  });
+
+  it('pins react-query alongside other @strapi/admin dependency versions', () => {
+    expect(ADMIN_PINNED_ALIAS_MODULES).toContain('react-query');
   });
 });
 
@@ -144,6 +169,36 @@ describe('buildAdminViteResolveAliases', () => {
     const pkg = readPkgUp.sync({ cwd: alias[mod] });
 
     expect(pkg?.packageJson?.name).toBe(mod);
+  });
+});
+
+/**
+ * npm installs a second @strapi/admin when a plugin's peer range accepts a newer version than the
+ * one @strapi/strapi pins. The admin contexts then differ between plugins and the app (#27933).
+ */
+describe('@strapi/admin aliases (#27933)', () => {
+  it('points the browser entries at the copy @strapi/strapi resolves', () => {
+    const alias = buildAdminViteResolveAliases();
+    const root = getPackageDir('@strapi/admin');
+
+    expect(alias['@strapi/admin/strapi-admin']).toBe(path.join(root, 'dist/admin/index.mjs'));
+    expect(alias['@strapi/admin/strapi-admin/ee']).toBe(path.join(root, 'dist/admin/ee.mjs'));
+  });
+
+  it('gives no key to the package itself or to its server entries', () => {
+    const alias = buildAdminViteResolveAliases();
+
+    expect(alias).not.toHaveProperty('@strapi/admin');
+    expect(alias).not.toHaveProperty('@strapi/admin/strapi-server');
+  });
+
+  it('puts each subpath key ahead of the key that is a prefix of it', () => {
+    const keys = Object.keys(buildAdminViteResolveAliases());
+
+    expect(getStrapiAdminEntries().length).toBeGreaterThan(1);
+    expect(keys.indexOf('@strapi/admin/strapi-admin/ee')).toBeLessThan(
+      keys.indexOf('@strapi/admin/strapi-admin')
+    );
   });
 });
 

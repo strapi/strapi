@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 import type { Core } from '@strapi/types';
 
-import registerAllRoutes from '../register-routes';
+import registerAllRoutes, { toPluginRouter } from '../register-routes';
 
 vi.mock('../openapi', () => ({
   registerOpenAPIRoute: vi.fn(),
@@ -73,20 +73,23 @@ describe('registerPluginRoutes', () => {
       expect(second.config?.auth).toEqual({ scope: ['plugin::my-plugin.controller.findOne'] });
     });
 
-    test('passes the same route array to applyExtraParamsToRoutes and server.routes', () => {
-      const { serverRoutes, applyExtraParamsToRoutes, first, second } = setup();
+    test('registers the same route objects as one admin router', () => {
+      const { serverRoutes, first, second } = setup();
 
-      expect(applyExtraParamsToRoutes).toHaveBeenCalledTimes(1);
       expect(serverRoutes).toHaveBeenCalledTimes(1);
 
-      const [extraParamsRoutes] = applyExtraParamsToRoutes.mock.calls[0];
       const [router] = serverRoutes.mock.calls[0];
 
-      expect(router.routes).toBe(extraParamsRoutes);
       expect(router.routes[0]).toBe(first);
       expect(router.routes[1]).toBe(second);
       expect(router.type).toBe('admin');
       expect(router.prefix).toBe('/my-plugin');
+    });
+
+    test('does not merge content API extra params into the admin routes', () => {
+      const { applyExtraParamsToRoutes } = setup();
+
+      expect(applyExtraParamsToRoutes).not.toHaveBeenCalled();
     });
   });
 
@@ -147,14 +150,132 @@ describe('registerPluginRoutes', () => {
     });
 
     test('registers each instantiated router and its routes', () => {
-      const { serverRoutes, applyExtraParamsToRoutes, declared, built } = setup();
+      const { serverRoutes, declared, built } = setup();
 
       expect(serverRoutes.mock.calls.map(([router]) => router)).toEqual([declared, built]);
       expect(serverRoutes.mock.calls[0][0]).toBe(declared);
       expect(serverRoutes.mock.calls[1][0]).toBe(built);
-      expect(applyExtraParamsToRoutes.mock.calls[0][0]).toBe(declared.routes);
-      expect(applyExtraParamsToRoutes.mock.calls[1][0]).toBe(built.routes);
     });
+
+    test('merges content API extra params into content-api routers only', () => {
+      const { applyExtraParamsToRoutes, declared } = setup();
+
+      expect(applyExtraParamsToRoutes).toHaveBeenCalledTimes(1);
+      expect(applyExtraParamsToRoutes.mock.calls[0][0]).toBe(declared.routes);
+    });
+  });
+
+  describe('record entry that is an array of routes', () => {
+    test('registers it as an admin router with the plugin prefix', () => {
+      const route = createRoute('controller.find');
+      const entry = [route];
+      const plugin: Module = { routes: { admin: entry } };
+      const { strapi, serverRoutes, applyExtraParamsToRoutes } = createStrapi({
+        plugins: { 'my-plugin': plugin },
+      });
+
+      registerAllRoutes(strapi);
+
+      expect(serverRoutes).toHaveBeenCalledTimes(1);
+      expect(serverRoutes.mock.calls[0][0]).toEqual({
+        type: 'admin',
+        prefix: '/my-plugin',
+        routes: [route],
+      });
+      expect(serverRoutes.mock.calls[0][0].routes[0]).toBe(route);
+      expect(route.info).toEqual({ pluginName: 'my-plugin' });
+      expect(route.config?.auth).toEqual({ scope: ['plugin::my-plugin.controller.find'] });
+      expect(applyExtraParamsToRoutes).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('record entries keep their final info.pluginName', () => {
+    test('replaces an info declared on routes of array, object and factory entries', () => {
+      const arrayRoute = createRoute('controller.find');
+      const objectRoute = createRoute('controller.findOne');
+      const factoryRoute = createRoute('controller.create');
+      [arrayRoute, objectRoute, factoryRoute].forEach((route) => {
+        route.info = { apiName: 'article', type: 'content-api' };
+      });
+      const plugin: Module = {
+        routes: {
+          array: [arrayRoute],
+          object: { type: 'admin', routes: [objectRoute] },
+          factory: () => ({ type: 'admin', routes: [factoryRoute] }),
+        },
+      };
+      const { strapi, serverRoutes } = createStrapi({ plugins: { 'my-plugin': plugin } });
+
+      registerAllRoutes(strapi);
+
+      expect(serverRoutes).toHaveBeenCalledTimes(3);
+      expect(arrayRoute.info).toEqual({ pluginName: 'my-plugin' });
+      expect(objectRoute.info).toEqual({ pluginName: 'my-plugin' });
+      expect(factoryRoute.info).toEqual({ pluginName: 'my-plugin' });
+    });
+  });
+
+  describe('router object without routes', () => {
+    test('registers the router with no routes instead of throwing', () => {
+      const empty = {} as Core.RouterInput;
+      const declared: Core.RouterInput = {
+        type: 'content-api',
+        routes: [createRoute('controller.find')],
+      };
+      const plugin: Module = { routes: { 'content-api': empty, declared } };
+      const { strapi, serverRoutes, applyExtraParamsToRoutes } = createStrapi({
+        plugins: { 'my-plugin': plugin },
+      });
+
+      expect(() => registerAllRoutes(strapi)).not.toThrow();
+
+      expect(empty.type).toBe('admin');
+      expect(empty.prefix).toBe('/my-plugin');
+      expect(serverRoutes.mock.calls.map(([router]) => router)).toEqual([empty, declared]);
+      expect(declared.routes[0].info).toEqual({ pluginName: 'my-plugin' });
+      expect(applyExtraParamsToRoutes).toHaveBeenCalledTimes(1);
+      expect(applyExtraParamsToRoutes.mock.calls[0][0]).toBe(declared.routes);
+    });
+
+    test('merges no extra params for a content-api router without routes', () => {
+      const empty = { type: 'content-api' } as Core.RouterInput;
+      const plugin: Module = { routes: { 'content-api': empty } };
+      const { strapi, applyExtraParamsToRoutes } = createStrapi({
+        plugins: { 'my-plugin': plugin },
+      });
+
+      registerAllRoutes(strapi);
+
+      expect(applyExtraParamsToRoutes).toHaveBeenCalledTimes(1);
+      expect(applyExtraParamsToRoutes.mock.calls[0][0]).toEqual([]);
+    });
+  });
+});
+
+describe('toPluginRouter', () => {
+  test('wraps an array of routes as an admin router whose routes already carry info.pluginName', () => {
+    const first = createRoute('controller.find');
+    const second = createRoute('controller.findOne');
+    second.info = { apiName: 'article' };
+    const entry = [first, second];
+
+    const router = toPluginRouter(entry, 'my-plugin');
+
+    expect(router.routes[0].info).toEqual({ pluginName: 'my-plugin' });
+    expect(router.routes[1].info).toEqual({ pluginName: 'my-plugin' });
+    expect(router).toEqual({ type: 'admin', routes: [first, second] });
+    expect(router.routes[0]).toBe(first);
+    expect(router.routes[1]).toBe(second);
+    expect(router.routes).not.toBe(entry);
+  });
+
+  test('returns a router object unchanged', () => {
+    const route: Core.Route = { ...createRoute('controller.find'), info: { apiName: 'article' } };
+    const router: Core.Router = { type: 'content-api', routes: [route] };
+
+    expect(toPluginRouter(router, 'my-plugin')).toBe(router);
+    expect(router.routes[0]).toBe(route);
+    expect(route.info).toEqual({ apiName: 'article' });
   });
 });
 

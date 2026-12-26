@@ -17,6 +17,7 @@ import type { Core, Data, UID } from '@strapi/types';
 
 import { FILE_MODEL_UID, FOLDER_MODEL_UID, ALLOWED_WEBHOOK_EVENTS } from '../constants';
 import { getService } from '../utils';
+import { enforceUploadSecurity } from '../utils/mime-validation';
 import { findAndCountRestPage } from '../utils/rest-pagination';
 import { AUDITED_EVENTS, getUploadSettingsChanges, toAuditedFile } from '../audit-logs';
 
@@ -316,7 +317,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
     // create temporary folder to store files for stream manipulation
     const tmpWorkingDirectory = await createAndAssignTmpWorkingDirectoryToFiles(files);
 
-    const uploadedFiles = [];
+    const uploadedFiles: File[] = [];
     try {
       const { fileInfo, ...metas } = data;
 
@@ -339,11 +340,34 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
       );
 
       for (const batch of fileBatches) {
-        const results = await Promise.all(
+        // allSettled: every sibling finishes before we decide anything
+        const results = await Promise.allSettled(
           batch.map(({ file, fileInfo }) => doUpload(file, fileInfo))
         );
-        uploadedFiles.push(...results);
+
+        // Keep every file that persisted, even when a sibling in this batch failed
+        for (const result of results) {
+          if (result.status === 'fulfilled') {
+            uploadedFiles.push(result.value);
+          }
+        }
+
+        // Rethrow the first failure in input order; no later batch starts
+        const failure = results.find(
+          (result): result is PromiseRejectedResult => result.status === 'rejected'
+        );
+        if (failure) {
+          throw failure.reason;
+        }
       }
+    } catch (error) {
+      try {
+        await rollbackUploadedFiles(uploadedFiles);
+      } catch (rollbackError) {
+        // A failure while setting up the rollback must not replace the original error
+        strapi.log.error('Failed to roll back uploaded files', { error: rollbackError });
+      }
+      throw error;
     } finally {
       // delete temporary folder
       await fse.remove(tmpWorkingDirectory);
@@ -765,6 +789,31 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
     return { results: signedResults, pagination };
   }
 
+  /**
+   * Best-effort rollback of files persisted by a failed upload request. Each file is
+   * removed with `remove()` (provider + DB). Removals run in chunks of `concurrentUploadSize`,
+   * the same bound `upload()` uses. Failures are logged, never thrown, so the caller always
+   * sees the original upload error.
+   */
+  async function rollbackUploadedFiles(files: File[]) {
+    const concurrentUploadSize = Math.max(
+      1,
+      strapi.config.get<Config>('plugin::upload').concurrentUploadSize ?? 1
+    );
+
+    for (const chunk of _.chunk(files, concurrentUploadSize)) {
+      const results = await Promise.allSettled(chunk.map((file) => remove(file)));
+
+      results.forEach((result, idx) => {
+        if (result.status === 'rejected') {
+          strapi.log.error(`Failed to roll back uploaded file ${chunk[idx].id}`, {
+            error: result.reason,
+          });
+        }
+      });
+    }
+  }
+
   async function remove(file: File) {
     const config = strapi.config.get<Config>('plugin::upload');
 
@@ -832,8 +881,14 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
     });
   }
 
+  /**
+   * Checks files against the upload security configuration (`plugin::upload.security`)
+   */
+  const validateFiles = (files: InputFile | InputFile[]) => enforceUploadSecurity(files, strapi);
+
   return {
     formatFileInfo,
+    validateFiles,
     upload,
     updateFileInfo,
     replace,

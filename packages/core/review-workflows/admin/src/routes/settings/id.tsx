@@ -19,6 +19,7 @@ import { useIntl } from 'react-intl';
 import { useNavigate, useParams } from 'react-router-dom';
 import * as yup from 'yup';
 
+import { InjectionZone } from '../../components/InjectionZone';
 import { LimitsModal } from '../../components/LimitsModal';
 import {
   CHARGEBEE_WORKFLOW_ENTITLEMENT_NAME,
@@ -428,13 +429,14 @@ const EditPage = () => {
                 currentWorkflow?.name ||
                 formatMessage({
                   id: 'Settings.review-workflows.create.page.title',
-                  defaultMessage: 'Create Review Workflow',
+                  defaultMessage: 'Create workflow',
                 })
               }
             />
             <Layout.Root>
               <Flex alignItems="stretch" direction="column" gap={7}>
                 <WorkflowAttributes canUpdate={canUpdate || canCreate} />
+                <InjectionZone area="editView.informations" values={values} />
                 <Stages
                   canDelete={canDelete}
                   canUpdate={canUpdate || canCreate}

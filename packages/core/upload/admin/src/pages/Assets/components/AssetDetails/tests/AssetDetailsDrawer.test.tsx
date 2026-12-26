@@ -12,6 +12,10 @@ import {
 } from '../AssetDetailsDrawer';
 
 import type { AssetWithPopulatedCreatedBy } from '../../../../../../../shared/contracts/files';
+import type {
+  unstable_FormFieldsArgs as FormFieldsArgs,
+  unstable_FormFieldsProps as FormFieldsProps,
+} from '@strapi/admin/strapi-admin';
 
 const baseAsset = {
   id: 1,
@@ -1315,5 +1319,398 @@ describe('AssetDetailsDrawer outside-click dismissal', () => {
     fireEvent.pointerUp(screen.getByTestId('page-background'));
 
     expect(drawer).toHaveAttribute('data-state', 'open');
+  });
+});
+
+describe('AssetDetails | read-only', () => {
+  beforeEach(() => {
+    server.use(
+      http.get('/upload/folders', () =>
+        HttpResponse.json({
+          data: [
+            { id: 1, name: 'Central', pathId: 1, path: '/1', readOnly: true },
+            { id: 2, name: 'Second', pathId: 2, path: '/2' },
+          ],
+        })
+      ),
+      buildSettingsHandler()
+    );
+  });
+
+  it('offers no read-only folder as a new location', async () => {
+    const { user } = render(<AssetDetails asset={baseAsset} closeDetails={jest.fn()} />);
+
+    await user.click(await screen.findByRole('combobox'));
+
+    expect(await screen.findByRole('option', { name: 'Second' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Central' })).not.toBeInTheDocument();
+  });
+
+  it('keeps listing the read-only folder the file is in, after another one is picked', async () => {
+    const { user } = render(
+      <AssetDetails asset={{ ...baseAsset, folder: 1 }} closeDetails={jest.fn()} />
+    );
+
+    await user.click(await screen.findByRole('combobox'));
+    await user.click(await screen.findByRole('option', { name: 'Second' }));
+    await user.click(screen.getByRole('combobox'));
+
+    expect(await screen.findByRole('option', { name: 'Central' })).toBeInTheDocument();
+  });
+
+  it('offers no "Save as copy" of a crop when the copy would land in a read-only folder', async () => {
+    server.use(
+      http.get('/upload/folders/:id', () =>
+        HttpResponse.json({
+          data: { id: 1, name: 'Central', pathId: 1, path: '/1', readOnly: true },
+        })
+      )
+    );
+
+    const { user } = render(
+      <AssetDetails asset={{ ...baseAsset, folder: 1 }} closeDetails={jest.fn()} />
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'Crop' }));
+
+    expect(await screen.findByRole('button', { name: 'Apply' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Save as copy' })).not.toBeInTheDocument()
+    );
+  });
+
+  it('cannot change a read-only file', async () => {
+    render(<AssetDetails asset={{ ...baseAsset, readOnly: true }} closeDetails={jest.fn()} />);
+
+    const select = await screen.findByRole('combobox');
+    // Let `useRBAC` commit `assets.update`, which would enable the form
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+
+    expect(select).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByDisplayValue('photo.png')).toBeDisabled();
+  });
+
+  it('says why a read-only file cannot be changed, in the header and as text', async () => {
+    const reason = 'Central files are managed in the Control center.';
+    server.use(
+      // The route answers the file itself, not `{ data }`
+      http.get('/upload/files/:id', () =>
+        HttpResponse.json({ ...baseAsset, readOnly: true, readOnlyReason: reason })
+      )
+    );
+
+    render(<AssetDetailsDrawer assetId={1} onClose={jest.fn()} />);
+
+    expect(await screen.findByRole('heading', { name: 'photo.png' })).toBeInTheDocument();
+    // The lock next to the title carries the reason for screen readers and on hover
+    expect(screen.getByRole('img', { name: reason })).toBeInTheDocument();
+    // The same reason in plain text, for keyboard and touch users
+    expect(screen.getByTestId('asset-read-only-reason')).toHaveTextContent(reason);
+  });
+
+  it('falls back to a generic sentence when the plugin gives no reason', async () => {
+    render(<AssetDetails asset={{ ...baseAsset, readOnly: true }} closeDetails={jest.fn()} />);
+
+    expect(await screen.findByText('This file is read-only.')).toBeInTheDocument();
+  });
+
+  it('shows no reason for a writable file', async () => {
+    render(<AssetDetails asset={baseAsset} closeDetails={jest.fn()} />);
+
+    await screen.findByRole('combobox');
+    expect(screen.queryByTestId('asset-read-only-reason')).not.toBeInTheDocument();
+  });
+});
+
+describe('AssetDetails | plugin fields', () => {
+  const spaceFieldMounted = jest.fn();
+
+  /**
+   * Sets `{ space: 'france' }` when clicked, clears it with its second button, and shows its props
+   * and its server error
+   */
+  const SpaceField = ({
+    value,
+    error,
+    onChange,
+    disabled,
+    entityId,
+    parentFolderId,
+  }: FormFieldsProps) => {
+    React.useEffect(() => {
+      spaceFieldMounted();
+    }, []);
+
+    return (
+      <>
+        <button type="button" disabled={disabled} onClick={() => onChange({ space: 'france' })}>
+          {`Space of ${entityId} in ${parentFolderId ?? 'home'}: ${JSON.stringify(value ?? null)}`}
+        </button>
+        <button type="button" disabled={disabled} onClick={() => onChange(undefined)}>
+          Clear space
+        </button>
+        {error ? <p>{`Space error: ${JSON.stringify(error)}`}</p> : null}
+      </>
+    );
+  };
+
+  const spaces = [{ pluginId: 'spaces', Component: SpaceField }];
+
+  const withFields = (
+    fields: FormFieldsArgs[],
+    permissions?: (defaults: Array<{ action: string }>) => Array<{ action: string }>
+  ) => ({
+    providerOptions: {
+      formFields: {
+        get: (form: string) => (form === 'upload-file' ? fields : []),
+        replaces: () => false,
+      } as never,
+      permissions,
+    },
+  });
+
+  const findSpaceField = async (name: string | RegExp = /^Space of 1/) => {
+    const field = await screen.findByRole('button', { name });
+    // The field starts disabled until the RBAC check resolves.
+    await waitFor(() => expect(field).toBeEnabled());
+
+    return field;
+  };
+
+  const pluginError = (pluginId: string, message: string, path: string[] = []) =>
+    HttpResponse.json(
+      {
+        error: {
+          status: 400,
+          name: 'ValidationError',
+          message,
+          details: {
+            errors: [{ path: ['plugins', pluginId, ...path], message, name: 'ValidationError' }],
+          },
+        },
+      },
+      { status: 400 }
+    );
+
+  beforeEach(() => {
+    spaceFieldMounted.mockClear();
+    server.use(buildFoldersHandler(), buildSettingsHandler());
+  });
+
+  it('renders nothing more without a plugin field', async () => {
+    render(<AssetDetails asset={baseAsset} closeDetails={jest.fn()} />);
+
+    await screen.findByDisplayValue('A photo');
+
+    expect(screen.queryByRole('button', { name: /^Space of/ })).not.toBeInTheDocument();
+  });
+
+  it('shows the field below Alternative text, with the asset and its folder', async () => {
+    render(
+      <AssetDetails asset={{ ...baseAsset, folder: 2 }} closeDetails={jest.fn()} />,
+      withFields(spaces)
+    );
+
+    const field = await findSpaceField('Space of 1 in 2: null');
+
+    expect(
+      screen.getByRole('textbox', { name: 'Alternative text' }).compareDocumentPosition(field)
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('gives the field the folder picked in Location before save', async () => {
+    const { user } = render(
+      <AssetDetails asset={baseAsset} closeDetails={jest.fn()} />,
+      withFields(spaces)
+    );
+
+    await findSpaceField('Space of 1 in home: null');
+    await user.click(screen.getByRole('combobox'));
+    await user.click(await screen.findByRole('option', { name: 'Second' }));
+
+    expect(
+      await screen.findByRole('button', { name: 'Space of 1 in 2: null' })
+    ).toBeInTheDocument();
+  });
+
+  it('turns on Save for a change of the plugin field alone, and sends it under plugins', async () => {
+    const updateRequest = captureUpdateRequest();
+    render(<AssetDetails asset={baseAsset} closeDetails={jest.fn()} />, withFields(spaces));
+
+    const saveButton = await screen.findByRole('button', { name: 'Save changes' });
+    fireEvent.click(await findSpaceField());
+
+    await waitFor(() => expect(saveButton).toBeEnabled());
+    fireEvent.click(saveButton);
+
+    const captured = await updateRequest;
+    expect(JSON.parse(captured.body.get('plugins') as string)).toEqual({
+      spaces: { space: 'france' },
+    });
+    expect(JSON.parse(captured.body.get('fileInfo') as string)).toEqual({
+      name: 'photo.png',
+      caption: 'A caption',
+      alternativeText: 'A photo',
+      folder: null,
+    });
+  });
+
+  it('sends no plugins while no plugin set a value', async () => {
+    const updateRequest = captureUpdateRequest();
+    const { user } = render(
+      <AssetDetails asset={baseAsset} closeDetails={jest.fn()} />,
+      withFields(spaces)
+    );
+
+    await findSpaceField();
+    const caption = screen.getByRole('textbox', { name: 'Caption' });
+    await user.clear(caption);
+    await user.type(caption, 'Edited');
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    const captured = await updateRequest;
+    expect(captured.body.has('plugins')).toBe(false);
+  });
+
+  it('loads the saved value again after a save', async () => {
+    captureUpdateRequest();
+    render(<AssetDetails asset={baseAsset} closeDetails={jest.fn()} />, withFields(spaces));
+
+    fireEvent.click(await findSpaceField());
+    await screen.findByRole('button', { name: 'Space of 1 in home: {"space":"france"}' });
+    expect(spaceFieldMounted).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await screen.findByText('File updated');
+    // Mounted again with no value, so the plugin loads what it saved
+    expect(await screen.findByRole('button', { name: 'Space of 1 in home: null' })).toBeEnabled();
+    expect(spaceFieldMounted).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  });
+
+  it('loads the saved value again after a save of core fields alone', async () => {
+    captureUpdateRequest();
+    const { user } = render(
+      <AssetDetails asset={baseAsset} closeDetails={jest.fn()} />,
+      withFields(spaces)
+    );
+
+    await findSpaceField();
+    expect(spaceFieldMounted).toHaveBeenCalledTimes(1);
+    const caption = screen.getByRole('textbox', { name: 'Caption' });
+    await user.clear(caption);
+    await user.type(caption, 'Edited');
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await screen.findByText('File updated');
+    // A plugin can change its value in afterSave, also when the save sent none
+    await waitFor(() => expect(spaceFieldMounted).toHaveBeenCalledTimes(2));
+  });
+
+  it('is no longer changed once the plugin clears the value it set', async () => {
+    render(<AssetDetails asset={baseAsset} closeDetails={jest.fn()} />, withFields(spaces));
+
+    const saveButton = await screen.findByRole('button', { name: 'Save changes' });
+    fireEvent.click(await findSpaceField());
+    await waitFor(() => expect(saveButton).toBeEnabled());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear space' }));
+
+    expect(
+      await screen.findByRole('button', { name: 'Space of 1 in home: null' })
+    ).toBeInTheDocument();
+    expect(saveButton).toBeDisabled();
+  });
+
+  it('shows the error of a plugin under its field, not in the toast, until the value changes', async () => {
+    server.use(http.put('/upload/files/:id', () => pluginError('spaces', 'Unknown space')));
+    render(<AssetDetails asset={baseAsset} closeDetails={jest.fn()} />, withFields(spaces));
+
+    fireEvent.click(await findSpaceField());
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    expect(await screen.findByText('Space error: "Unknown space"')).toBeInTheDocument();
+    expect(screen.queryByText('Unknown space')).not.toBeInTheDocument();
+    expect(screen.queryByText('Failed to update the file.')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /^Space of 1/ }));
+
+    await waitFor(() =>
+      expect(screen.queryByText('Space error: "Unknown space"')).not.toBeInTheDocument()
+    );
+  });
+
+  it('puts the error of a nested plugin value under its field', async () => {
+    server.use(
+      http.put('/upload/files/:id', () => pluginError('spaces', 'Pick a space', ['space']))
+    );
+    render(<AssetDetails asset={baseAsset} closeDetails={jest.fn()} />, withFields(spaces));
+
+    fireEvent.click(await findSpaceField());
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    expect(await screen.findByText('Space error: {"space":"Pick a space"}')).toBeInTheDocument();
+  });
+
+  it('shows the error of a plugin without a field in the toast', async () => {
+    server.use(http.put('/upload/files/:id', () => pluginError('audit', 'Not allowed here')));
+    render(<AssetDetails asset={baseAsset} closeDetails={jest.fn()} />, withFields(spaces));
+
+    fireEvent.click(await findSpaceField());
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    expect(await screen.findByText('Not allowed here')).toBeInTheDocument();
+    expect(screen.queryByText(/^Space error/)).not.toBeInTheDocument();
+  });
+
+  it('disables the field without assets.update', async () => {
+    render(
+      <AssetDetails asset={baseAsset} closeDetails={jest.fn()} />,
+      withFields(spaces, (defaults: Array<{ action: string }>) =>
+        defaults.filter((permission) => permission.action !== 'plugin::upload.assets.update')
+      )
+    );
+
+    const field = await screen.findByRole('button', { name: /^Space of 1/ });
+    await waitFor(() => expect(screen.getByDisplayValue('photo.png')).toBeDisabled());
+
+    expect(field).toBeDisabled();
+  });
+
+  it('disables the field of a read-only file', async () => {
+    render(
+      <AssetDetails asset={{ ...baseAsset, readOnly: true }} closeDetails={jest.fn()} />,
+      withFields(spaces)
+    );
+
+    const field = await screen.findByRole('button', { name: /^Space of 1/ });
+    // Let `useRBAC` commit `assets.update`, which would enable the form
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+
+    expect(field).toBeDisabled();
+  });
+
+  it('shows the field in the drawer a media field opens, and asks before closing with its change unsaved', async () => {
+    server.use(http.get('/upload/files/:id', () => HttpResponse.json(baseAsset)));
+    const onClose = jest.fn();
+    const { user } = render(
+      <AssetDetailsDrawer assetId={1} onClose={onClose} />,
+      withFields(spaces)
+    );
+
+    fireEvent.click(await findSpaceField());
+    await user.click(screen.getAllByRole('button', { name: 'Close' })[0]);
+
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent(/unsaved changes/i);
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

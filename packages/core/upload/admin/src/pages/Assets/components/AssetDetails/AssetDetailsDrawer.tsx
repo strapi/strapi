@@ -9,6 +9,8 @@ import {
   useForm,
   useNotification,
   useQueryParams,
+  useStrapiApp,
+  unstable_PluginFormFields as PluginFormFields,
   withEncodedUserParams,
   getDisplayName,
   type FormHelpers,
@@ -65,11 +67,13 @@ import {
 } from '../../../../utils/files';
 import { getAssetIcon } from '../../../../utils/getAssetIcon';
 import { getUploadTooLargeError } from '../../../../utils/getUploadTooLargeError';
+import { splitPluginErrors } from '../../../../utils/splitPluginErrors';
 import { getTranslationKey } from '../../../../utils/translations';
 import { ASSET_DETAILS_TRIGGER_SELECTOR, ASSET_ITEM_CONTROL_SELECTOR } from '../../constants';
 import { useFolderInfo } from '../../hooks/useFolderInfo';
 import { ASSET_DETAILS_URL_PARAM, parseAssetDetailsId } from '../../hooks/useIsAssetDetailsOpen';
 import { BusyOverlay } from '../BusyOverlay';
+import { ReadOnlyIndicator } from '../ReadOnlyIndicator';
 
 import { AssetCropEditor, CROP_EDITOR_SELECTOR } from './AssetCropEditor';
 import { AssetPreview } from './AssetPreview';
@@ -377,11 +381,19 @@ const DetailField = ({ name, label, required, disabled }: DetailFieldProps) => {
 interface LocationFieldProps {
   label: string;
   rootLabel: string;
-  folders: Array<{ id: number; name: string }>;
+  folders: Array<{ id: number; name: string; readOnly?: boolean }>;
+  /** The saved folder of the file: listed even when read-only, so the select can show it */
+  savedFolderId: number | null;
   disabled?: boolean;
 }
 
-const LocationField = ({ label, rootLabel, folders, disabled }: LocationFieldProps) => {
+const LocationField = ({
+  label,
+  rootLabel,
+  folders,
+  savedFolderId,
+  disabled,
+}: LocationFieldProps) => {
   const field = useField<number | null>('folder');
   const isSubmitting = useForm('LocationField', (state) => state.isSubmitting);
 
@@ -401,11 +413,14 @@ const LocationField = ({ label, rootLabel, folders, disabled }: LocationFieldPro
         disabled={isSubmitting || disabled}
       >
         <SingleSelectOption value="">{rootLabel}</SingleSelectOption>
-        {folders.map((folder) => (
-          <SingleSelectOption key={folder.id} value={String(folder.id)}>
-            {folder.name}
-          </SingleSelectOption>
-        ))}
+        {/* Nothing can be moved into a read-only folder; the one the file is in stays listed */}
+        {folders
+          .filter((folder) => !folder.readOnly || folder.id === savedFolderId)
+          .map((folder) => (
+            <SingleSelectOption key={folder.id} value={String(folder.id)}>
+              {folder.name}
+            </SingleSelectOption>
+          ))}
       </SingleSelect>
     </Field.Root>
   );
@@ -756,7 +771,84 @@ interface AssetFormState {
   caption: string;
   alternativeText: string;
   folder: number | null;
+  /** The values of the plugin fields, by plugin id. Undefined until a plugin sets one */
+  plugins?: Record<string, unknown>;
 }
+
+/* -------------------------------------------------------------------------------------------------
+ * AssetPluginFields
+ * -----------------------------------------------------------------------------------------------*/
+
+interface AssetPluginFieldsProps {
+  assetId: number;
+  disabled: boolean;
+}
+
+// TODO: try to use one shared plugin component for every host form (users, roles, tokens, releases, folders, files) (see PR #29230 review)
+/**
+ * The fields plugins add with the `upload-file` form. Each one gets the folder picked in Location,
+ * which can change before save.
+ */
+const AssetPluginFields = ({ assetId, disabled }: AssetPluginFieldsProps) => {
+  const values = useForm('AssetPluginFields', (state) => state.values) as AssetFormState;
+  const errors = useForm('AssetPluginFields', (state) => state.errors) as {
+    plugins?: Record<string, unknown>;
+  };
+  const isSubmitting = useForm('AssetPluginFields', (state) => state.isSubmitting);
+  const onChange = useForm('AssetPluginFields', (state) => state.onChange);
+  const setValues = useForm('AssetPluginFields', (state) => state.setValues);
+  const setErrors = useForm('AssetPluginFields', (state) => state.setErrors);
+
+  // Read when a value changes, so each plugin's onChange keeps one identity
+  const valuesRef = React.useRef(values);
+  valuesRef.current = values;
+  const errorsRef = React.useRef(errors);
+  errorsRef.current = errors;
+
+  const handleChange = React.useCallback(
+    (pluginId: string, value: unknown) => {
+      if (value === undefined) {
+        // No value, as before the plugin set one: the drawer is no longer changed by it
+        const { plugins, ...coreValues } = valuesRef.current;
+        const { [pluginId]: _removed, ...otherPlugins } = plugins ?? {};
+
+        setValues(
+          Object.keys(otherPlugins).length > 0
+            ? { ...coreValues, plugins: otherPlugins }
+            : coreValues
+        );
+      } else {
+        onChange(`plugins.${pluginId}`, value);
+      }
+
+      // A new value clears the server error the field shows
+      const { plugins: pluginErrors, ...otherErrors } = errorsRef.current;
+
+      if (pluginErrors?.[pluginId] !== undefined) {
+        const { [pluginId]: _cleared, ...otherPluginErrors } = pluginErrors;
+
+        setErrors(
+          Object.keys(otherPluginErrors).length > 0
+            ? { ...otherErrors, plugins: otherPluginErrors }
+            : otherErrors
+        );
+      }
+    },
+    [onChange, setValues, setErrors]
+  );
+
+  return (
+    <PluginFormFields
+      form="upload-file"
+      values={values.plugins}
+      errors={errors.plugins}
+      onChange={handleChange}
+      disabled={disabled || isSubmitting}
+      entityId={assetId}
+      parentFolderId={values.folder}
+    />
+  );
+};
 
 export const AssetDetails = ({
   asset,
@@ -769,16 +861,28 @@ export const AssetDetails = ({
 }: AssetDetailsProps) => {
   const { formatMessage, formatDate } = useIntl();
   const getErrorMessage = useApiErrorMessage();
-  const { canCreate, canUpdate, canDownload, canCopyLink } = useMediaLibraryPermissions();
+  const {
+    canCreate,
+    canUpdate: canUpdateAny,
+    canDownload,
+    canCopyLink,
+  } = useMediaLibraryPermissions();
+  // A read-only file is seen but not changed, like everywhere else in the list
+  const canUpdate = canUpdateAny && !asset.readOnly;
   const { data: folders = [] } = useGetAllFoldersQuery();
   const { toggleNotification } = useNotification();
   const [updateAsset] = useUpdateAssetMutation();
   const { trackUsage } = useTracking();
+  const pluginFields = useStrapiApp('AssetDetails', (state) => state.formFields.get('upload-file'));
   const [replaceMutation, { isLoading: isReplacing }] = useReplaceAssetMutation();
   const [deleteMutation, { isLoading: isDeleting }] = useDeleteAssetMutation();
   const [uploadCroppedCopy, { isLoading: isCropCopying }] = useUploadFileSilentlyMutation();
 
   const [isCropOpen, setIsCropOpen] = React.useState(false);
+  // Changes on a save that sent no plugin value, so the plugin fields mount again and load their
+  // saved values: a plugin can change its value in `afterSave`. After a save with plugin values,
+  // `resetForm` drops them, and that already mounts the fields again.
+  const [saveCount, setSaveCount] = React.useState(0);
 
   // In-drawer toast slot
   const [drawerToast, setDrawerToast] = React.useState<DrawerToast | null>(null);
@@ -815,8 +919,9 @@ export const AssetDetails = ({
 
   const handleSubmit = async (
     values: AssetFormState,
-    { resetForm }: FormHelpers<AssetFormState>
+    { resetForm, setErrors }: FormHelpers<AssetFormState>
   ) => {
+    const { plugins, ...coreValues } = values;
     const fileInfo = {
       name: values.name,
       caption: values.caption,
@@ -824,26 +929,44 @@ export const AssetDetails = ({
       folder: values.folder,
     };
 
-    const res = await updateAsset({ id: asset.id, fileInfo });
+    // Without a value from a plugin, the body stays as without plugins
+    const res = await updateAsset({ id: asset.id, fileInfo, ...(plugins ? { plugins } : {}) });
 
     if ('error' in res) {
-      notify({
-        type: 'danger',
-        message: getErrorMessage(
-          res.error,
-          formatMessage({
-            id: getTranslationKey('asset-details.update.error'),
-            defaultMessage: 'Failed to update the file.',
-          })
-        ),
-      });
+      const pluginErrors = splitPluginErrors(res.error, (pluginId) =>
+        pluginFields.some((field) => field.pluginId === pluginId)
+      );
+
+      // A plugin's error shows under its field. One from a plugin without a field shows in the toast
+      if (pluginErrors?.onFields) {
+        setErrors({ plugins: pluginErrors.onFields });
+      }
+
+      if (!pluginErrors?.onFields || pluginErrors.otherMessage) {
+        notify({
+          type: 'danger',
+          message:
+            pluginErrors?.otherMessage ??
+            getErrorMessage(
+              res.error,
+              formatMessage({
+                id: getTranslationKey('asset-details.update.error'),
+                defaultMessage: 'Failed to update the file.',
+              })
+            ),
+        });
+      }
       return;
     }
 
     // What was saved is the new baseline. Otherwise the form stays "modified"
     // until the refetched asset resets it, and closing in that gap asks about
     // edits that are already saved.
-    resetForm(values);
+    resetForm(coreValues);
+
+    if (!plugins) {
+      setSaveCount((count) => count + 1);
+    }
     onAssetChange?.(res.data);
 
     trackUsage('didEditMediaLibraryElements', {
@@ -862,11 +985,7 @@ export const AssetDetails = ({
     });
   };
 
-  const { title: folderName } = useFolderInfo(
-    typeof asset.folder === 'object' && asset.folder !== null
-      ? ((asset.folder as { id: number }).id ?? null)
-      : ((asset.folder as number | null | undefined) ?? null)
-  );
+  const { title: folderName, isReadOnly: isFolderReadOnly } = useFolderInfo(initialValues.folder);
 
   // Owns the replace upload so isReplacing can drive the busy overlay.
   const handleReplace = React.useCallback(
@@ -1010,6 +1129,7 @@ export const AssetDetails = ({
         alternativeText: asset.alternativeText ?? '',
         folder: initialValues.folder,
         focalPoint,
+        copyOf: asset.id,
       },
     });
     if ('error' in res) {
@@ -1067,7 +1187,7 @@ export const AssetDetails = ({
                       onClose={() => setIsCropOpen(false)}
                       onApply={handleCropApply}
                       onSaveAsCopy={handleCropSaveAsCopy}
-                      canSaveAsCopy={canCreate}
+                      canSaveAsCopy={canCreate && !isFolderReadOnly}
                     />
                   ) : null}
                   {busyMessage ? <BusyOverlay>{formatMessage(busyMessage)}</BusyOverlay> : null}
@@ -1100,6 +1220,21 @@ export const AssetDetails = ({
                       paddingLeft={5}
                       paddingRight={5}
                     >
+                      {/* In plain text, not only in the lock's tooltip: keyboard and touch
+                          users read it too, and it says why the fields below are disabled */}
+                      {asset.readOnly ? (
+                        <Typography
+                          variant="pi"
+                          textColor="neutral600"
+                          data-testid="asset-read-only-reason"
+                        >
+                          {asset.readOnlyReason ||
+                            formatMessage({
+                              id: getTranslationKey('asset-details.read-only'),
+                              defaultMessage: 'This file is read-only.',
+                            })}
+                        </Typography>
+                      ) : null}
                       <Typography variant="beta" fontWeight="semiBold" tag="h3">
                         {formatMessage({
                           id: getTranslationKey('asset-details.fileInfo'),
@@ -1214,6 +1349,7 @@ export const AssetDetails = ({
                           defaultMessage: 'Home',
                         })}
                         folders={folders}
+                        savedFolderId={initialValues.folder}
                         disabled={!canUpdate}
                       />
                       {/* Caption and alternative text apply to every file type
@@ -1234,6 +1370,7 @@ export const AssetDetails = ({
                         })}
                         disabled={!canUpdate}
                       />
+                      <AssetPluginFields key={saveCount} assetId={asset.id} disabled={!canUpdate} />
                     </Flex>
                   </Drawer.ScrollableContent>
                   {/* Every footer action is permission-gated — when none survive,
@@ -1324,6 +1461,7 @@ const DrawerHeader = ({ asset, closeDetails }: DrawerHeaderProps) => {
           {asset.name}
         </HeaderTitle>
       </Drawer.Title>
+      <ReadOnlyIndicator readOnly={asset.readOnly} reason={asset.readOnlyReason} />
       <Box marginLeft="auto">
         <Drawer.CloseButton onClose={closeDetails}>
           <ArrowLineRight />

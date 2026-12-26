@@ -172,6 +172,15 @@ const dropFiles = (files: globalThis.File[]) => {
   });
 };
 
+const submitUrls = async (user: ReturnType<typeof render>['user'], urls: string) => {
+  await user.click(screen.getByRole('button', { name: 'Add asset' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Upload from URL' }));
+  fireEvent.change(await screen.findByRole('textbox'), { target: { value: urls } });
+  // Not `user.click`: user-event submits through `form.requestSubmit(submitter)`,
+  // which jsdom does not implement, so the form would never submit.
+  fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
+};
+
 describe('<MediaLibraryInput /> (Content Manager)', () => {
   // jsdom has no object URLs; uploads preview the picked file through them.
   const { createObjectURL, revokeObjectURL } = URL;
@@ -450,6 +459,32 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
   describe('multiple field', () => {
     const multiple = { attribute: { multiple: true } };
 
+    // A repeatable component collapsed mid-upload unmounts its fields.
+    const CollapsibleInput = () => {
+      const [isOpen, setIsOpen] = useState(true);
+
+      return (
+        <>
+          <button type="button" onClick={() => setIsOpen((open) => !open)}>
+            Toggle
+          </button>
+          {isOpen && <MediaLibraryInput name="cover" label="Cover" {...multiple} />}
+        </>
+      );
+    };
+
+    const renderCollapsibleInput = () =>
+      render(<CollapsibleInput />, {
+        providerOptions: { storeConfig },
+        renderOptions: {
+          wrapper: ({ children }) => (
+            <Form onSubmit={jest.fn()} method="POST" initialValues={{}}>
+              {children}
+            </Form>
+          ),
+        },
+      });
+
     it('shows only the drop zone while empty', () => {
       renderInput(multiple);
 
@@ -509,6 +544,39 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
       expect(screen.getByRole('button', { name: 'More actions for one.png' })).toBeInTheDocument();
     });
 
+    it('shows the newest card after a drop on an empty field, even when every upload lands at once', async () => {
+      let settingsServed = false;
+      server.use(
+        http.get('/upload/settings', () => {
+          settingsServed = true;
+          return HttpResponse.json({ data: { concurrentUploadRequests: 3 } });
+        })
+      );
+      const { user } = renderInput(multiple);
+      await waitFor(() => expect(settingsServed).toBe(true));
+
+      dropFiles([image('first.png'), image('second.png'), image('third.png')]);
+      await waitFor(() => expect(requests).toHaveLength(3));
+      // All at once: the field goes from its upload cards to its assets in one render.
+      await act(async () => {
+        ['first.png', 'second.png', 'third.png'].forEach((name) =>
+          request(name).resolve(asset(nextId(), name))
+        );
+      });
+
+      // The row ends on the last file of the drop; the first one is a page back.
+      expect(
+        screen.getByRole('button', { name: 'More actions for third.png' })
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'More actions for first.png' })
+      ).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Previous slide' }));
+      expect(
+        screen.getByRole('button', { name: 'More actions for first.png' })
+      ).toBeInTheDocument();
+    });
+
     it('keeps both batches when a second drop lands while the first is still uploading', async () => {
       renderInput(multiple);
 
@@ -529,30 +597,7 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
     });
 
     it('attaches an upload that completes after the input remounts', async () => {
-      // A repeatable component collapsed mid-upload unmounts its fields.
-      const CollapsibleInput = () => {
-        const [isOpen, setIsOpen] = useState(true);
-
-        return (
-          <>
-            <button type="button" onClick={() => setIsOpen((open) => !open)}>
-              Toggle
-            </button>
-            {isOpen && <MediaLibraryInput name="cover" label="Cover" {...multiple} />}
-          </>
-        );
-      };
-
-      const { user } = render(<CollapsibleInput />, {
-        providerOptions: { storeConfig },
-        renderOptions: {
-          wrapper: ({ children }) => (
-            <Form onSubmit={jest.fn()} method="POST" initialValues={{}}>
-              {children}
-            </Form>
-          ),
-        },
-      });
+      const { user } = renderCollapsibleInput();
 
       dropFiles([image('first.png'), image('second.png')]);
       await waitFor(() => expect(requests).toHaveLength(1));
@@ -575,6 +620,61 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
         screen.getByRole('button', { name: 'More actions for second.png' })
       ).toBeInTheDocument();
       expect(screen.getAllByRole('button', { name: /^More actions for/ })).toHaveLength(2);
+    });
+
+    it('adds every file of a URL upload to the assets already there', async () => {
+      mockUploadFromUrls.mockReturnValue({
+        unwrap: () =>
+          Promise.resolve({
+            data: [asset(9, 'one.png'), asset(10, 'two.png')],
+            errors: [],
+          }),
+      });
+
+      const { user } = renderInput(multiple, { cover: [asset(1, 'held.png')] });
+
+      await submitUrls(user, 'https://example.com/one.png\nhttps://example.com/two.png');
+
+      expect(
+        await screen.findByRole('button', { name: 'More actions for two.png' })
+      ).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'More actions for one.png' })).toBeInTheDocument();
+
+      // The row scrolls to the newest card; the asset already there is one page back.
+      await user.click(screen.getByRole('button', { name: 'Previous slide' }));
+      expect(screen.getByRole('button', { name: 'More actions for held.png' })).toBeInTheDocument();
+    });
+
+    it('keeps a device upload that lands while a URL upload is in flight on a collapsed input', async () => {
+      let resolveUrlUpload: (result: { data: AssetFile[]; errors: never[] }) => void = () => {};
+      mockUploadFromUrls.mockReturnValue({
+        unwrap: () =>
+          new Promise((resolve) => {
+            resolveUrlUpload = resolve;
+          }),
+      });
+
+      const { user } = renderCollapsibleInput();
+
+      await submitUrls(user, 'https://example.com/from-url.png');
+      await waitFor(() => expect(mockUploadFromUrls).toHaveBeenCalledTimes(1));
+
+      dropFiles([image('first.png')]);
+      await waitFor(() => expect(requests).toHaveLength(1));
+
+      await user.click(screen.getByRole('button', { name: 'Toggle' }));
+      await settle('first.png');
+      await act(async () => {
+        resolveUrlUpload({ data: [asset(9, 'from-url.png')], errors: [] });
+      });
+      await user.click(screen.getByRole('button', { name: 'Toggle' }));
+
+      expect(
+        screen.getByRole('button', { name: 'More actions for first.png' })
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: 'More actions for from-url.png' })
+      ).toBeInTheDocument();
     });
 
     it('cancels one upload without stopping the others', async () => {
@@ -731,6 +831,73 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
 
         expect(screen.getByText('two.png')).toBeInTheDocument();
         expect(screen.queryByText('one.png')).not.toBeInTheDocument();
+      });
+    });
+
+    describe('on a full-width field narrower than two cards, measured after the first render', () => {
+      const { ResizeObserver: OriginalResizeObserver } = window;
+
+      beforeAll(() => {
+        // A full-width field inside a component: the layout allows two cards, the
+        // measured row only one. The browser reports the size after the commit.
+        window.ResizeObserver = class {
+          callback: ResizeObserverCallback;
+
+          constructor(callback: ResizeObserverCallback) {
+            this.callback = callback;
+          }
+
+          observe() {
+            setTimeout(() =>
+              this.callback(
+                [{ contentRect: { width: 400 } } as ResizeObserverEntry],
+                this as unknown as ResizeObserver
+              )
+            );
+          }
+
+          unobserve() {}
+
+          disconnect() {}
+        };
+      });
+
+      afterAll(() => {
+        window.ResizeObserver = OriginalResizeObserver;
+      });
+
+      it('shows the newest file of a drop on an empty field while it uploads', async () => {
+        renderInput({ ...multiple, layoutSize: 12 });
+
+        dropFiles([image('first.png'), image('second.png'), image('third.png')]);
+        await waitFor(() => expect(requests).toHaveLength(1));
+
+        // Once measured, the row holds one card: the newest.
+        await waitFor(() =>
+          expect(
+            screen.queryByRole('button', { name: 'Cancel upload of second.png' })
+          ).not.toBeInTheDocument()
+        );
+        expect(
+          screen.getByRole('button', { name: 'Cancel upload of third.png' })
+        ).toBeInTheDocument();
+        expect(requests).toHaveLength(1);
+      });
+
+      it('opens an entry on its first asset', async () => {
+        renderInput(
+          { ...multiple, layoutSize: 12 },
+          { cover: [asset(1, 'one.png'), asset(2, 'two.png')] }
+        );
+
+        // Measured: one card per row, so the second asset is a page away.
+        expect(await screen.findByRole('button', { name: 'Next slide' })).toBeInTheDocument();
+        expect(
+          screen.getByRole('button', { name: 'More actions for one.png' })
+        ).toBeInTheDocument();
+        expect(
+          screen.queryByRole('button', { name: 'More actions for two.png' })
+        ).not.toBeInTheDocument();
       });
     });
 
@@ -908,6 +1075,37 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
       const style = window.getComputedStyle(trigger);
       expect(style.backgroundColor).toBe('transparent');
       expect(style.borderColor).toBe('transparent');
+    });
+
+    it('does not upload from a URL once the user can no longer upload', async () => {
+      const { user, rerender } = renderInput({ attribute: { multiple: true } });
+
+      await openMenu(user);
+      await user.click(await screen.findByRole('menuitem', { name: 'Upload from URL' }));
+      fireEvent.change(await screen.findByRole('textbox'), {
+        target: { value: 'https://example.com/from-url.png' },
+      });
+
+      Object.assign(mockPermissions, { canCreate: false });
+      rerender(<MediaLibraryInput name="cover" label="Cover" attribute={{ multiple: true }} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
+
+      await waitFor(() => expect(screen.queryByRole('textbox')).not.toBeInTheDocument());
+      expect(mockUploadFromUrls).not.toHaveBeenCalled();
+    });
+
+    it('replaces the asset of a single field with the file of its URL', async () => {
+      mockUploadFromUrls.mockReturnValue({
+        unwrap: () => Promise.resolve({ data: [asset(9, 'from-url.png')], errors: [] }),
+      });
+
+      const { user } = renderInput({}, { cover: asset(1, 'held.png') });
+
+      await submitUrls(user, 'https://example.com/from-url.png');
+
+      expect(await screen.findByText('from-url.png')).toBeInTheDocument();
+      expect(screen.queryByText('held.png')).not.toBeInTheDocument();
     });
 
     it('says a URL file the field does not accept was added to the library', async () => {

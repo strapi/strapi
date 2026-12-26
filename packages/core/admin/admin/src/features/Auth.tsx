@@ -11,6 +11,7 @@ import { useTypedDispatch, useTypedSelector, useTypedStore } from '../core/store
 import { useStrapiApp } from '../features/StrapiApp';
 import { useQueryParams } from '../hooks/useQueryParams';
 import { useSessionKeepalive } from '../hooks/useSessionKeepalive';
+import { getLoginSearch } from '../pages/Auth/utils';
 import { getStoredToken, logout as logoutAction, setLocale, setToken } from '../reducer';
 import { resetAdminApiState } from '../services/admin';
 import { adminApi } from '../services/api';
@@ -81,6 +82,11 @@ interface AuthContextValue {
     rawQueryContext?: string
   ) => Promise<Permission[]>;
   isLoading: boolean;
+  /**
+   * @internal `true` while the permissions are requested again, for example after
+   * `unstable_useClearAdminCache`: `permissions` still holds the previous ones.
+   */
+  isFetchingPermissions: boolean;
   permissions: Permission[];
   refetchPermissions: () => Promise<void>;
   token: string | null;
@@ -206,6 +212,7 @@ const AuthProvider = ({
     refetch,
     isUninitialized,
     isLoading: isLoadingPermissions,
+    isFetching: isFetchingPermissions,
   } = useGetMyPermissionsQuery(undefined, {
     skip: !token,
   });
@@ -254,23 +261,35 @@ const AuthProvider = ({
     []
   );
 
-  const performGlobalLogout = React.useCallback(() => {
-    void (async () => {
-      try {
-        const { post } = getFetchClient();
-        await post('/admin/logout');
-      } catch {
-        // The session may already be invalid.
-      }
-    })();
+  /**
+   * `returnHere`: the session ended under the user (expired, revoked, logged out in
+   * another tab), so logging in again should bring them back to the page they were on,
+   * as `PrivateRoute` does for visitors without a token. A deliberate logout does not.
+   */
+  const performGlobalLogout = React.useCallback(
+    (returnHere = false) => {
+      void (async () => {
+        try {
+          const { post } = getFetchClient();
+          await post('/admin/logout');
+        } catch {
+          // The session may already be invalid.
+        }
+      })();
 
-    dispatch(adminApi.util.resetApiState());
-    dispatch(logoutAction());
-    navigate('/auth/login');
-  }, [dispatch, navigate]);
+      dispatch(adminApi.util.resetApiState());
+      dispatch(logoutAction());
+      const { pathname, search } = locationRef.current;
+      navigate({
+        pathname: '/auth/login',
+        search: returnHere ? getLoginSearch(pathname, search) : '',
+      });
+    },
+    [dispatch, navigate]
+  );
 
   const clearStateAndLogout = React.useCallback(() => {
-    runLogoutWithGuard(performGlobalLogout, 'session-dead');
+    runLogoutWithGuard(() => performGlobalLogout(true), 'session-dead');
   }, [performGlobalLogout, runLogoutWithGuard]);
 
   const handleSessionDead = React.useCallback(
@@ -670,6 +689,7 @@ const AuthProvider = ({
         checkUserHasPermissions={checkUserHasPermissions ?? NOOP_CHECK_USER_HAS_PERMISSIONS}
         refetchPermissions={refetchPermissions}
         isLoading={isLoading}
+        isFetchingPermissions={isFetchingPermissions}
       >
         {children}
       </Provider>

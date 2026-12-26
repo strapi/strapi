@@ -6,6 +6,7 @@ import { getDocumentLocaleAndStatus } from '../../controllers/validation/dimensi
 import { formatDocumentWithMetadata } from '../../controllers/utils/metadata';
 import { getPopulateForLocalizations } from '../../services/utils/populate';
 import { MCP_NOT_FOUND_DOCUMENT } from './constants';
+import { assertNoComponentIdsOnCreate } from '../component-ids';
 import { isContentTypeLocalized } from '../permissions';
 import { shapeRelationsForMcp } from '../sanitizers/shape-relations';
 import { ok, sanitizeFormatShape } from '../utils';
@@ -93,6 +94,11 @@ export const singleCreateOrUpdate = async (
     throw new errors.ForbiddenError();
   }
 
+  // No draft in this locale: the write creates it (first write, or a new locale).
+  if (!documentVersion) {
+    assertNoComponentIdsOnCreate(strapi, typedUid, data);
+  }
+
   const sanitizeInput = documentVersion
     ? permissionChecker.sanitizeUpdateInput(documentVersion)
     : permissionChecker.sanitizeCreateInput;
@@ -107,9 +113,10 @@ export const singleCreateOrUpdate = async (
     let doc: any;
 
     if (documentId === undefined) {
+      // Build the params explicitly, like the REST controller: never spread a sanitized query
+      // into write params.
       doc = await documentManager.create(typedUid, {
         data: sanitizedData,
-        ...sanitizedQuery,
         locale: resolvedLocale,
       });
     } else {
@@ -374,7 +381,12 @@ export const createSingleUnpublishHandler =
     const sanitizedQuery = await permissionChecker.sanitizedQuery.unpublish({ locale });
     const { locale: resolvedLocale } = await getDocumentLocaleAndStatus({ locale }, uid);
 
-    const unpublishFindQuery: McpDocumentQuery = { ...sanitizedQuery, locale: resolvedLocale };
+    // Can not unpublish a document that is not published
+    const unpublishFindQuery: McpDocumentQuery = {
+      ...sanitizedQuery,
+      locale: resolvedLocale,
+      status: 'published',
+    };
     const document = await getService('document-manager')
       .findMany(unpublishFindQuery as McpFindManyParams, typedUid)
       .then((docs: any[]) => docs[0]);

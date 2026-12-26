@@ -60,4 +60,12 @@ describe('getListQueryKey', () => {
 
     expect(keyA).not.toBe(keyB);
   });
+
+  it('returns different keys for different toolbar filter values', () => {
+    const keyA = getListQueryKey({ ...baseInput, plugins: { spaces: { space: 'france' } } });
+    const keyB = getListQueryKey({ ...baseInput, plugins: { spaces: { space: 'spain' } } });
+
+    expect(keyA).not.toBe(keyB);
+    expect(getListQueryKey({ ...baseInput, plugins: undefined })).toBe(getListQueryKey(baseInput));
+  });
 });

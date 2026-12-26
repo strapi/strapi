@@ -1,4 +1,5 @@
 {
+  "apiError.FileToCopyNotFound": "The original file was deleted. The copy was not saved.",
   "apiError.FileTooBig": "The file is too large to be uploaded. It exceeds the maximum request size allowed by the server.",
   "apiError.FolderContainsUnauthorizedAssetsError": "The selected folders contain assets that you do not have permission to delete.",
   "assets.uploaded": "{number, plural, one {# asset} other {# assets}} uploaded successfully",
@@ -214,6 +215,7 @@
   "list.empty.description": "Get started by uploading assets or creating a folder.",
   "list.empty.add-assets": "Add assets",
   "list.filters.trigger": "Filter",
+  "list.filters.field.usage-status": "Usage status",
   "list.filters.field.type": "Type",
   "list.filters.field.created": "Creation date",
   "list.filters.field.updated": "Last modified",
@@ -230,6 +232,9 @@
   "list.filters.preset.6months": "6 months ago",
   "list.filters.preset.1year": "1 year ago",
   "list.filters.select-date-range": "Select date range",
+  "list.filters.usage.used": "Used",
+  "list.filters.usage.unused": "Unused",
+  "list.filters.usage.rich-text-note": "Assets placed inside formatted text aren’t detected yet.",
   "list.filters.condition.is": "is",
   "list.filters.condition.is-not": "is not",
   "list.filters.condition.is-exactly": "is exactly",
@@ -462,5 +467,9 @@
   "settings.section.csv.label": "CSV",
   "settings.section.xls.label": "XLS",
   "settings.section.zip.label": "ZIP",
-  "form.input.placeholder.file-alt": "Enter alternative text"
+  "form.input.placeholder.file-alt": "Enter alternative text",
+  "list.read-only": "Read-only",
+  "list.read-only-folder.upload": "This folder is read-only: nothing can be uploaded into it.",
+  "asset-details.read-only": "This file is read-only.",
+  "dnd.read-only-target": "This folder is read-only: nothing can be moved into it."
 }

@@ -1,10 +1,11 @@
 import { PaperPlane } from '@strapi/icons';
 
+import { INJECTION_ZONES } from './components/InjectionZone';
 import { ReleaseAction } from './components/ReleaseAction';
 import { ReleaseActionModalForm } from './components/ReleaseActionModal';
 import { addColumnToTableHook } from './components/ReleaseListCell';
 import { Panel as ReleasesPanel } from './components/ReleasesPanel';
-import { PERMISSIONS, PLUGIN_ID } from './constants';
+import { HOOKS, PERMISSIONS, PLUGIN_ID } from './constants';
 import { pluginId } from './pluginId';
 import { prefixPluginTranslations } from './utils/prefixPluginTranslations';
 
@@ -23,8 +24,16 @@ const admin: Plugin.Config.AdminInput = {
      * @type {string}
      */
     app.createHook('ContentReleases/pages/ReleaseDetails/add-locale-in-releases');
+    // Created on every edition, so a plugin's `registerHook` never throws
+    app.createHook(HOOKS.INJECT_RELEASE_GROUP_BY_OPTIONS);
+    app.createHook(HOOKS.GROUP_RELEASES_IN_SELECT);
+    app.createHook(HOOKS.INJECT_COLUMN_IN_RELEASES_TABLE);
+    app.createHook(HOOKS.INJECT_COLUMN_IN_RELEASE_DETAILS_TABLE);
+    app.createHook(HOOKS.INJECT_IN_RELEASES_FILTERS);
 
     if (window.strapi.features.isEnabled('cms-content-releases')) {
+      app.registerPlugin({ id: PLUGIN_ID, name: PLUGIN_ID, injectionZones: INJECTION_ZONES });
+
       app.addMenuLink({
         to: `plugins/${pluginId}`,
         icon: PaperPlane,
@@ -157,6 +166,23 @@ const admin: Plugin.Config.AdminInput = {
     return Promise.resolve(importedTrads);
   },
 };
+
+export type {
+  InjectReleasesColumnsArgs as unstable_InjectReleasesColumnsArgs,
+  InjectReleasesFiltersArgs as unstable_InjectReleasesFiltersArgs,
+  ReleasesTableHeader as unstable_ReleasesTableHeader,
+} from './pages/ReleasesPage';
+
+export type {
+  InjectReleaseDetailsColumnsArgs as unstable_InjectReleaseDetailsColumnsArgs,
+  InjectReleaseGroupByOptionsArgs as unstable_InjectReleaseGroupByOptionsArgs,
+  ReleaseGroupByOption as unstable_ReleaseGroupByOption,
+  ReleaseGroupHeaderProps as unstable_ReleaseGroupHeaderProps,
+} from './pages/ReleaseDetailsPage';
+export type {
+  GroupReleasesInSelectArgs as unstable_GroupReleasesInSelectArgs,
+  ReleaseSelectGroup as unstable_ReleaseSelectGroup,
+} from './components/ReleaseSelectOptions';
 
 // eslint-disable-next-line import/no-default-export
 export default admin;
