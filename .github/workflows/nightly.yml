@@ -12,14 +12,24 @@ jobs:
     name: 'Publish'
     runs-on: ubuntu-latest
     if: github.repository == 'strapi/strapi'
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Setup npmrc
-        run: echo "//registry.npmjs.org/:_authToken=${{ secrets.NPM_TOKEN }}" > .npmrc
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24
-      - run: yarn
+      - name: Check npm version
+        run: |
+          version="$(npm --version)"
+          if [ "$(printf '%s\n' 11.5.1 "$version" | sort -V | head -n1)" != 11.5.1 ]; then
+            echo "::error::npm 11.5.1 or later is required, found $version"
+            exit 1
+          fi
+      - run: yarn install --immutable
+        env:
+          YARN_ENABLE_SCRIPTS: 'false'
       - run: ./scripts/pre-publish.sh --yes
         env:
           VERSION: '0.0.0-next.${{ github.sha }}'

@@ -5,6 +5,12 @@ import createSchemaDiff from './diff';
 import createSchemaStorage from './storage';
 import { metadataToSchema } from './schema';
 import { createRenameHelpers } from './rename-helpers';
+import {
+  SYNC_MIGRATION_LOCK_NAME,
+  assertMigrationLockHeld,
+  isMigrationLockEnabled,
+  runWithSyncMigrationLock,
+} from '../dialects/migration-lock';
 
 import type { Schema, SchemaDiff } from './types';
 import type { RenameHelpers } from './rename-helpers';
@@ -100,11 +106,14 @@ export const createSchemaProvider = (db: Database): SchemaProvider => {
         userSchema: this.schema,
       });
 
+      assertMigrationLockHeld(db, SYNC_MIGRATION_LOCK_NAME);
+
       if (status === 'CHANGED') {
         await this.builder.updateSchema(diff);
       }
 
       await this.schemaStorage.add(this.schema);
+      assertMigrationLockHeld(db, SYNC_MIGRATION_LOCK_NAME);
 
       return status;
     },
@@ -114,32 +123,49 @@ export const createSchemaProvider = (db: Database): SchemaProvider => {
     // TODO: Allow keeping extra indexes / extra tables / extra columns (globally or on a per table basis)
     async sync(): Promise<SchemaDiff['status']> {
       return db.runInPhase('schema sync', async () => {
-        if (await db.migrations.shouldRun()) {
-          debug('Found migrations to run');
-          await db.migrations.up();
+        let cachedHash: string | undefined;
+        const getHash = () => {
+          cachedHash ??= this.schemaStorage.hashSchema(this.schema);
+          return cachedHash;
+        };
 
-          return this.syncSchema();
+        // When migration locking is enabled, fast-path steady-state boots so we avoid
+        // opening a lock connection when no migrations are pending and the persisted
+        // schema hash already matches.
+        if (isMigrationLockEnabled(db) && !(await db.migrations.shouldRun())) {
+          const oldSchema = await this.schemaStorage.read();
+          if (oldSchema && oldSchema.hash === getHash()) {
+            debug('Schema unchanged');
+            return 'UNCHANGED';
+          }
         }
 
-        const oldSchema = await this.schemaStorage.read();
+        return runWithSyncMigrationLock(db, SYNC_MIGRATION_LOCK_NAME, async () => {
+          if (await db.migrations.shouldRun()) {
+            debug('Found migrations to run');
+            await db.migrations.up();
 
-        if (!oldSchema) {
-          debug('Schema not persisted yet');
-          return this.syncSchema();
-        }
+            assertMigrationLockHeld(db, SYNC_MIGRATION_LOCK_NAME);
+            return this.syncSchema();
+          }
 
-        const { hash: oldHash } = oldSchema;
-        const hash = await this.schemaStorage.hashSchema(this.schema);
+          const oldSchema = await this.schemaStorage.read();
 
-        if (oldHash !== hash) {
-          debug('Schema changed');
+          if (!oldSchema) {
+            debug('Schema not persisted yet');
+            return this.syncSchema();
+          }
 
-          return this.syncSchema();
-        }
+          if (oldSchema.hash !== getHash()) {
+            debug('Schema changed');
 
-        debug('Schema unchanged');
+            return this.syncSchema();
+          }
 
-        return 'UNCHANGED';
+          debug('Schema unchanged');
+
+          return 'UNCHANGED';
+        });
       });
     },
   };

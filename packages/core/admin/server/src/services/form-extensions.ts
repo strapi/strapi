@@ -7,7 +7,14 @@ import type { Core, Data } from '@strapi/types';
 import type { AdminUser } from '../../../shared/contracts/shared';
 
 /** The admin forms whose body can carry plugin values, under `plugins.<pluginId>` */
-const FORMS = ['role', 'user', 'content-api-token', 'upload-folder', 'release'] as const;
+const FORMS = [
+  'role',
+  'user',
+  'content-api-token',
+  'upload-folder',
+  'upload-file',
+  'release',
+] as const;
 
 type ExtensibleForm = (typeof FORMS)[number];
 

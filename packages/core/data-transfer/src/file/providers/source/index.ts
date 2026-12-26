@@ -4,6 +4,7 @@ import type { ReadableStream as WebReadableStream } from 'stream/web';
 import zip from 'zlib';
 import path from 'path';
 import { PassThrough, Readable } from 'stream';
+import { pipeline } from 'stream/promises';
 import fs from 'fs-extra';
 import { entries, type ReadEntry } from 'tar';
 import { isEmpty, keyBy } from 'lodash';
@@ -448,15 +449,12 @@ class LocalFileSourceProvider implements ISourceProvider {
         (line: { key: string; value: object }) => line.value,
       ];
 
-      const stream = chain(transforms);
-      const body = entryBodyToNodeStream(entry);
-      body.once('error', (error) => stream.destroy(error));
-      body.pipe(stream);
-
       try {
-        for await (const chunk of stream) {
-          await write(outStream, chunk);
-        }
+        await pipeline(entryBodyToNodeStream(entry), chain(transforms), async (source) => {
+          for await (const chunk of source) {
+            await write(outStream, chunk);
+          }
+        });
       } catch (e: unknown) {
         outStream.destroy(
           new ProviderTransferError(
