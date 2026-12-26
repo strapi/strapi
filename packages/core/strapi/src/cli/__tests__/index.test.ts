@@ -1,3 +1,4 @@
+import { buildStrapiCloudCommands } from '@strapi/cloud-cli';
 import { createCLI } from '../index';
 import { build as nodeBuild } from '../../node/build';
 import { develop as nodeDevelop } from '../../node/develop';
@@ -35,6 +36,36 @@ describe('commands', () => {
       createCLI([]);
       expect(consoleMock.error).not.toHaveBeenCalled();
     });
+  });
+
+  describe('cloud commands', () => {
+    const cloudCommandsMock = buildStrapiCloudCommands as jest.MockedFunction<
+      typeof buildStrapiCloudCommands
+    >;
+
+    const argvOf = (args: string) => [
+      'node',
+      '/fake/strapi.js',
+      ...args.split(' ').filter(Boolean),
+    ];
+
+    it.each(['develop', 'start', 'build --debug', '--debug develop'])(
+      'are not loaded to run `strapi %s`',
+      async (args) => {
+        await createCLI(argvOf(args));
+
+        expect(cloudCommandsMock).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each(['', '--help', 'help login', 'login', 'deploy'])(
+      'are loaded for `strapi %s`',
+      async (args) => {
+        await createCLI(argvOf(args));
+
+        expect(cloudCommandsMock).toHaveBeenCalledTimes(1);
+      }
+    );
   });
 
   describe('install-deps CLI flags', () => {
