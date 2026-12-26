@@ -16,6 +16,7 @@
   "CMEditViewBulkLocale.unpublish-title": "Unpublish multiple locales",
   "CMEditViewBulkLocale.status": "Status",
   "CMEditViewBulkLocale.publication-status": "Publication Status",
+  "CMEditViewBulkLocale.checking": "Checking the required fields",
   "CMEditViewBulkLocale.draft-relation-warning": "Some locales are related to draft entries. Publishing them could leave broken links in your app.",
   "CMEditViewBulkLocale.continue-confirmation": "Are you sure you want to continue?",
   "CMEditViewAITranslation.status-aria-label": "AI Translation Status",
