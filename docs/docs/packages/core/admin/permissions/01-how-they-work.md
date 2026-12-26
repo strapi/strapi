@@ -6,6 +6,7 @@ tags:
 status: needs-review
 review_notes:
   - 'Verified against the code: the "Action definition" table and the validation paragraph under it (`validation/action-provider.ts`, defaults in `domain/action/index.ts`).'
+  - 'Verified against the code: "Hidden content types in the Roles editor" (`permission/sections-builder/handlers.ts`, `utils.ts`, `content-manager/server/src/services/permission.ts`, `data-mapper.ts`), and by the API test `hidden-content-type-roles-editor.api-test.ts`.'
   - 'Not verified: "Overview", the example and the cleanup rules in "Register an action", "Parametrize actions", "Conditions" and "Permissions" (definition and ceiling).'
 ---
 
@@ -107,6 +108,14 @@ An example of the feature:
 - The action `review-workflows.stage.transition` can be parametrized with the `from` and `to` parameters, which are the ids of the stages a user can transition from and to.
 
 At the moment only Review Workflows use this feature internally.
+
+### Hidden content types in the Roles editor
+
+A content type with `pluginOptions['content-manager'].visible` set to `false` is hidden from the content manager. The content manager registers `plugin::content-manager.explorer.read` for every content type, hidden ones included, but registers create, update, delete and publish only for the displayed ones.
+
+The Roles editor lists a hidden content type only when a visible relation attribute points at it. The relation can be on a displayed content type, or on a component it uses (directly, in another component or in a dynamic zone). A role needs `explorer.read` on the target to see its main field in the relation field, otherwise the field shows the `documentId`. The hidden type is listed under Read only, so create, update, delete and publish cells stay empty. `getHiddenRelationTargets` in `sections-builder/utils.ts` builds this set and the two filters in `sections-builder/handlers.ts` keep those types for Read.
+
+Every other hidden content type stays out of the editor, for example `admin::session`, `admin::api-token` and a hidden type that nothing visible points at. Internal relations such as `createdBy`, `updatedBy`, `strapi_stage` and `strapi_assignee` are not visible attributes, a media attribute is not a relation and a polymorphic relation has no target, so none of them lists a type. Super Admin also has Read on a hidden type, so it sees the label without being granted anything.
 
 ## Conditions
 
