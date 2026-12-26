@@ -99,12 +99,25 @@ class LocalStrapiDestinationProvider implements IDestinationProvider {
     const { autoDestroy } = this.options;
     assertValidStrapi(this.strapi);
     try {
-      // end() only signals the loop. The commit finishes on the promise.
-      const transaction = this.transaction as
-        (Transaction & Partial<utils.transaction.TransactionCommit>) | undefined;
-      const pending = transaction?.[utils.transaction.transactionCommit]?.() ?? Promise.resolve();
-      transaction?.end();
-      await pending;
+      if (typeof this.transaction?.commit === 'function') {
+        await this.transaction.commit();
+      } else {
+        const transaction = this.transaction as
+          (Transaction & Partial<utils.transaction.TransactionCommit>) | undefined;
+        const waitForCommit = transaction?.[utils.transaction.transactionCommit];
+        if (typeof waitForCommit === 'function') {
+          const pending = waitForCommit.call(transaction);
+          try {
+            transaction?.end();
+          } catch (error) {
+            await pending.catch(() => undefined);
+            throw error;
+          }
+          await pending;
+        } else {
+          transaction?.end();
+        }
+      }
     } finally {
       this.strapi.db.lifecycles.enable();
       // Basically `!== false` but more deterministic
