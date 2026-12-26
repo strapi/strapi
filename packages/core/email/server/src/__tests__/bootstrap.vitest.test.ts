@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Core } from '@strapi/types';
 
@@ -70,5 +73,34 @@ describe('Email plugin bootstrap', () => {
     await bootstrap({ strapi });
 
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('keeps the case of an absolute provider path', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'StrapiDemo-')));
+
+    try {
+      const providerPath = join(root, 'providers', 'demo');
+      mkdirSync(providerPath, { recursive: true });
+      // The loaded path shows a case change even on a case-insensitive filesystem.
+      writeFileSync(
+        join(providerPath, 'index.js'),
+        'module.exports = { init: () => ({ send() {}, loadedFrom: __filename }) };'
+      );
+      const { strapi, emailPlugin } = createStrapiMock(providerPath);
+
+      await bootstrap({ strapi });
+
+      expect(emailPlugin.provider).toMatchObject({ loadedFrom: join(providerPath, 'index.js') });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('still lowercases the provider name', async () => {
+    const { strapi, emailPlugin } = createStrapiMock('SendMail');
+
+    await bootstrap({ strapi });
+
+    expect(emailPlugin.provider).toMatchObject({ send: expect.any(Function) });
   });
 });
