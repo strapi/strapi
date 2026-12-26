@@ -125,6 +125,19 @@ describe('Env helper', () => {
       process.env.ARRAY_VAR = '  "firstValue" , SecondValue  "';
       expect(envHelper.array('ARRAY_VAR')).toEqual(['firstValue', 'SecondValue  ']);
     });
+
+    test.each(['', '[]', '  ', '[ ]'])(
+      'Returns an empty array for an empty value (%j)',
+      (value) => {
+        process.env.ARRAY_VAR = value;
+        expect(envHelper.array('ARRAY_VAR')).toEqual([]);
+      }
+    );
+
+    test('Returns an empty array for an empty value even with a default', () => {
+      process.env.ARRAY_VAR = '';
+      expect(envHelper.array('ARRAY_VAR', ['default'])).toEqual([]);
+    });
   });
 
   describe('env with date cast', () => {
