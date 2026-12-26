@@ -33,6 +33,50 @@ const { kbytesToBytes, bytesToHumanReadable } = utils.file;
 
 const UPLOADS_FOLDER_NAME = 'uploads';
 
+// Opening or syncing a folder fails with one of these on Windows, on some network filesystems, and
+// when the process can write to the folder but not read it
+const FOLDER_SYNC_SKIPPED_CODES = [
+  'EACCES',
+  'EISDIR',
+  'EINVAL',
+  'ENOSYS',
+  'ENOTSUP',
+  'EOPNOTSUPP',
+  'EPERM',
+];
+
+/**
+ * Makes a new file's folder entry survive a power loss: syncing the file only covers its content.
+ * When the folder can't be synced the upload still succeeds, with a warning the first time.
+ */
+const createFolderSync = (folderPath: string) => {
+  // Windows never supports it, so there is nothing to act on there
+  let shouldWarn = process.platform !== 'win32';
+
+  return async (): Promise<void> => {
+    try {
+      const folder = await fs.promises.open(folderPath, 'r');
+      try {
+        await folder.sync();
+      } finally {
+        await folder.close();
+      }
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (!code || !FOLDER_SYNC_SKIPPED_CODES.includes(code)) {
+        throw error;
+      }
+
+      if (shouldWarn) {
+        shouldWarn = false;
+        strapi.log.warn(
+          `The upload folder (${folderPath}) can't be synced to disk (${code}). Files uploaded just before a power loss may be missing. Make sure Strapi can read the folder and that its filesystem supports syncing folders.`
+        );
+      }
+    }
+  };
+};
+
 interface InitOptions {
   sizeLimit?: number;
 }
@@ -57,6 +101,8 @@ const providerModule = {
         `The upload folder (${uploadPath}) doesn't exist or is not accessible. Please make sure it exists.`
       );
     }
+
+    const syncUploadFolder = createFolderSync(uploadPath);
 
     return {
       checkFileSize(file: File, options: CheckFileSizeOptions) {
@@ -93,15 +139,17 @@ const providerModule = {
         return new Promise((resolve, reject) => {
           pipeline(
             stream,
-            fs.createWriteStream(path.join(uploadPath, `${file.hash}${file.ext}`)),
+            fs.createWriteStream(path.join(uploadPath, `${file.hash}${file.ext}`), { flush: true }),
             (err) => {
               if (err) {
                 return reject(err);
               }
 
-              file.url = `/${UPLOADS_FOLDER_NAME}/${file.hash}${file.ext}`;
+              syncUploadFolder().then(() => {
+                file.url = `/${UPLOADS_FOLDER_NAME}/${file.hash}${file.ext}`;
 
-              resolve();
+                resolve();
+              }, reject);
             }
           );
         });
@@ -115,15 +163,22 @@ const providerModule = {
 
         return new Promise((resolve, reject) => {
           // write file in public/assets folder
-          fs.writeFile(path.join(uploadPath, `${file.hash}${file.ext}`), buffer, (err) => {
-            if (err) {
-              return reject(err);
+          fs.writeFile(
+            path.join(uploadPath, `${file.hash}${file.ext}`),
+            buffer,
+            { flush: true },
+            (err) => {
+              if (err) {
+                return reject(err);
+              }
+
+              syncUploadFolder().then(() => {
+                file.url = `/${UPLOADS_FOLDER_NAME}/${file.hash}${file.ext}`;
+
+                resolve();
+              }, reject);
             }
-
-            file.url = `/${UPLOADS_FOLDER_NAME}/${file.hash}${file.ext}`;
-
-            resolve();
-          });
+          );
         });
       },
       replaceStream(newFile: File, oldFile: File): Promise<void> {
@@ -141,24 +196,26 @@ const providerModule = {
         const { stream } = newFile;
 
         return new Promise((resolve, reject) => {
-          pipeline(stream, fs.createWriteStream(newPath), (err) => {
+          pipeline(stream, fs.createWriteStream(newPath, { flush: true }), (err) => {
             if (err) {
               return reject(err);
             }
 
-            newFile.url = `/${UPLOADS_FOLDER_NAME}/${newFile.hash}${newFile.ext}`;
+            syncUploadFolder().then(() => {
+              newFile.url = `/${UPLOADS_FOLDER_NAME}/${newFile.hash}${newFile.ext}`;
 
-            if (!samePath && fs.existsSync(oldPath)) {
-              fs.unlink(oldPath, (unlinkErr) => {
-                if (unlinkErr) {
-                  return reject(unlinkErr);
-                }
-                resolve();
-              });
-              return;
-            }
+              if (!samePath && fs.existsSync(oldPath)) {
+                fs.unlink(oldPath, (unlinkErr) => {
+                  if (unlinkErr) {
+                    return reject(unlinkErr);
+                  }
+                  resolve();
+                });
+                return;
+              }
 
-            resolve();
+              resolve();
+            }, reject);
           });
         });
       },
@@ -174,24 +231,26 @@ const providerModule = {
         const { buffer } = newFile;
 
         return new Promise((resolve, reject) => {
-          fs.writeFile(newPath, buffer, (err) => {
+          fs.writeFile(newPath, buffer, { flush: true }, (err) => {
             if (err) {
               return reject(err);
             }
 
-            newFile.url = `/${UPLOADS_FOLDER_NAME}/${newFile.hash}${newFile.ext}`;
+            syncUploadFolder().then(() => {
+              newFile.url = `/${UPLOADS_FOLDER_NAME}/${newFile.hash}${newFile.ext}`;
 
-            if (!samePath && fs.existsSync(oldPath)) {
-              fs.unlink(oldPath, (unlinkErr) => {
-                if (unlinkErr) {
-                  return reject(unlinkErr);
-                }
-                resolve();
-              });
-              return;
-            }
+              if (!samePath && fs.existsSync(oldPath)) {
+                fs.unlink(oldPath, (unlinkErr) => {
+                  if (unlinkErr) {
+                    return reject(unlinkErr);
+                  }
+                  resolve();
+                });
+                return;
+              }
 
-            resolve();
+              resolve();
+            }, reject);
           });
         });
       },
