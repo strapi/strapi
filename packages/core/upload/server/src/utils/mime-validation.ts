@@ -184,6 +184,9 @@ function validateAllowBanLists(
   };
 }
 
+/** What `mime-types` maps the Ogg container extensions to. */
+const OGG_CONTAINER_MIMES = ['audio/ogg', 'video/ogg', 'application/ogg'];
+
 function isDeclaredGeneric(declaredMimeType: string): boolean {
   return !declaredMimeType || declaredMimeType === 'application/octet-stream';
 }
@@ -318,9 +321,18 @@ export async function validateFile(
     expectedMimeFromExt !== null &&
     expectedMimeFromExt !== undefined &&
     matchesMimePattern(detectedMime, [expectedMimeFromExt]);
+  // Exception: an Ogg container holds audio or video alike, and its extension (.ogg, .oga, .ogv,
+  // .ogx) does not say which. Detection reads the codec, so it decides between the two.
+  const isOggResolvedByDetection =
+    !!expectedMimeFromExt &&
+    OGG_CONTAINER_MIMES.includes(expectedMimeFromExt) &&
+    (detectedMime === 'audio/ogg' || detectedMime === 'video/ogg');
   if (
     detectedMime &&
-    (!expectedMimeFromExt || detectedMatchesExtension || isDeclaredGeneric(declaredMimeType))
+    (!expectedMimeFromExt ||
+      detectedMatchesExtension ||
+      isOggResolvedByDetection ||
+      isDeclaredGeneric(declaredMimeType))
   ) {
     // Office/zip exception: use extension type when detection returned application/zip and extension is in allow list.
     if (
