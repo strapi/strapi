@@ -372,6 +372,32 @@ describe('user-permissions auth', () => {
     });
   });
 
+  describe('missing request body', () => {
+    test.each([undefined, null])(
+      'forgotPassword throws a validation error when body is %p',
+      async (body) => {
+        const ctx = { state: {}, request: { body }, send: jest.fn() };
+        const authorization = auth({ strapi: global.strapi });
+
+        const promise = authorization.forgotPassword(ctx);
+        await expect(promise).rejects.toThrow(errors.errors.ValidationError);
+        await expect(promise).rejects.toThrow('email is a required field');
+        expect(ctx.send).not.toHaveBeenCalled();
+      }
+    );
+
+    test.each(['sendEmailConfirmation', 'resetPassword', 'changePassword'])(
+      '%s throws a validation error when body is undefined',
+      async (action) => {
+        const ctx = { state: { user: { id: 1 } }, request: {}, send: jest.fn() };
+        const authorization = auth({ strapi: global.strapi });
+
+        await expect(authorization[action](ctx)).rejects.toThrow(errors.errors.ValidationError);
+        expect(ctx.send).not.toHaveBeenCalled();
+      }
+    );
+  });
+
   describe('resetPassword', () => {
     const resetPasswordCases = [
       {
