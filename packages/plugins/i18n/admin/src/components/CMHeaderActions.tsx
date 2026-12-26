@@ -51,6 +51,7 @@ import { styled } from 'styled-components';
 import { useAILocalizationJobsPolling } from '../hooks/useAILocalizationJobsPolling';
 import { useAITranslationsAvailability } from '../hooks/useAITranslations';
 import { useI18n } from '../hooks/useI18n';
+import { useShouldFetchAILocalizationJobs } from '../hooks/useShouldFetchAILocalizationJobs';
 import { useGetAILocalizationJobsByDocumentQuery } from '../services/aiLocalizationJobs';
 import { useLazyGetFillFromLocaleDataQuery } from '../services/fillFromLocale';
 import { useGetLocalesQuery } from '../services/locales';
@@ -166,11 +167,15 @@ const LocalePickerAction = ({
     documentId,
     params: { locale: currentDesiredLocale },
   });
-  const { data: jobData } = useGetAILocalizationJobsByDocumentQuery({
-    documentId: documentId!,
-    model: model!,
-    collectionType: collectionType!,
-  });
+  const shouldFetchJobs = useShouldFetchAILocalizationJobs({ documentId, collectionType });
+  const { data: jobData } = useGetAILocalizationJobsByDocumentQuery(
+    {
+      documentId: documentId!,
+      model: model!,
+      collectionType: collectionType!,
+    },
+    { skip: !shouldFetchJobs }
+  );
   const { data: settings } = useGetSettingsQuery();
   const isAiAvailable = useAITranslationsAvailability();
 
