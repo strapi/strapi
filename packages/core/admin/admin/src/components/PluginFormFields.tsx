@@ -175,7 +175,7 @@ interface ControlledPluginFormFieldsProps {
   onChange: (pluginId: string, value: unknown) => void;
   disabled?: boolean;
   entityId?: Data.ID;
-  /** For the `upload-folder` form */
+  /** For the `upload-folder` and `upload-file` forms */
   parentFolderId?: Data.ID | null;
 }
 

@@ -32,7 +32,7 @@ jobs:
       frontend: ${{ steps.filter.outputs.frontend }}
       test_helpers: ${{ steps.filter.outputs.test_helpers }}
       migrations: ${{ steps.filter.outputs.migrations }}
-      tests_next: ${{ steps.filter.outputs.tests_next }}
+      tests: ${{ steps.filter.outputs.tests }}
       docs: ${{ steps.filter.outputs.docs }}
       global: ${{ steps.filter.outputs.global }}
       is_local: ${{ github.event.pull_request.head.repo.full_name == github.repository && !(github.actor == 'dependabot[bot]' || github.actor == 'dependabot-preview[bot]') }}
@@ -45,7 +45,7 @@ jobs:
         id: filter
         with:
           filters: .github/filters.yaml
-      # E2E jobs run in the Playwright image matching this version (see `tests_next_ui`).
+      # E2E jobs run in the Playwright image matching this version (see `tests_ui`).
       - name: Read Playwright version
         id: playwright
         run: |
@@ -172,7 +172,7 @@ jobs:
     name: 'typescript (node: ${{ matrix.node }})'
     needs: [conditions, build]
     runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
-    if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.tests_next == 'true'
+    if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.tests == 'true'
     strategy:
       matrix:
         node: [22, 24, 26]
@@ -222,7 +222,7 @@ jobs:
 
       - name: Upload coverage artifacts
         if: matrix.node == 24 # Only upload from one node version to avoid conflicts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unit-coverage-reports
           path: |
@@ -232,7 +232,7 @@ jobs:
 
   unit_back_vitest:
     # frontend: admin source has *.vitest.test.ts files too (e.g. admin/src/utils/__tests__).
-    # test_helpers: the vitest projects include the unit tests of tests-next/shared.
+    # test_helpers: the vitest projects include the unit tests of tests/shared.
     if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.test_helpers == 'true'
     name: 'unit_back_vitest (node: ${{ matrix.node }})'
     needs: [conditions, build]
@@ -255,7 +255,7 @@ jobs:
 
       - name: Upload coverage artifacts
         if: matrix.node == 24 # Only upload from one node version to avoid conflicts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unit-vitest-coverage-reports
           path: coverage/
@@ -287,7 +287,7 @@ jobs:
 
       - name: Upload coverage artifacts
         if: matrix.node == 24 # Only upload from one node version to avoid conflicts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: front-coverage-reports
           path: |
@@ -309,7 +309,7 @@ jobs:
   #   use. Traces are recorded without snapshots, so they hold no network responses. The app of
   #   the ui suite loads the plugins from there and never copies them.
   e2e_enterprise_plugins:
-    if: (github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && (needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.tests_next == 'true')
+    if: (github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && (needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.tests == 'true')
     continue-on-error: ${{ !startsWith(github.head_ref, 'releases/') && !startsWith(github.base_ref, 'releases/') }}
     timeout-minutes: 30
     needs: [conditions, build]
@@ -348,10 +348,10 @@ jobs:
           STRAPI_LICENSE: ${{ secrets.strapiLicense }}
           PLUGIN_VERSIONS: ${{ matrix.plugin-versions }}
         run: |
-          tests-next/ui/scripts/install-enterprise-plugins.sh "$PLUGIN_VERSIONS" "$RUNNER_TEMP/enterprise-plugins"
+          tests/ui/scripts/install-enterprise-plugins.sh "$PLUGIN_VERSIONS" "$RUNNER_TEMP/enterprise-plugins"
           echo "STRAPI_ENTERPRISE_PLUGINS_PATH=$RUNNER_TEMP/enterprise-plugins" >> "$GITHUB_ENV"
 
-      # The `enterprise-plugins` domain of the tests-next ui suite. Global setup enables the
+      # The `enterprise-plugins` domain of the ui suite. Global setup enables the
       # plugins of STRAPI_ENTERPRISE_PLUGINS_PATH in its app before the admin build. Elsewhere the
       # domain skips without them; here TESTS_REQUIRE_ENTERPRISE_PLUGINS fails the step when the
       # path is unset or when none of its tests ran.
@@ -364,7 +364,7 @@ jobs:
           STRAPI_LICENSE: ${{ secrets.strapiLicense }}
           PLAYWRIGHT_TRACE_SNAPSHOTS: 'false'
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ failure() && steps.e2e.outcome == 'failure' }}
         with:
           name: ee-enterprise-plugins-${{ matrix.plugin-versions }}-reports-${{ github.run_id }}-${{ github.job }}
@@ -445,7 +445,7 @@ jobs:
         run: find . -name "lcov.info" -type f
 
       - name: SonarQube Scan
-        uses: SonarSource/sonarqube-scan-action@4d1dc0c91ee400dcf8a6dddf2f705ac36542e304 # v8.4.0
+        uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8.5.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
@@ -459,14 +459,13 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
 
-  # /tests-next suites (Test Infrastructure Overhaul). They hold migrated domains whose legacy
-  # tests are deleted, so they run on the same package filters as the legacy test jobs
-  # (`backend`, `frontend`, like `typescript`), plus tests-next/** and `global` changes (CI
-  # files, root package.json and its Playwright pin, yarn.lock). nx affected replaces these
-  # filters later: the suites depend on @strapi/tests-shared, which depends on
-  # @strapi/strapi, so a change in a tested package triggers them.
+  # /tests suites. They run on the package filters (`backend`, `frontend`, like `typescript`),
+  # plus tests/** and `global` changes (CI files, root package.json and its Playwright pin,
+  # yarn.lock). nx affected replaces these filters later: the suites depend on
+  # @strapi/tests-shared, which depends on @strapi/strapi, so a change in a tested package
+  # triggers them.
   #
-  # Editions (RFC D6, tests-next/README.md "Edition"): each suite runs in full as CE, plus an EE
+  # Editions (RFC D6, tests/README.md "Edition"): each suite runs in full as CE, plus an EE
   # leg (STRAPI_TEST_EDITION=ee with the license secret). The ui EE leg replays the `@ee` and
   # `@smoke` tests only (playwright.config.ts). The api EE legs run on all three databases
   # (review workflows is EE only); the cli EE leg runs on SQLite only.
@@ -474,11 +473,11 @@ jobs:
   # (is_local, which is false on every other event), so pushes always run them. Fork and
   # Dependabot PRs get no EE leg: the suites fail an EE run without a license rather than test
   # CE, so the leg is left out of the matrix instead.
-  tests_next_ui:
-    if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.tests_next == 'true'
+  tests_ui:
+    if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.tests == 'true'
     timeout-minutes: 30
     needs: [conditions, build]
-    name: "tests-next ui (${{ matrix.edition }}, browser: ${{ matrix.project }}, shard: ${{ matrix.shard }}/${{ (matrix.edition == 'ee' && 2) || (matrix.project == 'webkit' && 6) || 4 }})"
+    name: "tests ui (${{ matrix.edition }}, browser: ${{ matrix.project }}, shard: ${{ matrix.shard }}/${{ (matrix.edition == 'ee' && 2) || (matrix.project == 'webkit' && 6) || 4 }})"
     runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
     # Browsers and their system libraries are preinstalled in the Playwright image, so the
     # job never runs `playwright install --with-deps`, whose apt step can stall for most of
@@ -500,7 +499,7 @@ jobs:
       matrix:
         # `ee` only where the license secret is available (see above).
         edition: ${{ fromJSON((github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && '["ce","ee"]' || '["ce"]') }}
-        # `project` is a Playwright project of tests-next/ui/playwright.config.ts (WebKit is
+        # `project` is a Playwright project of tests/ui/playwright.config.ts (WebKit is
         # defined when CI is set). Playwright splits the files of the project across the shards
         # (`--shard`), and runs them on one app per worker in each job.
         project: [chromium, webkit]
@@ -526,7 +525,7 @@ jobs:
         uses: ./.github/actions/yarn-nm-install
       - name: Monorepo build
         uses: ./.github/actions/run-build
-      - name: Run tests-next ui
+      - name: Run the ui suite
         # WebKit runs one worker per job: two WebKit workers and their two Strapi servers overload
         # the runner, and long tests run past their 30 s budget. Chromium keeps the default (2).
         run: yarn nx run @strapi/tests-e2e:test --skip-nx-cache -- --project=${{ matrix.project }} --shard=${{ matrix.shard }}/${{ (matrix.edition == 'ee' && 2) || (matrix.project == 'webkit' && 6) || 4 }} ${{ matrix.project == 'webkit' && '--workers=1' || '' }}
@@ -544,32 +543,32 @@ jobs:
           PIWI_DASHBOARD_URL: ${{ secrets.PIWI_DASHBOARD_URL }}
           PIWI_API_KEY: ${{ secrets.PIWI_API_KEY }}
           PIWI_RUN_LABEL: ${{ github.run_id }}-${{ github.run_attempt }}-tests-next-${{ matrix.edition }}-${{ matrix.project }}
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: tests-next-ui-${{ matrix.edition }}-${{ matrix.project }}-${{ matrix.shard }}-reports
+          name: tests-ui-${{ matrix.edition }}-${{ matrix.project }}-${{ matrix.shard }}-reports
           path: |
             test-apps/next/reports/junit/
             test-apps/next/reports/ui-html/
           retention-days: 7
           if-no-files-found: ignore
 
-  tests_next_api:
-    if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.tests_next == 'true'
+  tests_api:
+    if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.tests == 'true'
     timeout-minutes: 30
     needs: [conditions, build]
-    name: 'tests-next api (${{ matrix.edition }}, ${{ matrix.database }}, shard: ${{ matrix.shard }}/3)'
+    name: 'tests api (${{ matrix.edition }}, ${{ matrix.database }}, shard: ${{ matrix.shard }}/3)'
     runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        # `ee` only where the license secret is available (see tests_next_ui).
+        # `ee` only where the license secret is available (see tests_ui).
         edition: ${{ fromJSON((github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && '["ce","ee"]' || '["ce"]') }}
         database: [sqlite, postgres, mysql]
         # Vitest splits the test files across the shards (`--shard`).
         shard: [1, 2, 3]
     # A service whose image is empty doesn't start, so each matrix entry starts only its own
-    # database. Credentials match the TESTS_DATABASE_* defaults (tests-next/shared/src/db/database.ts):
+    # database. Credentials match the TESTS_DATABASE_* defaults (tests/shared/src/db/database.ts):
     # the suites create and drop a database per app, which needs the Postgres superuser or the MySQL
     # root user.
     services:
@@ -609,35 +608,35 @@ jobs:
         uses: ./.github/actions/yarn-nm-install
       - name: Monorepo build
         uses: ./.github/actions/run-build
-      - name: Run tests-next api
+      - name: Run the api suite
         run: yarn nx run @strapi/tests-api:test --skip-nx-cache -- --shard=${{ matrix.shard }}/3
         env:
           TESTS_DATABASE: ${{ matrix.database }}
           STRAPI_TEST_EDITION: ${{ matrix.edition }}
           STRAPI_LICENSE: ${{ matrix.edition == 'ee' && secrets.strapiLicense || '' }}
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: tests-next-api-${{ matrix.edition }}-${{ matrix.database }}-${{ matrix.shard }}-reports
+          name: tests-api-${{ matrix.edition }}-${{ matrix.database }}-${{ matrix.shard }}-reports
           path: test-apps/next/reports/junit/
           retention-days: 7
           if-no-files-found: ignore
 
-  tests_next_cli:
-    if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.tests_next == 'true'
+  tests_cli:
+    if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.tests == 'true'
     timeout-minutes: 30
     needs: [conditions, build]
-    name: 'tests-next cli (${{ matrix.edition }}, ${{ matrix.database }})'
+    name: 'tests cli (${{ matrix.edition }}, ${{ matrix.database }})'
     runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
         edition: [ce]
         database: [sqlite, postgres, mysql]
-        # The EE leg, on SQLite only, where the license secret is available (see tests_next_ui).
+        # The EE leg, on SQLite only, where the license secret is available (see tests_ui).
         include: ${{ fromJSON((github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && '[{"edition":"ee","database":"sqlite"}]' || '[]') }}
     # A service whose image is empty doesn't start, so each matrix entry starts only its own
-    # database. Credentials match the TESTS_DATABASE_* defaults (tests-next/shared/src/db/database.ts):
+    # database. Credentials match the TESTS_DATABASE_* defaults (tests/shared/src/db/database.ts):
     # the suites create and drop a database per app, which needs the Postgres superuser or the MySQL
     # root user.
     services:
@@ -677,16 +676,16 @@ jobs:
         uses: ./.github/actions/yarn-nm-install
       - name: Monorepo build
         uses: ./.github/actions/run-build
-      - name: Run tests-next cli
+      - name: Run the cli suite
         run: yarn nx run @strapi/tests-cli:test --skip-nx-cache
         env:
           TESTS_DATABASE: ${{ matrix.database }}
           STRAPI_TEST_EDITION: ${{ matrix.edition }}
           STRAPI_LICENSE: ${{ matrix.edition == 'ee' && secrets.strapiLicense || '' }}
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: tests-next-cli-${{ matrix.edition }}-${{ matrix.database }}-reports
+          name: tests-cli-${{ matrix.edition }}-${{ matrix.database }}-reports
           path: test-apps/next/reports/junit/
           retention-days: 7
           if-no-files-found: ignore
@@ -706,7 +705,7 @@ jobs:
       - name: Check package versions
         run: yarn version:check
 
-  # A test added to a legacy folder of /tests would never run. Goes away with /tests.
+  # A test added at a legacy path (see scripts/check-legacy-test-paths.mjs) would never run.
   legacy_test_paths:
     name: No tests in legacy test folders
     if: github.event_name == 'pull_request'
@@ -745,9 +744,9 @@ jobs:
         unit_front,
         e2e_enterprise_plugins,
         migration_v5,
-        tests_next_ui,
-        tests_next_api,
-        tests_next_cli,
+        tests_ui,
+        tests_api,
+        tests_cli,
         sonarqube,
       ]
     steps:

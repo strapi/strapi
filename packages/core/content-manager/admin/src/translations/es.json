@@ -259,7 +259,7 @@
   "popUpWarning.bodyMessage.contentType.publish.all": "¿Estás seguro de que quieres publicar estas entradas?",
   "popUpWarning.bodyMessage.contentType.unpublish.all": "¿Estas seguro de que quieres despublicar estas entradas?",
   "popUpWarning.warning.has-draft-relations.title": "Confirmación",
-  "popUpWarning.warning.has-draft-relations.message": "Esta entrada está relacionada a {count, plural, one {# entrada borrador} other {# entradas borrador}}. Su publicación podría dejar enlaces rotos en tu aplicación.",
+  "popUpWarning.warning.has-draft-relations.message": "Esta entrada está relacionada a {count, plural, one {# entrada borrador} other {# entradas borrador}}. {count, plural, one {Esa relación no se incluirá en la versión publicada. Cuando esa entrada se publique, es posible que tengas que volver a publicar esta entrada para incluirla.} other {Esas relaciones no se incluirán en la versión publicada. Cuando esas entradas se publiquen, es posible que tengas que volver a publicar esta entrada para incluirlas.}} Para volver a publicarla, primero haz un cambio en esta entrada.",
   "popUpwarning.warning.bulk-has-draft-relations.message": "<b>{count} {count, plural, one { relación } other { relaciones } } de {entities} { entities, plural, one { entrada } other { entradas } } {count, plural, one { no está } other { no están } }</b> publicadas aún y pueden causar comportamientos no esperados. ",
   "popUpWarning.warning.unpublish": "Si no publicas este contenido, se convertirá automáticamente en un borrador.",
   "popUpWarning.warning.unpublish-question": "¿Seguro que no quieres publicarlo?",

@@ -159,6 +159,138 @@ describe('Permissions Manager - Sanitize', () => {
     });
   });
 
+  describe('Sanitize Query drops raw database keys', () => {
+    it('drops where, data, select, orderBy, offset and groupBy', async () => {
+      const query = {
+        filters: { c: 'Bar' },
+        where: { b: { $startsWith: 'a' } },
+        data: { c: 'injected' },
+        select: ['b'],
+        orderBy: { b: 'asc' },
+        offset: 5,
+        groupBy: ['b'],
+        locale: 'en',
+      };
+
+      // @ts-expect-error helpers are assigned during test setup
+      const result = await sanitizeHelpers.sanitizeQuery(query, { subject: fooModel.uid });
+
+      expect(result).toEqual({ filters: { c: 'Bar' }, locale: 'en' });
+    });
+  });
+
+  describe('Sanitize Query drops raw database keys inside populate', () => {
+    let articleSanitizeHelpers: any;
+
+    beforeAll(() => {
+      articleSanitizeHelpers = createSanitizeHelpers({
+        action: 'read',
+        model: articleModel.uid,
+        ability: defineAbility((can: any) => can('read', 'api::article.article')),
+      });
+    });
+
+    const rawKeys = {
+      where: { title: { $startsWith: 'a' } },
+      data: { title: 'injected' },
+      select: ['content'],
+      orderBy: { content: 'asc' },
+      offset: 5,
+      groupBy: ['content'],
+    };
+
+    it('drops raw keys inside populate[rel] and keeps filters, sort, fields and populate', async () => {
+      const query = {
+        populate: {
+          related: {
+            ...rawKeys,
+            filters: { title: 'a' },
+            sort: 'title:asc',
+            fields: ['title'],
+            populate: { related: true },
+          },
+        },
+      };
+
+      const result = await articleSanitizeHelpers.sanitizeQuery(query, {
+        subject: articleModel.uid,
+      });
+
+      expect(result).toEqual({
+        populate: {
+          related: {
+            filters: { title: 'a' },
+            sort: 'title:asc',
+            fields: ['title'],
+            populate: { related: true },
+          },
+        },
+      });
+    });
+
+    it('drops raw keys at a deeper populate level', async () => {
+      const query = {
+        populate: {
+          related: {
+            where: { title: 'x' },
+            populate: {
+              related: { ...rawKeys, filters: { title: 'b' }, fields: ['title'] },
+            },
+          },
+        },
+      };
+
+      const result = await articleSanitizeHelpers.sanitizeQuery(query, {
+        subject: articleModel.uid,
+      });
+
+      expect(result).toEqual({
+        populate: {
+          related: {
+            populate: {
+              related: { filters: { title: 'b' }, fields: ['title'] },
+            },
+          },
+        },
+      });
+    });
+  });
+
+  describe('Sanitize Query removes a sort the role cannot use', () => {
+    let restrictedSanitizeHelpers: any;
+
+    beforeAll(() => {
+      restrictedSanitizeHelpers = createSanitizeHelpers({
+        action: 'read',
+        model: articleModel.uid,
+        ability: defineAbility((can: any) => can('read', 'api::article.article', ['title'])),
+      });
+    });
+
+    it.each(['content', 'content:asc', ['content:desc'], { content: 'asc' }])(
+      'removes the sort %j on a field the role cannot read',
+      async (sort) => {
+        const result = await restrictedSanitizeHelpers.sanitizeQuery(
+          { sort },
+          { subject: articleModel.uid }
+        );
+
+        expect(result.sort ?? []).toSatisfy(
+          (value: unknown) => typeof value === 'object' && Object.keys(value as object).length === 0
+        );
+      }
+    );
+
+    it('keeps a string sort on a field the role can read', async () => {
+      const result = await restrictedSanitizeHelpers.sanitizeQuery(
+        { sort: 'title:asc' },
+        { subject: articleModel.uid }
+      );
+
+      expect(result.sort).toBe('title:asc');
+    });
+  });
+
   describe('Sanitize Query fields keep only strings', () => {
     let restrictedSanitizeHelpers: any;
 

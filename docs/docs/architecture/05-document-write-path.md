@@ -96,7 +96,7 @@ Read methods use the same idea. `statusToLookup` and `localeToLookup` write cond
 **`update`** targets the draft row on a D&P content type. It looks for the row with the `documentId` and the requested locale.
 
 - If the row exists, the entries service updates it, and the repository schedules `entry.update`.
-- If the row does not exist, but the document exists in another locale, the repository creates a row for the new locale. It copies the non-localized fields from the default-locale row in the same status, or from another row in that status when the default locale has none. It schedules `entry.create`, not `entry.update`.
+- If the row does not exist, but the document exists in another locale, the repository creates a row for the new locale. It copies the non-localized fields from the default-locale row in the same status, or from another row in that status when the default locale has none. A component relation to the document itself targets the new row, so it is written once the row exists (`utils/copied-self-relations.ts`). A relation to another document that has no entry in the new locale is rejected with a `ValidationError`. It schedules `entry.create`, not `entry.update`.
 - If the document does not exist, `update` returns `null`.
 
 Before it writes any component, the entries service rejects a component id sent twice in one list: a repeatable component, a dynamic zone, or such a list nested at any depth in a component sent with an id. A component sent without an id is created, and creating it drops the ids nested in it, so its nested lists are not checked. Ids are compared as strings, so `1` and `"1"` are the same id. In a dynamic zone, only the same id for the same component type counts. The error is a `ValidationError` (400) whose `details.errors[0].path` names the repeated item, for example `['blocks', '0', 'inner', '1', 'id']`. Without this check, each copy would update the same stored row and only the last copy would be kept.
@@ -111,7 +111,7 @@ If the caller passed `status: 'published'` and a row was written, `update` then 
 2. loads the relations that point to the current published rows;
 3. deletes the current published rows;
 4. sets `firstPublishedAt` on each draft if the content type has that field and the value is empty;
-5. creates a new published row from each draft, with `publishedAt` set to the current date;
+5. creates a new published row from each draft, with `publishedAt` set to the current date. The first publish of a locale takes its non-localized fields from a published row of another locale, if there is one, and links their component relations to the document itself to the new row;
 6. points the loaded relations to the new published rows;
 7. schedules one `entry.publish` per new row.
 
@@ -128,6 +128,12 @@ When a row goes away, through `delete`, `unpublish`, `discardDraft` or the repla
 ## Validation
 
 The entries service calls the entity validator before each insert or update. The validator builds a Yup schema from the content type. It receives `isDraft`, which is `true` when `data.publishedAt` is empty. For drafts, it skips `required`, `min`, `minLength` and `regex` checks. When `api.documents.strictRelations` is `true`, it also enforces required relations and media on non-draft writes. On a non-draft update, a missing required field is accepted because the stored value is kept, but a required field set to `null` is rejected. A component sent without an `id` in a non-draft update is validated as on create, because the entries service creates it.
+
+Each item of a repeatable component or a dynamic zone must be an object. A `null` item, or an item that is a string, a number or a list, is rejected with a validation error, in drafts too. yup would otherwise parse a JSON string into an object, and the sanitizers that run before the validator only visit objects.
+
+A `unique` field inside a repeatable component or a dynamic zone is checked in two steps on non-draft writes. The validator first compares the value with the other items of the same payload, and then queries the database for other entries. The first step also compares the items of nested repeatable components across all their parents, so the same value under two different parent items is rejected, as the database check already does. Only values sent in the payload are compared: a component kept by `id` without its unique value is not part of the first step.
+
+yup 0.32 leaves a validation pending when an async test rejects or when a lazy schema builder throws. The unique test, the builders of repeatable component and dynamic zone items and the blocks node builders are wrapped by the helpers in `entity-validator/settle.ts`. These helpers record the error and fail the value, so the validation settles, then the validator rethrows the original error. A database error during the unique check therefore ends in a 500, not in a validation error.
 
 Database lifecycles run after the entity validator. Data that a `beforeCreate` or `beforeUpdate` subscriber adds is not validated.
 

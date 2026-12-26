@@ -230,6 +230,22 @@ describe('Webpack admin configuration', () => {
     }
   );
 
+  it('resolves @strapi/admin to one copy for every plugin (#27933)', async () => {
+    const context = createContext({ minify: true, sourcemap: false });
+    const production = (await resolveProductionConfig(context)).resolve?.alias;
+    const development = (await resolveDevelopmentConfig(context)).resolve?.alias;
+
+    expect(production).toMatchObject({
+      '@strapi/admin/strapi-admin$': expect.stringMatching(/dist[\\/]admin[\\/]index\.mjs$/),
+      '@strapi/admin/strapi-admin/ee$': expect.stringMatching(/dist[\\/]admin[\\/]ee\.mjs$/),
+    });
+
+    // In the monorepo, the sources replace every entry of the built copy
+    expect(development).not.toHaveProperty(['@strapi/admin/strapi-admin$']);
+    expect(development).not.toHaveProperty(['@strapi/admin/strapi-admin/ee$']);
+    expect(development).toHaveProperty(['@strapi/admin/strapi-admin']);
+  });
+
   // The Content-Type Builder bundles micromatch, whose picomatch reads `process.platform` on load.
   it('bundles micromatch so it runs without a `process` global', async () => {
     const config = await resolveProductionConfig(createContext({ minify: true, sourcemap: false }));
@@ -369,6 +385,56 @@ describe('Webpack admin configuration', () => {
         nodeEnv: 'production',
         whole: { FROM_USER: 'yes', NODE_ENV: 'from-user-object' },
       });
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  }, 30000);
+
+  // Strapi uses webpack-hot-middleware (not webpack-dev-server). ReactRefreshWebpackPlugin
+  // must compile without trying to resolve webpack-dev-server/client/socket.
+  it('compiles the development ReactRefreshWebpackPlugin without requiring webpack-dev-server', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'strapi-webpack-dev-refresh-'));
+    fs.writeFileSync(path.join(directory, 'index.js'), 'export const value = 1;\n');
+
+    try {
+      const config = await resolveDevelopmentConfig(createContext({}));
+      const hmrPlugins = (config.plugins ?? []).filter(
+        (plugin) =>
+          plugin?.constructor.name === 'HotModuleReplacementPlugin' ||
+          plugin?.constructor.name === 'ReactRefreshPlugin'
+      );
+
+      expect(hmrPlugins.map((plugin) => plugin?.constructor.name)).toEqual(
+        expect.arrayContaining(['HotModuleReplacementPlugin', 'ReactRefreshPlugin'])
+      );
+
+      const stats = await new Promise<Stats | undefined>((resolve, reject) => {
+        const compiler = webpack(
+          {
+            mode: 'development',
+            target: 'web',
+            context: directory,
+            entry: './index.js',
+            output: { path: path.join(directory, 'dist'), filename: 'main.js' },
+            plugins: hmrPlugins,
+          },
+          (error, result) => {
+            // webpack returns no compiler when the configuration is invalid
+            if (!compiler) {
+              reject(error ?? new Error('webpack did not create a compiler'));
+              return;
+            }
+
+            compiler.close((closeError) => {
+              const failure = error ?? closeError;
+              return failure ? reject(failure) : resolve(result);
+            });
+          }
+        );
+      });
+
+      expect(stats?.compilation.errors.map((error) => error.message)).toEqual([]);
+      expect(stats?.hasErrors()).toBe(false);
     } finally {
       fs.rmSync(directory, { recursive: true, force: true });
     }
