@@ -24,6 +24,7 @@ import {
   createTransferAssetStreamChunkLegacy,
   transferAssetStreamChunkByteLength,
 } from '../../../utils/transfer-asset-chunk';
+import { closeWebSocket } from '../../../utils/close-websocket';
 
 export interface IRemoteStrapiDestinationProviderOptions extends Pick<
   ILocalStrapiDestinationProviderOptions,
@@ -416,16 +417,7 @@ class RemoteStrapiDestinationProvider implements IDestinationProvider {
       });
     }
 
-    await new Promise<void>((resolve) => {
-      const { ws } = this;
-
-      if (!ws || ws.CLOSED) {
-        resolve();
-        return;
-      }
-
-      ws.on('close', () => resolve()).close();
-    });
+    await closeWebSocket(this.ws);
   }
 
   getMetadata() {
