@@ -559,16 +559,17 @@ module.exports = ({ strapi }) => ({
       ...(Array.isArray(register?.allowedFields) ? register.allowedFields : []),
     ].filter((field) => Boolean(field));
 
-    // Check if there are any keys in requestBody that are not in allowedKeys
-    const invalidKeys = Object.keys(ctx.request.body).filter((key) => !allowedKeys.includes(key));
+    const body = ctx.request.body ?? {};
 
+    // Check if there are any keys in requestBody that are not in allowedKeys
+    const invalidKeys = Object.keys(body).filter((key) => !allowedKeys.includes(key));
     if (invalidKeys.length > 0) {
       // If there are invalid keys, throw an error
       throw new ValidationError(`Invalid parameters: ${invalidKeys.join(', ')}`);
     }
 
     const params = {
-      ..._.pick(ctx.request.body, allowedKeys),
+      ..._.pick(body, allowedKeys),
       provider: 'local',
     };
 
