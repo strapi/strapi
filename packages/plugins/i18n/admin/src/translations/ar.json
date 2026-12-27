@@ -26,6 +26,13 @@
   "CMEditViewAITranslation.job-failed": "فشلت الترجمة بالذكاء الاصطناعي. يُرجى المحاولة مرة أخرى.",
   "CMEditViewLocalePicker.locale.create": "إنشاء لغة <bold>{locale}</bold>",
   "CMEditViewLocalePicker.locale.ai-translations": "ترجمات الذكاء الاصطناعي:",
+  "CMEditViewUnlockSharedFields.unlock-text": "تعديل الحقول المشتركة",
+  "CMEditViewUnlockSharedFields.lock-text": "إبقاء الحقول المشتركة مقفلة",
+  "CMEditViewUnlockSharedFields.dialog.title": "تعديل الحقول المشتركة بين جميع اللغات؟",
+  "CMEditViewUnlockSharedFields.dialog.body": "هذه القيم مشتركة بين جميع اللغات. سيؤدي حفظ التغييرات إلى تحديث {defaultLocale} وجميع الترجمات الأخرى، وليس {currentLocale} فقط.",
+  "CMEditViewUnlockSharedFields.default-locale": "اللغة الافتراضية",
+  "CMEditViewUnlockSharedFields.cancel-text": "لا، إلغاء",
+  "CMEditViewUnlockSharedFields.submit-text": "نعم، تعديل الحقول المشتركة",
   "CMListView.popover.display-locales.label": "عرض اللغات المترجمة",
   "CMListView.popover.display-locales.more": "{locales} + {count} أخرى",
   "CheckboxConfirmation.Modal.body": "هل تريد تعطيله؟",
@@ -33,6 +40,8 @@
   "CheckboxConfirmation.Modal.content": "سيؤدي تعطيل تعدد اللغات إلى حذف كل محتواك باستثناء المحتوى المرتبط بلغتك الافتراضية (إن وُجد).",
   "Field.localized": "هذه القيمة خاصة باللغة المحددة",
   "Field.not-localized": "هذه القيمة مشتركة بين جميع اللغات",
+  "Field.not-localized-locked": "هذه القيمة مشتركة بين جميع اللغات. عدّلها في اللغة الافتراضية.",
+  "Field.not-localized-unlocked": "هذه القيمة مشتركة بين جميع اللغات. سيؤدي الحفظ إلى تحديث جميع اللغات.",
   "Settings.list.actions.add": "إضافة لغة جديدة",
   "Settings.list.actions.delete": "حذف اللغة {name}",
   "Settings.list.actions.deleteAdditionalInfos": "سيحذف هذا نسخ اللغات النشطة <em>(من التدويل)</em>",
@@ -83,5 +92,8 @@
   "plugin.schema.i18n.localized.description-field": "يمكن أن يكون للحقل قيم مختلفة في كل لغة",
   "plugin.schema.i18n.localized.label-content-type": "التدويل",
   "plugin.schema.i18n.localized.label-field": "تفعيل تعدد اللغات لهذا الحقل",
-  "list-view.table.header.label": "متاح في"
+  "list-view.table.header.label": "متاح في",
+  "CheckboxConfirmation.Modal.title": "تعطيل التعريب",
+  "Settings.locales.modal.locales.label": "اللغات",
+  "actions.publish.dialog.title": "تأكيد"
 }
