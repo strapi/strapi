@@ -8900,7 +8900,7 @@ __metadata:
     react: "npm:18.3.1"
     react-dom: "npm:18.3.1"
     react-query: "npm:3.39.3"
-    styled-components: "npm:6.4.1"
+    styled-components: "npm:6.6.0"
     tsconfig: "npm:5.68.0"
     whatwg-fetch: "npm:3.6.20"
   peerDependencies:
@@ -8991,7 +8991,7 @@ __metadata:
     semver: "npm:7.8.6"
     sift: "npm:16.0.1"
     sonner: "npm:2.0.7"
-    styled-components: "npm:6.4.1"
+    styled-components: "npm:6.6.0"
     typescript: "npm:5.9.3"
     unit-test-utils: "npm:5.68.0"
     vite: "npm:6.4.6"
@@ -9118,7 +9118,7 @@ __metadata:
     slate: "npm:0.94.1"
     slate-history: "npm:0.93.0"
     slate-react: "npm:0.98.4"
-    styled-components: "npm:6.4.1"
+    styled-components: "npm:6.6.0"
     unit-test-utils: "npm:5.68.0"
     yup: "npm:0.32.9"
     zod: "npm:4.6.7"
@@ -9168,7 +9168,7 @@ __metadata:
     react-query: "npm:3.39.3"
     react-redux: "npm:8.1.3"
     react-router-dom: "npm:6.30.6"
-    styled-components: "npm:6.4.1"
+    styled-components: "npm:6.6.0"
     typescript: "npm:5.9.3"
     yup: "npm:0.32.9"
   peerDependencies:
@@ -9234,7 +9234,7 @@ __metadata:
     react-query: "npm:3.39.3"
     react-redux: "npm:8.1.3"
     react-router-dom: "npm:6.30.6"
-    styled-components: "npm:6.4.1"
+    styled-components: "npm:6.6.0"
     vitest: "catalog:"
     vitest-config: "npm:5.68.0"
     yup: "npm:0.32.9"
@@ -9488,7 +9488,7 @@ __metadata:
     react-intl: "npm:6.6.2"
     react-query: "npm:3.39.3"
     react-router-dom: "npm:6.30.6"
-    styled-components: "npm:6.4.1"
+    styled-components: "npm:6.6.0"
     vitest: "catalog:"
     vitest-config: "npm:5.68.0"
     yup: "npm:0.32.9"
@@ -9598,7 +9598,7 @@ __metadata:
     react-query: "npm:3.39.3"
     react-redux: "npm:8.1.3"
     react-router-dom: "npm:6.30.6"
-    styled-components: "npm:6.4.1"
+    styled-components: "npm:6.6.0"
     yup: "npm:0.32.9"
     zod: "npm:4.6.7"
   peerDependencies:
@@ -9689,7 +9689,7 @@ __metadata:
     react-dom: "npm:18.3.1"
     react-intl: "npm:6.6.2"
     react-router-dom: "npm:6.30.6"
-    styled-components: "npm:6.4.1"
+    styled-components: "npm:6.6.0"
     tsconfig: "npm:5.68.0"
     typescript: "npm:5.9.3"
   peerDependencies:
@@ -9724,7 +9724,7 @@ __metadata:
     react-dom: "npm:18.3.1"
     react-intl: "npm:6.6.2"
     react-router-dom: "npm:6.30.6"
-    styled-components: "npm:6.4.1"
+    styled-components: "npm:6.6.0"
     typescript: "npm:5.9.3"
     vitest: "catalog:"
     vitest-config: "npm:5.68.0"
@@ -9777,7 +9777,7 @@ __metadata:
     react-dom: "npm:18.3.1"
     react-intl: "npm:6.6.2"
     react-router-dom: "npm:6.30.6"
-    styled-components: "npm:6.4.1"
+    styled-components: "npm:6.6.0"
     swagger-ui-dist: "npm:4.19.0"
     vitest: "catalog:"
     vitest-config: "npm:5.68.0"
@@ -9825,7 +9825,7 @@ __metadata:
     react: "npm:18.3.1"
     react-dom: "npm:18.3.1"
     react-router-dom: "npm:6.30.6"
-    styled-components: "npm:6.4.1"
+    styled-components: "npm:6.6.0"
     tsconfig: "npm:5.68.0"
     typescript: "npm:5.9.3"
     vitest: "catalog:"
@@ -9856,7 +9856,7 @@ __metadata:
     react: "npm:18.3.1"
     react-dom: "npm:18.3.1"
     react-router-dom: "npm:6.30.6"
-    styled-components: "npm:6.4.1"
+    styled-components: "npm:6.6.0"
     vitest: "catalog:"
     vitest-config: "npm:5.68.0"
   peerDependencies:
@@ -9902,7 +9902,7 @@ __metadata:
     react-query: "npm:3.39.3"
     react-redux: "npm:8.1.3"
     react-router-dom: "npm:6.30.6"
-    styled-components: "npm:6.4.1"
+    styled-components: "npm:6.6.0"
     unit-test-utils: "npm:5.68.0"
     url-join: "npm:4.0.1"
     yup: "npm:0.32.9"
@@ -10070,7 +10070,7 @@ __metadata:
     react-redux: "npm:8.1.3"
     react-router-dom: "npm:6.30.6"
     semver: "npm:7.8.6"
-    styled-components: "npm:6.4.1"
+    styled-components: "npm:6.6.0"
     vitest: "catalog:"
     vitest-config: "npm:5.68.0"
     yup: "npm:0.32.9"
@@ -10257,7 +10257,7 @@ __metadata:
     react: "npm:18.3.1"
     react-dom: "npm:18.3.1"
     react-router-dom: "npm:6.30.6"
-    styled-components: "npm:6.4.1"
+    styled-components: "npm:6.6.0"
     tsconfig: "workspace:*"
     vitest: "catalog:"
   languageName: unknown
@@ -10451,7 +10451,7 @@ __metadata:
     react-router-dom: "npm:6.30.6"
     react-select: "npm:5.10.2"
     sharp: "npm:0.35.6"
-    styled-components: "npm:6.4.1"
+    styled-components: "npm:6.6.0"
     yup: "npm:0.32.9"
     zod: "npm:4.6.7"
   peerDependencies:
@@ -11919,6 +11919,13 @@ __metadata:
   version: 2.0.6
   resolution: "@types/statuses@npm:2.0.6"
   checksum: 10c0/dd88c220b0e2c6315686289525fd61472d2204d2e4bef4941acfb76bda01d3066f749ac74782aab5b537a45314fcd7d6261eefa40b6ec872691f5803adaa608d
+  languageName: node
+  linkType: hard
+
+"@types/stylis@npm:4.2.7":
+  version: 4.2.7
+  resolution: "@types/stylis@npm:4.2.7"
+  checksum: 10c0/01a9679addb3f63951a9c09729564e2205581f2db40875a28b25cc461efc52ba17a711cc50cdb5e7d3a67c5f2cd60580e078c8a69b8df7b67699d89060d2a977
   languageName: node
   linkType: hard
 
@@ -14792,7 +14799,7 @@ __metadata:
     react: "npm:18.3.1"
     react-dom: "npm:18.3.1"
     react-router-dom: "npm:6.30.6"
-    styled-components: "npm:6.4.1"
+    styled-components: "npm:6.6.0"
     typescript: "npm:^5"
   languageName: unknown
   linkType: soft
@@ -16075,7 +16082,7 @@ __metadata:
     react: "npm:18.3.1"
     react-dom: "npm:18.3.1"
     react-router-dom: "npm:6.30.6"
-    styled-components: "npm:6.4.1"
+    styled-components: "npm:6.6.0"
     typescript: "npm:^5"
   languageName: unknown
   linkType: soft
@@ -18264,7 +18271,7 @@ __metadata:
     react-intl: "npm:6.6.2"
     react-router-dom: "npm:6.30.6"
     strapi-plugin-workspace-plugin: "workspace:*"
-    styled-components: "npm:6.4.1"
+    styled-components: "npm:6.6.0"
   languageName: unknown
   linkType: soft
 
@@ -20810,7 +20817,7 @@ __metadata:
     react: "npm:18.3.1"
     react-dom: "npm:18.3.1"
     react-router-dom: "npm:6.30.6"
-    styled-components: "npm:6.4.1"
+    styled-components: "npm:6.6.0"
   languageName: unknown
   linkType: soft
 
@@ -20831,7 +20838,7 @@ __metadata:
     react: "npm:18.3.1"
     react-dom: "npm:18.3.1"
     react-router-dom: "npm:6.30.6"
-    styled-components: "npm:6.4.1"
+    styled-components: "npm:6.6.0"
   languageName: unknown
   linkType: soft
 
@@ -26951,7 +26958,7 @@ __metadata:
     react: "npm:^18.0.0"
     react-dom: "npm:^18.0.0"
     react-router-dom: "npm:^6.30.6"
-    styled-components: "npm:6.4.1"
+    styled-components: "npm:6.6.0"
   peerDependencies:
     "@strapi/strapi": "workspace:*"
   languageName: unknown
@@ -27393,11 +27400,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"styled-components@npm:6.4.1":
-  version: 6.4.1
-  resolution: "styled-components@npm:6.4.1"
+"styled-components@npm:6.6.0":
+  version: 6.6.0
+  resolution: "styled-components@npm:6.6.0"
   dependencies:
     "@emotion/is-prop-valid": "npm:1.4.0"
+    "@types/stylis": "npm:4.2.7"
     css-to-react-native: "npm:3.2.0"
     csstype: "npm:3.2.3"
     stylis: "npm:4.3.6"
@@ -27413,7 +27421,7 @@ __metadata:
       optional: true
     react-native:
       optional: true
-  checksum: 10c0/33b43f55be02cecc4dd1904f0f4397c8a9f245ee67cd12893c9117651048a442555b527fdd25b4db8a0365701713cb0e91b09df16a4d46e175e3990041b45099
+  checksum: 10c0/7496a42169119fd042344875fb9247599674df1b884b78a10a03d415a638192432009ed6f9c542db7c898e5ee6292a2cdb887252e0ea4b513361635aa49d3a55
   languageName: node
   linkType: hard
 
