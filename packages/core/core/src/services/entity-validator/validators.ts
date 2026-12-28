@@ -12,6 +12,7 @@ import _ from 'lodash';
 import { yup } from '@strapi/utils';
 import type { Schema, Struct, Modules } from '@strapi/types';
 import { blocksValidator } from './blocks-validator';
+import { safeAsyncTest } from './settle';
 
 import type { ComponentContext } from '.';
 
@@ -99,6 +100,25 @@ const shouldSkipUniqueValidation = (
       return false;
   }
 };
+
+const isObjectValue = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null;
+
+/**
+ * Collects the values found at `path` in each of `items`, the submitted data of a repeatable
+ * component. Lists met along the path (nested repeatable components) are flattened, so every
+ * nested item is collected. The data is not validated yet: `null` items, items that are not
+ * objects and missing keys hold no value.
+ */
+const collectValuesAtPath = (items: unknown, path: string[]): unknown[] =>
+  path.reduce<unknown[]>(
+    (values, key) =>
+      values
+        .flatMap((value) => (Array.isArray(value) ? value : [value]))
+        .filter(isObjectValue)
+        .map((value) => value[key]),
+    Array.isArray(items) ? items : []
+  );
 
 /**
  * Adds minLength validator
@@ -266,20 +286,8 @@ const addUniqueValidator = <T extends yup.AnySchema>(
       // Construct the full path to the unique field within the component.
       const pathToCheck = [...componentContext.pathToComponent.slice(1), updatedName];
 
-      // `repeatableData` only holds the outermost repeatable, so the path can
-      // cross nested repeatables: a segment may branch into several values, and
-      // branches that do not reach the leaf are dropped.
-      const values = pathToCheck.reduce<any[]>(
-        (acc, key) =>
-          acc.flatMap((entry) => {
-            if (_.isNil(entry)) {
-              return [];
-            }
-
-            return Array.isArray(entry) ? entry.map((item) => item?.[key]) : [entry[key]];
-          }),
-        [...componentContext.repeatableData]
-      );
+      // Extract the values from the repeatable data using the constructed path
+      const values = collectValuesAtPath(componentContext.repeatableData, pathToCheck);
 
       // Check if the value is repeated in the current entity
       const isUpdatedAttributeRepeatedInThisEntity =
@@ -343,17 +351,18 @@ const addUniqueValidator = <T extends yup.AnySchema>(
 
     const targetComponentUID = model.uid;
     // Ensure that the value is unique within the dynamic zone in this entity.
-    const countOfValueInThisEntity = (componentContext?.fullDynamicZoneContent ?? []).reduce(
-      (acc, component) => {
-        if (component.__component !== targetComponentUID) {
-          return acc;
-        }
+    // The data is not validated yet: skip `null` items and items that are not objects.
+    const fullDynamicZoneContent: unknown = componentContext.fullDynamicZoneContent;
+    const countOfValueInThisEntity = (
+      Array.isArray(fullDynamicZoneContent) ? fullDynamicZoneContent : []
+    ).reduce((acc: number, component: unknown) => {
+      if (!isObjectValue(component) || component.__component !== targetComponentUID) {
+        return acc;
+      }
 
-        const updatedValue = component[updatedAttribute.name];
-        return updatedValue === updatedAttribute.value ? acc + 1 : acc;
-      },
-      0
-    );
+      const updatedValue = component[updatedAttribute.name];
+      return updatedValue === updatedAttribute.value ? acc + 1 : acc;
+    }, 0);
 
     if (countOfValueInThisEntity > 1) {
       // If the value is repeated in the current entity, the validation fails.
@@ -430,7 +439,7 @@ const addUniqueValidator = <T extends yup.AnySchema>(
     return true;
   };
 
-  return validator.test('unique', 'This attribute must be unique', async (value) => {
+  const isUnique = async (value: unknown): Promise<boolean> => {
     /**
      * If the attribute value is `null` or an empty string we want to skip the unique validation.
      * Otherwise it'll only accept a single entry with that value in the database.
@@ -489,7 +498,10 @@ const addUniqueValidator = <T extends yup.AnySchema>(
     return !(await strapi.db
       .query(model.uid)
       .findOne({ where: scalarAttributeWhere, select: ['id'] }));
-  });
+  };
+
+  // A database error must not leave the validation pending: see `safeAsyncTest`.
+  return validator.test('unique', 'This attribute must be unique', safeAsyncTest(isUnique));
 };
 
 /* Type validators */

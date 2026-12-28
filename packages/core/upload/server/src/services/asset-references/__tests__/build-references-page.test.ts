@@ -24,6 +24,7 @@ const version = (overrides: Partial<ReferencingVersion>): ReferencingVersion => 
   title: 'Title',
   requiredField: false,
   fields: [{ path: 'cover', requiredField: false }],
+  fileIds: [1],
   ...overrides,
 });
 

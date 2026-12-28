@@ -74,11 +74,155 @@ describe('sanitizeQuery', () => {
     });
 
     it('keeps unrecognized keys when strictParams: false', async () => {
-      const query = { filters: { id: 1 }, where: { id: 1 } };
+      const query = { filters: { id: 1 }, custom: 'value' };
       const result = await sanitizers.query(query, schema, { strictParams: false });
-      expect(result).toHaveProperty('where');
+      expect(result).toHaveProperty('custom', 'value');
     });
+  });
 
+  describe('raw database keys', () => {
+    const rawKeys = {
+      where: { password: { $startsWith: 'a' } },
+      data: { title: 'injected' },
+      select: ['password'],
+      orderBy: { password: 'asc' },
+      offset: 5,
+      groupBy: ['password'],
+    };
+
+    it.each([false, true])(
+      'drops where, data, select, orderBy, offset and groupBy (strictParams: %s)',
+      async (strictParams) => {
+        const result = await sanitizers.query({ filters: { id: 1 }, ...rawKeys }, schema, {
+          strictParams,
+        });
+
+        for (const key of Object.keys(rawKeys)) {
+          expect(result).not.toHaveProperty(key);
+        }
+        expect(result).toHaveProperty('filters');
+      }
+    );
+
+    describe.each([true, false])(
+      'raw key names declared by the route (strictParams: %s)',
+      (strictParams) => {
+        it('keeps a raw key name that the route declares as an extra query param', async () => {
+          const route = { request: { query: { offset: z.coerce.number().int() } } };
+
+          const result = await sanitizers.query({ offset: '3' }, schema, { route, strictParams });
+
+          expect(result).toHaveProperty('offset', 3);
+        });
+
+        it('drops a raw key name that the route declares without a zod schema', async () => {
+          const route = { request: { query: { offset: {} } } } as any;
+
+          const result = await sanitizers.query({ offset: '3' }, schema, { route, strictParams });
+
+          expect(result).not.toHaveProperty('offset');
+        });
+
+        it('keeps only the declared raw key name and drops the undeclared ones', async () => {
+          const route = { request: { query: { offset: z.coerce.number().int() } } };
+
+          const result = await sanitizers.query(
+            { offset: '3', where: { id: 1 }, data: { title: 'injected' } },
+            schema,
+            { route, strictParams }
+          );
+
+          expect(result).toHaveProperty('offset', 3);
+          expect(result).not.toHaveProperty('where');
+          expect(result).not.toHaveProperty('data');
+        });
+      }
+    );
+  });
+
+  describe('raw database keys inside populate', () => {
+    const relatedSchema = {
+      ...articleModel,
+      attributes: {
+        ...articleModel.attributes,
+        related: { type: 'relation', relation: 'oneToMany', target: 'api::article.article' },
+      },
+    } as any;
+
+    const rawKeys = {
+      where: { password: { $startsWith: 'a' } },
+      data: { title: 'injected' },
+      select: ['password'],
+      orderBy: { password: 'asc' },
+      offset: 5,
+      groupBy: ['password'],
+    };
+
+    const createSanitizers = () =>
+      createAPISanitizers({
+        getModel: (uid: string) => (uid === 'api::article.article' ? relatedSchema : getModel(uid)),
+      });
+
+    it.each([false, true])(
+      'drops raw keys inside populate[rel] and keeps filters, sort, fields and populate (strictParams: %s)',
+      async (strictParams) => {
+        const result = await createSanitizers().query(
+          {
+            populate: {
+              related: {
+                ...rawKeys,
+                filters: { title: 'a' },
+                sort: 'title:asc',
+                fields: ['title'],
+                populate: { related: true },
+              },
+            },
+          },
+          relatedSchema,
+          { strictParams }
+        );
+
+        expect(result).toEqual({
+          populate: {
+            related: {
+              filters: { title: 'a' },
+              sort: 'title:asc',
+              fields: ['title'],
+              populate: { related: true },
+            },
+          },
+        });
+      }
+    );
+
+    it('drops raw keys at a deeper populate level', async () => {
+      const result = await createSanitizers().query(
+        {
+          populate: {
+            related: {
+              where: { password: 'x' },
+              populate: {
+                related: { ...rawKeys, filters: { title: 'b' }, fields: ['title'] },
+              },
+            },
+          },
+        },
+        relatedSchema
+      );
+
+      expect(result).toEqual({
+        populate: {
+          related: {
+            populate: {
+              related: { filters: { title: 'b' }, fields: ['title'] },
+            },
+          },
+        },
+      });
+    });
+  });
+
+  describe('route extra query params', () => {
     it('keeps extra param from route when strictParams: true and Zod parses successfully', async () => {
       const route = {
         request: {

@@ -23,13 +23,11 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
     } catch (error) {
       if (error instanceof Error) {
         sentryService.sendError(error, (scope: Sentry.Scope) => {
-          scope.addEventProcessor((event) => {
-            // Parse Koa context to add error metadata
-            return sentry.Handlers.parseRequest(event, ctx.request as Sentry.Request, {
-              // Don't parse the transaction name, we'll do it manually
-              transaction: false,
-            });
-          });
+          // Add the request's method and path, not its body, headers, cookies or query string
+          scope.addEventProcessor((event) => ({
+            ...event,
+            request: { ...event.request, method: ctx.method, url: `${ctx.origin}${ctx.path}` },
+          }));
 
           // Manually add transaction name
           scope.setTag('transaction', `${ctx.method} ${ctx._matchedRoute}`);

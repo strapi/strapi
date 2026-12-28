@@ -928,6 +928,109 @@ describe('Relations', () => {
     });
   });
 
+  describe('keyboard navigation', () => {
+    const mockCategorySearch = () =>
+      server.use(
+        http.get('/admin/users/me/permissions', () =>
+          HttpResponse.json({
+            data: [
+              {
+                id: 1,
+                action: 'plugin::content-manager.explorer.create',
+                subject: 'api::category.category',
+                properties: {},
+                conditions: [],
+              },
+            ],
+          })
+        ),
+        http.get('/content-manager/relations/:model/:fieldName', ({ request }) => {
+          const search = new URL(request.url).searchParams.get('_q') ?? '';
+          const results = [1, 2, 3]
+            .map((id) => ({
+              id,
+              documentId: `category-${id}`,
+              locale: 'en',
+              status: 'published',
+              name: `Category ${id}`,
+            }))
+            .filter((relation) => relation.name.includes(search));
+
+          return HttpResponse.json({
+            results,
+            pagination: { page: 1, pageCount: 1, pageSize: 10, total: results.length },
+          });
+        })
+      );
+
+    // Waits past the search debounce, as a user would between two actions.
+    const waitForSearchDebounce = () => new Promise((resolve) => setTimeout(resolve, 500));
+
+    const getHighlightedOption = () =>
+      screen
+        .getAllByRole('option')
+        .find((option) => option.hasAttribute('data-highlighted'))
+        ?.textContent?.replace('Published', '');
+
+    it('moves through the search results before "Create a relation"', async () => {
+      mockCategorySearch();
+      const { user } = render({
+        initialValues: { relations: { connect: [], disconnect: [] } },
+      });
+
+      const combobox = await screen.findByRole('combobox', { name: /relations/i });
+
+      await user.click(combobox);
+      await user.type(combobox, 'Category');
+      await waitForSearchDebounce();
+      await screen.findByRole('option', { name: /Category 3/ });
+      expect(await screen.findByRole('option', { name: 'Create a relation' })).not.toHaveAttribute(
+        'aria-disabled',
+        'true'
+      );
+
+      await user.keyboard('{ArrowDown}');
+      await waitFor(() => expect(getHighlightedOption()).toBe('Category 1'));
+
+      await user.keyboard('{ArrowDown}');
+      await waitFor(() => expect(getHighlightedOption()).toBe('Category 2'));
+
+      await user.keyboard('{ArrowDown}');
+      await waitFor(() => expect(getHighlightedOption()).toBe('Category 3'));
+
+      await user.keyboard('{ArrowDown}');
+      await waitFor(() => expect(getHighlightedOption()).toBe('Create a relation'));
+
+      await user.keyboard('{ArrowUp}');
+      await waitFor(() => expect(getHighlightedOption()).toBe('Category 3'));
+
+      await user.keyboard('{Enter}');
+
+      await waitFor(() => {
+        expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+      });
+      expect(screen.getByRole('button', { name: 'Category 3' })).toBeInTheDocument();
+    });
+
+    it('goes to "Create a relation" when the search has no results', async () => {
+      mockCategorySearch();
+      const { user } = render({
+        initialValues: { relations: { connect: [], disconnect: [] } },
+      });
+
+      const combobox = await screen.findByRole('combobox', { name: /relations/i });
+
+      await user.click(combobox);
+      await user.type(combobox, 'Nothing');
+      await waitForSearchDebounce();
+      await screen.findByText('No relations available');
+      await screen.findByRole('option', { name: 'Create a relation' });
+
+      await user.keyboard('{ArrowDown}');
+      await waitFor(() => expect(getHighlightedOption()).toBe('Create a relation'));
+    });
+  });
+
   describe('Load More', () => {
     const fieldProps: RelationsFieldProps = {
       attribute: {

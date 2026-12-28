@@ -1,4 +1,5 @@
 import { isValidBlocksLink, yup } from '@strapi/utils';
+import { safeLazy } from './settle';
 
 const textNodeValidator = yup.object().shape({
   type: yup.string().equals(['text']).required(),
@@ -27,8 +28,8 @@ const linkNodeValidator = yup.object().shape({
 });
 
 // TODO: remove any with a correct Type
-const inlineNodeValidator: any = yup.lazy((value: { type: string }) => {
-  switch (value.type) {
+const inlineNodeValidator: any = safeLazy((value: { type: string } | null | undefined) => {
+  switch (value?.type) {
     case 'text':
       return textNodeValidator;
     case 'link':
@@ -84,9 +85,9 @@ const listItemNode = yup.object().shape({
 });
 
 // Allow children to be either a listItemNode or a listNode itself
-// @ts-expect-error - listChildrenValidator needs a type
-const listChildrenValidator = yup.lazy((value: { type: string }) => {
-  switch (value.type) {
+// TODO: remove any with a correct Type
+const listChildrenValidator: any = safeLazy((value: { type: string } | null | undefined) => {
+  switch (value?.type) {
     case 'list':
       return listNodeValidator;
     case 'list-item':
@@ -98,7 +99,6 @@ const listChildrenValidator = yup.lazy((value: { type: string }) => {
   }
 });
 
-// @ts-expect-error - listNodeValidator needs a type
 const listNodeValidator = yup.object().shape({
   type: yup.string().equals(['list']).required(),
   format: yup.string().equals(['ordered', 'unordered']).required(),
@@ -133,8 +133,8 @@ const imageNodeValidator = yup.object().shape({
 });
 
 // TODO: remove the any and replace with a correct Type
-const blockNodeValidator: any = yup.lazy((value: { type: string }) => {
-  switch (value.type) {
+const blockNodeValidator: any = safeLazy((value: { type: string } | null | undefined) => {
+  switch (value?.type) {
     case 'paragraph':
       return paragraphNodeValidator;
     case 'heading':

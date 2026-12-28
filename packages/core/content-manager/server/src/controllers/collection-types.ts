@@ -765,11 +765,22 @@ export default {
 
     const populate = await buildDeepPopulate(model as UID.CollectionType);
 
+    // The sort can only use the fields the user can read, of the content type and of the related
+    // content types: a sort on other fields would reveal their order
+    const { sort: permittedSort } = await permissionChecker.sanitizeQuery({ sort });
+    const { readRules } = permissionChecker;
+    // The documents are loaded without the read conditions, so with conditions the sort only uses
+    // the fields granted by the rules without conditions, which the user can read on every entry
+    const sanitizedSort =
+      permittedSort !== undefined && (await readRules.requiresEntity())
+        ? await readRules.sanitizeSort(permittedSort)
+        : permittedSort;
+
     const documents = await strapi.documents(model as UID.CollectionType).findMany({
       populate,
       filters: { documentId: { $in: documentIds } } as any,
       locale,
-      sort,
+      sort: sanitizedSort,
       status: 'draft',
     });
 

@@ -200,6 +200,82 @@ describe('content-types service', () => {
       expect(findByCode).toHaveBeenCalledWith('en');
       expect.assertions(3);
     });
+
+    test.each([[{ $ne: 'zz' }], [42], [true]])(
+      'throw without looking up the locale if it is not a string (%j)',
+      async (input) => {
+        const findByCode = jest.fn(() => Promise.resolve({ code: 'en' }));
+        const find = jest.fn(() => Promise.resolve([{ code: 'en' }]));
+        global.strapi = {
+          plugins: {
+            i18n: {
+              services: {
+                locales: {
+                  findByCode,
+                  find,
+                },
+              },
+            },
+          },
+        } as any;
+
+        await expect(getValidLocale(input)).rejects.toThrow(
+          new ApplicationError('Locale not found')
+        );
+        expect(findByCode).not.toHaveBeenCalled();
+        expect(find).not.toHaveBeenCalled();
+      }
+    );
+
+    describe('with a list of locales', () => {
+      const setupLocales = () => {
+        const findByCode = jest.fn(() => Promise.resolve({ code: 'en' }));
+        const find = jest.fn(() => Promise.resolve([{ code: 'en' }, { code: 'fr' }]));
+        global.strapi = {
+          plugins: {
+            i18n: {
+              services: {
+                locales: {
+                  findByCode,
+                  find,
+                },
+              },
+            },
+          },
+        } as any;
+
+        return { findByCode, find };
+      };
+
+      test('returns the list if every locale exists', async () => {
+        const { find, findByCode } = setupLocales();
+
+        await expect(getValidLocale(['en', 'fr'])).resolves.toEqual(['en', 'fr']);
+        expect(find).toHaveBeenCalledWith();
+        expect(findByCode).not.toHaveBeenCalled();
+      });
+
+      test('throw if one of the locales does not exist', async () => {
+        setupLocales();
+
+        await expect(getValidLocale(['en', 'de'])).rejects.toThrow(
+          new ApplicationError('Locale not found')
+        );
+      });
+
+      test.each([[[]], [['en', { $ne: 'zz' }]], [['en', ['fr']]], [['en', 1]]])(
+        'throw without looking up the locales if the list is empty or holds a non string (%j)',
+        async (input) => {
+          const { find, findByCode } = setupLocales();
+
+          await expect(getValidLocale(input)).rejects.toThrow(
+            new ApplicationError('Locale not found')
+          );
+          expect(find).not.toHaveBeenCalled();
+          expect(findByCode).not.toHaveBeenCalled();
+        }
+      );
+    });
   });
 
   describe('copyNonLocalizedAttributes', () => {

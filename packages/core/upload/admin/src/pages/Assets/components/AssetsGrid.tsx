@@ -34,6 +34,7 @@ import { isFromReorderHandle } from './Dnd/assetSortable';
 import { ReorderHandle } from './Dnd/ReorderHandle';
 import { useFileDraggable, useFolderDraggableDroppable } from './Dnd/useAssetDnd';
 import { FolderActionsMenu } from './FolderActionsMenu';
+import { ItemBadges } from './ItemBadges';
 import { useItemContextMenuTrigger } from './ItemContextMenu';
 import { ReadOnlyIndicator } from './ReadOnlyIndicator';
 
@@ -298,8 +299,15 @@ const FolderCard = ({ folder, orderedItemKeys }: FolderCardProps) => {
       <FolderIconContainer>
         <FolderIcon width={20} height={20} />
       </FolderIconContainer>
-      <FolderName textColor="neutral800">{folder.name}</FolderName>
-      <ReadOnlyIndicator readOnly={folder.readOnly} reason={folder.readOnlyReason} />
+      <Flex flex={1} minWidth={0}>
+        <FolderName textColor="neutral800">{folder.name}</FolderName>
+        <ReadOnlyIndicator
+          readOnly={folder.readOnly}
+          reason={folder.readOnlyReason}
+          marginLeft={2}
+        />
+        <ItemBadges kind="folder" item={folder} />
+      </Flex>
       {showItemActions && (
         <Flex onClick={stopCardEvent} onKeyDown={stopCardEvent} onPointerDown={stopCardEvent}>
           <FolderActionsMenu folder={folder} dragData={dragData} />
@@ -657,6 +665,7 @@ const AssetCard = ({ asset, orderedItemKeys, onAssetItemClick }: AssetCardProps)
                 <FileName textColor="primary800">{asset.name}</FileName>
               </NameButton>
               <ReadOnlyIndicator readOnly={asset.readOnly} reason={asset.readOnlyReason} />
+              <ItemBadges kind="file" item={asset} />
             </Flex>
             {subtitle && (
               <Typography variant="pi" textColor="neutral600" ellipsis>

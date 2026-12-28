@@ -333,12 +333,12 @@ MCP emits its own server-side telemetry events (`didStartMcpServer`, `didUseMcpS
 | `packages/core/core/src/services/mcp/internal/__tests__/`                                      | Configuration, server factory, capability sync, registries    |
 | `packages/core/content-manager/server/src/mcp/__tests__/derive-content-type-mcp-tools.test.ts` | Tool derivation per content type                              |
 | `packages/core/content-manager/server/src/mcp/sanitizers/__tests__/shape-relations.test.ts`    | Relation shaping                                              |
-| `tests-next/api/tests/core/mcp/mcp-auth.api-test.ts`                                           | End-to-end admin-token auth + `tools/list`                    |
-| `tests-next/api/tests/core/mcp/mcp-content-manager-rbac.api-test.ts`                           | RBAC on derived tools                                         |
-| `tests-next/api/tests/core/mcp/mcp-content-manager-shaping.api-test.ts`                        | Relation shaping, end to end                                  |
-| `tests-next/api/tests/core/mcp/mcp-upload-rbac.api-test.ts`                                    | Media Library tools: exposure, RBAC, read and write contracts |
-| `tests-next/api/tests/core/mcp/mcp-tool-input-limit.api-test.ts`                               | `server.mcp.maxToolInputElements`                             |
-| `tests-next/api/tests/core/mcp/mcp-audit-logs.api-test.ts`                                     | Audit logs of MCP actions (Enterprise Edition)                |
+| `tests/api/tests/core/mcp/mcp-auth.api-test.ts`                                                | End-to-end admin-token auth + `tools/list`                    |
+| `tests/api/tests/core/mcp/mcp-content-manager-rbac.api-test.ts`                                | RBAC on derived tools                                         |
+| `tests/api/tests/core/mcp/mcp-content-manager-shaping.api-test.ts`                             | Relation shaping, end to end                                  |
+| `tests/api/tests/core/mcp/mcp-upload-rbac.api-test.ts`                                         | Media Library tools: exposure, RBAC, read and write contracts |
+| `tests/api/tests/core/mcp/mcp-tool-input-limit.api-test.ts`                                    | `server.mcp.maxToolInputElements`                             |
+| `tests/api/tests/core/mcp/mcp-audit-logs.api-test.ts`                                          | Audit logs of MCP actions (Enterprise Edition)                |
 
 ## Alternatives
 

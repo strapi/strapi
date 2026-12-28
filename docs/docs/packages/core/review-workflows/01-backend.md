@@ -126,7 +126,7 @@ This route updates the stage of a specific entity identified by the id parameter
 
 #### GET `/content-manager/(collection|single)-types/:model_uid/:id/stages`
 
-Returns a list of stages that a user has permission to transition into (based on the permission settings of a stage).
+Returns the other stages of the entity's workflow, in workflow order, each with `canTransitionTo`: `false` when none of the user's roles can move entities to that stage (its "to" permissions). The admin shows those stages disabled; `PUT .../stage` refuses a move to them with a 403. The list is empty when the user cannot move the entity out of its current stage (its "from" permissions), and when the entity does not exist in the requested locale. The stages come without their permissions, which name roles the user may not be allowed to read. `meta` has `stageCount`, `workflowCount` and `canTransition`.
 
 #### PUT `/content-manager/(collection|single)-types/:model_uid/:id/assignee`
 
