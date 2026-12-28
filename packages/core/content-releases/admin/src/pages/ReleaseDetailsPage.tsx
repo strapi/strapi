@@ -11,6 +11,7 @@ import {
   useQueryParams,
   useRBAC,
   useStrapiApp,
+  usePluginListHeaders,
   Layouts,
 } from '@strapi/admin/strapi-admin';
 import {
@@ -88,6 +89,7 @@ import type {
   ReleaseActionGroupBy,
 } from '../../../shared/contracts/release-actions';
 import type { ReleaseDataResponse } from '../../../shared/contracts/releases';
+import type { PluginListHeader } from '@strapi/admin/strapi-admin';
 
 // The drawer's rows load 100 first, then twice as many each time it needs more
 const REASON_PAGE_SIZE = 100;
@@ -771,10 +773,12 @@ type ReleaseDetailsHeader = {
   name: string;
 };
 
-type ReleaseDetailsTableHeader = {
-  label: string;
-  name: string;
-};
+type ReleaseDetailsTableHeader = PluginListHeader<FormattedReleaseAction>;
+
+/** Arguments of the `INJECT_COLUMN_IN_RELEASE_DETAILS_TABLE` hook */
+interface InjectReleaseDetailsColumnsArgs {
+  displayedHeaders: ReleaseDetailsTableHeader[];
+}
 
 /** Props of the component a plugin shows above each group of entries */
 interface ReleaseGroupHeaderProps {
@@ -905,24 +909,59 @@ const ReleaseDetailsBody = ({ releaseId }: ReleaseDetailsBodyProps) => {
   } = useRBAC(PERMISSIONS);
   const runHookWaterfall = useStrapiApp('ReleaseDetailsPage', (state) => state.runHookWaterfall);
 
-  // TODO: Migrated displayedHeader to v5
-  const {
-    displayedHeaders,
-    hasI18nEnabled,
-  }: { displayedHeaders: ReleaseDetailsHeader[]; hasI18nEnabled: boolean } = runHookWaterfall(
-    'ContentReleases/pages/ReleaseDetails/add-locale-in-releases',
-    {
-      displayedHeaders: [
+  // TODO: in v6, move i18n to the column hook and remove the locale hook
+  const { displayedHeaders, hasI18nEnabled } = React.useMemo(
+    () =>
+      runHookWaterfall<{ displayedHeaders: ReleaseDetailsHeader[]; hasI18nEnabled: boolean }>(
+        'ContentReleases/pages/ReleaseDetails/add-locale-in-releases',
         {
-          label: {
-            id: 'content-releases.page.ReleaseDetails.table.header.label.name',
-            defaultMessage: 'name',
-          },
-          name: 'name',
+          displayedHeaders: [
+            {
+              label: {
+                id: 'content-releases.page.ReleaseDetails.table.header.label.name',
+                defaultMessage: 'name',
+              },
+              name: 'name',
+            },
+          ],
+          hasI18nEnabled: false,
+        }
+      ),
+    [runHookWaterfall]
+  );
+
+  const coreHeaders = React.useMemo<ReleaseDetailsTableHeader[]>(
+    () => [
+      ...displayedHeaders,
+      {
+        label: {
+          id: 'content-releases.page.ReleaseDetails.table.header.label.content-type',
+          defaultMessage: 'content-type',
         },
-      ],
-      hasI18nEnabled: false,
-    }
+        name: 'content-type',
+      },
+      {
+        label: {
+          id: 'content-releases.page.ReleaseDetails.table.header.label.action',
+          defaultMessage: 'action',
+        },
+        name: 'action',
+      },
+      {
+        label: {
+          id: 'content-releases.page.ReleaseDetails.table.header.label.status',
+          defaultMessage: 'status',
+        },
+        name: 'status',
+      },
+    ],
+    [displayedHeaders]
+  );
+
+  const headers = usePluginListHeaders<FormattedReleaseAction>(
+    HOOKS.INJECT_COLUMN_IN_RELEASE_DETAILS_TABLE,
+    coreHeaders,
+    { first: 'name' }
   );
 
   // A handler that returns nothing leaves no options rather than breaking the page
@@ -1148,34 +1187,6 @@ const ReleaseDetailsBody = ({ releaseId }: ReleaseDetailsBodyProps) => {
     id: 'content-releases.pages.ReleaseDetails.groupBy.aria-label',
     defaultMessage: 'Group by',
   });
-  const headers: ReleaseDetailsTableHeader[] = [
-    ...displayedHeaders,
-    {
-      label: {
-        id: 'content-releases.page.ReleaseDetails.table.header.label.content-type',
-        defaultMessage: 'content-type',
-      },
-      name: 'content-type',
-    },
-    {
-      label: {
-        id: 'content-releases.page.ReleaseDetails.table.header.label.action',
-        defaultMessage: 'action',
-      },
-      name: 'action',
-    },
-    {
-      label: {
-        id: 'content-releases.page.ReleaseDetails.table.header.label.status',
-        defaultMessage: 'status',
-      },
-      name: 'status',
-    },
-  ].map(({ label, name }) => ({
-    label: formatMessage(label),
-    name,
-  }));
-
   const options = hasI18nEnabled ? GROUP_BY_OPTIONS : GROUP_BY_OPTIONS_NO_LOCALE;
   const formatLabel = (label: MessageDescriptor | string) =>
     typeof label === 'string' ? label : formatMessage(label);
@@ -1383,115 +1394,133 @@ const ReleaseDetailsBody = ({ releaseId }: ReleaseDetailsBodyProps) => {
 
                     return (
                       <Tr key={id}>
-                        <Td width="25%" maxWidth="200px">
-                          <Flex gap={2}>
-                            {isDeleted || isUntitled ? (
-                              <ItalicName ellipsis textColor={isDeleted ? 'neutral500' : undefined}>
-                                {entryName}
-                              </ItalicName>
-                            ) : (
-                              <Typography ellipsis>{entryName}</Typography>
-                            )}
-                            {isActionReadOnly && (
-                              <ReadOnlyActionLock reason={action.readOnlyReason} />
-                            )}
-                          </Flex>
-                        </Td>
-                        {hasI18nEnabled && (
-                          <Td width="10%">
-                            <Typography
-                              textColor={textColor}
-                            >{`${locale?.name ? locale.name : '-'}`}</Typography>
-                          </Td>
-                        )}
-
-                        <Td width="10%">
-                          <Typography textColor={textColor}>
-                            {contentType.displayName || ''}
-                          </Typography>
-                        </Td>
-                        <Td width="20%">
-                          {release.releasedAt ? (
-                            <Flex gap={2} alignItems="center">
-                              {type === 'publish' ? (
-                                <Upload
-                                  fill={textColor ?? 'neutral800'}
-                                  width="1.6rem"
-                                  height="1.6rem"
-                                  aria-hidden
-                                />
-                              ) : (
-                                <Download
-                                  fill={textColor ?? 'neutral800'}
-                                  width="1.6rem"
-                                  height="1.6rem"
-                                  aria-hidden
-                                />
-                              )}
-                              <Typography textColor={textColor}>
-                                {formatMessage(
-                                  {
-                                    id: 'content-releases.pages.ReleaseDetails.table.action-type',
-                                    defaultMessage:
-                                      '{isPublish, select, true {Publish} other {Unpublish}}',
-                                  },
-                                  { isPublish: type === 'publish' }
-                                )}
-                              </Typography>
-                            </Flex>
-                          ) : (
-                            <ReleaseActionOptions
-                              selected={type}
-                              onChange={(nextType) =>
-                                handleChangeType(nextType, id, [key, actionIndex])
-                              }
-                              name={`release-action-${id}-type`}
-                              disabled={!canUpdate || isActionReadOnly}
-                            />
-                          )}
-                        </Td>
-                        {release.releasedAt ? (
-                          <>
-                            <Td width="20%" minWidth="200px">
-                              <ReleasedActionStatus
-                                reasonLabel={reasonLabel}
-                                outcome={outcome}
-                                isOutcomeUnknown={isOutcomeUnknown}
-                                entryName={entryName}
-                                onOpenReason={openReason}
-                              />
-                            </Td>
-                            <Td>
-                              {/* A ran release has nothing to remove: opening the entry is its only action */}
-                              <RowActions justifyContent="flex-end">{entryLink}</RowActions>
-                            </Td>
-                          </>
-                        ) : (
-                          <>
-                            <Td width="20%" minWidth="200px">
-                              {entry && (
-                                <PlannedActionStatus
-                                  reasonLabel={reasonLabel}
-                                  action={type}
-                                  isEntryValid={isEntryValid}
-                                  entryName={entryName}
-                                  onOpenReason={openReason}
-                                />
-                              )}
-                            </Td>
-                            <Td>
-                              {/* Inline actions, aligned with a ran release: open entry + remove */}
-                              <RowActions justifyContent="flex-end" gap={1}>
-                                {entryLink}
-                                {!isActionReadOnly && (
-                                  <ReleaseActionMenu.DeleteReleaseActionButton
-                                    releaseId={release.id}
-                                    actionId={id}
+                        {headers.map(({ name, cellFormatter }) => {
+                          switch (name) {
+                            case 'name':
+                              return (
+                                <Td key={name} width="25%" maxWidth="200px">
+                                  <Flex gap={2}>
+                                    {isDeleted || isUntitled ? (
+                                      <ItalicName
+                                        ellipsis
+                                        textColor={isDeleted ? 'neutral500' : undefined}
+                                      >
+                                        {entryName}
+                                      </ItalicName>
+                                    ) : (
+                                      <Typography ellipsis>{entryName}</Typography>
+                                    )}
+                                    {isActionReadOnly && (
+                                      <ReadOnlyActionLock reason={action.readOnlyReason} />
+                                    )}
+                                  </Flex>
+                                </Td>
+                              );
+                            case 'locale':
+                              return (
+                                <Td key={name} width="10%">
+                                  <Typography
+                                    textColor={textColor}
+                                  >{`${locale?.name ? locale.name : '-'}`}</Typography>
+                                </Td>
+                              );
+                            case 'content-type':
+                              return (
+                                <Td key={name} width="10%">
+                                  <Typography textColor={textColor}>
+                                    {contentType.displayName || ''}
+                                  </Typography>
+                                </Td>
+                              );
+                            case 'action':
+                              return (
+                                <Td key={name} width="20%">
+                                  {release.releasedAt ? (
+                                    <Flex gap={2} alignItems="center">
+                                      {type === 'publish' ? (
+                                        <Upload
+                                          fill={textColor ?? 'neutral800'}
+                                          width="1.6rem"
+                                          height="1.6rem"
+                                          aria-hidden
+                                        />
+                                      ) : (
+                                        <Download
+                                          fill={textColor ?? 'neutral800'}
+                                          width="1.6rem"
+                                          height="1.6rem"
+                                          aria-hidden
+                                        />
+                                      )}
+                                      <Typography textColor={textColor}>
+                                        {formatMessage(
+                                          {
+                                            id: 'content-releases.pages.ReleaseDetails.table.action-type',
+                                            defaultMessage:
+                                              '{isPublish, select, true {Publish} other {Unpublish}}',
+                                          },
+                                          { isPublish: type === 'publish' }
+                                        )}
+                                      </Typography>
+                                    </Flex>
+                                  ) : (
+                                    <ReleaseActionOptions
+                                      selected={type}
+                                      onChange={(nextType) =>
+                                        handleChangeType(nextType, id, [key, actionIndex])
+                                      }
+                                      name={`release-action-${id}-type`}
+                                      disabled={!canUpdate || isActionReadOnly}
+                                    />
+                                  )}
+                                </Td>
+                              );
+                            case 'status':
+                              return release.releasedAt ? (
+                                <Td key={name} width="20%" minWidth="200px">
+                                  <ReleasedActionStatus
+                                    reasonLabel={reasonLabel}
+                                    outcome={outcome}
+                                    isOutcomeUnknown={isOutcomeUnknown}
+                                    entryName={entryName}
+                                    onOpenReason={openReason}
                                   />
-                                )}
-                              </RowActions>
-                            </Td>
-                          </>
+                                </Td>
+                              ) : (
+                                <Td key={name} width="20%" minWidth="200px">
+                                  {entry && (
+                                    <PlannedActionStatus
+                                      reasonLabel={reasonLabel}
+                                      action={type}
+                                      isEntryValid={isEntryValid}
+                                      entryName={entryName}
+                                      onOpenReason={openReason}
+                                    />
+                                  )}
+                                </Td>
+                              );
+                            default:
+                              return <Td key={name}>{cellFormatter?.(action)}</Td>;
+                          }
+                        })}
+                        {release.releasedAt ? (
+                          <Td>
+                            {/* A ran release has nothing to remove: opening the entry is its only action */}
+                            <RowActions justifyContent="flex-end">{entryLink}</RowActions>
+                          </Td>
+                        ) : (
+                          <Td>
+                            {/* Inline actions, aligned with a ran release: open entry + remove */}
+                            <RowActions justifyContent="flex-end" gap={1}>
+                              {entryLink}
+                              {!isActionReadOnly && (
+                                <ReleaseActionMenu.DeleteReleaseActionButton
+                                  releaseId={release.id}
+                                  actionId={id}
+                                />
+                              )}
+                            </RowActions>
+                          </Td>
                         )}
                       </Tr>
                     );
@@ -1680,4 +1709,9 @@ const ReleaseDetailsPage = () => {
 };
 
 export { ReleaseDetailsPage };
-export type { InjectReleaseGroupByOptionsArgs, ReleaseGroupByOption, ReleaseGroupHeaderProps };
+export type {
+  InjectReleaseDetailsColumnsArgs,
+  InjectReleaseGroupByOptionsArgs,
+  ReleaseGroupByOption,
+  ReleaseGroupHeaderProps,
+};

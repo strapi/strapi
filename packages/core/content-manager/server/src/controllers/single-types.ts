@@ -77,10 +77,13 @@ const createOrUpdateDocument = async (ctx: any, opts?: OptionsWithPopulate) => {
 
   const sanitizedBody = await sanitizeFn(body);
 
+  // Build the params explicitly: the sanitized query keeps keys it doesn't handle
+  // (e.g. `status`, `plugins`), so spreading it into write params would let the request query
+  // change the write. Never rely on the sanitizer to drop them.
   if (!documentId) {
     return documentManager.create(model, {
       data: sanitizedBody,
-      ...sanitizedQuery,
+      populate: opts?.populate,
       locale,
     });
   }

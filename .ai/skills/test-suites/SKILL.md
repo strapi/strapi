@@ -1,18 +1,18 @@
 ---
 name: test-suites
-description: Use when writing, fixing or reviewing a test in `tests-next/` (`*.api-test.ts`, `*.ui-test.ts`, `*.cli-test.ts`, `tests-next/shared/`). Not for unit or frontend tests in `__tests__/`.
+description: Use when writing, fixing or reviewing a test in `tests/` (`*.api-test.ts`, `*.ui-test.ts`, `*.cli-test.ts`, `tests/shared/`). Not for unit or frontend tests in `__tests__/`.
 ---
 
-# Test suites (`tests-next/`)
+# Test suites (`tests/`)
 
 ## Read before you set up an app or run a suite
 
-- [tests-next/README.md](../../../tests-next/README.md): apps, ports, databases, resets, edition.
-- api: [tests-next/api/README.md](../../../tests-next/api/README.md), with the test file shape and the helpers.
-- ui: [tests-next/ui/README.md](../../../tests-next/ui/README.md), with "Writing a test", roles, seeding and Page Objects.
-- cli: its README if `tests-next/cli/README.md` exists. Otherwise `tests-next/cli/tests/helpers.ts` and the tests in `tests-next/cli/tests/strapi/`.
+- [tests/README.md](../../../tests/README.md): apps, ports, databases, resets, edition.
+- api: [tests/api/README.md](../../../tests/api/README.md), with the test file shape, the helpers and how to debug a failing test.
+- ui: [tests/ui/README.md](../../../tests/ui/README.md), with "Writing a test", roles, seeding and Page Objects.
+- cli: [tests/cli/README.md](../../../tests/cli/README.md), with the test file shape, the helpers and how to debug a failing test.
 
-A test that an open PR still adds under the deleted `tests/` folder moves to `tests-next/`: see the `test-suites-migration` skill.
+A test that an open PR still adds at a legacy path (the old API, E2E or CLI suites of `tests/`, or `tests-next/`) moves into its suite: see the `test-suites-migration` skill.
 
 ## Rules the READMEs don't state
 
@@ -22,7 +22,7 @@ A test that an open PR still adds under the deleted `tests/` folder moves to `te
 - A test that needs only a future flag gets no `@ee` tag.
 - The ui app can't get a future flag yet: a ui spec that needs one stops there, tell the user.
 - Never raise a timeout to fix a failure. Read the error, the server logs (`server.logs()`) or the Playwright trace.
-- When a test needs a hook into Strapi, add a test plugin route (`/api/tests/*`, loopback only, in `tests-next/shared/test-plugin/`), not a public endpoint or an `auth: false` route in the app.
+- When a test needs a hook into Strapi, add a test plugin route (`/api/tests/*`, loopback only, in `tests/shared/test-plugin/`), not a public endpoint or an `auth: false` route in the app.
 
 ## Run
 

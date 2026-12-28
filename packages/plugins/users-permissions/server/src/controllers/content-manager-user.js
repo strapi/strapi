@@ -37,6 +37,17 @@ const findEntityAndCheckPermissions = async (ability, action, model, id) => {
   return { pm, doc: docWithoutCreatorRoles };
 };
 
+/**
+ * Sanitizes a user returned to the admin with the content manager read permissions, which also
+ * sanitize the entries related to the user with their own content type's read permissions.
+ */
+const sanitizeOutput = (userAbility, data) =>
+  strapi
+    .plugin('content-manager')
+    .service('permission-checker')
+    .create({ userAbility, model: userModel })
+    .sanitizeOutput(data);
+
 module.exports = {
   /**
    * Create a/an user record.
@@ -98,7 +109,7 @@ module.exports = {
         .service('plugin::content-manager.document-manager')
         .create(userModel, { data: user });
 
-      const sanitizedData = await pm.sanitizeOutput(data, { action: ACTIONS.read });
+      const sanitizedData = await sanitizeOutput(userAbility, data);
 
       ctx.created(sanitizedData);
     } catch (error) {
@@ -167,6 +178,6 @@ module.exports = {
         data: updateData,
       });
 
-    ctx.body = await pm.sanitizeOutput(data, { action: ACTIONS.read });
+    ctx.body = await sanitizeOutput(userAbility, data);
   },
 };
