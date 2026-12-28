@@ -1,5 +1,4 @@
-import type Koa from 'koa';
-
+import type { HttpMiddleware } from '../modules/http';
 import type * as UID from '../uid';
 
 import type { Strapi } from './strapi';
@@ -17,6 +16,6 @@ export type MiddlewareConfig = {
   config?: unknown | undefined;
 };
 
-export type MiddlewareHandler = Koa.Middleware;
+export type MiddlewareHandler = HttpMiddleware;
 
 export type Middleware = MiddlewareHandler | MiddlewareFactory;

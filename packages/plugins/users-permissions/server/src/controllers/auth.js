@@ -435,8 +435,13 @@ module.exports = ({ strapi }) => ({
       .store({ type: 'plugin', name: 'users-permissions', key: 'grant' })
       .get();
 
-    const [requestPath] = ctx.request.url.split('?');
-    const provider = requestPath.split('/connect/')[1].split('/')[0];
+    const [requestPath] = (ctx.request.url || '').split('?');
+    const provider =
+      ctx.params?.provider?.split('/')[0] || requestPath.split('/connect/')[1]?.split('/')[0];
+
+    if (!provider) {
+      return ctx.notFound();
+    }
 
     if (!_.get(providers, [provider, 'enabled'])) {
       throw new ApplicationError('This provider is disabled');

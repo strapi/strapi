@@ -99,5 +99,5 @@ export const security: Core.MiddlewareFactory<Config> =
       });
     }
 
-    return helmet(helmetConfig)(ctx, next);
+    return helmet(helmetConfig)(ctx as any, next);
   };

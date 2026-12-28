@@ -63,8 +63,6 @@
   },
   "dependencies": {
     "@casl/ability": "6.7.5",
-    "@koa/cors": "5.0.0",
-    "@koa/router": "12.0.2",
     "@strapi/database": "5.66.0",
     "@strapi/logger": "5.66.0",
     "@strapi/permissions": "5.66.0",
@@ -74,14 +72,10 @@
     "commander": "8.3.0",
     "croner": "10.0.1",
     "json-logic-js": "2.0.5",
-    "koa": "2.16.4",
-    "koa-body": "6.0.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/jest": "29.5.2",
-    "@types/koa": "2.15.2",
-    "@types/koa__router": "12.0.0",
     "@types/node": "22.20.0",
     "@types/semver": "7.5.0",
     "eslint-config-custom": "5.66.0",
@@ -95,14 +89,6 @@
     "undici": "8.13.0",
     "vitest": "catalog:",
     "vitest-config": "5.66.0"
-  },
-  "peerDependencies": {
-    "@types/koa": "^2.13.5 || ^3"
-  },
-  "peerDependenciesMeta": {
-    "@types/koa": {
-      "optional": true
-    }
   },
   "engines": {
     "node": ">=22.0.0 <=26.x.x",

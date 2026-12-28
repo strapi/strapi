@@ -1,9 +1,9 @@
-import Router from '@koa/router';
 import { has } from 'lodash';
 import { yup } from '@strapi/utils';
-import type { Core } from '@strapi/types';
+import type { Core, Modules } from '@strapi/types';
 
 import createEndpointComposer from './compose-endpoint';
+import { joinRoutePath, type RouteRegistry, type RouteRegistryEntryInput } from './route-registry';
 
 const policyOrMiddlewareSchema = yup.lazy((value) => {
   if (typeof value === 'string') {
@@ -21,7 +21,10 @@ const policyOrMiddlewareSchema = yup.lazy((value) => {
 });
 
 const routeSchema = yup.object({
-  method: yup.string().oneOf(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'ALL']).required(),
+  method: yup
+    .string()
+    .oneOf(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'ALL'])
+    .required(),
   path: yup.string().required(),
   handler: yup.lazy((value) => {
     if (typeof value === 'string') {
@@ -45,6 +48,8 @@ const routeSchema = yup.object({
   responseStatus: yup.number().integer().min(100).max(599).notRequired(),
   config: yup
     .object({
+      prefix: yup.string().notRequired(),
+      rawBody: yup.boolean().notRequired(),
       auth: yup.lazy((value) => {
         if (value === false) {
           return yup.boolean().required();
@@ -82,42 +87,91 @@ const validateRouteConfig = (routeConfig: Core.RouteInput) => {
   }
 };
 
-const createRouteManager = (strapi: Core.Strapi, opts: { type?: string } = {}) => {
-  const { type } = opts;
+const combinePrefixes = (
+  first: string | undefined,
+  second: string | undefined
+): string | undefined => {
+  const hasFirst = Boolean(first && first.trim());
+  const hasSecond = Boolean(second && second.trim());
+
+  if (!hasFirst && !hasSecond) {
+    return undefined;
+  }
+  if (!hasFirst) {
+    return second!.trim();
+  }
+  if (!hasSecond) {
+    return first!.trim();
+  }
+  return joinRoutePath(first, second!);
+};
+
+const createRouteManager = (strapi: Core.Strapi, opts: { type?: string; prefix?: string } = {}) => {
+  const { type, prefix: apiPrefix } = opts;
 
   const composeEndpoint = createEndpointComposer(strapi);
 
-  const createRoute = (route: Core.RouteInput, router: Router) => {
+  const resolveEffectivePrefix = (route: Core.RouteInput, routerPrefix?: string) => {
+    // A route with an explicit `config.prefix` overrides the router prefix (e.g. `prefix: ''` skips it)
+    const routeOrRouterPrefix = has(route.config, 'prefix') ? route.config?.prefix : routerPrefix;
+
+    return combinePrefixes(apiPrefix, routeOrRouterPrefix);
+  };
+
+  const prepareRoute = (route: Core.RouteInput): Core.Route => {
     validateRouteConfig(route);
 
     // NOTE: the router type is used to tag controller actions and for authentication / authorization so we need to pass this info down to the route level
-    const routeWithInfo = Object.assign(route, {
+    return Object.assign(route, {
       info: {
         ...route.info,
-        type: type ?? 'api',
+        type: route.info?.type ?? type ?? 'api',
       },
-    });
-
-    composeEndpoint(routeWithInfo, { router });
+    }) as Core.Route;
   };
 
-  const addRoutes = (routes: Core.Router | Core.RouteInput[], router: Router) => {
+  const createRoute = (route: Core.RouteInput, registry: RouteRegistry, routerPrefix?: string) => {
+    const routeWithInfo = prepareRoute(route);
+    const effectivePrefix = resolveEffectivePrefix(routeWithInfo, routerPrefix);
+
+    composeEndpoint(routeWithInfo, { registry, prefix: effectivePrefix });
+  };
+
+  const compileRoute = (route: Core.RouteInput, routerPrefix?: string): RouteRegistryEntryInput => {
+    const routeWithInfo = prepareRoute(route);
+    const effectivePrefix = resolveEffectivePrefix(routeWithInfo, routerPrefix);
+
+    try {
+      const handler = composeEndpoint.compileHandler(routeWithInfo);
+      return {
+        method: routeWithInfo.method.toUpperCase().trim() as Modules.Http.HttpMethod,
+        path: routeWithInfo.path.trim(),
+        prefix: effectivePrefix,
+        info: routeWithInfo.info,
+        route: routeWithInfo,
+        handler,
+      };
+    } catch (error) {
+      if (error instanceof Error) {
+        error.message = `Error creating endpoint ${routeWithInfo.method} ${routeWithInfo.path}: ${error.message}`;
+      }
+      throw error;
+    }
+  };
+
+  const addRoutes = (routes: Core.Router | Core.RouteInput[], registry: RouteRegistry) => {
     if (Array.isArray(routes)) {
-      routes.forEach((route) => createRoute(route, router));
+      routes.forEach((route) => createRoute(route, registry));
     } else if (routes.routes) {
-      const subRouter = new Router({ prefix: routes.prefix });
-
       routes.routes.forEach((route) => {
-        const hasPrefix = has(route.config, 'prefix');
-        createRoute(route, hasPrefix ? router : subRouter);
+        createRoute(route, registry, routes.prefix);
       });
-
-      return router.use(subRouter.routes(), subRouter.allowedMethods());
     }
   };
 
   return {
     addRoutes,
+    compileRoute,
   };
 };
 

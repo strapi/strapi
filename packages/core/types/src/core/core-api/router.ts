@@ -1,4 +1,4 @@
-import type { ExtendableContext, Middleware as KoaMiddleware } from 'koa';
+import type { HttpContext, HttpMiddleware } from '../../modules/http';
 
 import type { MatchFirst, Test } from '../../utils';
 import type * as UID from '../../uid';
@@ -7,9 +7,9 @@ import type { Strapi } from '..';
 
 export type MiddlewareFactory = (config: any, ctx: { strapi: Strapi }) => Middleware | null;
 
-export type Middleware = KoaMiddleware | MiddlewareFactory;
+export type Middleware = HttpMiddleware | MiddlewareFactory;
 
-export interface PolicyContext extends ExtendableContext {
+export interface PolicyContext extends HttpContext {
   type: string;
 }
 

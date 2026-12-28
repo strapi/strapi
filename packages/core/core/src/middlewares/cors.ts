@@ -82,7 +82,7 @@ export const cors: Core.MiddlewareFactory<Config> = (config) => {
     );
   }
 
-  return koaCors({
+  const middleware = koaCors({
     async origin(ctx) {
       const requestOrigin = ctx.get('Origin');
       return matchOrigin(requestOrigin, origin, ctx);
@@ -94,4 +94,6 @@ export const cors: Core.MiddlewareFactory<Config> = (config) => {
     allowHeaders: headers,
     keepHeadersOnError,
   });
+
+  return (ctx, next) => middleware(ctx as any, next);
 };

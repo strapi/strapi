@@ -230,10 +230,14 @@ export const extractDeviceParams = (
   return { deviceId, rememberMe };
 };
 
-export const buildSessionMetadataFromContext = (ctx: Context) =>
-  buildSessionMetadata({
-    userAgent: ctx.request.headers['user-agent'],
+export const buildSessionMetadataFromContext = (
+  ctx: Pick<Modules.Http.HttpContext, 'request'> | Context
+) => {
+  const rawUserAgent = ctx.request.headers['user-agent'];
+  return buildSessionMetadata({
+    userAgent: Array.isArray(rawUserAgent) ? rawUserAgent[0] : rawUserAgent,
   });
+};
 
 /**
  * Resolves the device id to use when revoking sessions on logout.

@@ -37,11 +37,14 @@ const watch = async (ctx: BuildContext): Promise<ViteWatcher> => {
       koaCtx.set('Expires', '0');
       koaCtx.set('Surrogate-Control', 'no-store');
 
-      vite.middlewares(koaCtx.req, koaCtx.res, (err: unknown) => {
+      const rawReq = (koaCtx.raw?.req ?? (koaCtx as any).req) as any;
+      const rawRes = (koaCtx.raw?.res ?? (koaCtx as any).res) as any;
+
+      vite.middlewares(rawReq, rawRes, (err: unknown) => {
         if (err) {
           reject(err);
         } else {
-          if (!koaCtx.res.headersSent) {
+          if (!rawRes.headersSent) {
             koaCtx.path = originalPath;
           }
 
@@ -81,13 +84,13 @@ const watch = async (ctx: BuildContext): Promise<ViteWatcher> => {
     }
   };
 
-  const adminRoute = `${ctx.adminPath}/:path*`;
+  const adminRoute = `${ctx.adminPath}/*path`;
 
   // Remove any existing admin routes to prevent conflicts during restart
   const existingRoutes = ctx.strapi.server.router.stack.filter(
-    (layer) => layer.path === adminRoute
+    (layer: { path: string }) => layer.path === adminRoute
   );
-  existingRoutes.forEach((route) => {
+  existingRoutes.forEach((route: { path: string }) => {
     const index = ctx.strapi.server.router.stack.indexOf(route);
     if (index > -1) {
       ctx.strapi.server.router.stack.splice(index, 1);

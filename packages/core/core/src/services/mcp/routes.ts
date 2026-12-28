@@ -8,11 +8,12 @@ import { sendJsonRpcError } from './utils/sendJsonRpcError';
  */
 const handleMethodNotAllowed: Core.MiddlewareHandler = async (ctx) => {
   // Opt out of Koa's response phase — sendJsonRpcError writes directly to ctx.res.
-  ctx.respond = false;
+  const koaCtx = ctx as any;
+  koaCtx.respond = false;
   // ctx.set() writes to Koa's in-memory headers which are never flushed when ctx.respond = false.
   // Use res.setHeader() so the header is included when sendJsonRpcError calls res.writeHead().
-  ctx.res.setHeader('Allow', 'POST');
-  sendJsonRpcError(ctx.res, 'METHOD_NOT_ALLOWED');
+  koaCtx.res.setHeader('Allow', 'POST');
+  sendJsonRpcError(koaCtx.res, 'METHOD_NOT_ALLOWED');
 };
 
 export type McpRouteHandlers = {

@@ -25,15 +25,21 @@ const createPolicy = (options: Options) => {
 };
 
 const createPolicyContext = (type: string, ctx: object) => {
-  return Object.assign(
-    {
-      is: (otherType: unknown) => type === otherType,
-      get type() {
-        return type;
-      },
+  const acceptedTypes =
+    type === 'http' || type === 'koa' ? new Set(['http', 'koa']) : new Set([type]);
+
+  return Object.create(ctx, {
+    is: {
+      value: (otherType: unknown) => typeof otherType === 'string' && acceptedTypes.has(otherType),
+      enumerable: true,
+      configurable: true,
     },
-    ctx
-  );
+    type: {
+      get: () => type,
+      enumerable: true,
+      configurable: true,
+    },
+  });
 };
 
 export { createPolicy, createPolicyContext };

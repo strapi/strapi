@@ -10,8 +10,10 @@ import { describe, expect, test } from 'vitest';
  * The published declarations keep every import of `src`. A consumer type-checking with
  * `skipLibCheck: false` (or a strict package manager such as pnpm) can only resolve those
  * imports when the package that provides their types is a runtime dependency of `@strapi/types`,
- * or an optional peer dependency the app provides (`@types/koa`, so the app's Koa 2 or Koa 3 types
- * are the ones Strapi's types use).
+ * or an optional peer dependency the app provides.
+ *
+ * Per RFC 1 (Strapi-owned HTTP contracts), `@strapi/types` must have zero imports from
+ * `koa`, `@koa/router`, `@koa/cors`, `koa-body`, or `hono`.
  */
 
 type PackageManifest = {
@@ -102,22 +104,19 @@ const toTypesPackageName = (packageName: string) =>
 const toTypeProvider = (packageName: string) =>
   shipsOwnTypes(packageName) === true ? packageName : toTypesPackageName(packageName);
 
-/**
- * Imports whose type provider stays a devDependency, so apps see those types as `any`.
- * `@koa/router` 12 ships no types, and `@types/koa__router` depends on `@types/koa: "*"`, which
- * package managers resolve to Koa 3 types next to the Koa 2 types of `@strapi/types`: the router
- * and Strapi middleware types then no longer match. Remove the entry once `@koa/router` ships its
- * own types (the test below fails when it does).
- */
-const devOnlyTypeImports = ['@koa/router'];
+const typeProviders = importedPackages.map((packageName) => [
+  packageName,
+  toTypeProvider(packageName),
+]);
 
-const typeProviders = importedPackages
-  .filter((packageName) => devOnlyTypeImports.includes(packageName) === false)
-  .map((packageName) => [packageName, toTypeProvider(packageName)]);
+const forbiddenHttpPackages = ['koa', '@koa/router', '@koa/cors', 'koa-body', 'hono'];
 
 describe('published type dependencies', () => {
-  test('finds the packages imported by the published sources', () => {
-    expect(importedPackages).toContain('koa');
+  test('does not import any HTTP framework packages (koa, @koa/router, hono)', () => {
+    for (const forbidden of forbiddenHttpPackages) {
+      expect(importedPackages).not.toContain(forbidden);
+      expect(dependencies).not.toContain(forbidden);
+    }
   });
 
   test.each(typeProviders)(
@@ -129,21 +128,12 @@ describe('published type dependencies', () => {
 
   // A required peer would make every app install it; an optional one is only checked against the
   // app's copy. The devDependency is the copy the repo builds and tests against.
-  test.each(peerDependencies)('peer dependency %s is optional and installed for dev', (peer) => {
-    expect(manifest.peerDependenciesMeta?.[peer]?.optional).toBe(true);
-    expect(Object.keys(manifest.devDependencies ?? {})).toContain(peer);
-  });
-
-  test.each(devOnlyTypeImports)(
-    'types imported from %s still have a dev-only provider',
-    (packageName) => {
-      const typeProvider = toTypeProvider(packageName);
-
-      expect(typeProvider).not.toBe(packageName);
-      expect(Object.keys(manifest.devDependencies ?? {})).toContain(typeProvider);
-      expect(dependencies).not.toContain(typeProvider);
+  test('any peer dependencies are optional and installed for dev', () => {
+    for (const peer of peerDependencies) {
+      expect(manifest.peerDependenciesMeta?.[peer]?.optional).toBe(true);
+      expect(Object.keys(manifest.devDependencies ?? {})).toContain(peer);
     }
-  );
+  });
 
   // A dependency that needs a newer Node than `@strapi/types` declares breaks installs with
   // `engine-strict`, and ships code that may not run on the Node versions we claim to support.

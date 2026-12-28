@@ -56,11 +56,11 @@ export default {
        * We don't expose the specs using koa-static or something else due to security reasons.
        * That's why, we need to read the file localy and send the specs through it when we serve the Swagger UI.
        */
-      const { major, minor, patch } = ctx.params;
-      const version =
-        major && minor && patch
-          ? `${major}.${minor}.${patch}`
-          : getService('documentation').getDocumentationVersion();
+      const { version: rawVersion } = ctx.params ?? {};
+      if (rawVersion !== undefined && !/^\d+\.\d+\.\d+$/.test(rawVersion)) {
+        return ctx.notFound();
+      }
+      const version = rawVersion ?? getService('documentation').getDocumentationVersion();
 
       const extensionsDir =
         strapi.config.get('environment') === 'production'

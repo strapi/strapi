@@ -1,6 +1,5 @@
-import type Koa from 'koa';
 import { errors } from '@strapi/utils';
-import type { Schema } from '@strapi/types';
+import type { Modules, Schema } from '@strapi/types';
 import { RELEASE_MODEL_UID } from '../constants';
 import {
   validateCreateFromSkippedEntries,
@@ -29,7 +28,7 @@ const releaseController = {
    * If `hasEntryAttached` is true, it will return all releases that have the entry attached.
    * If `hasEntryAttached` is false, it will return all releases that don't have the entry attached.
    */
-  async findByDocumentAttached(ctx: Koa.Context) {
+  async findByDocumentAttached(ctx: Modules.Http.HttpContext) {
     const permissionsManager = strapi.service('admin::permission').createPermissionsManager({
       ability: ctx.state.userAbility,
       model: RELEASE_MODEL_UID,
@@ -110,7 +109,7 @@ const releaseController = {
     }
   },
 
-  async findPage(ctx: Koa.Context) {
+  async findPage(ctx: Modules.Http.HttpContext) {
     const permissionsManager = strapi.service('admin::permission').createPermissionsManager({
       ability: ctx.state.userAbility,
       model: RELEASE_MODEL_UID,
@@ -152,7 +151,7 @@ const releaseController = {
     ctx.body = { data, meta: { pagination, pendingReleasesCount, statusCounts } };
   },
 
-  async findOne(ctx: Koa.Context) {
+  async findOne(ctx: Modules.Http.HttpContext) {
     const id: GetRelease.Request['params']['id'] = ctx.params.id;
 
     const releaseService = getService('release', { strapi });
@@ -192,7 +191,7 @@ const releaseController = {
     ctx.body = { data };
   },
 
-  async mapEntriesToReleases(ctx: Koa.Context) {
+  async mapEntriesToReleases(ctx: Modules.Http.HttpContext) {
     const { contentTypeUid, documentIds, locale } = ctx.query;
 
     if (!contentTypeUid || !documentIds) {
@@ -245,7 +244,7 @@ const releaseController = {
     };
   },
 
-  async create(ctx: Koa.Context) {
+  async create(ctx: Modules.Http.HttpContext) {
     const user: UserInfo = ctx.state.user;
     const releaseArgs = ctx.request.body as CreateRelease.Request['body'];
 
@@ -264,7 +263,7 @@ const releaseController = {
     });
   },
 
-  async createFromSkippedEntries(ctx: Koa.Context) {
+  async createFromSkippedEntries(ctx: Modules.Http.HttpContext) {
     const user: UserInfo = ctx.state.user;
     const id: CreateReleaseFromSkippedEntries.Request['params']['id'] = ctx.params.id;
     const releaseArgs = ctx.request.body as CreateReleaseFromSkippedEntries.Request['body'];
@@ -291,7 +290,7 @@ const releaseController = {
     });
   },
 
-  async update(ctx: Koa.Context) {
+  async update(ctx: Modules.Http.HttpContext) {
     const user: UserInfo = ctx.state.user;
     const releaseArgs = ctx.request.body as UpdateRelease.Request['body'];
     const id: UpdateRelease.Request['params']['id'] = ctx.params.id;
@@ -312,7 +311,7 @@ const releaseController = {
     };
   },
 
-  async delete(ctx: Koa.Context) {
+  async delete(ctx: Modules.Http.HttpContext) {
     const id: DeleteRelease.Request['params']['id'] = ctx.params.id;
 
     const releaseService = getService('release', { strapi });
@@ -323,7 +322,7 @@ const releaseController = {
     };
   },
 
-  async publish(ctx: Koa.Context) {
+  async publish(ctx: Modules.Http.HttpContext) {
     const id: PublishRelease.Request['params']['id'] = ctx.params.id;
 
     const releaseService = getService('release', { strapi });

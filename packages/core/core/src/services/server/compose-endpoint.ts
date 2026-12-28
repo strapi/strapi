@@ -1,14 +1,20 @@
 import { castArray, property } from 'lodash';
-import type { Core, UID } from '@strapi/types';
+import type { Core, Modules, UID } from '@strapi/types';
 import { errors } from '@strapi/utils';
-import Router from '@koa/router';
-
 import compose from 'koa-compose';
+
 import { resolveRouteMiddlewares } from './middleware';
 import { createPolicicesMiddleware } from './policy';
+import {
+  FETCH_HANDLER_SYMBOL,
+  applyWebResponseToContext,
+  isFetchHandler,
+  wrapMiddlewareForWebResponse,
+} from './http-context';
+import type { RouteRegistry } from './route-registry';
 
-const getMethod = (route: Core.Route) => {
-  return route.method.toLowerCase().trim() as Lowercase<Core.Route['method']>;
+const getMethod = (route: Core.Route): Modules.Http.HttpMethod => {
+  return route.method.toUpperCase().trim() as Modules.Http.HttpMethod;
 };
 
 const getPath = (route: Core.Route) => route.path.trim();
@@ -30,9 +36,12 @@ const getAuthConfig = property('config.auth');
 const createAuthorizeMiddleware =
   (strapi: Core.Strapi): Core.MiddlewareHandler =>
   async (ctx, next) => {
-    const { auth, route } = ctx.state;
+    const authService = strapi.get?.('auth');
+    if (!authService) {
+      return next();
+    }
 
-    const authService = strapi.get('auth');
+    const { auth, route } = ctx.state;
 
     try {
       await authService.verify(auth, getAuthConfig(route));
@@ -58,41 +67,95 @@ const createAuthorizeMiddleware =
 const createAuthenticateMiddleware =
   (strapi: Core.Strapi): Core.MiddlewareHandler =>
   async (ctx, next) => {
-    return strapi.get('auth').authenticate(ctx, next);
+    const authService = strapi.get?.('auth');
+    if (!authService) {
+      return next();
+    }
+
+    return authService.authenticate(ctx, next);
   };
 
 const returnBodyMiddleware: Core.MiddlewareHandler = async (ctx, next) => {
   const values = await next();
+
+  if (values instanceof Response) {
+    await applyWebResponseToContext(ctx, values);
+    return;
+  }
 
   if (ctx.body == null && values != null) {
     ctx.body = values;
   }
 };
 
+export interface ComposeEndpointTarget {
+  registry: RouteRegistry;
+  prefix?: string;
+}
+
 export default (strapi: Core.Strapi) => {
   const authenticate = createAuthenticateMiddleware(strapi);
   const authorize = createAuthorizeMiddleware(strapi);
 
-  return (route: Core.Route, { router }: { router: Router }) => {
+  const compileHandler = (route: Core.Route): Modules.Http.HttpMiddleware => {
+    const middlewares = resolveRouteMiddlewares(route, strapi).map((mw) =>
+      wrapMiddlewareForWebResponse(mw)
+    );
+
+    const action = getAction(route, strapi);
+    const actionHandlers = castArray(action);
+
+    if (actionHandlers.some(isFetchHandler) && route.config?.rawBody === undefined) {
+      route.config = {
+        ...route.config,
+        rawBody: true,
+      };
+    }
+
+    const adaptedHandlers = actionHandlers.map((fn) => {
+      if (isFetchHandler(fn)) {
+        const fetchFn = fn[FETCH_HANDLER_SYMBOL];
+        const adapted: Core.MiddlewareHandler = async (ctx) => {
+          const request = ctx.toWebRequest();
+          const response = await fetchFn(request, {
+            strapi,
+            state: ctx.state,
+            params: ctx.params ?? {},
+            ctx,
+          });
+          await applyWebResponseToContext(ctx, response);
+        };
+        return adapted;
+      }
+
+      return wrapMiddlewareForWebResponse(fn);
+    });
+
+    return compose([
+      createRouteInfoMiddleware(route),
+      authenticate,
+      authorize,
+      createPolicicesMiddleware(route, strapi),
+      ...middlewares,
+      returnBodyMiddleware,
+      ...adaptedHandlers,
+    ] as any) as unknown as Modules.Http.HttpMiddleware;
+  };
+
+  const composeEndpoint = (route: Core.Route, { registry, prefix }: ComposeEndpointTarget) => {
     try {
       const method = getMethod(route);
       const path = getPath(route);
+      const handler = compileHandler(route);
 
-      const middlewares = resolveRouteMiddlewares(route, strapi);
-
-      const action = getAction(route, strapi);
-
-      const routeHandler = compose([
-        createRouteInfoMiddleware(route),
-        authenticate,
-        authorize,
-        createPolicicesMiddleware(route, strapi),
-        ...middlewares,
-        returnBodyMiddleware,
-        ...castArray(action),
-      ]);
-
-      router[method](path, routeHandler);
+      registry.add({
+        method,
+        path,
+        prefix,
+        info: route.info,
+        route,
+        handler,
+      });
     } catch (error) {
       if (error instanceof Error) {
         error.message = `Error creating endpoint ${route.method} ${route.path}: ${error.message}`;
@@ -101,6 +164,8 @@ export default (strapi: Core.Strapi) => {
       throw error;
     }
   };
+
+  return Object.assign(composeEndpoint, { compileHandler });
 };
 
 const getController = (

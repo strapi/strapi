@@ -18,11 +18,10 @@ const action = async () => {
     colWidths: [20],
   });
 
-  list
-    .filter((route) => route.methods.length)
-    .forEach((route) => {
-      infoTable.push([route.methods.map((method) => method.toUpperCase()).join('|'), route.path]);
-    });
+  list.forEach((route) => {
+    const methods = route.methods ?? [route.method];
+    infoTable.push([methods.map((method) => method.toUpperCase()).join('|'), route.path]);
+  });
 
   console.log(infoTable.toString());
 

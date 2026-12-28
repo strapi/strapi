@@ -13,6 +13,11 @@ export type RouteConfig = {
   middlewares?: Array<string | MiddlewareHandler>;
   policies?: Array<string | { name: string; config: unknown }>;
   auth?: false | { scope?: string[]; strategies?: string[] };
+  /**
+   * When `true`, skips `strapi::body` parsing/consumption so raw or Web Fetch handlers
+   * (e.g. `fromFetchHandler()`) can read the request body stream directly.
+   */
+  rawBody?: boolean;
 };
 
 export type HandlerReference = string;

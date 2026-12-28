@@ -2,8 +2,10 @@
  * Type-level regression tests for the real `factories.createCoreController`, compiled by
  * `yarn test:ts` (tsc -p tsconfig.json) and excluded from the build. Each call must compile.
  */
-import type { Context } from 'koa';
+import type { Modules } from '@strapi/types';
 import { createCoreController } from '../factories';
+
+type Context = Modules.Http.HttpContext;
 
 // No content type is added to the registry here: a module augmentation would apply to the whole
 // package program. The registered-type cases live in @strapi/types

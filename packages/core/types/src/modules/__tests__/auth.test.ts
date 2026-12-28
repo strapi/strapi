@@ -5,7 +5,7 @@
  * and never calls `verify` when the route disables auth (`packages/core/core/src/services/auth`).
  * `@ts-expect-error` marks the shapes that must keep failing.
  */
-import type { Context } from 'koa';
+import type { HttpContext } from '../http';
 
 import type { Core, Modules } from '../..';
 
@@ -41,7 +41,7 @@ export type DefaultResponseAbility = Expect<Equal<AuthenticationResponse['abilit
 // config excludes `false` (mirrors a real app's public content strategy).
 const publicContentStrategy = {
   name: 'public-content',
-  async authenticate(ctx: Context) {
+  async authenticate(ctx: HttpContext) {
     if (ctx.request.header.authorization === undefined) {
       return { authenticated: false };
     }
@@ -147,7 +147,7 @@ auth.register('content-api', {
   verify(authInfo) {
     true satisfies Equal<typeof authInfo.ability, unknown>;
   },
-  authenticate(ctx: Context) {
+  authenticate(ctx: HttpContext) {
     return { authenticated: ctx.request.header.authorization !== undefined, ability };
   },
 });
@@ -251,7 +251,7 @@ auth.register('content-api', {
 // Admin session strategy: `authenticate` only.
 auth.register('admin', {
   name: 'admin',
-  async authenticate(ctx: Context) {
+  async authenticate(ctx: HttpContext) {
     if (ctx.request.header.authorization === undefined) {
       return { authenticated: false };
     }
@@ -298,7 +298,7 @@ auth.register('data-transfer', {
 // Users & permissions strategy: errors as messages, asynchronous untyped `verify`.
 auth.register('content-api', {
   name: 'users-permissions',
-  async authenticate(ctx: Context) {
+  async authenticate(ctx: HttpContext) {
     if (ctx.request.header.authorization === undefined) {
       return { error: 'Invalid credentials' };
     }

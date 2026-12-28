@@ -23,5 +23,6 @@ export const favicon: Core.MiddlewareFactory<Config> = (config, { strapi }) => {
     }
   }
 
-  return koaFavicon(resolve(appRoot, faviconPath), { maxAge });
+  const middleware = koaFavicon(resolve(appRoot, faviconPath), { maxAge });
+  return (ctx, next) => middleware(ctx as any, next);
 };

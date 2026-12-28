@@ -1,7 +1,6 @@
 import { isObject } from 'lodash';
 import { errors } from '@strapi/utils';
 import type { Core, Struct, Utils, UID } from '@strapi/types';
-import type Koa from 'koa';
 
 interface Options {
   contentType: Struct.CollectionTypeSchema;
@@ -75,7 +74,7 @@ const createCollectionTypeController = ({
     /**
      * Update a record.
      */
-    async update(ctx: Koa.Context) {
+    async update(ctx) {
       const { id } = ctx.params;
       await this.validateQuery(ctx);
       const sanitizedQuery = await this.sanitizeQuery(ctx);

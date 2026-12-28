@@ -3,10 +3,13 @@ import type { Core } from '@strapi/types';
 
 const createPolicicesMiddleware = (route: Core.Route, strapi: Core.Strapi) => {
   const policiesConfig = route?.config?.policies ?? [];
-  const resolvedPolicies = strapi.get('policies').resolve(policiesConfig, route.info);
+  const policiesService = strapi.get?.('policies');
+  const resolvedPolicies = policiesService
+    ? policiesService.resolve(policiesConfig, route.info)
+    : [];
 
   const policiesMiddleware: Core.MiddlewareHandler = async (ctx, next) => {
-    const context = policyUtils.createPolicyContext('koa', ctx);
+    const context = policyUtils.createPolicyContext('http', ctx);
 
     for (const { handler, config } of resolvedPolicies) {
       const result = await handler(context, config, { strapi });

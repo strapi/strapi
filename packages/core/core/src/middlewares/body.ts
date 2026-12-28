@@ -2,7 +2,6 @@ import fse from 'fs-extra';
 import { defaultsDeep } from 'lodash';
 import { koaBody, KoaBodyMiddlewareOptions } from 'koa-body';
 import mime from 'mime-types';
-import type Koa from 'koa';
 import type { Core } from '@strapi/types';
 
 export type Config = KoaBodyMiddlewareOptions;
@@ -11,6 +10,8 @@ const defaults = {
   multipart: true,
   patchKoa: true,
 };
+
+const METHODS_WITHOUT_BODY = new Set(['GET', 'HEAD']);
 
 // formidable's own default, applied when `formidable.maxFileSize` is not configured
 export const DEFAULT_MAX_FILE_SIZE = 200 * 1024 * 1024;
@@ -27,12 +28,15 @@ function ensureFileMimeType(file: any): void {
   }
 }
 
-function getFiles(ctx: Koa.Context) {
+function getFiles(ctx: { request?: { files?: { files?: any } } }) {
   return ctx?.request?.files?.files;
 }
 
-function sortFilesAsSent(ctx: Koa.Context, sentOrder: Map<unknown, number>) {
-  Object.values(ctx.request.files ?? {}).forEach((files) => {
+function sortFilesAsSent(
+  ctx: { request?: { files?: Record<string, unknown> } },
+  sentOrder: Map<unknown, number>
+) {
+  Object.values(ctx.request?.files ?? {}).forEach((files) => {
     if (Array.isArray(files)) {
       files.sort((a, b) => (sentOrder.get(a) ?? 0) - (sentOrder.get(b) ?? 0));
     }
@@ -49,12 +53,21 @@ const bodyMiddleware: Core.MiddlewareFactory<Config> = (config, { strapi }) => {
   }
 
   return async (ctx, next) => {
-    // TODO: find a better way later
+    const matched = strapi.server?.matchRoute?.(ctx.method, ctx.path);
+    if (matched?.route?.config?.rawBody === true) {
+      return next();
+    }
+
+    // Fallback for GraphQL when its route has not explicitly opted into `rawBody: true`
     if (gqlEndpoint && ctx.url === gqlEndpoint) {
       await next();
     } else {
       try {
         const sentOrder = new Map<unknown, number>();
+
+        if (!METHODS_WITHOUT_BODY.has((ctx.method || 'GET').toUpperCase())) {
+          ctx.state.__bodyConsumed = true;
+        }
 
         await koaBody({
           ...bodyConfig,
@@ -65,7 +78,7 @@ const bodyMiddleware: Core.MiddlewareFactory<Config> = (config, { strapi }) => {
               bodyConfig.formidable?.onFileBegin?.call(this, name, file);
             },
           },
-        })(ctx, async () => {});
+        })(ctx as any, async () => {});
 
         sortFilesAsSent(ctx, sentOrder);
 

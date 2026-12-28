@@ -107,11 +107,12 @@ describe('Documentation plugin | Documentation controller', () => {
   });
 
   describe('index', () => {
-    const createIndexContext = () =>
+    const createIndexContext = (params: Record<string, string> = { version: '1.0.0' }) =>
       ({
-        params: { major: '1', minor: '0', patch: '0' },
-        url: '/documentation/v1.0.0',
-      }) as unknown as Koa.Context;
+        params,
+        url: `/documentation/v${params.version ?? ''}`,
+        notFound: vi.fn(),
+      }) as unknown as Koa.Context & { notFound: Mock };
 
     test('fills the Swagger UI layout with the server URL', async () => {
       global.strapi = createStrapi({}) as any;
@@ -139,6 +140,15 @@ describe('Documentation plugin | Documentation controller', () => {
         ),
         'utf8'
       );
+    });
+
+    test('returns 404 for invalid version format', async () => {
+      global.strapi = createStrapi({}) as any;
+      const ctx = createIndexContext({ version: 'not-a-semver' });
+
+      await documentation.index(ctx, vi.fn());
+
+      expect(ctx.notFound).toHaveBeenCalledTimes(1);
     });
   });
 

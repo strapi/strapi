@@ -1,7 +1,6 @@
 import { get } from 'lodash';
-import type Koa from 'koa';
 import { contentTypes as contentTypeUtils } from '@strapi/utils';
-import type { Core, Struct } from '@strapi/types';
+import type { Core, Modules, Struct } from '@strapi/types';
 
 import { transformResponse } from './transform';
 import { createSingleTypeController } from './single-type';
@@ -12,11 +11,11 @@ const isSingleType = (
   contentType: Struct.ContentTypeSchema
 ): contentType is Struct.SingleTypeSchema => contentTypeUtils.isSingleType(contentType);
 
-const getAuthFromKoaContext = (ctx: Koa.Context) => get(ctx, 'state.auth') ?? {};
+const getAuthFromContext = (ctx: Modules.Http.HttpContext) => get(ctx, 'state.auth') ?? {};
 
 /** Build options for contentAPI.sanitize/validate from the request context (auth, route, strictParams). */
-const getContentAPIOptions = (ctx: Koa.Context) => {
-  const auth = getAuthFromKoaContext(ctx);
+const getContentAPIOptions = (ctx: Modules.Http.HttpContext) => {
+  const auth = getAuthFromContext(ctx);
   const route = ctx.state?.route;
   const options: { auth: unknown; strictParams?: boolean; route?: typeof route } = { auth, route };
   const apiStrictParams = strapi.config.get('api.rest.strictParams');
@@ -24,6 +23,20 @@ const getContentAPIOptions = (ctx: Koa.Context) => {
     options.strictParams = apiStrictParams;
   }
   return options;
+};
+
+const getRequestHeader = (
+  headers: Headers | Record<string, string | string[] | undefined> | undefined,
+  name: string
+): string | undefined => {
+  if (!headers) {
+    return undefined;
+  }
+  if (headers instanceof Headers) {
+    return headers.get(name) ?? undefined;
+  }
+  const value = headers[name];
+  return Array.isArray(value) ? value[0] : value;
 };
 
 function createController<T extends Struct.SingleTypeSchema | Struct.CollectionTypeSchema>(opts: {
@@ -43,12 +56,12 @@ function createController({
       const ctx = requestCtx.get();
       return transformResponse(data, meta, {
         contentType,
-        encodeSourceMaps: ctx?.headers?.['strapi-encode-source-maps'] === 'true',
+        encodeSourceMaps: getRequestHeader(ctx?.headers, 'strapi-encode-source-maps') === 'true',
       });
     },
 
     async sanitizeOutput(data, ctx) {
-      const auth = getAuthFromKoaContext(ctx);
+      const auth = getAuthFromContext(ctx);
 
       return strapi.contentAPI.sanitize.output(data, contentType, { auth });
     },

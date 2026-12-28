@@ -1,5 +1,5 @@
 import _ from 'lodash';
-import type { Core } from '@strapi/types';
+import type { Core, Modules } from '@strapi/types';
 
 import validateLocaleCreation from './controllers/validate-locale-creation';
 import graphqlProvider from './graphql';
@@ -30,21 +30,27 @@ export default async ({ strapi }: { strapi: Core.Strapi }) => {
  * @param {Strapi} strapi
  */
 const addContentManagerLocaleMiddleware = (strapi: Core.Strapi) => {
-  strapi.server.router.use('/content-manager/collection-types/:model', (ctx, next) => {
-    if (ctx.method === 'POST' || ctx.method === 'PUT') {
-      return validateLocaleCreation(ctx, next);
+  strapi.server.router.use(
+    '/content-manager/collection-types/:model',
+    (ctx: Modules.Http.HttpContext, next: Modules.Http.HttpNext) => {
+      if (ctx.method === 'POST' || ctx.method === 'PUT') {
+        return validateLocaleCreation(ctx, next);
+      }
+
+      return next();
     }
+  );
 
-    return next();
-  });
+  strapi.server.router.use(
+    '/content-manager/single-types/:model',
+    (ctx: Modules.Http.HttpContext, next: Modules.Http.HttpNext) => {
+      if (ctx.method === 'POST' || ctx.method === 'PUT') {
+        return validateLocaleCreation(ctx, next);
+      }
 
-  strapi.server.router.use('/content-manager/single-types/:model', (ctx, next) => {
-    if (ctx.method === 'POST' || ctx.method === 'PUT') {
-      return validateLocaleCreation(ctx, next);
+      return next();
     }
-
-    return next();
-  });
+  );
 };
 
 /**

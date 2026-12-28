@@ -60,8 +60,10 @@ const createMiddleware = ({ sendEvent, strapi }: { sendEvent: Sender; strapi: Co
         };
 
         // Track when response finishes (success or error)
-        ctx.res.once('finish', trackOnFinish);
-        ctx.res.once('close', trackOnFinish);
+        const rawRes = (ctx.raw?.res ?? (ctx as any).res) as
+          { once?: (event: string, listener: () => void) => void } | undefined;
+        rawRes?.once?.('finish', trackOnFinish);
+        rawRes?.once?.('close', trackOnFinish);
       }
     }
 

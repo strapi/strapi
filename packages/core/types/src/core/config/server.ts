@@ -55,6 +55,9 @@ export interface Proxy {
   http?: string;
   https?: string;
   fetch?: string;
+  /** Trust reverse-proxy headers (`X-Forwarded-*`) when deriving `ctx.ip` and `ctx.secure`. */
+  trust?: boolean;
+  /** @deprecated Use `server.proxy.trust` instead. */
   koa?: boolean;
   ipHeader?: string;
   maxIpsCount?: number;

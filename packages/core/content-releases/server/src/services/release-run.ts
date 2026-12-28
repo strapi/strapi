@@ -1,7 +1,6 @@
 import { errors, quoteForLog } from '@strapi/utils';
 
 import type { Core, Modules } from '@strapi/types';
-import type { ParameterizedContext } from 'koa';
 
 import { RELEASE_ACTION_MODEL_UID, RELEASE_MODEL_UID } from '../constants';
 import { RELEASED_OUTCOME_BY_TYPE } from '../../../shared/constants';
@@ -168,7 +167,7 @@ export const createReleaseRun = ({
           releaseId,
           releaseAction: { ...releaseAction, locale: locale ?? undefined },
         },
-      } as ParameterizedContext,
+      } as Modules.RequestContext.RequestContextStore,
       work
     );
   };
