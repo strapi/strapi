@@ -165,7 +165,7 @@ export const MediaLibraryInput = ({
           {
             fileNames: file.name,
             count: 1,
-            fileTypes: (allowedTypes ?? []).join(','),
+            fileTypes: (allowedTypes ?? []).join(', '),
           }
         ),
       });

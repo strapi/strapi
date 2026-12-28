@@ -1,9 +1,11 @@
 import { Earth, House } from '@strapi/icons';
+import { within } from '@testing-library/react';
 import { render as renderRTL, screen } from '@tests/utils';
 
 import { MainNav } from '../../core/apis/MainNav';
 import { useIsDesktop } from '../../hooks/useMediaQuery';
 import { LeftMenu } from '../LeftMenu';
+import { MainNavTint } from '../MainNav/MainNav';
 import { MainNavMenu } from '../MainNav/NavMenus';
 
 jest.mock('../../features/Tracking', () => ({
@@ -52,6 +54,34 @@ describe('LeftMenu', () => {
     const burger = screen.getByRole('button', { name: 'Menu', hidden: true });
 
     expect(getComputedStyle(burger).backgroundColor).toBe('transparent');
+  });
+
+  it('marks the lines under the logo and above the profile menu for the tint', async () => {
+    const mainNav = new MainNav();
+    mainNav.addTint({ id: 'spaces', Component: () => <MainNavTint color="#7536e5" /> });
+
+    renderRTL(
+      <LeftMenu
+        generalSectionLinks={[]}
+        pluginsSectionLinks={[]}
+        topMobileNavigation={[]}
+        burgerMobileNavigation={[]}
+      />,
+      { providerOptions: { mainNav } }
+    );
+
+    // The tint styles colour the marked lines like the border. Jest does not resolve var() or
+    // color-mix(), so this checks the marks, and the browser the colours
+    const nav = screen.getByRole('navigation');
+    expect(nav).toHaveAttribute('data-tinted');
+
+    // The line above the profile menu is a box border, with no role to query it by
+    // eslint-disable-next-line testing-library/no-node-access
+    const [logoLine, profileLine] = nav.querySelectorAll('[data-main-nav-line]');
+    expect(logoLine).toHaveAttribute('role', 'separator');
+    expect(
+      await within(profileLine as HTMLElement).findByRole('button', { hidden: true })
+    ).toHaveAttribute('aria-haspopup', 'menu');
   });
 
   it('renders plugin menus at the bottom, right before the profile menu', async () => {

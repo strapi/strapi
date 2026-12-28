@@ -83,6 +83,7 @@ const articleModel = {
     id: { type: 'integer' },
     title: { type: 'string' },
     content: { type: 'text' },
+    publishedAt: { type: 'datetime' },
     createdBy: { type: 'relation', relation: 'oneToOne', target: 'admin::user' },
     updatedBy: { type: 'relation', relation: 'oneToOne', target: 'admin::user' },
   },
@@ -158,6 +159,72 @@ describe('Permissions Manager - Validate', () => {
         // @ts-expect-error helpers are assigned during test setup
         await validateHelpers.validateQuery(data, { subject: fooModel.uid });
       }).rejects.toThrow(`Invalid key ${invalidParam}`);
+    });
+  });
+
+  describe('Validate Query rejects keys other than operators under a scalar attribute', () => {
+    let userValidateHelpers: any;
+    let articleValidateHelpers: any;
+
+    beforeAll(() => {
+      userValidateHelpers = createValidateHelpers({
+        action: 'read',
+        model: adminUserModel.uid,
+        ability: defineAbility((can: any) => can('read', 'admin::user')),
+      });
+      articleValidateHelpers = createValidateHelpers({
+        action: 'read',
+        model: articleModel.uid,
+        ability: defineAbility((can: any) => can('read', 'api::article.article')),
+      });
+    });
+
+    it.each([
+      [
+        'resetPasswordToken',
+        { firstname: { resetPasswordToken: { $eq: 'x' } } },
+        'resetPasswordToken',
+      ],
+      ['password', { firstname: { password: { $eq: 'x' } } }, 'password'],
+      ['an attribute under $not', { firstname: { $not: { lastname: { $eq: 'x' } } } }, 'lastname'],
+      [
+        'an attribute in an object operand',
+        { firstname: { $eq: { resetPasswordToken: 'x' } } },
+        'resetPasswordToken',
+      ],
+      ['an attribute in a list', { firstname: [{ password: { $eq: 'x' } }] }, 'password'],
+      ['id', { firstname: { id: { $eq: 1 } } }, 'id'],
+    ])('throws on %s', async (_, filters, key) => {
+      await expect(
+        userValidateHelpers.validateQuery({ filters }, { subject: adminUserModel.uid })
+      ).rejects.toThrow(`Invalid key ${key} at firstname`);
+    });
+
+    it('throws on a key under a scalar attribute of a relation target', async () => {
+      const filters = { createdBy: { firstname: { resetPasswordToken: { $eq: 'x' } } } };
+
+      await expect(
+        articleValidateHelpers.validateQuery({ filters }, { subject: articleModel.uid })
+      ).rejects.toThrow('Invalid key resetPasswordToken at createdBy.firstname');
+    });
+
+    it.each([
+      ['an operator', { firstname: { $eq: 'x' } }],
+      ['$not over an operator', { firstname: { $not: { $containsi: 'x' } } }],
+      ['a list of values', { firstname: { $in: ['a', 'b'] } }],
+      ['id at the root', { id: { $in: [1, 2] } }],
+    ])('accepts %s', async (_, filters) => {
+      await expect(
+        userValidateHelpers.validateQuery({ filters }, { subject: adminUserModel.uid })
+      ).resolves.toBe(true);
+    });
+
+    it('accepts a list of dates', async () => {
+      const filters = { publishedAt: [new Date('2022-03-17T15:06:57.878Z')] };
+
+      await expect(
+        articleValidateHelpers.validateQuery({ filters }, { subject: articleModel.uid })
+      ).resolves.toBe(true);
     });
   });
 

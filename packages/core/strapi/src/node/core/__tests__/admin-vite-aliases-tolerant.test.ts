@@ -7,6 +7,7 @@ import { ADMIN_VITE_SINGLETON_MODULES } from '../admin-vite-alias-modules';
 jest.mock('../resolve-module', () => ({
   getModulePath: jest.fn((mod: string) => `/resolved/admin/${mod}`),
   getModulePathFrom: jest.fn((_host: string, mod: string) => `/resolved/design-system/${mod}`),
+  getPackageDir: jest.fn((mod: string) => `/resolved/strapi/${mod}`),
 }));
 
 // eslint-disable-next-line import/first

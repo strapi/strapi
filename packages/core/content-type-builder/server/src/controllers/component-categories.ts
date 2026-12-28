@@ -26,7 +26,7 @@ export default {
 
       ctx.send({ name: newName });
     } catch (error) {
-      // The server will not restart, so hand file changes back to the watcher
+      // The server does not restart for a refused save: only later file changes restart it
       strapi.reload.resumeWatching();
       throw error;
     }
@@ -46,7 +46,7 @@ export default {
 
       ctx.send({ name });
     } catch (error) {
-      // The server will not restart, so hand file changes back to the watcher
+      // The server does not restart for a refused save: only later file changes restart it
       strapi.reload.resumeWatching();
       throw error;
     }

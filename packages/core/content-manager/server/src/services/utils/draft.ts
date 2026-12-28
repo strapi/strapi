@@ -200,4 +200,21 @@ const sumDraftCounts = async (
   };
 };
 
-export { sumDraftCounts };
+/**
+ * Total number of draft relation links (unpublishedRelations + draftM2mLinks) of many entities.
+ * Collects the links of all entities first, so it runs at most one query per target content type.
+ */
+const sumManyDraftCounts = async (
+  strapi: Core.Strapi,
+  entities: any[],
+  uid: UID.Schema
+): Promise<number> => {
+  const links = entities.flatMap((entity) => {
+    const { m2mLinks, xToOneLinks } = collectDraftRelationLinks(strapi, entity, uid);
+    return [...m2mLinks, ...xToOneLinks];
+  });
+
+  return countLinksToUnpublishedDocuments(strapi, links);
+};
+
+export { sumDraftCounts, sumManyDraftCounts };

@@ -121,17 +121,59 @@ const createProvider = (config: Config) => {
     );
   }
 
-  // Wrap only real methods: a key declared as `undefined` (e.g. `uploadStream: undefined`) must stay
-  // missing, so callers fall back on `upload` and the base provider defaults still apply.
-  const providerMethods = _.pickBy(providerInstance, (method) => typeof method === 'function');
+  return Object.assign(
+    Object.create(baseProvider),
+    wrapWithActionOptions(providerInstance, actionOptions)
+  );
+};
 
-  const wrappedProvider = _.mapValues(providerMethods, (method, methodName) => {
-    return async (file: File, options = actionOptions[methodName]) =>
-      // Every member is called as a method, contract or not
-      (providerInstance[methodName] as (file: File, options: unknown) => unknown)(file, options);
-  });
+// Read through the prototype too, so a class-based provider exposes its contract methods.
+const CONTRACT_METHODS = [
+  'upload',
+  'uploadStream',
+  'delete',
+  'replace',
+  'replaceStream',
+  'checkFileSize',
+  'getSignedUrl',
+  'isPrivate',
+];
+// Called as (newFile, oldFile, options): their options come third.
+const REPLACE_METHODS = new Set(['replace', 'replaceStream']);
 
-  return Object.assign(Object.create(baseProvider), wrappedProvider);
+/**
+ * Wraps each method of the provider in an async function whose options argument defaults to
+ * `actionOptions[methodName]`: the second argument, or the third for `replace` and `replaceStream`,
+ * where a `null` argument or entry also counts as missing.
+ * Arguments after the options are forwarded as is. A member that is not a function is dropped, so
+ * an `undefined` member counts as missing and the base provider defaults apply.
+ */
+const wrapWithActionOptions = (
+  providerInstance: Record<string, unknown>,
+  actionOptions: Config['actionOptions']
+) => {
+  const isMethod = (name: string) => typeof providerInstance[name] === 'function';
+  // Read on each call, with `this` bound to the provider, as a method call on it would be.
+  const call = (name: string, args: unknown[]) =>
+    (providerInstance[name] as (...args: unknown[]) => unknown).apply(providerInstance, args);
+
+  const methodNames = _.uniq([
+    ...Object.keys(_.pickBy(providerInstance, (member) => typeof member === 'function')),
+    ...CONTRACT_METHODS.filter(isMethod),
+  ]);
+
+  return Object.fromEntries(
+    methodNames.map((name) => [
+      name,
+      REPLACE_METHODS.has(name)
+        ? // A `null` entry, such as one from `env.json()`, counts as missing: the base branch never
+          // passed replace options, so a `null` there must not reach the provider.
+          async (newFile: File, oldFile: File, options?: unknown, ...rest: unknown[]) =>
+            call(name, [newFile, oldFile, options ?? actionOptions[name] ?? undefined, ...rest])
+        : async (file: File, options = actionOptions[name], ...rest: unknown[]) =>
+            call(name, [file, options, ...rest]),
+    ])
+  );
 };
 
 const baseProvider = {

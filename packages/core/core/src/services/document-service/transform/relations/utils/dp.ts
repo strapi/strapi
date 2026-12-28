@@ -56,3 +56,28 @@ export const getRelationTargetStatus = (
   // Default to draft as a fallback
   return ['draft'];
 };
+
+/**
+ * Status to map a relation given by `id` to, `null` to keep the given entry.
+ */
+export const getEntryIdTargetStatus = (opts: {
+  targetUid: UID.Schema;
+  sourceUid: UID.Schema;
+  sourceStatus?: Status;
+}): Status | null => {
+  if (opts.sourceStatus !== 'draft' && opts.sourceStatus !== 'published') {
+    return null;
+  }
+
+  const targetContentType = strapi.getModel(opts.targetUid);
+  const sourceContentType = strapi.getModel(opts.sourceUid);
+
+  if (
+    !contentTypes.hasDraftAndPublish(targetContentType) ||
+    !contentTypes.hasDraftAndPublish(sourceContentType)
+  ) {
+    return null;
+  }
+
+  return opts.sourceStatus;
+};

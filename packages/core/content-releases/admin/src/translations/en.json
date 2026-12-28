@@ -112,6 +112,7 @@
   "pages.ReleaseDetails.groupBy.aria-label": "Group by",
   "pages.ReleaseDetails.groupBy.option.content-type": "Content-Types",
   "pages.ReleaseDetails.groupBy.option.locales": "Locales",
+  "pages.ReleaseDetails.entry-read-only": "You can’t change this entry.",
   "pages.ReleaseDetails.groupBy.option.actions": "Actions",
   "pages.ReleaseDetails.header-subtitle.scheduled": "Scheduled for {date} at {time} ({offset})",
   "pages.ReleaseDetails.header-subtitle.released-on": "Released on {date} at {time} ({offset})",

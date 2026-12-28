@@ -21,6 +21,16 @@ describe('attributeTypes.enumeration', () => {
     await expect(validateEnum(['one', 'two'])).resolves.toBeUndefined();
   });
 
+  it('accepts GraphQL reserved words as values', async () => {
+    await expect(validateEnum(['true', 'false', 'null'])).resolves.toBeUndefined();
+  });
+
+  it('reports a reserved word that collides with its GraphQL name', async () => {
+    await expect(validateEnum(['true', 'TRUE'])).resolves.toBe(
+      'content-type-builder.error.validation.enum-duplicate'
+    );
+  });
+
   /**
    * The generic `components.Input.error.validation.min` message interpolates `{min}`, but CTB
    * renders field errors as `formatMessage({ id: error })` without any values, so it used to leak

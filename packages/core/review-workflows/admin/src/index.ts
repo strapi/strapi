@@ -1,5 +1,6 @@
 import { SealCheck } from '@strapi/icons';
 
+import { INJECTION_ZONES } from './components/InjectionZone';
 import { PLUGIN_ID, FEATURE_ID } from './constants';
 import { Header } from './routes/content-manager/model/id/components/Header';
 import { Panel } from './routes/content-manager/model/id/components/Panel';
@@ -12,6 +13,7 @@ import type { Plugin } from '@strapi/types';
 const admin: Plugin.Config.AdminInput = {
   register(app: StrapiApp) {
     if (window.strapi.features.isEnabled(FEATURE_ID)) {
+      app.registerPlugin({ id: PLUGIN_ID, name: PLUGIN_ID, injectionZones: INJECTION_ZONES });
       app.registerHook('Admin/CM/pages/ListView/inject-column-in-table', addColumnToTableHook);
       app.registerHook('Admin/CM/pages/ListView/inject-in-filters', addFilterToListViewHook);
 

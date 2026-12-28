@@ -67,6 +67,9 @@ export interface FormattedReleaseAction extends Entity {
   isEntryValid: boolean;
   outcome: ReleaseActionOutcome | null;
   reason: ReleaseActionReason | null;
+  // Never set by core: a plugin flags the entries a user can't change, with a reason
+  readOnly?: boolean;
+  readOnlyReason?: string;
 }
 
 /**
@@ -126,7 +129,8 @@ export interface Stage extends Entity {
   name: string;
 }
 
-export type ReleaseActionGroupBy = 'contentType' | 'action' | 'locale';
+// `plugin::<pluginId>` for a group by a plugin added
+export type ReleaseActionGroupBy = 'contentType' | 'action' | 'locale' | `plugin::${string}`;
 export declare namespace GetReleaseActions {
   export interface Request {
     params: {

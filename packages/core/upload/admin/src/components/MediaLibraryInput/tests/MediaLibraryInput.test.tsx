@@ -309,11 +309,11 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
     });
 
     /**
-     * The same `.ogg` drop in a videos field, when the server stores it as
-     * audio: the file stays in the library and off the field.
+     * The same `.ogg` drop in a field that accepts videos but not audio:
+     * when the server stores it as audio, it stays in the library and off the field.
      */
-    it('leaves an .ogg the server stores as audio off a videos field', async () => {
-      renderInput({ attribute: { multiple: true, allowedTypes: ['videos'] } });
+    it('leaves an .ogg the server stores as audio off a field that disallows audio', async () => {
+      renderInput({ attribute: { multiple: true, allowedTypes: ['videos', 'images'] } });
 
       dropFiles([ogg('song.ogg')]);
 
@@ -322,7 +322,7 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
 
       expect(
         await screen.findByText(
-          'song.ogg was added to the Media Library, but this field only accepts videos.'
+          'song.ogg was added to the Media Library, but this field only accepts videos, images.'
         )
       ).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Remove song.ogg' })).not.toBeInTheDocument();

@@ -15,6 +15,10 @@ const registerUnsavedChangesCheck = (id: string, check: UnsavedChangesCheck): ((
   };
 };
 
+/**
+ * Exported as `unstable_hasUnsavedChanges`, so a plugin can ask before it changes the tab's
+ * context (the reset unmounts the form without a navigation).
+ */
 const hasUnsavedChanges = (): boolean => {
   for (const check of checks.values()) {
     if (check()) {

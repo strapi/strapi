@@ -13,11 +13,14 @@ const RELEASE_ACTION_UPDATE_SCHEMA = yup.object().shape({
   type: yup.string().oneOf(['publish', 'unpublish']).required(),
 });
 
-const FIND_MANY_ACTIONS_PARAMS = yup.object().shape({
-  groupBy: yup.string().oneOf(['action', 'contentType', 'locale']),
-  filter: yup.string().oneOf([...RELEASE_ACTION_FILTERS]),
-});
+// `groupBy` takes core's values and the ones plugins added
+const getFindManyActionsParamsSchema = (groupByValues: string[]) =>
+  yup.object().shape({
+    groupBy: yup.string().oneOf(groupByValues),
+    filter: yup.string().oneOf([...RELEASE_ACTION_FILTERS]),
+  });
 
 export const validateReleaseAction = validateYupSchema(RELEASE_ACTION_SCHEMA);
 export const validateReleaseActionUpdateSchema = validateYupSchema(RELEASE_ACTION_UPDATE_SCHEMA);
-export const validateFindManyActionsParams = validateYupSchema(FIND_MANY_ACTIONS_PARAMS);
+export const validateFindManyActionsParams = (query: unknown, groupByValues: string[]) =>
+  validateYupSchema(getFindManyActionsParamsSchema(groupByValues))(query);

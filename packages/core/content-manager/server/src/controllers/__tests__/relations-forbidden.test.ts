@@ -1,8 +1,16 @@
 import { errors } from '@strapi/utils';
-// @ts-expect-error - types are not generated for this file
-// eslint-disable-next-line import/no-relative-packages
-import createContext from '../../../../../../../tests/helpers/create-context';
+import createContext from 'unit-test-utils/create-context';
 import relations from '../relations';
+
+/**
+ * Read rules of a role without conditions: every entry has the fields of the rules.
+ */
+const createReadRules = () => ({
+  cannotRead: () => false,
+  requiresEntity: async () => false,
+  sanitizeFields: async (entry: object) => entry,
+  sanitizeSort: async (sort: unknown) => sort,
+});
 
 const ARTICLE_UID = 'api::article.article';
 const TAG_UID = 'api::tag.tag';
@@ -48,6 +56,8 @@ beforeEach(() => {
             create: jest.fn().mockReturnValue({
               can: { read: jest.fn().mockReturnValue(false) },
               cannot: { read: jest.fn().mockReturnValue(true) },
+              readRules: createReadRules(),
+              sanitizeQuery: jest.fn(async (query: object) => query),
               sanitizedQuery: { read: jest.fn().mockResolvedValue({}) },
             }),
           },

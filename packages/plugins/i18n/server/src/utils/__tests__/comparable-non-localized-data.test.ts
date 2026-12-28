@@ -101,4 +101,54 @@ describe('toComparableNonLocalizedData', () => {
 
     expect(data.link.page).toEqual(target(1, 'home'));
   });
+
+  it('treats locale-matched relations to the same document as equal across sibling locales', () => {
+    const enSibling = toComparableNonLocalizedData(
+      page,
+      {
+        link: { label: 'self', page: target(1, 'tag-1', 'en') },
+        blocks: [{ __component: 'default.link', label: 'dz', page: target(2, 'tag-2', 'en') }],
+      },
+      getModel,
+      'en'
+    );
+    const frNewLocale = toComparableNonLocalizedData(
+      page,
+      {
+        link: { label: 'self', page: target(3, 'tag-1', 'fr') },
+        blocks: [{ __component: 'default.link', label: 'dz', page: target(4, 'tag-2', 'fr') }],
+      },
+      getModel,
+      'fr'
+    );
+
+    expect(frNewLocale).toEqual(enSibling);
+  });
+
+  it('still tells relations apart when documentId changes or locale does not match entryLocale', () => {
+    const enSibling = toComparableNonLocalizedData(
+      page,
+      { link: { label: 'self', page: target(1, 'tag-1', 'en') } },
+      getModel,
+      'en'
+    );
+
+    expect(
+      toComparableNonLocalizedData(
+        page,
+        { link: { label: 'self', page: target(3, 'tag-2', 'fr') } },
+        getModel,
+        'fr'
+      )
+    ).not.toEqual(enSibling);
+
+    expect(
+      toComparableNonLocalizedData(
+        page,
+        { link: { label: 'self', page: target(3, 'tag-1', 'en') } },
+        getModel,
+        'fr'
+      )
+    ).not.toEqual(enSibling);
+  });
 });

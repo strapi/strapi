@@ -649,6 +649,82 @@ describe('mime-validation', () => {
       expect(result.errors).toHaveLength(0);
     });
 
+    describe('Ogg content detection', () => {
+      const oggFile = () => ({
+        originalFilename: 'clip.ogg',
+        filepath: '/tmp/clip.ogg',
+        mimetype: 'audio/ogg',
+      });
+
+      const mockOggDetection = (mime: 'video/ogg' | 'audio/ogg' | undefined) => {
+        mockFileRead(Buffer.from('OggS'));
+        mockFileTypeFromBuffer.mockResolvedValue(
+          mime ? { mime, ext: mime === 'video/ogg' ? 'ogv' : 'ogg' } : undefined
+        );
+      };
+
+      it.each<SecurityConfig>([{}, { allowedTypes: ['video/ogg'] }])(
+        'enriches a Theora .ogg reported as audio with its detected video MIME (%j)',
+        async (config) => {
+          mockStrapi.config.get.mockReturnValue(config);
+          mockOggDetection('video/ogg');
+
+          const result = await enforceUploadSecurity(oggFile(), mockStrapi);
+
+          expect(result.errors).toHaveLength(0);
+          expect(result.validFiles).toHaveLength(1);
+          expect(result.validFiles[0].detectedMimeType).toBe('video/ogg');
+        }
+      );
+
+      it('keeps a Vorbis .ogg as audio', async () => {
+        mockStrapi.config.get.mockReturnValue({ allowedTypes: ['audio/ogg'] });
+        mockOggDetection('audio/ogg');
+
+        const result = await enforceUploadSecurity(oggFile(), mockStrapi);
+
+        expect(result.errors).toHaveLength(0);
+        expect(result.validFiles[0].detectedMimeType).toBe('audio/ogg');
+      });
+
+      it.each([
+        {
+          description: 'video not in the allow list',
+          mime: 'video/ogg' as const,
+          config: { allowedTypes: ['audio/ogg'] },
+        },
+        {
+          description: 'detected video is denied',
+          mime: 'video/ogg' as const,
+          config: { allowedTypes: ['video/ogg'], deniedTypes: ['video/ogg'] },
+        },
+        {
+          description: 'declared audio is denied',
+          mime: 'video/ogg' as const,
+          config: { allowedTypes: ['video/ogg'], deniedTypes: ['audio/ogg'] },
+        },
+        {
+          description: 'audio not in the allow list',
+          mime: 'audio/ogg' as const,
+          config: { allowedTypes: ['video/ogg'] },
+        },
+        {
+          description: 'no detected MIME and the extension is not allowed',
+          mime: undefined,
+          config: { allowedTypes: ['video/ogg'] },
+        },
+      ])('still rejects when $description', async ({ mime, config }) => {
+        mockStrapi.config.get.mockReturnValue(config);
+        mockOggDetection(mime);
+
+        const result = await enforceUploadSecurity(oggFile(), mockStrapi);
+
+        expect(result.validFiles).toHaveLength(0);
+        expect(result.errors).toHaveLength(1);
+        expect(result.errors[0].error.code).toBe('MIME_TYPE_NOT_ALLOWED');
+      });
+    });
+
     it('should return errors for disallowed MIME type', async () => {
       mockStrapi.config.get.mockReturnValue({
         allowedTypes: ['application/pdf'],

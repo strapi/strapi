@@ -259,7 +259,7 @@
   "popUpWarning.bodyMessage.contentType.publish.all": "Opravdu chcete publikovat tyto záznamy?",
   "popUpWarning.bodyMessage.contentType.unpublish.all": "Opravdu chcete zrušit publikaci těchto záznamů?",
   "popUpWarning.warning.has-draft-relations.title": "Potvrzení",
-  "popUpWarning.warning.has-draft-relations.message": "Tento záznam souvisí s {count, plural, one {# draft záznamem} other {# draft záznamy}}. Jeho publikování by mohlo ve vaší aplikaci zanechat nefunkční odkazy.",
+  "popUpWarning.warning.has-draft-relations.message": "Tento záznam souvisí s {count, plural, one {# draft záznamem} other {# draft záznamy}}. {count, plural, one {Tento vztah nebude zahrnut do publikované verze. Po publikování souvisejícího záznamu možná budete muset tento záznam publikovat znovu, aby byl vztah zahrnut.} other {Tyto vztahy nebudou zahrnuty do publikované verze. Po publikování souvisejících záznamů možná budete muset tento záznam publikovat znovu, aby byly vztahy zahrnuty.}} Chcete-li záznam publikovat znovu, nejprve v něm proveďte změnu.",
   "popUpwarning.warning.has-draft-relations.button-confirm": "Ano, publikovat",
   "popUpwarning.warning.bulk-has-draft-relations.message": "<b>{count} {count, plural, one { relace } other { relací } } z {entities} { entities, plural, one { záznamu } other { záznamů } } {count, plural, one { není } other { nejsou } }</b> ještě publikovány a mohou vést k neočekávanému chování. ",
   "popUpWarning.warning.publish-question": "Stále to chcete publikovat?",

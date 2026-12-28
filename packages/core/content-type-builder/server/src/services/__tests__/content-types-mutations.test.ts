@@ -24,6 +24,7 @@ const builder = {
   createComponentAttributes: jest.fn(),
   editContentType: jest.fn(),
   deleteContentType: jest.fn(),
+  assertRelationPairs: jest.fn(),
   writeFiles: jest.fn(),
   renameComponentRows: jest.fn(),
   rollback: jest.fn(),
@@ -168,6 +169,33 @@ describe('content type mutation compensation', () => {
 
     expect(builder.createContentType).not.toHaveBeenCalled();
     expect(generate).not.toHaveBeenCalled();
+    expect(builder.writeFiles).not.toHaveBeenCalled();
+  });
+
+  it('rejects an invalid relation pair before generating the API', async () => {
+    const { generate } = jest.requireMock('@strapi/generators');
+    builder.assertRelationPairs.mockImplementationOnce(() => {
+      throw new Error('invalid pair');
+    });
+
+    await expect(createContentType(createInput)).rejects.toThrow('invalid pair');
+
+    expect(generate).not.toHaveBeenCalled();
+    expect(builder.writeFiles).not.toHaveBeenCalled();
+  });
+
+  it('rejects an invalid relation pair before a kind switch backs up the API', async () => {
+    builder.assertRelationPairs.mockImplementationOnce(() => {
+      throw new Error('invalid pair');
+    });
+
+    await expect(
+      editContentType(contentType.uid, {
+        contentType: { ...contentType, kind: 'singleType', attributes: {} },
+      })
+    ).rejects.toThrow('invalid pair');
+
+    expect(apiHandler.backup).not.toHaveBeenCalled();
     expect(builder.writeFiles).not.toHaveBeenCalled();
   });
 

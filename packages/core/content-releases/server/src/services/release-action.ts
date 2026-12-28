@@ -60,6 +60,17 @@ type LocaleDictionary = {
 };
 
 // An action checked against its release, ready to be written
+/**
+ * A way to group the entries of a release that a plugin adds. `getGroupName` gets each action of
+ * the page with its entry populated but not sanitized: a name must not show what the user can't read
+ */
+export interface GroupByOption {
+  sort?: string | string[];
+  getGroupName: (action: ReleaseAction) => string | Promise<string>;
+}
+
+const CORE_GROUP_BY = ['action', 'contentType', 'locale'];
+
 export interface PreparedAction {
   action: CreateReleaseAction.Request['body'];
   validity: EntryValidity;
@@ -71,6 +82,8 @@ const actionNotFound = (actionId: ReleaseAction['id'], releaseId: Release['id'])
   new errors.NotFoundError(`Action with id ${actionId} not found in release with id ${releaseId}`);
 
 const createReleaseActionService = ({ strapi }: { strapi: Core.Strapi }) => {
+  const pluginGroupBy = new Map<string, GroupByOption>();
+
   const getLocalesDataForActions = async () => {
     const allLocales = await strapi.localization.getLocales();
     return allLocales.reduce<LocaleDictionary>((acc, locale) => {
@@ -409,6 +422,43 @@ const createReleaseActionService = ({ strapi }: { strapi: Core.Strapi }) => {
   };
 
   return {
+    /**
+     * Lets plugins add a way to group the entries of a release, sent as `groupBy=plugin::<id>`.
+     * Keys are plugin ids
+     */
+    unstable_addGroupBy(options: Record<string, GroupByOption>) {
+      const entries = Object.entries(options);
+
+      // Checks every option before adding any, so a bad one leaves nothing half registered
+      for (const [pluginId, option] of entries) {
+        if (typeof option?.getGroupName !== 'function') {
+          throw new Error(
+            `unstable_addGroupBy: the getGroupName of "${pluginId}" must be a function`
+          );
+        }
+
+        if (pluginGroupBy.has(pluginId)) {
+          throw new Error(`unstable_addGroupBy: "${pluginId}" has already added a group by`);
+        }
+      }
+
+      for (const [pluginId, option] of entries) {
+        pluginGroupBy.set(pluginId, option);
+      }
+    },
+
+    /** Every `groupBy` value the release actions route takes */
+    getGroupByValues() {
+      return [...CORE_GROUP_BY, ...[...pluginGroupBy.keys()].map((id) => `plugin::${id}`)];
+    },
+
+    /** The plugin option of a `groupBy` value, or undefined for core's */
+    getPluginGroupBy(groupBy: string | undefined) {
+      return groupBy?.startsWith('plugin::')
+        ? pluginGroupBy.get(groupBy.slice('plugin::'.length))
+        : undefined;
+    },
+
     async create(
       releaseId: CreateReleaseAction.Request['params']['releaseId'],
       action: CreateReleaseAction.Request['body']
@@ -574,7 +624,12 @@ const createReleaseActionService = ({ strapi }: { strapi: Core.Strapi }) => {
       };
     },
 
-    async groupActions(actions: ReleaseAction[], groupBy: ReleaseActionGroupBy) {
+    async groupActions(
+      actions: ReleaseAction[],
+      groupBy: ReleaseActionGroupBy | undefined,
+      // One per action, in the same order: the names a plugin group by gave
+      groupNames?: string[]
+    ) {
       const contentTypeUids = actions.reduce<ReleaseAction['contentType'][]>((acc, action) => {
         if (!acc.includes(action.contentType)) {
           acc.push(action.contentType);
@@ -600,7 +655,18 @@ const createReleaseActionService = ({ strapi }: { strapi: Core.Strapi }) => {
         };
       });
 
-      const groupName = getGroupName(groupBy);
+      if (groupNames) {
+        // No prototype: a group named `constructor` or `toString` is a group like any other
+        const groups: Record<string, typeof formattedData> = Object.create(null);
+
+        formattedData.forEach((action, index) => {
+          (groups[groupNames[index]] ??= []).push(action);
+        });
+
+        return groups;
+      }
+
+      const groupName = getGroupName(groupBy as string);
       return _.groupBy(formattedData, groupName);
     },
 

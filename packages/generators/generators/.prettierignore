@@ -1,0 +1,2 @@
+# lint-staged runs Prettier from this folder, where it does not read the root .prettierignore.
+src/templates/**/*.hbs

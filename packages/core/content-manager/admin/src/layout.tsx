@@ -42,7 +42,8 @@ const Layout = () => {
     a.title.localeCompare(b.title)
   );
 
-  const { pathname } = useLocation();
+  const location = useLocation();
+  const { pathname } = location;
   const { formatMessage } = useIntl();
   const [{ query }] = useQueryParams<{ plugins?: { i18n?: { locale?: string } } }>();
   const permissions = useAuth('Layout', (state) => state.permissions);
@@ -101,13 +102,13 @@ const Layout = () => {
         return <NavigateWithLocaleWarning to={{ pathname, search }} />;
       }
     } else {
-      return <Navigate to="/content-manager/403" replace />;
+      return <Navigate key={location.key} to="/content-manager/403" replace />;
     }
   }
 
   // Redirect the user to the create content type page
   if (supportedModelsToDisplay.length === 0 && pathname !== '/content-manager/no-content-types') {
-    return <Navigate to="/content-manager/no-content-types" replace />;
+    return <Navigate key={location.key} to="/content-manager/no-content-types" replace />;
   }
 
   // On /content-manager base route
@@ -120,7 +121,8 @@ const Layout = () => {
     // On desktop: redirect to first collection type
     if (!isMobile) {
       // Let the list restore saved preferences before applying its defaults.
-      return <Navigate to={authorisedModels[0].to} replace />;
+      // Key by location.key so Navigate remounts if /content-manager is re-entered before the redirect settles.
+      return <Navigate key={location.key} to={authorisedModels[0].to} replace />;
     }
 
     // On mobile: show navigation page

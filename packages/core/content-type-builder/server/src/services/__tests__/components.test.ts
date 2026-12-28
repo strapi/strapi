@@ -53,7 +53,7 @@ describe('Content Type Builder - Components service', () => {
   });
 
   it('edits a component from the payload modifyComponent and PUT /components/:uid pass', async () => {
-    // The payload the modifyComponent API test helper (packages/utils/api-tests/models.js)
+    // The payload the modifyComponent helper of the old API tests
     // and PUT /content-type-builder/components/:uid pass to editComponent.
     // modifyComponent only sends `component`; the nested `components` list comes from the route body.
     const payload = {
