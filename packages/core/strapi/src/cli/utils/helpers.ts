@@ -18,7 +18,11 @@ const readableBytes = (bytes: number, decimals = 1, padStart = 0) => {
   if (!bytes) {
     return '0';
   }
-  const i = Math.floor(Math.log(bytes) / Math.log(bytesPerKb));
+  // Clamp the unit index: values under 1 byte would give a negative index, and huge ones run past PB
+  const i = Math.min(
+    Math.max(Math.floor(Math.log(bytes) / Math.log(bytesPerKb)), 0),
+    sizes.length - 1
+  );
   const result = `${(bytes / bytesPerKb ** i).toFixed(decimals)} ${sizes[i].padStart(2)}`;
 
   return result.padStart(padStart);

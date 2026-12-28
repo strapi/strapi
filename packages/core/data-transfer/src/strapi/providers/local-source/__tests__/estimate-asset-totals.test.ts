@@ -123,7 +123,8 @@ describe('estimateAssetTotals', () => {
     ]);
 
     await expect(estimateAssetTotals(strapi as any)).resolves.toEqual({
-      totalBytes: 550,
+      // DB sizes are in KB: (400 + 50 + 100) KB
+      totalBytes: 550_000,
       totalCount: 3,
     });
 
@@ -173,11 +174,30 @@ describe('estimateAssetTotals', () => {
     ]);
 
     await expect(estimateAssetTotals(strapi as any)).resolves.toEqual({
-      totalBytes: 412,
+      // 400 KB from the DB + 12 bytes from the HTTP probe
+      totalBytes: 400_012,
       totalCount: 2,
     });
 
     expect(assets.signUploadFileForTransfer).toHaveBeenCalledTimes(1);
     expect(assets.getFileStatsForTransfer).toHaveBeenCalledTimes(1);
+  });
+
+  test('remote DB sizes under 1 KB are converted to bytes', async () => {
+    const strapi = getStrapiMock([
+      {
+        provider: 'aws-s3',
+        url: 'https://bucket/a.txt',
+        hash: 'h1',
+        ext: '.txt',
+        id: 1,
+        size: 0.01, // a 6-byte file, as stored by bytesToKbytes
+      },
+    ]);
+
+    await expect(estimateAssetTotals(strapi as any)).resolves.toEqual({
+      totalBytes: 10,
+      totalCount: 1,
+    });
   });
 });
