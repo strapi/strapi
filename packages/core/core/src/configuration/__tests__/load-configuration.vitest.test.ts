@@ -34,4 +34,43 @@ describe('loadConfiguration', () => {
 
     expect(config).not.toHaveProperty('open');
   });
+
+  describe('environment overrides of array values', () => {
+    const writeEnvOverride = (content: string) => {
+      const envDir = path.join(appDir, 'config', 'env', process.env.NODE_ENV as string);
+      fs.mkdirSync(envDir, { recursive: true });
+      fs.writeFileSync(path.join(envDir, 'server.js'), content);
+    };
+
+    beforeEach(() => {
+      fs.writeFileSync(
+        path.join(appDir, 'config', 'server.js'),
+        "module.exports = { app: { keys: ['base1', 'base2', 'base3'] } };"
+      );
+    });
+
+    it('replaces a base array with a shorter environment array instead of mixing items', () => {
+      writeEnvOverride("module.exports = { app: { keys: ['env1'] } };");
+
+      const config = loadConfiguration({ appDir, distDir: appDir });
+
+      expect(config.server.app.keys).toEqual(['env1']);
+    });
+
+    it('replaces a base array with a longer environment array', () => {
+      writeEnvOverride("module.exports = { app: { keys: ['env1', 'env2', 'env3', 'env4'] } };");
+
+      const config = loadConfiguration({ appDir, distDir: appDir });
+
+      expect(config.server.app.keys).toEqual(['env1', 'env2', 'env3', 'env4']);
+    });
+
+    it('keeps the base array when the environment array is empty', () => {
+      writeEnvOverride('module.exports = { app: { keys: [] } };');
+
+      const config = loadConfiguration({ appDir, distDir: appDir });
+
+      expect(config.server.app.keys).toEqual(['base1', 'base2', 'base3']);
+    });
+  });
 });
