@@ -3,7 +3,7 @@ import { render, screen, server, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 
 import { createTeamsFormFields } from '../../../../../../../tests/formFields';
-import { mockStepUp } from '../../../../../../components/StepUp/tests/stepUpHandlers';
+import { mfaRefusal, mockStepUp } from '../../../../../../components/StepUp/tests/stepUpHandlers';
 import { ModalForm } from '../NewUserForm';
 
 const UNSAVED_MESSAGE =
@@ -169,6 +169,47 @@ describe('ModalForm (invite user)', () => {
       expect(
         await screen.findByText('Copy and share this link to give access to this user')
       ).toBeInTheDocument();
+    });
+
+    it('asks for the step-up when the server does, before the two-factor status has loaded', async () => {
+      const { handlers } = mockStepUp({ methods: ['totp', 'recovery'] });
+      const requests: Array<string | null> = [];
+      let releaseStatus = () => {};
+      const statusReleased = new Promise<void>((resolve) => {
+        releaseStatus = resolve;
+      });
+      server.use(
+        // Holds the status back until the server has refused the invite, then `handlers` answers
+        http.get('/admin/mfa/me', async () => {
+          await statusReleased;
+        }),
+        http.post('/admin/users', ({ request }) => {
+          const header = request.headers.get('X-Strapi-Reauth');
+          requests.push(header);
+
+          if (header) {
+            return HttpResponse.json({ data: { id: 3, registrationToken: 'token' } });
+          }
+          releaseStatus();
+          return mfaRefusal('MFA_REAUTH_REQUIRED');
+        }),
+        ...handlers
+      );
+      const { user } = render(<ModalForm onToggle={jest.fn()} />, {
+        providerOptions: {
+          formFields: createTeamsFormFields('user', { replaces: ['roles'] }),
+        },
+      });
+
+      await fillAndInvite();
+      await user.type(await screen.findByLabelText(/authentication code/i), '123456');
+      const dialog = await screen.findByRole('alertdialog');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Invite user' }));
+
+      expect(
+        await screen.findByText('Copy and share this link to give access to this user')
+      ).toBeInTheDocument();
+      expect(requests).toEqual([null, 'step-up-token-1']);
     });
 
     it('invites without a step-up for an admin with a password and no second factor', async () => {

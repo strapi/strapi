@@ -118,7 +118,9 @@ const EditPage = () => {
   // also steps up (`users.credentials`, naming the user). A 404 (the server's kill switch) leaves
   // `mfaStatus` undefined: no step-up.
   const mfaFeature = isMfaFeatureEnabled();
-  const { data: mfaStatus } = useGetMfaStatusQuery(undefined, { skip: !mfaFeature });
+  const { data: mfaStatus, isLoading: isLoadingMfaStatus } = useGetMfaStatusQuery(undefined, {
+    skip: !mfaFeature,
+  });
   const mfaOn = mfaFeature && mfaStatus !== undefined;
   const credentialChangeNeedsStepUp = mfaOn && (mfaStatus.enabled || !mfaStatus.hasLocalPassword);
 
@@ -164,7 +166,8 @@ const EditPage = () => {
     }
   }, [error, formatAPIError, formatMessage, navigate, toggleNotification]);
 
-  const isLoading = isLoadingAdminUsers || !MagicLink || isLoadingRBAC;
+  // The status decides whether a save or a new invitation link asks for a step-up first
+  const isLoading = isLoadingAdminUsers || !MagicLink || isLoadingRBAC || isLoadingMfaStatus;
 
   if (isLoading) {
     return <Page.Loading />;

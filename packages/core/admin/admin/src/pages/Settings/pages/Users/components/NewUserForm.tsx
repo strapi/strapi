@@ -14,6 +14,7 @@ import {
 import { useIntl } from 'react-intl';
 import * as yup from 'yup';
 
+import { MFA_ERROR_CODES } from '../../../../../../../shared/utils/mfa-error-codes';
 import { Form, type FormHelpers } from '../../../../../components/Form';
 import { InputRenderer } from '../../../../../components/FormInputs/Renderer';
 import { PluginFormFields } from '../../../../../components/PluginFormFields';
@@ -138,6 +139,17 @@ const ModalForm = ({ onToggle }: ModalFormProps) => {
       // The user now exists, so what the form shows is saved and closing must not warn.
       setCreatedUserValues(body);
       goNext();
+      return undefined;
+    }
+
+    // The status had not loaded, or changed since: the server asks for the step-up instead
+    if (
+      !reauthToken &&
+      isBaseQueryError(res.error) &&
+      (res.error.details as { code?: unknown } | undefined)?.code ===
+        MFA_ERROR_CODES.REAUTH_REQUIRED
+    ) {
+      setPendingInvite({ body, setErrors });
       return undefined;
     }
 
@@ -321,7 +333,7 @@ const ModalForm = ({ onToggle }: ModalFormProps) => {
             );
           }}
         </Form>
-        {needsStepUp && (
+        {(needsStepUp || pendingInvite !== null) && (
           <StepUpDialog
             open={pendingInvite !== null}
             onClose={() => setPendingInvite(null)}
