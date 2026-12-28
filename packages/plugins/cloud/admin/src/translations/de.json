@@ -1,0 +1,20 @@
+{
+  "Plugin.name": "Deployment",
+  "Homepage.title": "Mit Strapi Cloud deployen",
+  "Homepage.subTitle": "Hoste dein Strapi-Projekt auf unserer verwalteten Cloud-Plattform mit automatisierten Deployments und globalem CDN.",
+  "Homepage.features.cdn": "Globales CDN",
+  "Homepage.features.pushToDeploy": "Push-to-Deploy",
+  "Homepage.features.customDomain": "Eigene Domains",
+  "Homepage.deploy.title": "Wähle deine bevorzugte Deployment-Methode",
+  "Homepage.deploy.ariaLabel": "Deployment-Optionen",
+  "Homepage.deploy.git.badge": "Empfohlen",
+  "Homepage.deploy.git.title": "In Strapi Cloud deployen",
+  "Homepage.deploy.git.subTitle": "Ein GitHub- oder GitLab-Projekt direkt in Strapi Cloud deployen",
+  "Homepage.deploy.git.button": "In Strapi Cloud deployen",
+  "Homepage.deploy.cli.title": "Per CLI deployen",
+  "Homepage.deploy.cli.subTitle": "Verknüpfe dein Projekt über die Befehlszeile mit einem vorhandenen Strapi-Cloud-Projekt und deploye deine Änderungen direkt per CLI.",
+  "Homepage.deploy.cli.ariaLabel": "Paketmanager",
+  "Homepage.deploy.cli.copy": "Kopieren",
+  "Homepage.deploy.cli.copySuccess": "Befehl in die Zwischenablage kopiert",
+  "Homepage.deploy.documentation": "Probleme? Sieh in unserer Dokumentation nach"
+}
