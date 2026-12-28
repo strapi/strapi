@@ -1,6 +1,7 @@
-import type { IncomingMessage } from 'node:http';
+import { STATUS_CODES, type IncomingMessage } from 'node:http';
+import type { Duplex } from 'node:stream';
 import { randomUUID } from 'crypto';
-import type { Context } from 'koa';
+import type { Core } from '@strapi/types';
 import type { RawData, ServerOptions } from 'ws';
 import { WebSocket, WebSocketServer } from 'ws';
 
@@ -12,10 +13,17 @@ import { TransferMethod } from '../constants';
 import { createDiagnosticReporter } from '../../../utils/diagnostic';
 import { stringifyTransferWebSocketPayload } from '../../../utils/transfer-websocket-json';
 
-type WSCallback = (client: WebSocket, request: IncomingMessage) => void;
+type WSCallback = (client: WebSocket, request: IncomingMessage, release: () => void) => void;
+
+export type UpgradeHandler = (
+  req: IncomingMessage,
+  socket: Duplex,
+  head: Buffer
+) => void | Promise<void>;
 
 export interface HandlerOptions {
-  verify: (ctx: Context, scope?: TransferMethod) => Promise<void>;
+  strapi?: Core.Strapi;
+  verify: (req: IncomingMessage, scope?: TransferMethod) => Promise<void>;
   server?: ServerOptions;
 }
 
@@ -23,59 +31,94 @@ export const transformUpgradeHeader = (header = '') => {
   return header.split(',').map((s) => s.trim().toLowerCase());
 };
 
-let timeouts: Record<string, number> | undefined;
+const UPGRADE_ERROR_DESTROY_TIMEOUT_MS = 2000;
 
-const hasHttpServer = () => {
-  // during server restarts, strapi may not have ever been defined at all, so we have to check it first
-  return typeof strapi !== 'undefined' && !!strapi?.server?.httpServer;
-};
-
-// temporarily disable server timeouts while transfer is running
-const disableTimeouts = () => {
-  if (!hasHttpServer()) {
+const writeUpgradeError = (
+  socket: Duplex,
+  statusCode: number,
+  message: string,
+  details: Record<string, unknown> = {}
+) => {
+  if (socket.destroyed || !socket.writable) {
     return;
   }
 
-  const { httpServer } = strapi.server;
+  const statusText = STATUS_CODES[statusCode] ?? 'Error';
+  const body = JSON.stringify({
+    data: null,
+    error: {
+      status: statusCode,
+      name: `${statusText.replace(/\s+/g, '')}Error`,
+      message,
+      details,
+    },
+  });
 
-  // save the original timeouts to restore after
-  if (!timeouts) {
-    timeouts = {
-      headersTimeout: httpServer.headersTimeout,
-      requestTimeout: httpServer.requestTimeout,
-    };
+  const payload = [
+    `HTTP/1.1 ${statusCode} ${statusText}`,
+    'Content-Type: application/json; charset=utf-8',
+    `Content-Length: ${Buffer.byteLength(body)}`,
+    'Connection: close',
+    '',
+    body,
+  ].join('\r\n');
+
+  socket.end(payload);
+  const timer = setTimeout(() => {
+    if (!socket.destroyed) {
+      socket.destroy();
+    }
+  }, UPGRADE_ERROR_DESTROY_TIMEOUT_MS);
+  timer.unref?.();
+};
+
+const disableSocketTimeout = (socket: Duplex | null | undefined) => {
+  if (socket && 'setTimeout' in socket && typeof socket.setTimeout === 'function') {
+    socket.setTimeout(0);
+  }
+};
+
+const activeTransfers = new WeakSet<Core.Strapi>();
+let fallbackActiveTransfer = false;
+
+const tryAcquireTransferLock = (strapi?: Core.Strapi): boolean => {
+  if (strapi) {
+    if (activeTransfers.has(strapi)) {
+      return false;
+    }
+    activeTransfers.add(strapi);
+    return true;
   }
 
-  httpServer.headersTimeout = 0;
-  httpServer.requestTimeout = 0;
-
-  strapi.log.info('[Data transfer] Disabling http timeouts');
-};
-const resetTimeouts = () => {
-  if (!hasHttpServer() || !timeouts) {
-    return;
+  if (fallbackActiveTransfer) {
+    return false;
   }
-
-  const { httpServer } = strapi.server;
-
-  strapi.log.info('[Data transfer] Restoring http timeouts');
-  httpServer.headersTimeout = timeouts.headersTimeout;
-  httpServer.requestTimeout = timeouts.requestTimeout;
+  fallbackActiveTransfer = true;
+  return true;
 };
+
+const releaseTransferLock = (strapi?: Core.Strapi): void => {
+  if (strapi) {
+    activeTransfers.delete(strapi);
+  } else {
+    fallbackActiveTransfer = false;
+  }
+};
+
 /**
  * Make sure that the upgrade header is a valid websocket one
  */
-export const assertValidHeader = (ctx: Context) => {
+export const assertValidHeader = (req: IncomingMessage, strapi?: Core.Strapi) => {
   // if it's exactly what we expect, it's fine
-  if (ctx.headers.upgrade === 'websocket') {
+  if (req.headers.upgrade === 'websocket') {
     return;
   }
 
   // check if it could be an array that still includes websocket
-  const upgradeHeader = transformUpgradeHeader(ctx.headers.upgrade);
+  const upgradeHeader = transformUpgradeHeader(req.headers.upgrade);
 
   // Sanitize user input before writing it to our logs
-  const logSafeUpgradeHeader = JSON.stringify(ctx.headers.upgrade)
+  const logSafeUpgradeHeader = JSON.stringify(req.headers.upgrade)
     ?.replace(/[^a-z0-9\s.,|]/gi, '')
     .substring(0, 50);
 
@@ -90,7 +133,7 @@ export const assertValidHeader = (ctx: Context) => {
    * and could be necessary for their certain configurations, so we'll allow it to proceed but
    * log the unexpected behaviour in case it helps debug an issue
    * */
-  strapi.log.info(
+  strapi?.log?.info(
     `Transfer Upgrade header expected only 'websocket', found unexpected values: ${logSafeUpgradeHeader}`
   );
 };
@@ -116,41 +159,97 @@ export const isDataTransferMessage = (message: unknown): message is Protocol.Cli
 /**
  * Handle the upgrade to ws connection
  */
-export const handleWSUpgrade = (wss: WebSocketServer, ctx: Context, callback: WSCallback) => {
-  assertValidHeader(ctx);
+export const handleWSUpgrade = (
+  wss: WebSocketServer,
+  req: IncomingMessage,
+  socket: Duplex,
+  head: Buffer,
+  callback: WSCallback,
+  strapi?: Core.Strapi
+) => {
+  assertValidHeader(req, strapi);
 
-  wss.handleUpgrade(ctx.req, ctx.request.socket, Buffer.alloc(0), (client, request) => {
-    if (!client) {
-      // If the WebSocket upgrade failed, destroy the socket to avoid hanging
-      ctx.request.socket.destroy();
+  if (!tryAcquireTransferLock(strapi)) {
+    strapi?.log?.warn(
+      '[Data transfer] Rejecting concurrent transfer upgrade request while another transfer is active'
+    );
+    writeUpgradeError(socket, 409, 'A data transfer is already in progress');
+    return;
+  }
+
+  // Disable timeout strictly on this upgraded socket (never mutate shared httpServer timeouts)
+  disableSocketTimeout(socket);
+
+  let released = false;
+  const release = () => {
+    if (released) {
       return;
     }
+    released = true;
+    try {
+      strapi?.db?.lifecycles?.enable();
+      strapi?.log?.info('[Data transfer] Restoring lifecycle hooks');
+    } finally {
+      releaseTransferLock(strapi);
+    }
+  };
 
-    disableTimeouts();
-    strapi.db.lifecycles.disable();
-    strapi.log.info('[Data transfer] Disabling lifecycle hooks');
+  try {
+    wss.handleUpgrade(req, socket, head, (client, request) => {
+      if (!client) {
+        releaseTransferLock(strapi);
+        // If the WebSocket upgrade failed, destroy the socket to avoid hanging
+        socket.destroy();
+        return;
+      }
 
-    // Create a connection between the client & the server
-    wss.emit('connection', client, ctx.req);
+      disableSocketTimeout(socket);
+      disableSocketTimeout(request.socket);
 
-    // Invoke the ws callback
-    callback(client, request);
-  });
+      try {
+        strapi?.db?.lifecycles?.disable();
+        strapi?.log?.info('[Data transfer] Disabling lifecycle hooks');
+      } catch (err) {
+        releaseTransferLock(strapi);
+        client.terminate();
+        socket.destroy();
+        throw err;
+      }
 
-  ctx.respond = false;
+      // If caller does not accept the release callback, automatically release on close
+      if (callback.length < 3) {
+        client.once('close', release);
+      }
+
+      // Create a connection between the client & the server
+      wss.emit('connection', client, req);
+
+      // Invoke the ws callback
+      try {
+        callback(client, request, release);
+      } catch (err) {
+        release();
+        client.terminate();
+        throw err;
+      }
+    });
+  } catch (err) {
+    releaseTransferLock(strapi);
+    throw err;
+  }
 };
 
 // Protocol related functions
 
 export const handlerControllerFactory =
   <T extends Partial<Handler>>(implementation: (proto: Handler) => T) =>
-  (options: HandlerOptions) => {
-    const { verify, server: serverOptions } = options ?? {};
+  (options: HandlerOptions): UpgradeHandler => {
+    const { strapi, verify, server: serverOptions } = options ?? {};
 
     const wss = new WebSocketServer({ ...serverOptions, noServer: true });
 
-    return async (ctx: Context) => {
-      const cb: WSCallback = (ws) => {
+    return async (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+      const cb: WSCallback = (ws, _request, release) => {
         const state: TransferState = { id: undefined };
         const messageUUIDs = new Set<string>();
         const diagnostics = createDiagnosticReporter();
@@ -162,7 +261,7 @@ export const handlerControllerFactory =
           strapi?.log?.error(err);
           try {
             ws.terminate();
-            ctx.req.socket.destroy();
+            socket.destroy();
           } catch {
             strapi?.log?.error('[Data transfer] Failed to close socket on error');
           }
@@ -269,27 +368,71 @@ export const handlerControllerFactory =
           },
           confirm(message) {
             return new Promise((resolve, reject) => {
-              const uuid = randomUUID();
+              if (ws.readyState !== WebSocket.OPEN) {
+                reject(new Error('WebSocket connection is closed'));
+                return;
+              }
 
+              const uuid = randomUUID();
               const payload = stringifyTransferWebSocketPayload({ uuid, data: message });
 
-              this.send(payload, (error) => {
-                if (error) {
-                  reject(error);
+              let settled = false;
+
+              const cleanupListeners = () => {
+                ws.off('message', onResponse);
+                ws.off('close', onClose);
+                ws.off('error', onError);
+              };
+
+              const finishResolve = (value: any) => {
+                if (settled) {
+                  return;
                 }
-              });
+                settled = true;
+                cleanupListeners();
+                resolve(value);
+              };
+
+              const finishReject = (err: Error) => {
+                if (settled) {
+                  return;
+                }
+                settled = true;
+                cleanupListeners();
+                reject(err);
+              };
+
+              const onClose = () => {
+                finishReject(
+                  new Error('WebSocket connection closed before confirmation was received')
+                );
+              };
+
+              const onError = (err: Error) => {
+                finishReject(err instanceof Error ? err : new Error(String(err)));
+              };
 
               const onResponse = (raw: RawData) => {
-                const response = JSON.parse(raw.toString());
+                try {
+                  const response = JSON.parse(raw.toString());
 
-                if (response.uuid === uuid) {
-                  resolve(response.data ?? null);
-                } else {
-                  ws.once('message', onResponse);
+                  if (response.uuid === uuid) {
+                    finishResolve(response.data ?? null);
+                  }
+                } catch {
+                  // Ignore frames unrelated to this confirmation or malformed JSON
                 }
               };
 
-              ws.once('message', onResponse);
+              ws.on('message', onResponse);
+              ws.once('close', onClose);
+              ws.once('error', onError);
+
+              this.send(payload, (error) => {
+                if (error) {
+                  finishReject(error);
+                }
+              });
             });
           },
 
@@ -324,7 +467,7 @@ export const handlerControllerFactory =
           },
 
           verifyAuth(scope?: TransferMethod) {
-            return verify(ctx, scope);
+            return verify(req, scope);
           },
 
           // Transfer commands
@@ -351,9 +494,7 @@ export const handlerControllerFactory =
             strapi?.log?.error(err);
             cannotRespondHandler(err);
           } finally {
-            resetTimeouts();
-            strapi.db.lifecycles.enable();
-            strapi.log.info('[Data transfer] Restoring lifecycle hooks');
+            release();
           }
         });
         ws.on('error', async (...args) => {
@@ -387,10 +528,11 @@ export const handlerControllerFactory =
       };
 
       try {
-        handleWSUpgrade(wss, ctx, cb);
+        handleWSUpgrade(wss, req, socket, head, cb, strapi);
       } catch (err) {
         strapi?.log?.error('[Data transfer] Error in websocket upgrade request');
         strapi?.log?.error(err);
+        writeUpgradeError(socket, 400, 'Bad Request');
       }
     };
   };

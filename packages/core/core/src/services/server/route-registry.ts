@@ -135,7 +135,7 @@ const assertValidParamName = (rawPath: string, name: string, seenParams: Set<str
   seenParams.add(name);
 };
 
-const compileRoutePattern = (
+export const compileRoutePattern = (
   rawPath: string
 ): { normalized: string; segments: CompiledSegment[] } => {
   const normalized = normalizeRoutePath(rawPath);
@@ -248,7 +248,7 @@ const decodeParamValue = (rawValue: string): string => {
   }
 };
 
-const matchCompiledSegments = (
+export const matchCompiledSegments = (
   segments: readonly CompiledSegment[],
   pathSegments: readonly string[],
   isScope: boolean
@@ -324,7 +324,7 @@ const matchCompiledSegments = (
   return params;
 };
 
-const splitNormalizedPath = (normalizedPath: string): string[] => {
+export const splitNormalizedPath = (normalizedPath: string): string[] => {
   return normalizedPath === '/' ? [] : normalizedPath.slice(1).split('/');
 };
 
@@ -354,26 +354,24 @@ export const matchScope = (pattern: string, pathname: string): Record<string, st
 };
 
 /**
- * Compares specificity of two routes that both matched the same request path.
- * Returns > 0 if `a` is strictly more specific than `b`, < 0 if `b` is more specific, 0 if tied.
+ * Compares segment specificity of two compiled route patterns.
+ * Returns > 0 if `aSegments` is strictly more specific than `bSegments`, < 0 if `bSegments`
+ * is more specific, 0 if tied.
  *
  * Precedence:
  * 1. Segment weight left-to-right: static (5) > mixed (4) > :param (3) > :param? (2) > * (1)
  * 2. For tied mixed segments: longer static literal (prefix + suffix) wins
  * 3. Exact segment count beats trailing optional/wildcard (shorter pattern wins)
- * 4. Specific method (exact=3 > HEAD->GET=2 > ALL=1)
  */
-const compareRouteSpecificity = (
-  a: CompiledRouteEntry,
-  b: CompiledRouteEntry,
-  aMethodRank: number,
-  bMethodRank: number
+export const compareSegmentSpecificity = (
+  aSegments: readonly CompiledSegment[],
+  bSegments: readonly CompiledSegment[]
 ): number => {
-  const minLen = Math.min(a.segments.length, b.segments.length);
+  const minLen = Math.min(aSegments.length, bSegments.length);
 
   for (let i = 0; i < minLen; i += 1) {
-    const segA = a.segments[i];
-    const segB = b.segments[i];
+    const segA = aSegments[i];
+    const segB = bSegments[i];
 
     if (segA.weight !== segB.weight) {
       return segA.weight - segB.weight;
@@ -388,8 +386,30 @@ const compareRouteSpecificity = (
     }
   }
 
-  if (a.segments.length !== b.segments.length) {
-    return b.segments.length - a.segments.length;
+  if (aSegments.length !== bSegments.length) {
+    return bSegments.length - aSegments.length;
+  }
+
+  return 0;
+};
+
+/**
+ * Compares specificity of two routes that both matched the same request path.
+ * Returns > 0 if `a` is strictly more specific than `b`, < 0 if `b` is more specific, 0 if tied.
+ *
+ * Precedence:
+ * 1. Segment specificity (`compareSegmentSpecificity`)
+ * 2. Specific method (exact=3 > HEAD->GET=2 > ALL=1)
+ */
+const compareRouteSpecificity = (
+  a: CompiledRouteEntry,
+  b: CompiledRouteEntry,
+  aMethodRank: number,
+  bMethodRank: number
+): number => {
+  const segmentDiff = compareSegmentSpecificity(a.segments, b.segments);
+  if (segmentDiff !== 0) {
+    return segmentDiff;
   }
 
   return aMethodRank - bMethodRank;

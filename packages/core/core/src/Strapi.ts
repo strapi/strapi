@@ -68,6 +68,8 @@ class Strapi extends Container implements Core.Strapi {
 
   private destroyStage?: number;
 
+  private cleanupSignals?: () => void;
+
   internal_config: Record<string, unknown> = {};
 
   private readonly openOnStart: boolean | undefined;
@@ -278,6 +280,11 @@ class Strapi extends Container implements Core.Strapi {
 
   async start() {
     try {
+      if (!this.cleanupSignals) {
+        this.cleanupSignals = utils.destroyOnSignal(this);
+      }
+      utils.createUpdateNotifier(this);
+
       if (!this.isLoaded) {
         await this.load();
       }
@@ -636,7 +643,8 @@ class Strapi extends Container implements Core.Strapi {
     }
 
     if ((this.destroyStage ?? 0) < 7) {
-      process.removeAllListeners();
+      this.cleanupSignals?.();
+      this.cleanupSignals = undefined;
       this.destroyStage = 7;
     }
 
@@ -704,6 +712,11 @@ export interface StrapiOptions {
   distDir: string;
   autoReload?: boolean;
   serveAdminPanel?: boolean;
+  /**
+   * Optional mount base path (e.g. `'/cms'`) when embedding Strapi under a host server subpath.
+   * Overrides `server.basePath` from `config/server.*`.
+   */
+  basePath?: string;
   /**
    * Open the admin in a browser after the server listens, in development only. `true` always
    * opens it, `false` never does. `undefined` keeps the default: only when no admin user exists

@@ -119,6 +119,21 @@ describe('published type dependencies', () => {
     }
   });
 
+  test('modules/http.ts has zero Node built-in or HTTP framework imports', () => {
+    const httpSource = fs.readFileSync(path.join(sourceRoot, 'modules/http.ts'), 'utf8');
+    const httpImports = ts
+      .preProcessFile(httpSource, true, true)
+      .importedFiles.map((file) => file.fileName);
+
+    for (const specifier of httpImports) {
+      expect(isNodeBuiltin(specifier)).toBe(false);
+      if (isBareSpecifier(specifier)) {
+        const packageName = toPackageName(specifier);
+        expect(forbiddenHttpPackages).not.toContain(packageName);
+      }
+    }
+  });
+
   test.each(typeProviders)(
     'types imported from %s are provided by a dependency (%s)',
     (_packageName, typeProvider) => {

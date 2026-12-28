@@ -2,7 +2,7 @@ import * as qs from 'qs';
 import type { Core } from '@strapi/types';
 
 import Strapi, { type StrapiOptions } from './Strapi';
-import { destroyOnSignal, resolveWorkingDirectories, createUpdateNotifier } from './utils';
+import { resolveWorkingDirectories } from './utils';
 import type {
   ContextDelegatedResponseErrorMethods,
   ContextDelegatedResponseSuccessMethods,
@@ -20,9 +20,6 @@ export const createStrapi = (options: Partial<StrapiOptions> = {}): Core.Strapi 
     ...options,
     ...resolveWorkingDirectories(options),
   });
-
-  destroyOnSignal(strapi);
-  createUpdateNotifier(strapi);
 
   // TODO: deprecate and remove in next major
   global.strapi = strapi;
