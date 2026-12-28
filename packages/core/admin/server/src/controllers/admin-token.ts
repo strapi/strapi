@@ -148,7 +148,7 @@ export default {
     }
 
     const apiToken = await apiTokenService.revoke(id);
-    if (!apiToken) {
+    if (apiToken === null) {
       return ctx.notFound('API Token not found');
     }
 

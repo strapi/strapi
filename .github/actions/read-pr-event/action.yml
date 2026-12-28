@@ -1,0 +1,80 @@
+name: Read PR event
+description: >-
+  Reads the event that .github/workflows/pr-event.yml recorded in its run name, from a
+  `workflow_run` run, and checks it against the PR. A fork PR can write anything in the run name,
+  so this action uses the PR number from it only after it makes sure that the PR comes from the
+  branch of the recorded run. Every other output comes from the GitHub API.
+  The job needs `pull-requests: read`.
+
+inputs:
+  actions:
+    description: Space-separated event actions that the caller handles, such as `opened labeled`.
+    required: true
+  label:
+    description: For a `labeled` event, the label that the caller handles.
+    required: false
+    default: ''
+  handled-marker:
+    description: >-
+      For a `labeled` event, text that the caller's bot comment contains. When `github-actions[bot]`
+      wrote or updated a comment with it after the label was last added, the event is already
+      handled: a scheduled catch-up handled it, or the run name repeats an old event.
+    required: false
+    default: ''
+
+outputs:
+  ok:
+    description: '`true` when the event is valid and the caller handles it. Otherwise `false`, and the other outputs are empty.'
+    value: ${{ steps.read.outputs.ok }}
+  action:
+    description: The event action, one of `inputs.actions`.
+    value: ${{ steps.read.outputs.action }}
+  pr-number:
+    description: The PR number.
+    value: ${{ steps.read.outputs.pr-number }}
+  base-ref:
+    description: The branch that the PR targets now.
+    value: ${{ steps.read.outputs.base-ref }}
+  author-login:
+    description: The login of the PR author.
+    value: ${{ steps.read.outputs.author-login }}
+  author-association:
+    description: The association of the PR author with the repository, such as `MEMBER`.
+    value: ${{ steps.read.outputs.author-association }}
+  labels:
+    description: The labels that the PR has now, as a JSON array of names.
+    value: ${{ steps.read.outputs.labels }}
+
+runs:
+  using: composite
+  steps:
+    - name: Read and check the event
+      id: read
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        ALLOWED_ACTIONS: ${{ inputs.actions }}
+        WANTED_LABEL: ${{ inputs.label }}
+        HANDLED_MARKER: ${{ inputs.handled-marker }}
+      with:
+        script: |
+          core.setOutput('ok', 'false');
+          const { readPrEvent } = await import(`${process.env.ACTION_PATH}/check.mjs`);
+          const event = await readPrEvent(
+            { github, context, core },
+            {
+              allowedActions: process.env.ALLOWED_ACTIONS.split(/\s+/).filter(Boolean),
+              wantedLabel: process.env.WANTED_LABEL,
+              marker: process.env.HANDLED_MARKER,
+            }
+          );
+          if (!event) return;
+
+          core.info(`PR #${event.prNumber}: ${event.action} ${event.action === 'labeled' ? process.env.WANTED_LABEL : ''}`);
+          core.setOutput('ok', 'true');
+          core.setOutput('action', event.action);
+          core.setOutput('pr-number', String(event.prNumber));
+          core.setOutput('base-ref', event.baseRef);
+          core.setOutput('author-login', event.authorLogin);
+          core.setOutput('author-association', event.authorAssociation);
+          core.setOutput('labels', JSON.stringify(event.labels));

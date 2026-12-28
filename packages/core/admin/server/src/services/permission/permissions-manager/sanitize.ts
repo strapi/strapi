@@ -10,6 +10,7 @@ import {
   async,
   traverse,
   createModelCache,
+  isOperator,
 } from '@strapi/utils';
 import { createPermissionFieldsCache } from './permission-fields';
 import { ADMIN_USER_ALLOWED_FIELDS } from '../../../domain/user';
@@ -43,6 +44,7 @@ const keepStringFields = (value: unknown) =>
   Array.isArray(value) ? value.filter((field) => typeof field === 'string') : value;
 
 const COMPONENT_FIELDS = ['__component'];
+const RAW_DATABASE_QUERY_KEYS = ['where', 'data', 'select', 'orderBy', 'offset', 'groupBy'];
 const STATIC_FIELDS = [ID_ATTRIBUTE, DOC_ID_ATTRIBUTE];
 
 export default ({ action, ability, model }: any) => {
@@ -66,6 +68,7 @@ export default ({ action, ability, model }: any) => {
 
     const createSanitizeFilters = (ctx: any) =>
       async.pipe(
+        traverse.traverseQueryFilters(removeNonOperatorKeys, ctx),
         traverse.traverseQueryFilters(removeDisallowedFields(permittedFields), ctx),
         traverse.traverseQueryFilters(omitDisallowedAdminUserFields, ctx),
         traverse.traverseQueryFilters(omitHiddenFields, ctx),
@@ -107,12 +110,19 @@ export default ({ action, ability, model }: any) => {
     const sanitizeSort = createSanitizeSort(ctx);
     const sanitizeFields = createSanitizeFields(ctx);
 
-    /** Sanitize nested filters, sort, and fields inside populate. */
+    /** Sanitize nested filters, sort, and fields inside populate, and drop raw database keys. */
     const sanitizeNestedPopulate = async (
       { key, value, schema, attribute, getModel }: any,
-      { set }: any
+      { set, remove }: any
     ) => {
       if (attribute) {
+        return;
+      }
+
+      // Same rule as the root of the query: a nested populate reaches the database as is when a
+      // caller spreads the sanitized query into `strapi.db.query`.
+      if (RAW_DATABASE_QUERY_KEYS.includes(key)) {
+        remove(key);
         return;
       }
 
@@ -144,7 +154,13 @@ export default ({ action, ability, model }: any) => {
     );
 
     return async (query: any) => {
-      const sanitizedQuery = cloneDeep(query);
+      // Raw database keys never come from the client: callers spread the sanitized query into
+      // database calls, where `where` / `orderBy` / `select` / `groupBy` would skip the RBAC
+      // sanitization of filters, sort and fields, and `data` would reach a write. They are dropped
+      // here at the root and by `sanitizeNestedPopulate` inside `populate`. This does not make
+      // `filters` safe for a database call on another model: `filters` is sanitized against this
+      // model only, so build such calls from explicit params.
+      const sanitizedQuery: any = omit(cloneDeep(query), RAW_DATABASE_QUERY_KEYS);
 
       const [sanitizedFilters, sanitizedSort, sanitizedPopulate, sanitizedFields] =
         await Promise.all([
@@ -154,10 +170,26 @@ export default ({ action, ability, model }: any) => {
           query.fields ? sanitizeFields(query.fields) : undefined,
         ]);
 
-      if (sanitizedFilters !== undefined) sanitizedQuery.filters = sanitizedFilters;
-      if (sanitizedSort !== undefined) sanitizedQuery.sort = sanitizedSort;
-      if (sanitizedPopulate !== undefined) sanitizedQuery.populate = sanitizedPopulate;
-      if (sanitizedFields !== undefined) sanitizedQuery.fields = sanitizedFields;
+      // A value the sanitizer removed entirely (e.g. the string sort `secret:asc` on a field the
+      // user can't read) is undefined: the key is then removed, not left with the raw value
+      const sanitizedValues = {
+        filters: sanitizedFilters,
+        sort: sanitizedSort,
+        populate: sanitizedPopulate,
+        fields: sanitizedFields,
+      };
+
+      Object.entries(sanitizedValues).forEach(([key, sanitizedValue]) => {
+        if (!query[key]) {
+          return;
+        }
+
+        if (sanitizedValue === undefined) {
+          delete sanitizedQuery[key];
+        } else {
+          sanitizedQuery[key] = sanitizedValue;
+        }
+      });
 
       return sanitizedQuery;
     };
@@ -278,6 +310,15 @@ export default ({ action, ability, model }: any) => {
       } else {
         set(key, pickAllowedFields(value));
       }
+    }
+  };
+
+  /**
+   * Visitor used to remove keys other than operators from the operator map of a scalar attribute, `id` or `documentId`
+   */
+  const removeNonOperatorKeys = ({ key, schema }: any, { remove }: any) => {
+    if (traverse.isOperatorMapSchema(schema) && !isOperator(key)) {
+      remove(key);
     }
   };
 

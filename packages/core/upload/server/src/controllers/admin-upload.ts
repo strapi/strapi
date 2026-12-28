@@ -8,8 +8,13 @@ import type { Context } from 'koa';
 
 import { getService } from '../utils';
 import { ACTIONS, FILE_MODEL_UID } from '../constants';
-import { validateBulkUpdateBody, validateUploadBody } from './validation/admin/upload';
+import {
+  validateBulkUpdateBody,
+  validateUploadBody,
+  validateUploadFileBody,
+} from './validation/admin/upload';
 import { findEntityAndCheckPermissions } from './utils/find-entity-and-check-permissions';
+import { isIntegerId } from '../utils/integer-id';
 import { Config, FileInfo } from '../types';
 import { prepareUploadRequest, type FileUploadError } from '../utils/mime-validation';
 import type { UploadFileInfo } from '../../../shared/contracts/files';
@@ -23,6 +28,46 @@ import type { UrlFetchProgress } from '../services/file';
  * a bar the user watches.
  */
 const URL_FETCH_PROGRESS_INTERVAL_MS = 200;
+
+/**
+ * Parses `fileInfo` when it comes as a JSON string, as the validation would, so the plugin steps
+ * get the same values for every body. In a multipart body, `plugins` is a JSON string too. A string
+ * that does not parse stays as sent, for the validation to refuse.
+ */
+const parseJsonFields = (body: unknown, isMultipart: boolean) => {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    return body;
+  }
+
+  const parsed: Record<string, unknown> = { ...body };
+
+  for (const key of isMultipart ? ['fileInfo', 'plugins'] : ['fileInfo']) {
+    if (typeof parsed[key] === 'string') {
+      try {
+        parsed[key] = JSON.parse(parsed[key] as string);
+      } catch {
+        // Left as sent
+      }
+    }
+  }
+
+  return parsed;
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * A `fileInfo` without `folder` keeps the file in its folder. Set that folder, so the plugin steps
+ * always see where the file is saved.
+ */
+const withCurrentFolder = (body: unknown, file: { folder?: { id: number } | null }) => {
+  if (!isRecord(body) || !isRecord(body.fileInfo) || body.fileInfo.folder !== undefined) {
+    return body;
+  }
+
+  return { ...body, fileInfo: { ...body.fileInfo, folder: file.folder?.id ?? null } };
+};
 
 export default {
   async bulkUpdateFileInfo(ctx: Context) {
@@ -75,17 +120,32 @@ export default {
       throw new errors.ValidationError('File id is required');
     }
 
+    // Postgres refuses a query on an id that is not an integer
+    if (!isIntegerId(id)) {
+      throw new errors.NotFoundError();
+    }
+
     const uploadService = getService('upload');
-    const { pm } = await findEntityAndCheckPermissions(
+    // Before the plugin steps, which get the file's id
+    const { pm, file: storedFile } = await findEntityAndCheckPermissions(
       userAbility,
       ACTIONS.update,
       FILE_MODEL_UID,
       id
     );
 
-    const data = await validateUploadBody(body);
+    const { data: preparedBody, save } = await strapi
+      .service('admin::form-extensions')
+      .internal_prepare('upload-file', {
+        body: withCurrentFolder(parseJsonFields(body, Boolean(ctx.is('multipart'))), storedFile),
+        user,
+        ability: userAbility,
+        entityId: Number(id),
+      });
 
-    const file = await uploadService.updateFileInfo(id, data.fileInfo as any, { user });
+    const data = await validateUploadBody(preparedBody);
+
+    const file = await save(() => uploadService.updateFileInfo(id, data.fileInfo as any, { user }));
 
     // Sign file urls for private providers
     const signedFile = await getService('file').signFileUrls(file);
@@ -298,7 +358,14 @@ export default {
       throw new errors.ValidationError(validationErrors[0]?.message || 'Validation failed');
     }
 
-    const data = await validateUploadBody({ fileInfo }, false);
+    const data = await validateUploadFileBody({ fileInfo });
+
+    // Plugins may give the copy the original's settings, so the user must be able to read it
+    const copyOf = data.fileInfo?.copyOf;
+    if (copyOf != null) {
+      await findEntityAndCheckPermissions(userAbility, ACTIONS.read, FILE_MODEL_UID, copyOf);
+    }
+
     const [uploadedFile] = await uploadService.upload({ data, files: [validFiles[0]] }, { user });
 
     if (uploadedFile.mime?.startsWith('image/')) {

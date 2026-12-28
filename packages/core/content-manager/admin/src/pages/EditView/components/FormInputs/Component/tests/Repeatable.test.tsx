@@ -1,5 +1,6 @@
 import { Form } from '@strapi/admin/strapi-admin';
 import { render as renderRTL, screen } from '@tests/utils';
+import { IntlProvider } from 'react-intl';
 import { Route, Routes } from 'react-router-dom';
 
 import { ComponentProvider } from '../../ComponentContext';
@@ -114,7 +115,9 @@ describe('RepeatableComponent', () => {
 
   const render = (
     initialFormValues: Record<string, unknown>,
-    props: Partial<RepeatableComponentProps> = {}
+    props: Partial<RepeatableComponentProps> = {},
+    search = '',
+    messages: Record<string, string> = {}
   ) =>
     renderRTL(
       <ComponentProvider level={0} type="component">
@@ -128,18 +131,32 @@ describe('RepeatableComponent', () => {
                 path="/content-manager/:collectionType/:slug/:id"
                 element={
                   <Form initialValues={initialFormValues} method="POST" onSubmit={jest.fn()}>
-                    <CopiedComponentsProvider>{children}</CopiedComponentsProvider>
+                    <IntlProvider
+                      locale="en"
+                      textComponent="span"
+                      messages={messages}
+                      onError={() => {}}
+                    >
+                      <CopiedComponentsProvider>{children}</CopiedComponentsProvider>
+                    </IntlProvider>
                   </Form>
                 }
               />
             </Routes>
           ),
         },
-        initialEntries: ['/content-manager/collection-types/api::address.address/create'],
+        initialEntries: [`/content-manager/collection-types/api::address.address/create${search}`],
       }
     );
 
   const getCopiedBadges = () => screen.queryAllByText('Copied');
+
+  const entries = {
+    [FIELD_NAME]: [
+      { __temp_key__: 'a0', name: 'Entry one' },
+      { __temp_key__: 'a1', name: 'Entry two' },
+    ],
+  };
 
   it('renders the empty initializer when the field value is null', () => {
     render({ [FIELD_NAME]: null });
@@ -298,5 +315,63 @@ describe('RepeatableComponent', () => {
         await screen.findByText('You have already reached the maximum number of fields')
       ).toBeInTheDocument();
     });
+  });
+
+  describe('field query param', () => {
+    it('opens the entry that holds the focused field', () => {
+      render(entries, {}, `?field=${FIELD_NAME}.1.name`);
+
+      expect(screen.getByRole('button', { name: 'Entry two' })).toHaveAttribute(
+        'aria-expanded',
+        'true'
+      );
+      expect(screen.getByRole('button', { name: 'Entry one' })).toHaveAttribute(
+        'aria-expanded',
+        'false'
+      );
+    });
+
+    it('ignores a field that belongs to another attribute', () => {
+      render(entries, {}, '?field=title');
+
+      expect(screen.getByRole('button', { name: 'Entry one' })).toHaveAttribute(
+        'aria-expanded',
+        'false'
+      );
+      expect(screen.getByRole('button', { name: 'Entry two' })).toHaveAttribute(
+        'aria-expanded',
+        'false'
+      );
+    });
+
+    it('ignores a field inside another repeatable component', () => {
+      render(entries, {}, '?field=otherRepeatable.0.name');
+
+      expect(screen.getByRole('button', { name: 'Entry one' })).toHaveAttribute(
+        'aria-expanded',
+        'false'
+      );
+    });
+  });
+
+  it('translates an enumeration entry title using the value as the message id', () => {
+    render(
+      { [FIELD_NAME]: [{ __temp_key__: '0', name: 'md' }] },
+      { mainField: { name: 'name', type: 'enumeration' } },
+      '',
+      { md: 'Medium' }
+    );
+
+    expect(screen.getByRole('button', { name: 'Medium' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'md' })).not.toBeInTheDocument();
+  });
+
+  it('falls back to the raw enumeration value when no translation is registered', () => {
+    render(
+      { [FIELD_NAME]: [{ __temp_key__: '0', name: 'md' }] },
+      { mainField: { name: 'name', type: 'enumeration' } }
+    );
+
+    expect(screen.getByRole('button', { name: 'md' })).toBeInTheDocument();
   });
 });

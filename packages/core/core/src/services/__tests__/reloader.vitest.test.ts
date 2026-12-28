@@ -66,5 +66,27 @@ describe('reloader', () => {
 
       expect(send).toHaveBeenCalledWith('reload');
     });
+
+    it('calls the resume listeners once watching is on', () => {
+      const reload = createReloader(createStrapi());
+      const listener = vi.fn(() => expect(reload.isWatching).toBe(true));
+      reload.onResumeWatching(listener);
+
+      reload.isWatching = false;
+      reload.resumeWatching();
+
+      expect(listener).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not call the resume listeners when watching is set back to true', () => {
+      const reload = createReloader(createStrapi());
+      const listener = vi.fn();
+      reload.onResumeWatching(listener);
+
+      reload.isWatching = false;
+      reload.isWatching = true;
+
+      expect(listener).not.toHaveBeenCalled();
+    });
   });
 });

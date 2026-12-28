@@ -5,6 +5,8 @@ import { traverseEntity, async } from '@strapi/utils';
 
 import { Relation } from './types';
 
+type RelationOperation = 'set' | 'connect' | 'disconnect';
+
 /**
  * Whether a shorthand relation value is a numeric entry id (as opposed to a documentId).
  *
@@ -16,6 +18,19 @@ const isNumeric = (value: any): value is number => {
   if (typeof value === 'number') return Number.isFinite(value);
   if (typeof value === 'string') return /^\d+$/.test(value);
   return false; // Arrays (e.g. [1, 'docId']), objects, etc.
+};
+
+// Largest value of a 32-bit signed integer id column (PostgreSQL `serial`)
+const MAX_ENTRY_ID = 2147483647;
+
+/**
+ * The entry id a relation is given by, `null` when no id column can hold it.
+ */
+const toEntryId = (value: unknown): number | null => {
+  if (!isNumeric(value)) return null;
+
+  const id = Number(value);
+  return Number.isInteger(id) && id > 0 && id <= MAX_ENTRY_ID ? id : null;
 };
 
 const toArray = (value: any) => {
@@ -43,9 +58,10 @@ const toArray = (value: any) => {
  * }, relation)
  */
 const mapRelation = async (
-  callback: (relation: any) => any,
+  callback: (relation: any, operation?: RelationOperation) => any,
   rel: Relation,
-  isRecursive = false
+  isRecursive = false,
+  operation?: RelationOperation
 ): Promise<Relation> => {
   let relation: Relation = rel;
 
@@ -59,13 +75,13 @@ const mapRelation = async (
 
   // undefined | null
   if (relation == null) {
-    return callback(relation);
+    return callback(relation, operation);
   }
 
   // LongHand[] | ShortHand[]
   if (Array.isArray(relation)) {
     return async
-      .map(relation, (r: Relation) => mapRelation(callback, r, true))
+      .map(relation, (r: Relation) => mapRelation(callback, r, true, operation))
       .then((result: any) => result.flat().filter(Boolean))
       .then(wrapInSet);
   }
@@ -74,31 +90,31 @@ const mapRelation = async (
   if (isObject(relation)) {
     // { id: 1 } || { documentId: 1 }
     if ('id' in relation || 'documentId' in relation) {
-      const result = await callback(relation);
+      const result = await callback(relation, operation);
       return wrapInSet(result);
     }
 
     // If not connecting anything, return default visitor
     if (!relation.set && !relation.disconnect && !relation.connect) {
-      return callback(relation);
+      return callback(relation, operation);
     }
 
     // { set }
     if (relation.set) {
-      const set: any = await mapRelation(callback, relation.set, true);
+      const set: any = await mapRelation(callback, relation.set, true, 'set');
       relation = { ...relation, set: toArray(set) };
     }
 
     // { disconnect}
     if (relation.disconnect) {
-      const disconnect: any = await mapRelation(callback, relation.disconnect, true);
+      const disconnect: any = await mapRelation(callback, relation.disconnect, true, 'disconnect');
       relation = { ...relation, disconnect: toArray(disconnect) };
     }
 
     // { connect }
     if (relation.connect) {
       // Transform the relation to connect
-      const connect: any = await mapRelation(callback, relation.connect, true);
+      const connect: any = await mapRelation(callback, relation.connect, true, 'connect');
       relation = { ...relation, connect: toArray(connect) };
     }
 
@@ -107,17 +123,17 @@ const mapRelation = async (
 
   // ShortHand
   if (isNumeric(relation)) {
-    const result = await callback({ id: relation });
+    const result = await callback({ id: relation }, operation);
     return wrapInSet(result);
   }
 
   if (typeof relation === 'string') {
-    const result = await callback({ documentId: relation });
+    const result = await callback({ documentId: relation }, operation);
     return wrapInSet(result);
   }
 
   // Anything else
-  return callback(relation);
+  return callback(relation, operation);
 };
 
 type TraverseEntity = Parameters<typeof traverseEntity>;
@@ -169,6 +185,7 @@ const traverseEntityRelationsCurried = curry(traverseEntityRelations);
 
 export {
   isNumeric,
+  toEntryId,
   mapRelationCurried as mapRelation,
   traverseEntityRelationsCurried as traverseEntityRelations,
 };

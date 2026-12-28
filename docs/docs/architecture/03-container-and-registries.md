@@ -4,7 +4,7 @@ description: How the Strapi container stores core subsystems, how registries sto
 status: draft
 review_notes:
   - Drafted from internal research notes on Strapi v5 internals and spot-checked against the code on releases/5.56.0; needs a maintainer review.
-  - '`release()` clears the container. `Strapi.destroy()` does not call it. The API test helper does, after destroy succeeds. Checked against `container.ts`, `Strapi.ts`, and `packages/utils/api-tests/release-after-destroy.js`.'
+  - '`release()` clears the container. `Strapi.destroy()` does not call it, and nothing in the repository does. Checked against `container.ts` and `Strapi.ts`.'
   - The container key list reflects releases/5.56.0. It changes when a provider or an internal service is added.
 ---
 
@@ -21,7 +21,7 @@ The `Strapi` instance is a container. The container holds core subsystems and re
 | `has(name)`           | Returns `true` if `name` is registered or resolved.                                                                                                                                                                                                                                        |
 | `release()`           | Clears every registered and resolved service. A later `get(name)` throws `Could not resolve service <name>`.                                                                                                                                                                               |
 
-`Strapi.destroy()` leaves the container in place. A second `destroy()` waits while that shutdown is still running, and returns immediately once it has succeeded. The API test helper calls `release()` after `destroy()` succeeds, because those tests keep the instance. A later `get(name)` on that test instance throws `Could not resolve service <name>`.
+`Strapi.destroy()` leaves the container in place. A second `destroy()` waits while that shutdown is still running, and returns immediately once it has succeeded.
 
 The container has no `set` and no `remove`. After `add`, nothing can replace an entry until `release()` clears both maps. Every resolved value is a singleton. A `TODO` comment in `container.ts` notes that there is no per-call instantiation.
 

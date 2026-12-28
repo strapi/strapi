@@ -28,7 +28,6 @@ const createRoutes = createContentApiRoutesFactory((): Core.RouterInput['routes'
           fields: validator.queryFields.optional(),
           populate: validator.queryPopulate.optional(),
           sort: validator.querySort.optional(),
-          pagination: validator.pagination.optional(),
           filters: validator.filters.optional(),
         },
       },

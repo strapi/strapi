@@ -21,6 +21,9 @@ export interface Release extends Entity {
   totalSkippedEntries: number | null;
   failureReason: ReleaseFailureReason | null;
   actions: ReleaseAction[];
+  // Set when a plugin makes the release read-only, with the reason it gives
+  readOnly?: true;
+  readOnlyReason?: string;
 }
 
 export type Pagination = {
@@ -42,7 +45,8 @@ export interface ReleaseDataResponse extends Omit<Release, 'actions'> {
 }
 
 export interface ReleaseForContentTypeEntryDataResponse extends Omit<Release, 'actions'> {
-  actions: ReleaseAction[];
+  // Never set by core: a plugin flags the entries a user can't change, as on the release actions
+  actions: Array<ReleaseAction & { readOnly?: boolean; readOnlyReason?: string }>;
 }
 
 /**
@@ -146,6 +150,8 @@ export declare namespace CreateRelease {
       scheduledAt: Date | null;
       timezone: string | null;
       releaseCondition?: ReleaseCondition;
+      /** Values of the fields plugins add to the release form, by plugin id */
+      plugins?: Record<string, unknown> | null;
     };
   }
 
@@ -197,6 +203,8 @@ export declare namespace UpdateRelease {
       scheduledAt?: Date | null;
       timezone?: string | null;
       releaseCondition?: ReleaseCondition;
+      /** Values of the fields plugins add to the release form, by plugin id */
+      plugins?: Record<string, unknown> | null;
     };
   }
 

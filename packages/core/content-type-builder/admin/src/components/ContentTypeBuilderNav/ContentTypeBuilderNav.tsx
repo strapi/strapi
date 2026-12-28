@@ -18,6 +18,7 @@ import { styled } from 'styled-components';
 
 import { getTrad } from '../../utils/getTrad';
 import { useDataManager } from '../DataManager/useDataManager';
+import { useFormModalNavigation } from '../FormModalNavigation/useFormModalNavigation';
 import { Status } from '../Status';
 
 import { FolderNavSection } from './components/FolderNav/FolderNavSection';
@@ -35,9 +36,24 @@ const DiscardAllMenuItem = styled(Menu.Item)`
   }
 `;
 
+// Undo/redo shortcuts must not change the schema while the user is typing (the field keeps
+// its native undo) or while a dialog is open (it may still render the schema being undone).
+const shouldIgnoreHistoryShortcut = (target: EventTarget | null) => {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+
+  return (
+    target.isContentEditable ||
+    target.closest('input, textarea, select, [role="dialog"], [role="alertdialog"]') !== null
+  );
+};
+
 export const ContentTypeBuilderNav = () => {
   const { flatSections, search, folderSections } = useContentTypeBuilderMenu();
   const { saveSchema, isModified, history, isInDevelopmentMode } = useDataManager();
+  const { isOpen, modalType } = useFormModalNavigation();
+  const isFormModalOpen = isOpen && modalType !== null;
 
   const { formatMessage } = useIntl();
 
@@ -56,11 +72,13 @@ export const ContentTypeBuilderNav = () => {
             e.preventDefault();
             saveSchema();
           }
+        } else if (isFormModalOpen || shouldIgnoreHistoryShortcut(e.target)) {
+          return;
         } else if (e.key === 'z' && !e.shiftKey) {
-          e.preventDefault(); // Prevent browser default undo (e.g., in input fields)
+          e.preventDefault();
           history.undo();
         } else if (e.key === 'y' || (e.shiftKey && e.key === 'z') || e.key === 'Z') {
-          e.preventDefault(); // Prevent browser default redo (e.g., in input fields)
+          e.preventDefault();
           history.redo();
         }
       }

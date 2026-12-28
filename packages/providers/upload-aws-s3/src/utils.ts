@@ -109,17 +109,19 @@ export const extractCredentials = (
     };
   }
 
-  // Support root-level accessKeyId/secretAccessKey in s3Options for backwards
-  // compatibility. AWS SDK v3 requires these inside a `credentials` object;
+  // Support root-level accessKeyId/secretAccessKey/sessionToken in s3Options for
+  // backwards compatibility. AWS SDK v3 requires these inside a `credentials` object;
   // passing them at the top level silently fails (Access Denied).
+  // TODO Remove this in V6
   if (s3Options?.accessKeyId && s3Options?.secretAccessKey) {
     console.warn(
-      "[upload-aws-s3] Passing 'accessKeyId' and 'secretAccessKey' directly in s3Options is deprecated. " +
-        "Please wrap them in a 'credentials' object: s3Options: { credentials: { accessKeyId, secretAccessKey } }."
+      "[upload-aws-s3] Passing 'accessKeyId', 'secretAccessKey' and 'sessionToken' directly in s3Options is deprecated and will be removed in a future release. " +
+        "Please wrap them in a 'credentials' object: s3Options: { credentials: { accessKeyId, secretAccessKey, sessionToken } }."
     );
     return {
       accessKeyId: s3Options.accessKeyId,
       secretAccessKey: s3Options.secretAccessKey,
+      ...(s3Options.sessionToken ? { sessionToken: s3Options.sessionToken } : {}),
     };
   }
 

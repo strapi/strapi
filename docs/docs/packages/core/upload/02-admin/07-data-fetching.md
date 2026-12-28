@@ -15,7 +15,7 @@ The Media Library admin fetches data with RTK Query. The endpoints are in [`serv
 
 ```ts
 const uploadApi = adminApi
-  .enhanceEndpoints({ addTagTypes: ['Asset', 'Folder'] })
+  .enhanceEndpoints({ addTagTypes: ['Asset', 'Folder', 'CountDocuments'] })
   .injectEndpoints({ endpoints: (builder) => ({ ... }) });
 ```
 
@@ -38,11 +38,13 @@ The i18n plugin registers `getSettings`. For that reason, the Media Library endp
 | `{ type: 'Folder', id }`              | `getFolders`, `getAllFolders` and `getFolder`     | The folder changes.                                                    |
 | `{ type: 'Folder', id: 'LIST' }`      | `getFolders`, `getAllFolders` and `getFolder`     | A list of folders changes, or the number of files in a folder changes. |
 | `{ type: 'Folder', id: 'STRUCTURE' }` | `getFolderStructure` (`/upload/folder-structure`) | A folder is created, renamed, moved or deleted.                        |
+| `'CountDocuments'`                    | `getAssets` with an `isUsed` filter clause        | Never from the Media Library. The Content Manager owns this tag.       |
 
-Two rules are easy to miss:
+Three rules are easy to miss:
 
 - Uploading, moving or deleting an asset changes the file count of a folder. Invalidate `{ type: 'Folder', id: 'LIST' }` too. Every upload mutation in `api.ts` does. `getFolder` also provides the `LIST` tag for this reason, so a mutation does not need the id of the folder.
 - `getFolderStructure` only has the `STRUCTURE` tag. The folder tree in the sidebar, the bulk move dialog and drag and drop read it. So does [`useFolderTrail`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/hooks/useFolderTrail.ts), which gives the folder breadcrumbs of the picker and the mobile folder header of the page their path. A mutation that changes folders and does not invalidate it leaves old folders in all of them. A folder that the old tree does not hold has no path, so the breadcrumbs render nothing and the mobile header shows no parent folders.
+- Saving an entry changes which assets are used, and no `Asset` tag hears about it. Every document mutation of the Content Manager invalidates `CountDocuments`, so a usage-filtered `getAssets` provides it too: an open list refetches, and a cached one is dropped. A Content Manager mutation that stops invalidating `CountDocuments` leaves old usage in the Media Library. Saves made outside this tab invalidate nothing, so `useAssetsList` also passes `refetchOnMount` to `useInfiniteAssets` while a usage badge is applied.
 
 Inside a `map`, write the tag type with `as const`, for example `{ type: 'Asset' as const, id }`. Without it, TypeScript widens the type to `string`, which is not a valid tag type.
 

@@ -75,6 +75,10 @@ const useContentManagerInitData = (): AppState => {
     (state) => state.checkUserHasPermissions
   );
   const isLoadingAuth = useAuth('useContentManagerInitData', (state) => state.isLoading);
+  const isFetchingPermissions = useAuth(
+    'useContentManagerInitData',
+    (state) => state.isFetchingPermissions
+  );
   const adminUserId = useAuth('useContentManagerInitData', (state) => getAdminUserId(state.user));
 
   const state = useTypedSelector((state) => state['content-manager'].app);
@@ -187,7 +191,8 @@ const useContentManagerInitData = (): AppState => {
   useEffect(() => {
     let cancelled = false;
 
-    if (initialDataQuery.data && contentTypeSettingsQuery.data) {
+    // The previous permissions could hide every new content type and send the user to the 403 page
+    if (initialDataQuery.data && contentTypeSettingsQuery.data && !isFetchingPermissions) {
       formatData(
         initialDataQuery.data.components,
         initialDataQuery.data.contentTypes,
@@ -219,6 +224,7 @@ const useContentManagerInitData = (): AppState => {
     formatData,
     initialDataQuery.data,
     contentTypeSettingsQuery.data,
+    isFetchingPermissions,
     toggleNotification,
   ]);
 

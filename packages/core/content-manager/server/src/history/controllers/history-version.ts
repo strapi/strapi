@@ -63,9 +63,14 @@ const createHistoryVersionController = ({ strapi }: { strapi: Core.Strapi }) => 
       const query: HistoryVersions.GetHistoryVersions.Request['query'] =
         await permissionChecker.sanitizeQuery(ctx.query);
 
+      // Pick the params of this route explicitly. The query was sanitized for the content type,
+      // not for the history version model, so any other key (e.g. `filters[data]`, which targets
+      // the snapshot column) must not reach the history query.
       const { results, pagination } = await getService(strapi, 'history').findVersionsPage({
         query: {
-          ...query,
+          contentType: query.contentType,
+          documentId: query.documentId,
+          locale: query.locale,
           ...getValidPagination({ page: query.page, pageSize: query.pageSize }),
         },
         state: { userAbility: ctx.state.userAbility },

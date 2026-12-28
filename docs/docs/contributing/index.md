@@ -15,9 +15,7 @@ This section is for people who change the Strapi monorepo. It answers how to do 
 ## Testing
 
 - [Testing](./03-testing/index.md): the test types and the command that runs each one.
-- [E2E setup](./03-testing/e2e/00-setup.md): install Playwright and run the end-to-end tests.
-- [E2E app template](./03-testing/e2e/01-app-template.md): how the shared app template feeds the generated test apps.
-- [E2E data transfer](./03-testing/e2e/02-data-transfer.md): import and export the data set that the tests rely on.
+- [E2E Enterprise plugins](./03-testing/e2e/03-enterprise-plugins.md): how the E2E job checks the private Enterprise plugins.
 
 ## Conventions
 

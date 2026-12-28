@@ -6,7 +6,11 @@ import { Formik, useFormikContext } from 'formik';
 
 import { FormFields, type FormFieldsProps } from '../../core/apis/FormFields';
 import { Form, useForm } from '../Form';
-import { FormikPluginFormFields, PluginFormFields } from '../PluginFormFields';
+import {
+  ControlledPluginFormFields,
+  FormikPluginFormFields,
+  PluginFormFields,
+} from '../PluginFormFields';
 
 const RolesPerSpace = ({ value, error, onChange, replacedFields, entityId }: FormFieldsProps) => (
   <button
@@ -291,5 +295,58 @@ describe('PluginFormFields', () => {
     );
 
     expect(screen.getByText('roles error Pick a role')).toBeInTheDocument();
+  });
+});
+
+describe('ControlledPluginFormFields', () => {
+  const SpaceField = ({ value, error, onChange, entityId, parentFolderId }: FormFieldsProps) => (
+    <button type="button" onClick={() => onChange({ space: 'france' })}>
+      {`folder ${entityId} in ${parentFolderId} value ${JSON.stringify(value)} error ${error}`}
+    </button>
+  );
+
+  it('renders nothing when no plugin adds fields to the form', () => {
+    const formFields = new FormFields();
+    formFields.unstable_register('user', [{ pluginId: 'spaces', Component: SpaceField }]);
+
+    render(
+      <div data-testid="host">
+        <ControlledPluginFormFields form="upload-folder" values={undefined} onChange={jest.fn()} />
+      </div>,
+      { providerOptions: { formFields } }
+    );
+
+    // Not even an empty grid, which would add a gap to the dialog
+    expect(screen.getByTestId('host')).toBeEmptyDOMElement();
+  });
+
+  it("gives each plugin its value and error, and calls onChange with the plugin's id", async () => {
+    const formFields = new FormFields();
+    formFields.unstable_register('upload-folder', [
+      { pluginId: 'spaces', Component: SpaceField },
+      { pluginId: 'other', Component: SpaceField },
+    ]);
+    const onChange = jest.fn();
+
+    const { user } = render(
+      <ControlledPluginFormFields
+        form="upload-folder"
+        values={{ spaces: 'central' }}
+        errors={{ other: 'Not allowed' }}
+        onChange={onChange}
+        entityId={5}
+        parentFolderId={7}
+      />,
+      { providerOptions: { formFields } }
+    );
+
+    expect(
+      screen.getByRole('button', { name: 'folder 5 in 7 value "central" error undefined' })
+    ).toBeInTheDocument();
+    await user.click(
+      screen.getByRole('button', { name: 'folder 5 in 7 value undefined error Not allowed' })
+    );
+
+    expect(onChange).toHaveBeenCalledWith('other', { space: 'france' });
   });
 });

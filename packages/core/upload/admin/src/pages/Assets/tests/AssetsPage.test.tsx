@@ -4,9 +4,11 @@ import { unstable_SettingsListToolbarSelect as SettingsListToolbarSelect } from 
 import { within } from '@testing-library/react';
 import { act, fireEvent, render, screen, server, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
+import { useDispatch } from 'react-redux';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { HOOKS } from '../../../constants';
+import { uploadApi } from '../../../services/api';
 import { useDeleteAssetMutation } from '../../../services/assets';
 import { AssetsPage } from '../AssetsPage';
 
@@ -794,6 +796,143 @@ describe('AssetsPage search', () => {
         );
       });
     });
+  });
+});
+
+describe('AssetsPage keeping filtered lists up to date', () => {
+  const originalFuture = window.strapi.future;
+
+  beforeEach(() => {
+    window.strapi.future = { isEnabled: () => true };
+    respondWithFolders([]);
+  });
+
+  afterEach(() => {
+    window.strapi.future = originalFuture;
+  });
+
+  /** Unmounts and remounts the page against the same store, like leaving it and coming back. */
+  const PageToggle = () => {
+    const [isShown, setIsShown] = React.useState(true);
+
+    return (
+      <>
+        <button type="button" onClick={() => setIsShown((shown) => !shown)}>
+          Toggle page
+        </button>
+        {isShown && <AssetsPage />}
+      </>
+    );
+  };
+
+  /** Answers with `results` and counts the list requests (the folder count asks for pageSize=1). */
+  const captureListRequests = (results: File[]) => {
+    const requests: string[] = [];
+    server.use(
+      http.get('*/upload/files', ({ request }) => {
+        const { search } = new URL(request.url);
+
+        if (search.includes('pageSize=20')) {
+          requests.push(search);
+        }
+
+        return HttpResponse.json({
+          results,
+          pagination: { page: 1, pageSize: 20, pageCount: 1, total: results.length },
+        });
+      })
+    );
+    return requests;
+  };
+
+  const leaveAndReturn = async (user: ReturnType<typeof render>['user']) => {
+    await user.click(screen.getByRole('button', { name: 'Toggle page' }));
+    await user.click(screen.getByRole('button', { name: 'Toggle page' }));
+  };
+
+  /** Stands in for a Content Manager save, which invalidates `CountDocuments`. */
+  const SaveEntry = () => {
+    const dispatch = useDispatch();
+
+    return (
+      <button
+        type="button"
+        onClick={() => dispatch(uploadApi.util.invalidateTags(['CountDocuments']))}
+      >
+        Save entry
+      </button>
+    );
+  };
+
+  it('asks the server again for a usage-filtered list', async () => {
+    captureListRequests([createAsset(1, 'unused.png')]);
+    const { user } = render(<PageToggle />, { initialEntries: ['/?filters=usage:is:unused'] });
+
+    expect(await screen.findByText('unused.png')).toBeInTheDocument();
+
+    // An entry saved meanwhile started using the asset.
+    const requests = captureListRequests([]);
+    await leaveAndReturn(user);
+
+    await waitFor(() => expect(requests).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByText('unused.png')).not.toBeInTheDocument());
+  });
+
+  it('reuses the cached list for other filters', async () => {
+    captureListRequests([createAsset(1, 'picture.png')]);
+    const { user } = render(<PageToggle />, { initialEntries: ['/?filters=type:is:picture'] });
+
+    expect(await screen.findByText('picture.png')).toBeInTheDocument();
+
+    const requests = captureListRequests([createAsset(1, 'picture.png')]);
+    await leaveAndReturn(user);
+
+    expect(await screen.findByText('picture.png')).toBeInTheDocument();
+    expect(requests).toHaveLength(0);
+  });
+
+  it('asks the server again for an open usage-filtered list when an entry is saved', async () => {
+    captureListRequests([createAsset(1, 'unused.png')]);
+    const { user } = render(
+      <>
+        <AssetsPage />
+        <SaveEntry />
+      </>,
+      { initialEntries: ['/?filters=usage:is:unused'] }
+    );
+
+    expect(await screen.findByText('unused.png')).toBeInTheDocument();
+
+    // The saved entry now uses the asset.
+    const requests = captureListRequests([]);
+    await user.click(screen.getByRole('button', { name: 'Save entry' }));
+
+    await waitFor(() => expect(requests).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByText('unused.png')).not.toBeInTheDocument());
+  });
+
+  it('leaves other filtered lists alone when an entry is saved', async () => {
+    captureListRequests([createAsset(1, 'picture.png')]);
+    const { user } = render(
+      <>
+        <AssetsPage />
+        <SaveEntry />
+      </>,
+      { initialEntries: ['/?filters=type:is:picture'] }
+    );
+
+    expect(await screen.findByText('picture.png')).toBeInTheDocument();
+
+    const requests = captureListRequests([createAsset(1, 'picture.png')]);
+    await user.click(screen.getByRole('button', { name: 'Save entry' }));
+
+    // Gives a refetch, if one were triggered, the time to go out.
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 50);
+      });
+    });
+    expect(requests).toHaveLength(0);
   });
 });
 

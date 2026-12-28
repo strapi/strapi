@@ -45,3 +45,10 @@ export const AI_METADATA_CHUNK_SIZE = 20;
  * Rejecting with a 400 lets the UI ask for a smaller selection instead.
  */
 export const AI_METADATA_MAX_FILES = AI_METADATA_CHUNK_SIZE * 2;
+
+/**
+ * Future flag gating the asset usage features of the Media Library.
+ * While it is off, the files endpoint behaves as before and the admin hides
+ * the usage filter.
+ */
+export const ASSET_USAGE_FUTURE_FLAG = 'unstableMediaLibraryAssetUsage';

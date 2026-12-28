@@ -32,6 +32,8 @@ interface GetAssetsResponse {
 interface UpdateAssetArgs {
   id: number;
   fileInfo: Partial<UploadFileInfo>;
+  /** The values of the plugin fields, by plugin id. Sent only when a plugin set one */
+  plugins?: Record<string, unknown>;
 }
 
 interface ReplaceAssetArgs {
@@ -41,6 +43,9 @@ interface ReplaceAssetArgs {
   file: globalThis.File;
   fileInfo?: Partial<UploadFileInfo>;
 }
+
+const filtersByUsage = (params: GetAssetsParams | void) =>
+  (params?.filters ?? []).some((clause) => 'isUsed' in clause);
 
 const assetsApi = uploadApi.injectEndpoints({
   endpoints: (builder) => ({
@@ -95,13 +100,15 @@ const assetsApi = uploadApi.injectEndpoints({
         };
       },
       transformResponse: (response: GetFiles.Response['data']) => response,
-      providesTags: (result) =>
-        result
-          ? [
-              ...result.results.map(({ id }) => ({ type: 'Asset' as const, id })),
-              { type: 'Asset', id: 'LIST' },
-            ]
-          : [{ type: 'Asset', id: 'LIST' }],
+      providesTags: (result, _error, params) => [
+        ...(result?.results ?? []).map(({ id }) => ({ type: 'Asset' as const, id })),
+        { type: 'Asset', id: 'LIST' },
+        // Usage changes when a Content Manager entry is saved, which no `Asset`
+        // tag hears about. Every document mutation of the Content Manager
+        // invalidates `CountDocuments`, so an open usage-filtered list refetches
+        // and a cached one is dropped.
+        ...(filtersByUsage(params) ? ['CountDocuments' as const] : []),
+      ],
     }),
     getAsset: builder.query<AssetWithPopulatedCreatedBy, number>({
       query: (id) => ({
@@ -115,9 +122,13 @@ const assetsApi = uploadApi.injectEndpoints({
      * `PUT /upload/files/<id>` (`admin-upload.updateFileInfo`).
      */
     updateAsset: builder.mutation<AssetWithPopulatedCreatedBy, UpdateAssetArgs>({
-      query: ({ id, fileInfo }) => {
+      query: ({ id, fileInfo, plugins }) => {
         const formData = new FormData();
         formData.append('fileInfo', JSON.stringify(fileInfo));
+
+        if (plugins !== undefined) {
+          formData.append('plugins', JSON.stringify(plugins));
+        }
 
         return {
           url: `/upload/files/${id}`,

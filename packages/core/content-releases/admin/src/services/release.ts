@@ -38,6 +38,8 @@ export interface GetReleasesQueryParams {
     // The releases page filters, with its date filters turned into bounds
     $and?: Array<Record<string, unknown>>;
   };
+  /** Values of the toolbar filters plugins add, encoded */
+  plugins?: Record<string, Record<string, string>>;
 }
 
 export interface GetReleaseActionsQueryParams {
@@ -149,7 +151,9 @@ const releaseApi = adminApi
         getReleases: build.query<GetReleases.Response, GetReleasesQueryParams | void>({
           // Without arguments only pending releases are returned, e.g. for the release pickers
           query(
-            { page, pageSize, sort, filters } = { filters: { releasedAt: { $notNull: false } } }
+            { page, pageSize, sort, filters, plugins } = {
+              filters: { releasedAt: { $notNull: false } },
+            }
           ) {
             return {
               url: '/content-releases',
@@ -160,6 +164,7 @@ const releaseApi = adminApi
                   pageSize: pageSize || 16,
                   sort,
                   filters,
+                  plugins,
                 },
               },
             };

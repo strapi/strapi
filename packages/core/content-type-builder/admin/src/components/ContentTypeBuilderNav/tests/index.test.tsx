@@ -7,6 +7,7 @@ import { userEvent } from '@testing-library/user-event';
 import { CTBSessionProvider } from '../../CTBSession/ctbSession';
 import { useDataManager } from '../../DataManager/useDataManager';
 import { createEmptyContentStructure } from '../../DataManager/utils/contentStructure';
+import { useFormModalNavigation } from '../../FormModalNavigation/useFormModalNavigation';
 import { ContentTypeBuilderNav } from '../ContentTypeBuilderNav';
 
 import { mockFlatSections, mockFolderSections } from './mockData';
@@ -120,6 +121,21 @@ jest.mock('../../DataManager/useDataManager.ts', () => {
 
 const mockedUseDataManager = jest.mocked(useDataManager);
 
+jest.mock('../../FormModalNavigation/useFormModalNavigation', () => ({
+  useFormModalNavigation: jest.fn(),
+}));
+
+const mockedUseFormModalNavigation = jest.mocked(useFormModalNavigation);
+
+const mockFormModalNavigation = (
+  state: Partial<ReturnType<typeof useFormModalNavigation>> = {}
+): ReturnType<typeof useFormModalNavigation> =>
+  ({
+    isOpen: true,
+    modalType: null,
+    ...state,
+  }) as ReturnType<typeof useFormModalNavigation>;
+
 const App = (
   <CTBSessionProvider>
     <ContentTypeBuilderNav />
@@ -133,6 +149,7 @@ describe('<ContentTypeBuilderNav />', () => {
     mockDiscardAllChanges.mockClear();
     mockDeleteFolderOnly.mockClear();
     mockedUseDataManager.mockImplementation(() => mockDataManager({ isModified: true }));
+    mockedUseFormModalNavigation.mockImplementation(() => mockFormModalNavigation());
 
     mockSearchOnChange.mockClear();
   });
@@ -536,6 +553,89 @@ describe('<ContentTypeBuilderNav />', () => {
       await user.click(redoButton);
 
       expect(mockRedo).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('undo redo keyboard shortcuts', () => {
+    it('should undo and redo the schema history when focus is outside editable fields', async () => {
+      const user = userEvent.setup();
+
+      render(App);
+
+      await user.keyboard('{Control>}z{/Control}');
+      expect(mockUndo).toHaveBeenCalledTimes(1);
+
+      await user.keyboard('{Control>}y{/Control}');
+      expect(mockRedo).toHaveBeenCalledTimes(1);
+    });
+
+    it('should keep native undo and redo when typing in an input', async () => {
+      const user = userEvent.setup();
+
+      render(
+        <>
+          {App}
+          <input aria-label="Field name" />
+        </>
+      );
+
+      const input = screen.getByRole('textbox', { name: 'Field name' });
+      const defaultPrevented: boolean[] = [];
+      // Registered after the component's listener, so it sees whether native undo was blocked.
+      const recordShortcut = (e: KeyboardEvent) => {
+        if (['z', 'Z', 'y'].includes(e.key)) {
+          defaultPrevented.push(e.defaultPrevented);
+        }
+      };
+      document.addEventListener('keydown', recordShortcut);
+
+      await user.type(input, 'title');
+      defaultPrevented.length = 0;
+      await user.keyboard('{Control>}z{/Control}');
+      await user.keyboard('{Meta>}z{/Meta}');
+      await user.keyboard('{Control>}{Shift>}z{/Shift}{/Control}');
+      await user.keyboard('{Control>}y{/Control}');
+
+      expect(mockUndo).not.toHaveBeenCalled();
+      expect(mockRedo).not.toHaveBeenCalled();
+      expect(defaultPrevented).toEqual([false, false, false, false]);
+
+      document.removeEventListener('keydown', recordShortcut);
+    });
+
+    it('should not touch the schema history while the form modal is open', async () => {
+      mockedUseFormModalNavigation.mockImplementation(() =>
+        mockFormModalNavigation({ isOpen: true, modalType: 'attribute' })
+      );
+      const user = userEvent.setup();
+
+      render(App);
+
+      await user.keyboard('{Control>}z{/Control}');
+      await user.keyboard('{Control>}y{/Control}');
+
+      expect(mockUndo).not.toHaveBeenCalled();
+      expect(mockRedo).not.toHaveBeenCalled();
+    });
+
+    it('should not touch the schema history while a dialog is open', async () => {
+      const user = userEvent.setup();
+
+      render(
+        <>
+          {App}
+          <div role="dialog">
+            <button type="button">Inside dialog</button>
+          </div>
+        </>
+      );
+
+      await user.click(screen.getByRole('button', { name: 'Inside dialog' }));
+      await user.keyboard('{Control>}z{/Control}');
+      await user.keyboard('{Control>}y{/Control}');
+
+      expect(mockUndo).not.toHaveBeenCalled();
+      expect(mockRedo).not.toHaveBeenCalled();
     });
   });
 

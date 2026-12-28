@@ -153,10 +153,13 @@ describe('ComponentInput', () => {
       props.type === 'relation' ? <RelationsInput {...props} /> : <ValueProbe name={props.name} />,
   } satisfies ComponentInputProps;
 
-  const render = (initialFormValues: Record<string, unknown>) =>
+  const render = (
+    initialFormValues: Record<string, unknown>,
+    props: Partial<ComponentInputProps> = {}
+  ) =>
     renderRTL(
       <ComponentProvider level={0} type="component">
-        <ComponentInput {...defaultProps} />
+        <ComponentInput {...defaultProps} {...props} />
       </ComponentProvider>,
       {
         renderOptions: {
@@ -176,6 +179,24 @@ describe('ComponentInput', () => {
         initialEntries: ['/content-manager/collection-types/api::article.article/article-1'],
       }
     );
+
+  it('should render the description of an empty single component', () => {
+    render({ [FIELD_NAME]: null }, { hint: 'Shown in search results' });
+
+    expect(screen.getByText('Shown in search results')).toBeInTheDocument();
+  });
+
+  it('should render the description of an empty repeatable component', () => {
+    render(
+      { [FIELD_NAME]: [] },
+      {
+        attribute: { type: 'component', component: 'shared.seo', repeatable: true },
+        hint: 'Shown from top to bottom',
+      }
+    );
+
+    expect(screen.getByText('Shown from top to bottom')).toBeInTheDocument();
+  });
 
   it('should offer to start empty or to copy existing content when the field is empty', async () => {
     const { user } = render({ [FIELD_NAME]: null });
