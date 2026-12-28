@@ -7,12 +7,11 @@ import {
   useStrapiApp,
 } from '@strapi/admin/strapi-admin';
 import { Button, Field, Flex, Modal, TextInput } from '@strapi/design-system';
-import set from 'lodash/set';
 import { useIntl } from 'react-intl';
-import { styled } from 'styled-components';
 
 import { useTracking, MEDIA_LIBRARY_LOCATION } from '../../../hooks/useTracking';
 import { useCreateFolderMutation, useUpdateFolderMutation } from '../../../services/folders';
+import { splitPluginErrors, type ApiError } from '../../../utils/splitPluginErrors';
 import { getTranslationKey } from '../../../utils/translations';
 
 interface FolderFormDialogBaseProps {
@@ -29,43 +28,6 @@ type FolderFormDialogProps = FolderFormDialogBaseProps &
   );
 
 type PluginValues = Record<string, unknown>;
-
-interface ApiError {
-  message?: string;
-  details?: { errors?: Array<{ path?: unknown; message?: unknown }> };
-}
-
-// A plugin can refuse a save without a field in the dialog: its message then shows on the name
-const splitPluginErrors = (error: ApiError, hasField: (pluginId: string) => boolean) => {
-  const onFields: Record<string, unknown> = {};
-  let onName: string | undefined;
-  let found = false;
-
-  for (const { path, message } of error?.details?.errors ?? []) {
-    if (Array.isArray(path) && path[0] === 'plugins' && typeof path[1] === 'string') {
-      const [, pluginId, ...fieldPath] = path.map(String);
-      found = true;
-
-      if (!hasField(pluginId)) {
-        onName ??= typeof message === 'string' ? message : error.message;
-      } else if (fieldPath.length === 0) {
-        onFields[pluginId] = message;
-      } else {
-        set(onFields, [pluginId, ...fieldPath], message);
-      }
-    }
-  }
-
-  if (!found) {
-    return undefined;
-  }
-
-  return { onFields: Object.keys(onFields).length > 0 ? onFields : undefined, onName };
-};
-
-const StyledModalContent = styled(Modal.Content)`
-  max-width: 51.6rem;
-`;
 
 export const FolderFormDialog = (props: FolderFormDialogProps) => {
   const { open, parentFolderId, onClose, mode } = props;
@@ -188,7 +150,7 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
 
       if (errorsOfPlugins) {
         setPluginErrors(errorsOfPlugins.onFields);
-        setPluginErrorOnName(errorsOfPlugins.onName);
+        setPluginErrorOnName(errorsOfPlugins.otherMessage);
       } else if (apiError?.message) {
         setFieldError(apiError.message);
       } else {
@@ -215,7 +177,7 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
       onOpenChange={onClose}
       hasUnsavedChanges={name !== initialName || pluginValues !== undefined}
     >
-      <StyledModalContent onOpenAutoFocus={handleOpenAutoFocus}>
+      <Modal.Content onOpenAutoFocus={handleOpenAutoFocus}>
         <Modal.Header>
           <Modal.Title>
             {props.mode === 'rename'
@@ -293,7 +255,7 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
             </Flex>
           </Modal.Footer>
         </form>
-      </StyledModalContent>
+      </Modal.Content>
     </UnsavedChangesModal>
   );
 };

@@ -8,6 +8,7 @@ import jsonLogic from 'json-logic-js';
 import * as strapiUtils from '@strapi/utils';
 import type { Modules, UID, Struct, Schema } from '@strapi/types';
 import { Validators, ValidatorMetas } from './validators';
+import { createSettleContext, safeLazy, throwUnexpectedError } from './settle';
 
 type CreateOrUpdate = 'creation' | 'update';
 
@@ -159,6 +160,22 @@ const getComponentCreateOrUpdate = (
   return createOrUpdate;
 };
 
+/**
+ * The items of a repeatable component or a dynamic zone must be objects. yup would parse a JSON
+ * string into an object, but the sanitizers that run before the validator only visit objects: the
+ * fields of a string item would never be sanitized. Such items are rejected before yup casts them.
+ * `null` items are left to the item validator, which rejects them.
+ */
+const isInvalidListItem = (item: unknown) =>
+  !isNil(item) && (typeof item !== 'object' || Array.isArray(item));
+
+const invalidListItemSchema = () =>
+  yup.mixed().test(
+    'is-object',
+    ({ path }) => `${path} must be an object`,
+    () => false
+  );
+
 const createComponentValidator =
   (createOrUpdate: CreateOrUpdate) =>
   (
@@ -180,11 +197,13 @@ const createComponentValidator =
       let validator = yup
         .array()
         .of(
-          yup.lazy((item) =>
-            createModelValidator(getComponentCreateOrUpdate(createOrUpdate, item, options))(
-              { componentContext, model, data: item },
-              options
-            ).notNull()
+          safeLazy((item) =>
+            isInvalidListItem(item)
+              ? invalidListItemSchema()
+              : createModelValidator(getComponentCreateOrUpdate(createOrUpdate, item, options))(
+                  { componentContext, model, data: item },
+                  options
+                ).notNull()
           ) as any
         );
 
@@ -228,7 +247,11 @@ const createDzValidator =
     let validator;
 
     validator = yup.array().of(
-      yup.lazy((item) => {
+      safeLazy((item) => {
+        if (isInvalidListItem(item)) {
+          return invalidListItemSchema();
+        }
+
         const model = strapi.getModel(get(item, '__component'));
         const schema = yup
           .object()
@@ -677,10 +700,24 @@ const createValidateEntity = (createOrUpdate: CreateOrUpdate) => {
       )
       .required();
 
-    return validateYupSchema(validator, {
-      strict: false,
-      abortEarly: false,
-    })(data);
+    // Collects the errors that are not validation errors: see `settle.ts`.
+    const context = createSettleContext();
+
+    let validatedData: TData;
+    try {
+      validatedData = await validateYupSchema(validator, {
+        strict: false,
+        abortEarly: false,
+        context,
+      })(data);
+    } catch (error) {
+      throwUnexpectedError(context);
+      throw error;
+    }
+
+    throwUnexpectedError(context);
+
+    return validatedData;
   };
 };
 
@@ -775,6 +812,12 @@ const buildRelationsStore = <TUID extends UID.Schema>({
         }
         case 'dynamiczone': {
           return castArray(value).reduce((relationsStore, dzValue) => {
+            // An item that is not an object holds no relation. The dynamic zone validator
+            // reports it.
+            if (isNil(dzValue) || isInvalidListItem(dzValue)) {
+              return relationsStore;
+            }
+
             const value = dzValue as Record<string, unknown>;
             if (!value.__component) {
               throw new ValidationError(
