@@ -30,7 +30,7 @@ const defaults: Config = {
 
 const mergeConfig = (existingConfig: Config, newConfig: Config) => {
   return mergeWith({}, existingConfig, newConfig, (obj, src) =>
-    Array.isArray(obj) && Array.isArray(src) ? obj.concat(src) : undefined
+    Array.isArray(obj) && Array.isArray(src) ? Array.from(new Set(obj.concat(src))) : undefined
   );
 };
 
@@ -52,17 +52,35 @@ export const security: Core.MiddlewareFactory<Config> =
       'frame-src': [],
     };
 
-    // if apollo graphql playground is enabled, add exceptions for it
+    // if graphql playground is enabled, add provider-supplied CSP exceptions
     if (strapi.plugin('graphql')?.service('utils').playground.isEnabled()) {
-      const { config: gqlConfig } = strapi.plugin('graphql');
-      specialPaths.push(gqlConfig('endpoint'));
+      const gqlPlugin = strapi.plugin('graphql') as unknown as {
+        config: (key: string) => string;
+        provider?: { getCspDirectives?: () => Record<string, string[]> };
+      };
+      specialPaths.push(gqlPlugin.config('endpoint'));
 
-      directives['script-src'].push(`https: 'unsafe-inline'`);
-      directives['img-src'].push(`'apollo-server-landing-page.cdn.apollographql.com'`);
-      directives['manifest-src'].push(`'self'`);
-      directives['manifest-src'].push('apollo-server-landing-page.cdn.apollographql.com');
-      directives['frame-src'].push(`'self'`);
-      directives['frame-src'].push('sandbox.embed.apollographql.com');
+      // Transitional v5 fallback: when @strapi/plugin-graphql does not expose a provider yet,
+      // preserve Apollo Sandbox CDN directives until the plugin switches to the provider contract.
+      const providerDirectives = gqlPlugin.provider
+        ? (gqlPlugin.provider.getCspDirectives?.() ?? {})
+        : {
+            'script-src': ["https: 'unsafe-inline'"],
+            'img-src': ['https://apollo-server-landing-page.cdn.apollographql.com'],
+            'manifest-src': ["'self'", 'https://apollo-server-landing-page.cdn.apollographql.com'],
+            'frame-src': ["'self'", 'https://sandbox.embed.apollographql.com'],
+          };
+      for (const [directive, values] of Object.entries(providerDirectives)) {
+        const record = directives as Record<string, string[]>;
+        if (!Array.isArray(record[directive])) {
+          record[directive] = [];
+        }
+        for (const value of values) {
+          if (!record[directive].includes(value)) {
+            record[directive].push(value);
+          }
+        }
+      }
     }
 
     // TODO: we shouldn't combine playground exceptions with documentation for all routes, we should first check the path and then return exceptions specific to that
