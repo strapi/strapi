@@ -4,8 +4,9 @@ import { getService } from '../utils';
 
 /**
  * The two-factor side of the `admin::user` lifecycles, subscribed only while the future flag is on.
- * With the flag off nothing here runs: rows a user leaves behind are removed by the boot
- * reconcile once the flag is back on.
+ * With the flag off nothing here runs. Once it is back on, the boot reconcile removes the rows of
+ * users deleted meanwhile, and a device trusted under a password changed meanwhile is refused and
+ * removed when it is presented: its `passwordBinding` no longer matches (`consumeTrustedDevice`).
  */
 export const registerMfaModelHooks = () => {
   strapi.db.lifecycles.subscribe({
