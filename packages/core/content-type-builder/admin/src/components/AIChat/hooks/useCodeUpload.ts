@@ -1,7 +1,8 @@
 import { useState } from 'react';
 
 import JSZip from 'jszip';
-import micromatch from 'micromatch';
+// picomatch/posix does not import the Node `path` module, which Vite 8 refuses in browser code
+import picomatch from 'picomatch/posix';
 
 import { generateId } from '../lib/misc';
 import { Attachment } from '../lib/types/attachments';
@@ -34,7 +35,7 @@ const DEFAULT_IGNORE_PATTERNS = [
 
 const isAllowedFile = (filename: string, ignorePatterns: string[] = []) => {
   // Check if file matches any ignore pattern
-  if (micromatch.isMatch(filename, [...DEFAULT_IGNORE_PATTERNS, ...ignorePatterns])) {
+  if (picomatch.isMatch(filename, [...DEFAULT_IGNORE_PATTERNS, ...ignorePatterns])) {
     return false;
   }
 

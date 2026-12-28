@@ -17,7 +17,6 @@ interface BaseOptions {
   stats?: boolean;
   minify?: boolean;
   sourcemap?: boolean;
-  bundler?: 'webpack' | 'vite';
   open?: boolean;
 }
 
@@ -166,8 +165,6 @@ const createBuildContext = async ({
 
   const features = strapiInstance.config.get('features', undefined);
 
-  const { bundler = 'vite', ...restOptions } = options;
-
   const scanRoots = await getScanRoots(
     { cwd, runtimeDir, plugins: pluginsWithFront, customisations },
     dev
@@ -178,7 +175,6 @@ const createBuildContext = async ({
     appDir,
     adminPath,
     basePath: adminPublicPath,
-    bundler,
     customisations,
     cwd,
     distDir,
@@ -187,7 +183,7 @@ const createBuildContext = async ({
     env,
     features,
     logger,
-    options: restOptions,
+    options,
     plugins: pluginsWithFront,
     runtimeDir,
     scanRoots,

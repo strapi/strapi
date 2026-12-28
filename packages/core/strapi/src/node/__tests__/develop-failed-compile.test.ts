@@ -33,7 +33,7 @@ jest.mock('chokidar', () => ({
 const mockBundleWatcher = { close: jest.fn() };
 
 jest.mock('../create-build-context', () => ({
-  createBuildContext: jest.fn().mockResolvedValue({ bundler: 'vite' }),
+  createBuildContext: jest.fn().mockResolvedValue({}),
 }));
 
 jest.mock('../staticFiles', () => ({

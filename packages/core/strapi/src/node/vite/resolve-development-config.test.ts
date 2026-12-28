@@ -10,6 +10,12 @@ jest.mock('browserslist-to-esbuild', () => ({
   default: jest.fn(() => ['chrome100']),
 }));
 
+// ESM-only, which Jest cannot load
+jest.mock('@vitejs/plugin-react', () => ({
+  __esModule: true,
+  default: jest.fn(() => ({ name: 'vite:react' })),
+}));
+
 jest.mock('@tailwindcss/vite', () => ({
   __esModule: true,
   default: jest.fn(() => ({ name: 'tailwindcss' })),
@@ -41,7 +47,6 @@ const buildContext = (overrides: Record<string, unknown> = {}): BuildContext =>
     runtimeDir: `${process.cwd()}/.strapi/client`,
     logger: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
     strapi: { internal_config: {}, server: { httpServer: http.createServer() } },
-    bundler: 'vite' as const,
     options: { minify: true, sourcemap: false },
     plugins: [],
     scanRoots: [],

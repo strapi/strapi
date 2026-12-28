@@ -51,9 +51,14 @@ const buildFilesPlugin = (ctx: BuildFilesContext): Plugin => {
         );
       }
 
-      asset.fileName = 'index.html';
-      outputBundle['index.html'] = asset;
+      // Rolldown (Vite 8) ignores assignments to the bundle object, so emit a new asset at the
+      // top level and drop the nested one
+      if (asset.type !== 'asset') {
+        throw new Error(`Expected ${htmlKey} to be an asset, got a ${asset.type}`);
+      }
+
       delete outputBundle[htmlKey];
+      this.emitFile({ type: 'asset', fileName: 'index.html', source: asset.source });
     },
   };
 };
