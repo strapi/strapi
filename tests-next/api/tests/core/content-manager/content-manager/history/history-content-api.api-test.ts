@@ -6,7 +6,7 @@ import {
   queryDb,
   runInServer,
   scaffoldContentType,
-  scaffoldDependency,
+  scaffoldGraphQL,
   scaffoldServerScript,
   seed,
   stopAllServers,
@@ -59,7 +59,7 @@ beforeAll(async () => {
     scaffold(app) {
       scaffoldContentType(app, noteModel);
       // The old test app had the GraphQL plugin
-      scaffoldDependency(app, '@strapi/plugin-graphql');
+      scaffoldGraphQL(app);
       scaffoldServerScript(app, path.join(__dirname, 'server/history.js'));
     },
   });

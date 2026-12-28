@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
   scaffoldComponent,
   scaffoldContentType,
-  scaffoldDependency,
+  scaffoldGraphQL,
   stopAllServers,
 } from '@strapi/tests-shared';
 import type { Data, UID } from '@strapi/types';
@@ -27,7 +27,7 @@ describe('GraphQL relation order (issue #26426)', () => {
       name: 'graphql-relation-order',
       env: { STRAPI_GRAPHQL_V4_COMPATIBILITY_MODE: 'true' },
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
         scaffoldContentType(app, {
           singularName: 'menuitem',
           pluralName: 'menuitems',

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { scaffoldDependency, stopAllServers } from '@strapi/tests-shared';
+import { scaffoldGraphQL, stopAllServers } from '@strapi/tests-shared';
 
 import { request, setupApp, type TestApp } from '../../helpers';
 
@@ -10,7 +10,7 @@ describe('Test Graphql Utils', () => {
     ctx = await setupApp({
       name: 'graphql-utils',
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
       },
       seed: {},
     });
@@ -22,6 +22,6 @@ describe('Test Graphql Utils', () => {
     const res = await request(ctx.server, '/graphql', { headers: { accept: 'text/html' } });
 
     expect(res.status).toBe(200);
-    expect(res.body).toContain('<title>Apollo Server</title>');
+    expect(res.body).toContain('GraphiQL');
   });
 });

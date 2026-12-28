@@ -1,6 +1,6 @@
 import type { Data } from '@strapi/types';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { scaffoldDependency, stopAllServers } from '@strapi/tests-shared';
+import { scaffoldGraphQL, stopAllServers } from '@strapi/tests-shared';
 
 import { createAdminClient, createClient, request, setupApp, SUPER_ADMIN } from '../../../helpers';
 import { asRq, fixture, type Rq } from '../utils/upload-files';
@@ -20,7 +20,7 @@ describe('Upload plugin GraphQL with v4CompatibilityMode disabled', () => {
     const { server, seeded } = await setupApp({
       name: 'upload-graphql-v5',
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
       },
       seed: {
         adminUsers: [SUPER_ADMIN],

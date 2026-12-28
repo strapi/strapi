@@ -5,7 +5,7 @@
  * Explicit meaningful sort must still win (no breaking change).
  */
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { scaffoldContentType, scaffoldDependency, stopAllServers } from '@strapi/tests-shared';
+import { scaffoldContentType, scaffoldGraphQL, stopAllServers } from '@strapi/tests-shared';
 import type { Data, UID } from '@strapi/types';
 
 import { createClient, setupApp, type Response, type TestApp } from '../../helpers';
@@ -32,7 +32,7 @@ describe('GraphQL collection relation order (issue #26577)', () => {
       name: 'graphql-collection-relation-order',
       env: { STRAPI_GRAPHQL_V4_COMPATIBILITY_MODE: 'true' },
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
         scaffoldContentType(app, {
           kind: 'collectionType',
           collectionName: 'articles',

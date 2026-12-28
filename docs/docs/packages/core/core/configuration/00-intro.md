@@ -74,15 +74,14 @@ module.exports = () => ({
   graphql: {
     enabled: true,
     config: {
+      provider: '@strapi/provider-graphql-yoga',
       endpoint: '/graphql',
 
       defaultLimit: 25,
       maxLimit: 100,
       depthLimit: 10,
 
-      apolloServer: {
-        tracing: true,
-      },
+      providerOptions: {},
     },
   },
 });

@@ -4,7 +4,7 @@ import {
   queryDb,
   scaffoldComponent,
   scaffoldContentType,
-  scaffoldDependency,
+  scaffoldGraphQL,
   stopAllServers,
 } from '@strapi/tests-shared';
 import type { Data, UID } from '@strapi/types';
@@ -83,7 +83,7 @@ describe('Test Graphql Relations with Draft and Publish enabled', () => {
       name: 'graphql-dp-relations',
       env: { STRAPI_GRAPHQL_V4_COMPATIBILITY_MODE: 'true' },
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
         scaffoldContentType(app, {
           singularName: 'article',
           pluralName: 'articles',

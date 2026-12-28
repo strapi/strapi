@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import {
   runInServer,
   scaffoldContentType,
-  scaffoldDependency,
+  scaffoldGraphQL,
   scaffoldServerScript,
   stopAllServers,
 } from '@strapi/tests-shared';
@@ -26,7 +26,7 @@ describe('GraphQL request disconnects on generated content types', () => {
     ctx = await setupApp({
       name: 'graphql-request-abort-content-types',
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
         scaffoldContentType(app, {
           singularName: 'article',
           pluralName: 'articles',
@@ -93,7 +93,7 @@ describe('GraphQL request disconnects on generated content types', () => {
     await run('waitFor', { name: 'rootResolved' });
     await afterRootResolved();
     controller.abort();
-    expect(await run('waitFor', { name: 'disconnected' })).toBe(false);
+    expect(await run('waitFor', { name: 'disconnected' })).toBe(true);
     await run('release', { name: 'releaseRoot' });
     await run('waitFor', { name: 'operationSettled' });
   };

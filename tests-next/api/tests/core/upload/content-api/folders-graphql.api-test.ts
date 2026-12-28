@@ -1,6 +1,6 @@
 import type { Data } from '@strapi/types';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { scaffoldDependency, stopAllServers, type Server } from '@strapi/tests-shared';
+import { scaffoldGraphQL, stopAllServers, type Server } from '@strapi/tests-shared';
 
 import { createAdminClient, createClient, setupApp, SUPER_ADMIN } from '../../../helpers';
 import { asRq, type Rq } from '../utils/upload-files';
@@ -89,7 +89,7 @@ describe('Upload GraphQL - read-only folder queries', () => {
     ({ server } = await setupApp({
       name: 'upload-folders-graphql',
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
       },
     }));
     rqAdmin = asRq(await createAdminClient(server, SUPER_ADMIN));

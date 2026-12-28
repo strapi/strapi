@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import {
   runInServer,
-  scaffoldDependency,
+  scaffoldGraphQL,
   scaffoldServerScript,
   stopAllServers,
 } from '@strapi/tests-shared';
@@ -42,7 +42,7 @@ describe('GraphQL request disconnects', () => {
     ctx = await setupApp({
       name: 'graphql-request-abort',
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
         scaffoldServerScript(app, path.join(__dirname, 'server/request-abort.js'));
       },
       seed: { apiTokens: [{ name: 'full', type: 'full-access' }] },
@@ -62,7 +62,7 @@ describe('GraphQL request disconnects', () => {
 
       await run('waitFor', { name: 'queryStarted' });
       disconnectedQuery.abort();
-      expect(await run('waitFor', { name: 'queryDisconnected' })).toBe(false);
+      expect(await run('waitFor', { name: 'queryDisconnected' })).toBe(true);
 
       const liveResponse = await requestGraphQL('{ live { value } }');
       expect(liveResponse).toEqual({
@@ -84,7 +84,7 @@ describe('GraphQL request disconnects', () => {
 
       await run('waitFor', { name: 'mutationStarted' });
       disconnectedMutation.abort();
-      expect(await run('waitFor', { name: 'mutationDisconnected' })).toBe(false);
+      expect(await run('waitFor', { name: 'mutationDisconnected' })).toBe(true);
 
       await run('release', { name: 'releaseMutation' });
       await run('waitFor', { name: 'operationSettled' });

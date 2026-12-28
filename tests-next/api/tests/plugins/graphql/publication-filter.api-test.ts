@@ -3,7 +3,7 @@ import {
   documents,
   queryDb,
   scaffoldContentType,
-  scaffoldDependency,
+  scaffoldGraphQL,
   stopAllServers,
 } from '@strapi/tests-shared';
 import type { Data, UID } from '@strapi/types';
@@ -49,7 +49,7 @@ describe('Test GraphQL publicationFilter', () => {
     ctx = await setupApp({
       name: 'graphql-publication-filter',
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
         scaffoldContentType(app, {
           singularName: 'article',
           pluralName: 'articles',

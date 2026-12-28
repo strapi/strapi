@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
   scaffoldComponent,
   scaffoldContentType,
-  scaffoldDependency,
+  scaffoldGraphQL,
   stopAllServers,
 } from '@strapi/tests-shared';
 import type { Data, UID } from '@strapi/types';
@@ -33,7 +33,7 @@ describe('Test Graphql Relations API End to End', () => {
       name: 'graphql-relations',
       env: { STRAPI_GRAPHQL_V4_COMPATIBILITY_MODE: 'true' },
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
         scaffoldComponent(app, {
           uid: 'default.rgb-color',
           displayName: 'rgbColor',
@@ -135,7 +135,10 @@ describe('Test Graphql Relations API End to End', () => {
 
     const client = createClient(ctx.server, { token: ctx.seeded.apiTokens[0].accessKey });
     graphqlQuery = async (body) => {
-      const res = await client.post('/graphql', { body });
+      const res = await client.post('/graphql', {
+        body,
+        headers: { accept: 'application/graphql-response+json' },
+      });
       return { statusCode: res.status, body: res.body };
     };
   });

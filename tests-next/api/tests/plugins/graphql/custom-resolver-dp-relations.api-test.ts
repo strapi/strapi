@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
   scaffoldContentType,
-  scaffoldDependency,
+  scaffoldGraphQL,
   scaffoldServerScript,
   stopAllServers,
 } from '@strapi/tests-shared';
@@ -28,7 +28,7 @@ describe('Test Graphql custom resolvers returning Document Service results', () 
     ctx = await setupApp({
       name: 'graphql-custom-resolver-dp-relations',
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
         scaffoldContentType(app, {
           singularName: 'author',
           pluralName: 'authors',

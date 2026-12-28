@@ -6,7 +6,7 @@ import {
   documents,
   runInServer,
   scaffoldContentType,
-  scaffoldDependency,
+  scaffoldGraphQL,
   scaffoldServerScript,
   stopAllServers,
   type ContentTypeDefinition,
@@ -77,7 +77,7 @@ describe('Filtering with object operands on scalar and JSON attributes', () => {
     ctx = await setupApp({
       name: 'filtering-object-operand',
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
         scaffoldServerScript(app, path.join(__dirname, 'server/filtering-object-operand.js'));
         scaffoldContentType(app, categoryModel);
         scaffoldContentType(app, noteModel);

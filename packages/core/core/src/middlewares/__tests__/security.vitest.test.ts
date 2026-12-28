@@ -241,19 +241,17 @@ describe('Security middleware', () => {
       });
     });
 
-    it('falls back to unquoted Apollo Sandbox CDN origins when provider is absent', async () => {
+    it('does not inject hardcoded Apollo Sandbox CDN origins when provider is absent', async () => {
       const agent = createAgent(createGraphqlPlugin({}));
 
       await agent.get('/graphql').expect((res) => {
         const csp = parseCspHeader(res.header['content-security-policy']);
-        expect(csp['img-src']).toContain(
+        expect(csp['img-src']).not.toContain(
           'https://apollo-server-landing-page.cdn.apollographql.com'
         );
         expect(csp['img-src']).not.toContain("'apollo-server-landing-page.cdn.apollographql.com'");
-        expect(csp['manifest-src']).toContain(
-          'https://apollo-server-landing-page.cdn.apollographql.com'
-        );
-        expect(csp['frame-src']).toContain('https://sandbox.embed.apollographql.com');
+        expect(csp['manifest-src']).toEqual([]);
+        expect(csp['frame-src']).toEqual([]);
       });
     });
   });

@@ -1,9 +1,20 @@
 import { snakeCase, pick } from 'lodash';
 import { errors } from '@strapi/utils';
-import { unwrapResolverError } from '@apollo/server/errors';
 import { GraphQLError, type GraphQLFormattedError } from 'graphql';
 
 const { HttpError, ForbiddenError, UnauthorizedError, ApplicationError, ValidationError } = errors;
+
+const unwrapResolverError = (error: unknown): unknown => {
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'originalError' in error &&
+    (error as { originalError?: unknown }).originalError !== undefined
+  ) {
+    return (error as { originalError: unknown }).originalError;
+  }
+  return error;
+};
 
 const formatToCode = (name: string) => `STRAPI_${snakeCase(name).toUpperCase()}`;
 const formatErrorToExtension = (error: any) => ({
@@ -29,14 +40,14 @@ function createFormattedError(
 }
 
 /**
- * The handler for Apollo Server v4's formatError config option
+ * The handler for GraphQL provider formatError callbacks.
  *
- * Intercepts specific Strapi error types to send custom error response codes in the GraphQL response
+ * Intercepts specific Strapi error types to send custom error response codes in the GraphQL response.
  */
 export function formatGraphqlError(formattedError: GraphQLFormattedError, error: unknown) {
   const originalError = unwrapResolverError(error);
 
-  // Nothing to inspect, so keep Apollo's own formatted error. This must not be an emptiness check:
+  // Nothing to inspect, so keep the provider's own formatted error. This must not be an emptiness check:
   // an Error only has non-enumerable fields (message, stack), so lodash isEmpty reports it as
   // empty and a bare Error from a resolver would reach the client with its message
   if (originalError === null || originalError === undefined) {

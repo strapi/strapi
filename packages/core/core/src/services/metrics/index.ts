@@ -17,6 +17,7 @@ const LIMITED_EVENTS = [
   'didDisableResponsiveDimensions',
   'didEnableResponsiveDimensions',
   'didInitializePluginUpload',
+  'didInitializePluginGraphQL',
   ...Object.values(MCP_LIMITED_TELEMETRY_EVENTS),
 ];
 

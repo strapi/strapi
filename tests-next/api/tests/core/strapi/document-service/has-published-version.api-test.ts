@@ -1,11 +1,6 @@
 // The Document Service is what this file tests: it calls it through `documents()`, in the server.
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import {
-  documents,
-  scaffoldDependency,
-  scaffoldPlugin,
-  stopAllServers,
-} from '@strapi/tests-shared';
+import { documents, scaffoldGraphQL, stopAllServers } from '@strapi/tests-shared';
 import type { Data } from '@strapi/types';
 
 import { createClient, createContentAPIClient } from '../../../helpers';
@@ -36,8 +31,7 @@ beforeAll(async () => {
     name: 'document-service-has-published-version',
     resources,
     scaffold(app) {
-      scaffoldDependency(app, '@strapi/plugin-graphql');
-      scaffoldPlugin(app, 'graphql', { config: { v4CompatibilityMode: true } });
+      scaffoldGraphQL(app, { config: { v4CompatibilityMode: true } });
     },
   });
   rqContent = asRq(createContentAPIClient(ctx.server, { token: ctx.token }));

@@ -6,7 +6,7 @@ import {
   queryDb,
   runInServer,
   scaffoldComponent,
-  scaffoldDependency,
+  scaffoldGraphQL,
   scaffoldPlugin,
   scaffoldServerScript,
   stopAllServers,
@@ -47,12 +47,12 @@ describe('Simple Test GraphQL Users API End to End', () => {
     ctx = await setupApp({
       name: 'up-users-graphql',
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app, {
+          provider: 'apollo',
+          config: { providerOptions: { allowBatchedHttpRequests: true } },
+        });
         scaffoldPlugin(app, 'users-permissions', {
           config: { ratelimit: { interval: { min: 5 }, max: 1 } },
-        });
-        scaffoldPlugin(app, 'graphql', {
-          config: { apolloServer: { allowBatchedHttpRequests: true } },
         });
         scaffoldServerScript(app, path.join(__dirname, 'server/users-graphql.js'));
       },
@@ -528,7 +528,7 @@ describe('Advanced Test GraphQL Users API End to End', () => {
     ctx = await setupApp({
       name: 'up-users-graphql-advanced',
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
         scaffoldComponent(app, { uid: 'default.somecomponent', ...component });
       },
       env: V4_COMPATIBILITY_ENV,

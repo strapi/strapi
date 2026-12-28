@@ -1,10 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import {
-  scaffoldContentType,
-  scaffoldDependency,
-  scaffoldPlugin,
-  stopAllServers,
-} from '@strapi/tests-shared';
+import { scaffoldContentType, scaffoldGraphQL, stopAllServers } from '@strapi/tests-shared';
 import type { UID } from '@strapi/types';
 
 import {
@@ -63,8 +58,7 @@ describe('GraphQL pagination defaults', () => {
     ctx = await setupApp({
       name,
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
-        scaffoldPlugin(app, 'graphql', { config: { defaultLimit, maxLimit } });
+        scaffoldGraphQL(app, { config: { defaultLimit, maxLimit } });
         scaffoldContentType(app, {
           singularName: 'pagination-article',
           pluralName: 'pagination-articles',

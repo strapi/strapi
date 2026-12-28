@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { scaffoldDependency, stopAllServers } from '@strapi/tests-shared';
+import { scaffoldGraphQL, stopAllServers } from '@strapi/tests-shared';
 
 import {
   createAdminClient,
@@ -18,7 +18,7 @@ describe('Test Graphql user service', () => {
     ctx = await setupApp({
       name: 'up-graphql',
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
       },
       // The queries read `data { id attributes { … } }`
       env: { STRAPI_GRAPHQL_V4_COMPATIBILITY_MODE: 'true' },

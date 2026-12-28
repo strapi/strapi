@@ -6,7 +6,7 @@ import type { Data } from '@strapi/types';
 import {
   queryDb,
   runInServer,
-  scaffoldDependency,
+  scaffoldGraphQL,
   scaffoldServerScript,
   stopAllServers,
 } from '@strapi/tests-shared';
@@ -84,7 +84,7 @@ describe('Email confirmation API', () => {
     ctx = await setupApp({
       name: 'up-email-confirmation',
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
         scaffoldServerScript(app, path.join(__dirname, 'server/email-confirmation.js'));
       },
     });

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
   documents,
   scaffoldContentType,
-  scaffoldDependency,
+  scaffoldGraphQL,
   stopAllServers,
   type ContentTypeDefinition,
 } from '@strapi/tests-shared';
@@ -63,7 +63,7 @@ describe('Filtering with $not on relations', () => {
     ctx = await setupApp({
       name: 'filtering-relation-not',
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
         [
           namedModel('rn-category', 'rn-categories'),
           namedModel('rn-author', 'rn-authors'),

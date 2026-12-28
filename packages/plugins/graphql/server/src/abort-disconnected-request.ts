@@ -13,9 +13,14 @@ const isObjectType = (type: GraphQLNamedType): type is GraphQLObjectType =>
   Object.prototype.toString.call(type) === '[object GraphQLObjectType]';
 
 const isClientDisconnected = (contextValue: unknown): boolean => {
-  const res = (contextValue as { koaContext?: { res?: ResponseState } } | undefined)?.koaContext
-    ?.res;
+  const ctx = contextValue as
+    { signal?: AbortSignal; koaContext?: { res?: ResponseState } } | undefined;
 
+  if (ctx?.signal) {
+    return ctx.signal.aborted;
+  }
+
+  const res = ctx?.koaContext?.res;
   return Boolean(res?.destroyed && !res.writableEnded);
 };
 
