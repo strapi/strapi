@@ -1,6 +1,6 @@
 import fs from 'fs';
 import { pick } from 'lodash';
-import { emitAudit, file as fileUtils } from '@strapi/utils';
+import { emitAudit, errors, file as fileUtils } from '@strapi/utils';
 import { GetProjectSettings, UpdateProjectSettings } from '../../../shared/contracts/admin';
 import { AUDITED_EVENTS, getProjectSettingsChanges } from '../audit-logs/project-settings';
 
@@ -26,8 +26,34 @@ type FormattedFiles = Partial<
   Record<keyof UpdateProjectSettings.Request['files'], Partial<UploadFile>>
 >;
 
+const validateFilesType = async (files: UpdateProjectSettings.Request['files']) => {
+  for (const inputName of PROJECT_SETTINGS_FILE_INPUTS) {
+    const file = files[inputName];
+
+    if (!file) {
+      continue;
+    }
+
+    // Apply the same upload security configuration as the media library
+    const { errors: validationErrors } = await strapi
+      .plugin('upload')
+      .service('upload')
+      .validateFiles(file);
+
+    if (validationErrors.length > 0) {
+      const { message } = validationErrors[0].error;
+
+      throw new errors.ValidationError(message, {
+        errors: [{ path: [inputName], message, name: 'ValidationError', value: undefined }],
+      });
+    }
+  }
+};
+
 const parseFilesData = async (files: UpdateProjectSettings.Request['files']) => {
   const formatedFilesData: FormattedFiles = {};
+
+  await validateFilesType(files);
 
   await Promise.all(
     PROJECT_SETTINGS_FILE_INPUTS.map(async (inputName) => {

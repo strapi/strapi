@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 
 import type { Database } from '..';
+import { createTableIfMissing } from '../utils/create-table-if-missing';
 import type { Schema } from './types';
 
 const TABLE_NAME = 'strapi_database_schema';
@@ -8,14 +9,13 @@ const TABLE_NAME = 'strapi_database_schema';
 export default (db: Database) => {
   const hasSchemaTable = () => db.getSchemaConnection().hasTable(TABLE_NAME);
 
-  const createSchemaTable = () => {
-    return db.getSchemaConnection().createTable(TABLE_NAME, (t) => {
+  const createSchemaTable = () =>
+    createTableIfMissing(db, TABLE_NAME, (t) => {
       t.increments('id');
       t.json('schema');
       t.datetime('time', { useTz: false });
       t.string('hash');
     });
-  };
 
   const checkTableExists = async () => {
     if (!(await hasSchemaTable())) {

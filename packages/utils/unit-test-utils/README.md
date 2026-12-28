@@ -1,7 +1,7 @@
 # unit-test-utils
 
 Shared helpers for **package unit tests** in the Strapi monorepo (the Jest and Vitest tests in
-`packages/**/__tests__`). Suites under `/tests` and `/tests-next` have their own helpers.
+`packages/**/__tests__`). The suites under `/tests` have their own helpers.
 
 > [!IMPORTANT]
 > This is a private package and is not intended to be used outside of the Strapi monorepo.

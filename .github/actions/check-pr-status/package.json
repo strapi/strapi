@@ -1,6 +1,6 @@
 {
   "name": "check-pr-status",
-  "version": "5.67.0",
+  "version": "5.68.0",
   "private": true,
   "license": "MIT",
   "main": "dist/index.js",
@@ -12,8 +12,8 @@
     "test:unit:watch": "run -T jest --watch"
   },
   "dependencies": {
-    "@actions/core": "1.11.1",
-    "@actions/github": "6.0.0"
+    "@actions/core": "2.0.3",
+    "@actions/github": "8.0.1"
   },
   "devDependencies": {
     "@types/jest": "29.5.2",

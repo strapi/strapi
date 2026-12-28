@@ -113,9 +113,10 @@ export const singleCreateOrUpdate = async (
     let doc: any;
 
     if (documentId === undefined) {
+      // Build the params explicitly, like the REST controller: never spread a sanitized query
+      // into write params.
       doc = await documentManager.create(typedUid, {
         data: sanitizedData,
-        ...sanitizedQuery,
         locale: resolvedLocale,
       });
     } else {

@@ -28,6 +28,7 @@ const admin: Plugin.Config.AdminInput = {
     app.createHook(HOOKS.INJECT_RELEASE_GROUP_BY_OPTIONS);
     app.createHook(HOOKS.GROUP_RELEASES_IN_SELECT);
     app.createHook(HOOKS.INJECT_COLUMN_IN_RELEASES_TABLE);
+    app.createHook(HOOKS.INJECT_COLUMN_IN_RELEASE_DETAILS_TABLE);
     app.createHook(HOOKS.INJECT_IN_RELEASES_FILTERS);
 
     if (window.strapi.features.isEnabled('cms-content-releases')) {
@@ -173,6 +174,7 @@ export type {
 } from './pages/ReleasesPage';
 
 export type {
+  InjectReleaseDetailsColumnsArgs as unstable_InjectReleaseDetailsColumnsArgs,
   InjectReleaseGroupByOptionsArgs as unstable_InjectReleaseGroupByOptionsArgs,
   ReleaseGroupByOption as unstable_ReleaseGroupByOption,
   ReleaseGroupHeaderProps as unstable_ReleaseGroupHeaderProps,

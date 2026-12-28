@@ -389,4 +389,54 @@ describe('Webpack admin configuration', () => {
       fs.rmSync(directory, { recursive: true, force: true });
     }
   }, 30000);
+
+  // Strapi uses webpack-hot-middleware (not webpack-dev-server). ReactRefreshWebpackPlugin
+  // must compile without trying to resolve webpack-dev-server/client/socket.
+  it('compiles the development ReactRefreshWebpackPlugin without requiring webpack-dev-server', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'strapi-webpack-dev-refresh-'));
+    fs.writeFileSync(path.join(directory, 'index.js'), 'export const value = 1;\n');
+
+    try {
+      const config = await resolveDevelopmentConfig(createContext({}));
+      const hmrPlugins = (config.plugins ?? []).filter(
+        (plugin) =>
+          plugin?.constructor.name === 'HotModuleReplacementPlugin' ||
+          plugin?.constructor.name === 'ReactRefreshPlugin'
+      );
+
+      expect(hmrPlugins.map((plugin) => plugin?.constructor.name)).toEqual(
+        expect.arrayContaining(['HotModuleReplacementPlugin', 'ReactRefreshPlugin'])
+      );
+
+      const stats = await new Promise<Stats | undefined>((resolve, reject) => {
+        const compiler = webpack(
+          {
+            mode: 'development',
+            target: 'web',
+            context: directory,
+            entry: './index.js',
+            output: { path: path.join(directory, 'dist'), filename: 'main.js' },
+            plugins: hmrPlugins,
+          },
+          (error, result) => {
+            // webpack returns no compiler when the configuration is invalid
+            if (!compiler) {
+              reject(error ?? new Error('webpack did not create a compiler'));
+              return;
+            }
+
+            compiler.close((closeError) => {
+              const failure = error ?? closeError;
+              return failure ? reject(failure) : resolve(result);
+            });
+          }
+        );
+      });
+
+      expect(stats?.compilation.errors.map((error) => error.message)).toEqual([]);
+      expect(stats?.hasErrors()).toBe(false);
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  }, 30000);
 });

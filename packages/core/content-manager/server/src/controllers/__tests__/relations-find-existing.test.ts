@@ -26,12 +26,37 @@ const tagModel = {
 
 const PERMITTED_FIELDS = ['name', 'publishedAt', 'updatedAt', 'documentId'];
 
+type Entry = { id?: unknown; [key: string]: unknown };
+
+/**
+ * Read rules of a role without conditions: every entry has the fields of the rules.
+ */
+const unconditionalReadRules = () => ({
+  cannotRead: () => false,
+  requiresEntity: async () => false,
+  sanitizeFields: async (entry: Entry) => entry,
+});
+
+/**
+ * Read rules of a role that reads the name of the tags it created only.
+ */
+const creatorReadRules = () => ({
+  cannotRead: () => false,
+  requiresEntity: async () => true,
+  getConditionsQuery: async () => ({ select: ['id'], populate: { createdBy: true } }),
+  canRead: (conditionsEntity: Entry) =>
+    (conditionsEntity.createdBy as { id: number } | undefined)?.id === 42,
+  sanitizeFields: async (entry: Entry) => entry,
+});
+
 const setupStrapi = ({
   permissionQuery,
   dbQuery,
+  readRules = unconditionalReadRules(),
 }: {
   permissionQuery: Record<string, unknown>;
   dbQuery: Record<string, jest.Mock>;
+  readRules?: Record<string, unknown>;
 }) => {
   global.strapi = {
     getModel: jest.fn((uid: string) => {
@@ -54,6 +79,8 @@ const setupStrapi = ({
               can: { read: jest.fn().mockReturnValue(true) },
               cannot: { read: jest.fn().mockReturnValue(false) },
               sanitizedQuery: { read: jest.fn().mockResolvedValue(permissionQuery) },
+              sanitizeQuery: jest.fn().mockResolvedValue(permissionQuery),
+              readRules,
             }),
           },
           'populate-builder': () => ({
@@ -198,53 +225,45 @@ describe('findExisting', () => {
   });
 
   describe('when the read permission on the target has row-level conditions', () => {
-    it('loads the ids, then only the relations the user can read, and returns their union', async () => {
+    it('loads the page once, then only keeps the fields of the relations the user can read', async () => {
       const dbQuery = {
         findOne: jest.fn().mockResolvedValue({ id: 10 }),
-        loadPages: jest
-          .fn()
-          // 1. every relation of the page, ids only
-          .mockResolvedValueOnce({
-            results: [
-              { id: 1, documentId: 'tag-1' },
-              { id: 2, documentId: 'tag-2' },
-            ],
-            pagination: { page: 1, pageSize: 5, pageCount: 1, total: 2 },
-          })
-          // 2. the ones matching the permission conditions, with the main field
-          .mockResolvedValueOnce({
-            results: [{ id: 1, documentId: 'tag-1', name: 'Tag 1' }],
-            pagination: { page: 1, pageSize: 5, pageCount: 1, total: 1 },
-          }),
+        loadPages: jest.fn().mockResolvedValue({
+          results: [
+            { id: 1, documentId: 'tag-1', name: 'Tag 1' },
+            { id: 2, documentId: 'tag-2', name: 'Tag 2' },
+          ],
+          pagination: { page: 1, pageSize: 5, pageCount: 1, total: 2 },
+        }),
         load: jest.fn(),
+        // The attributes the read conditions use
+        findMany: jest.fn().mockResolvedValue([
+          { id: 1, createdBy: { id: 42 } },
+          { id: 2, createdBy: { id: 7 } },
+        ]),
       };
-      const conditions = { $or: [{ createdBy: { id: 42 } }] };
-      setupStrapi({ permissionQuery: { fields: PERMITTED_FIELDS, filters: conditions }, dbQuery });
+      setupStrapi({
+        permissionQuery: { fields: PERMITTED_FIELDS },
+        dbQuery,
+        readRules: creatorReadRules(),
+      });
 
       const ctx = createCtx('tags');
       await relations.findExisting(ctx);
 
-      expect(dbQuery.loadPages).toHaveBeenCalledTimes(2);
-      expect(dbQuery.loadPages).toHaveBeenNthCalledWith(
-        1,
+      expect(dbQuery.loadPages).toHaveBeenCalledTimes(1);
+      expect(dbQuery.loadPages).toHaveBeenCalledWith(
         { id: 10 },
         'tags',
         expect.objectContaining({
-          select: ['id', 'documentId', 'locale', 'publishedAt', 'updatedAt'],
+          select: ['id', 'documentId', 'locale', 'publishedAt', 'updatedAt', 'name'],
           page: 1,
           pageSize: 5,
         })
       );
-      expect(dbQuery.loadPages).toHaveBeenNthCalledWith(
-        2,
-        { id: 10 },
-        'tags',
-        expect.objectContaining({
-          select: PERMITTED_FIELDS,
-          where: { ...conditions, $and: [{ id: { $in: [1, 2] } }] },
-          page: 1,
-          pageSize: 2,
-        })
+      expect(dbQuery.findMany).toHaveBeenCalledTimes(1);
+      expect(dbQuery.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: { $in: [1, 2] } } })
       );
       expect(ctx.body).toEqual({
         pagination: { page: 1, pageSize: 5, pageCount: 1, total: 2 },
@@ -255,54 +274,20 @@ describe('findExisting', () => {
       });
     });
 
-    it('loads the main field of every id of a page larger than 10, whatever the page', async () => {
-      const pageIds = Array.from({ length: 20 }, (_, index) => 40 - index);
-      const dbQuery = {
-        findOne: jest.fn().mockResolvedValue({ id: 10 }),
-        loadPages: jest
-          .fn()
-          .mockResolvedValueOnce({
-            results: pageIds.map((id) => ({ id, documentId: `tag-${id}` })),
-            pagination: { page: 2, pageSize: 20, pageCount: 2, total: 40 },
-          })
-          .mockResolvedValueOnce({ results: [], pagination: {} }),
-        load: jest.fn(),
-      };
-      const conditions = { $or: [{ createdBy: { id: 42 } }] };
-      setupStrapi({ permissionQuery: { fields: PERMITTED_FIELDS, filters: conditions }, dbQuery });
-
-      const ctx = createContext(
-        {
-          params: { model: SHOP_UID, targetField: 'tags', id: 'shop-document-id' },
-          query: { page: '2', pageSize: '20' },
-        },
-        { state: { userAbility: {} } }
-      );
-      await relations.findExisting(ctx);
-
-      // The ids already restrict the second load to the page, so it reads them as one first page
-      expect(dbQuery.loadPages).toHaveBeenNthCalledWith(
-        2,
-        { id: 10 },
-        'tags',
-        expect.objectContaining({
-          where: { ...conditions, $and: [{ id: { $in: pageIds } }] },
-          page: 1,
-          pageSize: 20,
-        })
-      );
-    });
-
-    it('does not run the second load when the page has no ids', async () => {
+    it('returns a page without relations as is', async () => {
       const pagination = { page: 3, pageSize: 5, pageCount: 2, total: 7 };
       const dbQuery = {
         findOne: jest.fn().mockResolvedValue({ id: 10 }),
         // A page past the last one
         loadPages: jest.fn().mockResolvedValue({ results: [], pagination }),
         load: jest.fn(),
+        findMany: jest.fn(),
       };
-      const conditions = { $or: [{ createdBy: { id: 42 } }] };
-      setupStrapi({ permissionQuery: { fields: PERMITTED_FIELDS, filters: conditions }, dbQuery });
+      setupStrapi({
+        permissionQuery: { fields: PERMITTED_FIELDS },
+        dbQuery,
+        readRules: creatorReadRules(),
+      });
 
       const ctx = createContext(
         {
@@ -314,17 +299,22 @@ describe('findExisting', () => {
       await relations.findExisting(ctx);
 
       expect(dbQuery.loadPages).toHaveBeenCalledTimes(1);
+      expect(dbQuery.findMany).not.toHaveBeenCalled();
       expect(ctx.body).toEqual({ pagination, results: [] });
     });
 
-    it('does not run the second load when a to-one relation is empty', async () => {
+    it('returns an empty to-one relation as an empty page', async () => {
       const dbQuery = {
         findOne: jest.fn().mockResolvedValue({ id: 10 }),
         loadPages: jest.fn(),
         load: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn(),
       };
-      const conditions = { $or: [{ createdBy: { id: 42 } }] };
-      setupStrapi({ permissionQuery: { fields: PERMITTED_FIELDS, filters: conditions }, dbQuery });
+      setupStrapi({
+        permissionQuery: { fields: PERMITTED_FIELDS },
+        dbQuery,
+        readRules: creatorReadRules(),
+      });
 
       const ctx = createCtx('mainTag');
       await relations.findExisting(ctx);

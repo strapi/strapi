@@ -337,10 +337,10 @@ Tours integrate with the backend through:
 
 ## E2E Testing
 
-Tours are tested in the ui suite (`tests-next/ui`):
+Tours are tested in the ui suite (`tests/ui`):
 
-- `tests-next/ui/tests/admin/guided-tour.ui-test.ts` checks the overview, then runs each tour in a row (CE only).
-- `tests-next/ui/tests/content-type-builder/guided-tour.ui-test.ts` checks the Content-Type Builder tour when AI is on (EE).
+- `tests/ui/tests/admin/guided-tour.ui-test.ts` checks the overview, then runs each tour in a row (CE only).
+- `tests/ui/tests/content-type-builder/guided-tour.ui-test.ts` checks the Content-Type Builder tour when AI is on (EE).
 
 ## API Reference
 
