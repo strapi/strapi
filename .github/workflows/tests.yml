@@ -6,6 +6,7 @@ on:
       - main
       - develop
       - v4
+      - v6/develop
   pull_request:
 
 concurrency:
