@@ -12,7 +12,7 @@ Target branch: `develop` (not `main`). All PRs go to `develop`.
 packages/core/       # Framework: strapi, admin, database, content-manager, types, utils…
 packages/plugins/    # Official plugins: users-permissions, i18n, graphql, documentation…
 packages/providers/  # Email + upload provider implementations
-packages/utils/      # Shared tooling: logger, eslint-config, tsconfig, vitest-config
+packages/utils/      # Shared tooling: logger, eslint-config-custom, oxlint-config, tsconfig, vitest-config
 packages/cli/        # CLI tools: create-strapi-app, cloud-cli
 examples/            # Dev sandboxes only — not published, not for production fixes
 docs/                # Contributor docs site (contributor.strapi.io); package docs mirror packages/ under docs/docs/packages/
@@ -216,7 +216,7 @@ Valid types: `feat` `fix` `chore` `ci` `docs` `enhancement` `test` `revert` `sec
 
 ```bash
 feat(content-manager): add bulk delete action
-fix(database): preserve relation order during publish
+fix(database): relation order is lost during publish
 chore(admin): migrate data-fetching to react-query
 ```
 
