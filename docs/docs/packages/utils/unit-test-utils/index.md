@@ -10,7 +10,7 @@ review_notes:
 
 ## Purpose
 
-Holds the helpers that package unit tests (`packages/**/__tests__`) share, so they do not import from the repository's legacy `/tests` folder, which only holds the migration suite and will be removed after the move to `tests-next`. Internal tooling only; not published.
+Holds the helpers that package unit tests (`packages/**/__tests__`) share. The suites under `/tests` have their own helpers. Internal tooling only; not published.
 
 ## Key concepts
 

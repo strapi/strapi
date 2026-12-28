@@ -25,21 +25,21 @@ frontend:
   - 'jest-preset.front.js'
   - 'fileTransformer.js'
 # Unit tests of the test tooling that the root vitest config runs in `unit_back_vitest`:
-# tests-next/shared.
+# tests/shared.
 test_helpers:
-  - 'tests-next/shared/**'
-# New test suites (Test Infrastructure Overhaul): linted (ESLint in `lint` and OxLint in
-# `lint_oxlint`, which have no filter), type checked, and run by the `tests_next_*` jobs. Those
-# jobs run on this filter and on `backend`, `frontend` and `global`.
-tests_next:
-  - 'tests-next/**'
-# Umzug migration sources + v4→v5 integration harness (fixture app at examples/complex; runner at tests-next/migration/)
-# Fixture paths may move under tests-next/migration/ later; keep both globs in sync until then (see tests-next/migration/README.md).
+  - 'tests/shared/**'
+# Test suites: linted (ESLint in `lint` and OxLint in `lint_oxlint`, which have no filter), type
+# checked, and run by the `tests_ui`, `tests_api` and `tests_cli` jobs. Those jobs run on this
+# filter and on `backend`, `frontend` and `global`.
+tests:
+  - 'tests/**'
+# Umzug migration sources + v4→v5 integration harness (fixture app at examples/complex; runner at tests/migration/)
+# Fixture paths may move under tests/migration/ later; keep both globs in sync until then (see tests/migration/README.md).
 # packages/core/database is included because the upgrade runs that code, and this job is the MariaDB leg.
 migrations:
   - 'packages/**/migrations/**'
   - 'packages/core/database/**'
-  - 'tests-next/migration/**'
+  - 'tests/migration/**'
   - 'examples/complex/docker-compose.dev.yml'
   - 'examples/complex/scripts/**'
   - 'examples/complex/config/**'

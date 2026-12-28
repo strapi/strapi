@@ -47,3 +47,10 @@ export {
   AI_METADATA_SUPPORTED_IMAGE_TYPES,
   ASSET_USAGE_FUTURE_FLAG,
 };
+
+/**
+ * The largest selection `POST /upload/files/usage-count` accepts. Each folder costs a few queries,
+ * run one after the other, so the limit is lower for folders than for files.
+ */
+export const USAGE_COUNT_MAX_FILES = 5000;
+export const USAGE_COUNT_MAX_FOLDERS = 500;

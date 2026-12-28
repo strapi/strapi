@@ -1,6 +1,6 @@
 'use strict';
 
-jest.mock('@actions/github');
+jest.mock('@actions/github', () => ({ context: {} }));
 jest.mock('@actions/core');
 
 const github = require('@actions/github');

@@ -1,4 +1,5 @@
 import semver from 'semver';
+import { normalizeXRanges } from '@strapi/utils';
 
 import { isLiteralSemVer, semVerFactory } from '../version';
 import * as constants from './constants';
@@ -62,6 +63,14 @@ export const findUnpinnedStrapiDependencies = (
   return unpinned;
 };
 
+const tryMinVersion = (range: string) => {
+  try {
+    return semver.minVersion(range);
+  } catch {
+    return null;
+  }
+};
+
 export const getStrapiPinTargetVersion = (project: AppProject): Version.SemVer => {
   const declared = project.packageJSON.dependencies?.[constants.STRAPI_DEPENDENCY_NAME];
 
@@ -75,7 +84,7 @@ export const getStrapiPinTargetVersion = (project: AppProject): Version.SemVer =
     return semVerFactory(declared);
   }
 
-  const minVersion = semver.minVersion(declared);
+  const minVersion = tryMinVersion(declared) ?? tryMinVersion(normalizeXRanges(declared));
 
   if (minVersion) {
     return semVerFactory(minVersion.version);

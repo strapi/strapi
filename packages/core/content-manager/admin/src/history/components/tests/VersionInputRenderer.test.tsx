@@ -10,19 +10,85 @@
  *   - admin-user relation sanitized server-side to a plain user object
  *   - a relation attribute removed from the schema, whose stored historical
  *     value is the raw payload (server's populate skipped it)
+ *
+ * Also covers #27137 — custom fields that read `value`/`onChange` from props
+ * (not `useField`) must receive the form field bag, matching Edit View.
  */
 import * as React from 'react';
 
 import { Form } from '@strapi/admin/strapi-admin';
 import { render as renderRTL, screen } from '@tests/utils';
 
+import { type HistoryContextValue, HistoryProvider } from '../../pages/History';
 import {
   CustomRelationInput,
   getLabelAction,
   resolveComponentRenderResources,
+  VersionInputRenderer,
 } from '../VersionInputRenderer';
 
 import type { RelationsFieldProps } from '../../../pages/EditView/components/FormInputs/Relations/Relations';
+import type { UID } from '@strapi/types';
+
+jest.mock('../../../hooks/useDocument', () => ({
+  useDoc: () => ({ id: 'doc-1', components: {} }),
+  useDocument: () => ({ isLoading: false, components: {} }),
+}));
+
+jest.mock('../../../hooks/useDocumentLayout', () => ({
+  useDocLayout: () => ({
+    edit: { components: {} },
+  }),
+  useDocumentLayout: () => ({
+    edit: { components: {} },
+  }),
+}));
+
+/**
+ * The user can edit every field, so a field is only disabled when its form is. Without
+ * this, the default context denies every action and fields are always disabled.
+ */
+jest.mock('../../../features/DocumentRBAC', () => ({
+  ...jest.requireActual('../../../features/DocumentRBAC'),
+  useDocumentRBAC: (_consumerName: string, selector: (state: unknown) => unknown) =>
+    selector({
+      canCreateFields: [],
+      canReadFields: [],
+      canUpdateFields: [],
+      canUserAction: () => true,
+    }),
+}));
+
+/**
+ * Simulates a custom field that only reads `value`/`onChange` from props (TinyMCE / CKEditor
+ * style) — the contract restored for Edit View in #21163 and missing in History.
+ */
+jest.mock('../../../hooks/useLazyComponents', () => {
+  // Defined once, so that re-renders don't remount the input.
+  const lazyComponentStore = {
+    'plugin::test.prop-based': ({
+      name,
+      label,
+      value,
+      onChange,
+      disabled,
+    }: Pick<React.ComponentProps<'input'>, 'name' | 'value' | 'onChange' | 'disabled'> & {
+      label?: string;
+    }) => (
+      <input
+        aria-label={label}
+        name={name}
+        value={value ?? ''}
+        onChange={onChange}
+        disabled={disabled}
+      />
+    ),
+  };
+
+  return {
+    useLazyComponents: () => ({ isLazyLoading: false, lazyComponentStore, cleanup: jest.fn() }),
+  };
+});
 
 const baseAttribute = {
   type: 'relation' as const,
@@ -205,5 +271,80 @@ describe('resolveComponentRenderResources', () => {
 
   it('returns null when all three dicts are empty', () => {
     expect(resolveComponentRenderResources('default.kept', {}, {}, {})).toBeNull();
+  });
+});
+
+/**
+ * #27137 — History must pass `...useField(name)` into custom field Inputs so
+ * plugins that bind `value`/`onChange` from props (docs / Edit View contract)
+ * show the historical value instead of rendering empty.
+ */
+describe('VersionInputRenderer custom fields (#27137)', () => {
+  const HISTORY_VALUE = '<p>hello from history</p>';
+
+  const selectedVersion = {
+    id: '26',
+    contentType: 'api::article.article' as UID.ContentType,
+    relatedDocumentId: 'doc-1',
+    createdAt: '2022-01-01T00:00:00Z',
+    status: 'draft' as const,
+    schema: {},
+    componentsSchemas: {},
+    locale: null,
+    data: {
+      custom_body: HISTORY_VALUE,
+    },
+    meta: {
+      unknownAttributes: {
+        added: {},
+        removed: {},
+      },
+    },
+  };
+
+  const historyContext = {
+    selectedVersion,
+    configuration: { contentType: { metadatas: {} }, components: {} },
+  } as unknown as Partial<HistoryContextValue>;
+
+  const renderCustomField = ({ disabled }: { disabled: boolean }) =>
+    renderRTL(
+      // @ts-expect-error — partial HistoryContext is enough for this path
+      <HistoryProvider {...historyContext}>
+        <Form
+          method="PUT"
+          disabled={disabled}
+          initialValues={{ custom_body: HISTORY_VALUE }}
+          onSubmit={jest.fn()}
+        >
+          <VersionInputRenderer
+            visible
+            shouldIgnoreRBAC
+            name="custom_body"
+            label="Custom body"
+            type="string"
+            // @ts-expect-error — minimal attribute shape for a custom field
+            attribute={{ type: 'string', customField: 'plugin::test.prop-based' }}
+          />
+        </Form>
+      </HistoryProvider>
+    );
+
+  it('shows the historical value in a disabled custom field, like on the history page', async () => {
+    renderCustomField({ disabled: true });
+
+    const input = await screen.findByRole('textbox', { name: 'Custom body' });
+    expect(input).toHaveValue(HISTORY_VALUE);
+    expect(input).toBeDisabled();
+  });
+
+  it('passes an onChange bound to the form field', async () => {
+    // The form is enabled here only so that the input can be typed in.
+    const { user } = renderCustomField({ disabled: false });
+
+    const input = await screen.findByRole('textbox', { name: 'Custom body' });
+    await user.clear(input);
+    await user.type(input, 'edited');
+    expect(input).toHaveValue('edited');
   });
 });
