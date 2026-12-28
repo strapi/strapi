@@ -115,7 +115,8 @@
     "tmp@^0.2.3": "0.2.7",
     "tmp@~0.2.1": "0.2.7",
     "@types/node": "22.20.0",
-    "@types/react": "18.3.2"
+    "@types/react": "18.3.2",
+    "@graphql-tools/utils@^10.9.1 || ^11.0.0 || >=12.0.0 <12.0.2": "12.1.0"
   },
   "dependenciesMeta": {
     "better-sqlite3": {
