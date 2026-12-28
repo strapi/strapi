@@ -81,7 +81,7 @@
   "Settings.locales.row.displayName": "Anzeigename",
   "Settings.locales.row.id": "ID",
   "Settings.permissions.loading": "Berechtigungen werden geladen",
-  "Settings.permissions.read.denied.description": "Um das lesen zu können, wende dich bitte an die Administration deines Systems.",
+  "Settings.permissions.read.denied.description": "Wende dich bitte an die Administration deines Systems, um Lesezugriff zu erhalten.",
   "Settings.permissions.read.denied.title": "Du hast keine Berechtigung, auf diesen Inhalt zuzugreifen.",
   "actions.select-locale": "Sprache auswählen",
   "components.Select.locales.not-available": "Kein Inhalt verfügbar",

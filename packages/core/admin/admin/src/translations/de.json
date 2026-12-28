@@ -264,7 +264,7 @@
   "Settings.permissions.auditLogs.entry.delete": "Eintrag löschen{model, select, undefined {} other { ({model})}}",
   "Settings.permissions.auditLogs.entry.draft-discard": "Entwurf des Eintrags verwerfen",
   "Settings.permissions.auditLogs.entry.history.restore": "Version des Eintrags wiederherstellen",
-  "Settings.permissions.auditLogs.entry.publish": "Eintrag veröffentlichen {model, select, undefined {} other {({model})}}",
+  "Settings.permissions.auditLogs.entry.publish": "Eintrag veröffentlichen{model, select, undefined {} other { ({model})}}",
   "Settings.permissions.auditLogs.entry.unpublish": "Veröffentlichung des Eintrags zurücknehmen{model, select, undefined {} other { ({model})}}",
   "Settings.permissions.auditLogs.entry.update": "Eintrag aktualisieren{model, select, undefined {} other { ({model})}}",
   "Settings.permissions.auditLogs.filters.combobox.aria-label": "Option zum Filtern suchen und auswählen",
