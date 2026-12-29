@@ -10,11 +10,7 @@ import { StrapiAppContextValue, useStrapiApp } from '../features/StrapiApp';
  */
 const PluginsInitializer = ({ children }: { children: React.ReactNode }) => {
   const appPlugins = useStrapiApp('PluginsInitializer', (state) => state.plugins);
-  const [{ plugins }, dispatch] = React.useReducer<React.Reducer<State, Action>, State>(
-    reducer,
-    initialState,
-    () => init(appPlugins)
-  );
+  const [{ plugins }, dispatch] = React.useReducer(reducer, appPlugins, init);
   const setPlugin = React.useRef((pluginId: string) => {
     dispatch({ type: 'SET_PLUGIN_READY', pluginId });
   });
@@ -78,10 +74,6 @@ interface State {
   plugins: StrapiAppContextValue['plugins'];
 }
 
-const initialState: State = {
-  plugins: {},
-};
-
 type SetPluginReadyAction = {
   type: 'SET_PLUGIN_READY';
   pluginId: string;
@@ -89,7 +81,7 @@ type SetPluginReadyAction = {
 
 type Action = SetPluginReadyAction;
 
-const reducer: React.Reducer<State, Action> = (state = initialState, action: Action): State =>
+const reducer = (state: State, action: Action): State =>
   produce(state, (draftState) => {
     switch (action.type) {
       case 'SET_PLUGIN_READY': {

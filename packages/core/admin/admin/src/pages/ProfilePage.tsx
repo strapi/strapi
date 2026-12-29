@@ -343,6 +343,7 @@ const PreferencesSection = ({ localeNames }: PreferencesSectionProps) => {
             {
               here: (
                 <Box
+                  key="here"
                   tag="a"
                   color="primary600"
                   target="_blank"

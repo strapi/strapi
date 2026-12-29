@@ -1018,7 +1018,7 @@ const RelationsList = ({
     const outerListRefCurrent = outerListRef?.current;
 
     if (!isLoading && data.length > 0 && outerListRefCurrent) {
-      outerListRef.current.addEventListener('scroll', handleNativeScroll);
+      outerListRefCurrent.addEventListener('scroll', handleNativeScroll);
     }
 
     return () => {

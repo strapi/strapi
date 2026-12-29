@@ -101,6 +101,7 @@
     "@babel/core": "7.29.13",
     "@babel/runtime": "7.29.7",
     "@babel/runtime-corejs3": "7.29.7",
+    "@strapi/design-system": "workspace:packages/core/design-system",
     "uuid@^8.3.2": "11.1.1",
     "uuid@^9.0.0": "11.1.1",
     "tmp@^0.2.3": "0.2.7",

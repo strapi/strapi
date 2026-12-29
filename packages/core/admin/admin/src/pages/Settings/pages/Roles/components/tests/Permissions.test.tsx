@@ -649,7 +649,7 @@ describe('Permissions — role editing with userPermissions (non super admin)', 
       { label: 'French (fr)', value: 'fr' }
     );
 
-    const findSentRead = (ref: React.RefObject<PermissionsAPI>) =>
+    const findSentRead = (ref: React.RefObject<PermissionsAPI | null>) =>
       ref
         .current!.getPermissions()
         .permissionsToSend.find((perm) => perm.action === READ && perm.subject === CATEGORY);
@@ -741,7 +741,7 @@ describe('Permissions — role editing with userPermissions (non super admin)', 
         permission(READ, CATEGORY, { fields: ['description'], locales: ['en'] }, [SAME_ROLE]),
       ];
 
-      const expectOneHeldPermission = (ref: React.RefObject<PermissionsAPI>) => {
+      const expectOneHeldPermission = (ref: React.RefObject<PermissionsAPI | null>) => {
         const checkedFields = ['name', 'description'].filter(
           (field) =>
             screen
@@ -842,7 +842,11 @@ describe('Permissions — role editing with userPermissions (non super admin)', 
     const LOCALE_CREATE = 'plugin::i18n.locale.create';
     const LOCALE_READ = 'plugin::i18n.locale.read';
 
-    const findSent = (ref: React.RefObject<PermissionsAPI>, action: string, subject = null) =>
+    const findSent = (
+      ref: React.RefObject<PermissionsAPI | null>,
+      action: string,
+      subject = null
+    ) =>
       ref
         .current!.getPermissions()
         .permissionsToSend.find((perm) => perm.action === action && perm.subject === subject);
@@ -939,7 +943,7 @@ describe('Permissions — role editing with userPermissions (non super admin)', 
         ],
       } as unknown as FieldLayout);
 
-      const findSentRead = (ref: React.RefObject<PermissionsAPI>) =>
+      const findSentRead = (ref: React.RefObject<PermissionsAPI | null>) =>
         ref
           .current!.getPermissions()
           .permissionsToSend.find((perm) => perm.action === READ && perm.subject === ADDRESS);
@@ -1480,7 +1484,7 @@ describe('Permissions — role editing with userPermissions (non super admin)', 
       const readCheckbox = (label: string) =>
         screen.getByRole('checkbox', { name: `Select ${label} Read permission` });
 
-      const findSentRead = (ref: React.RefObject<PermissionsAPI>) =>
+      const findSentRead = (ref: React.RefObject<PermissionsAPI | null>) =>
         ref
           .current!.getPermissions()
           .permissionsToSend.find((perm) => perm.action === READ && perm.subject === CATEGORY);

@@ -1,0 +1,6 @@
+/*
+ * The Tailwind entry of the admin. Strapi imports it in the stylesheet that it generates.
+ * The original one adds the utilities that the admin and plugins use as class names.
+ */
+@import '@strapi/design-system-base/next/source.css';
+@import '../dist/heroui.css';

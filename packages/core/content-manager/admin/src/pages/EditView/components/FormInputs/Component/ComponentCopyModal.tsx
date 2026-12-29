@@ -935,7 +935,7 @@ interface EntriesPaneProps {
   onSelect: (row: EntryRow) => void;
   rows: EntryRow[];
   search: string;
-  searchRef: React.RefObject<HTMLInputElement>;
+  searchRef: React.RefObject<HTMLInputElement | null>;
   selectedDocumentId: string | null;
 }
 

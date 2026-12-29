@@ -4,8 +4,6 @@ import {
   useDrag,
   useDrop,
   type HandlerManager,
-  type ConnectDragSource,
-  type ConnectDropTarget,
   type ConnectDragPreview,
   type DragSourceMonitor,
 } from 'react-dnd';
@@ -39,6 +37,13 @@ interface UseDragAndDropOptions<
   dropSensitivity?: (typeof DROP_SENSITIVITY)[keyof typeof DROP_SENSITIVITY];
 }
 
+/**
+ * The react-dnd connectors, typed as callback refs. They return an element, which the ref types of
+ * React 19 reject: there, a callback ref returns nothing or a cleanup function.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ConnectorRef = React.RefCallback<any>;
+
 type Identifier = ReturnType<HandlerManager['getHandlerId']>;
 
 type UseDragAndDropReturn<E extends Element = HTMLElement> = [
@@ -49,9 +54,9 @@ type UseDragAndDropReturn<E extends Element = HTMLElement> = [
     isOverDropTarget: boolean;
     direction: (typeof DIRECTIONS)[keyof typeof DIRECTIONS] | null;
   },
-  objectRef: React.RefObject<E>,
-  dropRef: ConnectDropTarget,
-  dragRef: ConnectDragSource,
+  objectRef: React.RefObject<E | null>,
+  dropRef: ConnectorRef,
+  dragRef: ConnectorRef,
   dragPreviewRef: ConnectDragPreview,
 ];
 
@@ -253,8 +258,8 @@ const useDragAndDrop = <
   return [
     { handlerId, isDragging, handleKeyDown, isOverDropTarget: isOver, direction },
     objectRef,
-    dropRef,
-    dragRef,
+    dropRef as unknown as ConnectorRef,
+    dragRef as unknown as ConnectorRef,
     dragPreviewRef,
   ];
 };

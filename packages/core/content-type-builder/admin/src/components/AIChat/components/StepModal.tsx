@@ -85,7 +85,7 @@ const StepModal = ({
   const childrenArray = useMemo(
     () =>
       Children.toArray(children)
-        .filter((child): child is React.ReactElement => isValidElement(child))
+        .filter((child): child is React.ReactElement<StepProps> => isValidElement(child))
         .map((child) => child.props),
     [children]
   );

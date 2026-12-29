@@ -173,7 +173,9 @@ describe('mutateEditViewHook – label action injection and localization', () =>
     });
 
     const { layout: mutated } = mutateEditViewHook({ layout });
-    const action = mutated.layout[0][0][0].labelAction as React.ReactElement;
+    const action = mutated.layout[0][0][0].labelAction as React.ReactElement<{
+      title: { id: string };
+    }>;
 
     // NonLocalizedLabelAction mounts but renders null on the default locale (#24890).
     expect(React.isValidElement(action)).toBe(true);
@@ -200,7 +202,9 @@ describe('mutateEditViewHook – label action injection and localization', () =>
     });
 
     const { layout: mutated } = mutateEditViewHook({ layout });
-    const action = mutated.layout[0][0][0].labelAction as React.ReactElement;
+    const action = mutated.layout[0][0][0].labelAction as React.ReactElement<{
+      title: { id: string };
+    }>;
 
     expect(action.props.title.id).toBe('i18n.Field.not-localized');
     render(action);
@@ -227,7 +231,9 @@ describe('mutateEditViewHook – label action injection and localization', () =>
     });
 
     const { layout: mutated } = mutateEditViewHook({ layout });
-    const action = mutated.layout[0][0][0].labelAction as React.ReactElement;
+    const action = mutated.layout[0][0][0].labelAction as React.ReactElement<{
+      title: { id: string };
+    }>;
 
     render(action);
     expect(
@@ -253,7 +259,9 @@ describe('mutateEditViewHook – label action injection and localization', () =>
     });
 
     const { layout: mutated } = mutateEditViewHook({ layout });
-    const action = mutated.layout[0][0][0].labelAction as React.ReactElement;
+    const action = mutated.layout[0][0][0].labelAction as React.ReactElement<{
+      title: { id: string };
+    }>;
 
     render(action);
     expect(screen.queryByText(/This value is common to all locales/i)).not.toBeInTheDocument();
@@ -307,7 +315,9 @@ describe('mutateEditViewHook – label action injection and localization', () =>
     });
 
     const { layout: mutated } = mutateEditViewHook({ layout });
-    const action = mutated.layout[0][0][0].labelAction as React.ReactElement;
+    const action = mutated.layout[0][0][0].labelAction as React.ReactElement<{
+      title: { id: string };
+    }>;
 
     render(action);
     expect(
@@ -379,7 +389,9 @@ describe('mutateEditViewHook – label action injection and localization', () =>
     });
 
     const { layout: mutated } = mutateEditViewHook({ layout });
-    const action = mutated.layout[0][0][0].labelAction as React.ReactElement;
+    const action = mutated.layout[0][0][0].labelAction as React.ReactElement<{
+      title: { id: string };
+    }>;
 
     render(action);
     expect(screen.getByText(/This value is unique for the selected locale/i)).toBeInTheDocument();

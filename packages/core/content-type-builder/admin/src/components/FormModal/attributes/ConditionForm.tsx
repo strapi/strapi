@@ -271,7 +271,7 @@ export const ConditionForm = ({
                 defaultMessage: 'Condition for {name}',
               },
               {
-                name: <strong>{attributeName}</strong>,
+                name: <strong key="name">{attributeName}</strong>,
               }
             )}
           </Typography>

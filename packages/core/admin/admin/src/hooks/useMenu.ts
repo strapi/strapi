@@ -101,7 +101,7 @@ const useMenu = (strapiUpdateSeverity: StrapiUpdateSeverity, currentEnvironment?
     isLoading: true,
   });
   const generalSectionLinksRef = React.useRef(menuWithUserPermissions.generalSectionLinks);
-  const resolvedAdminUserIdRef = React.useRef<typeof adminUserId>();
+  const resolvedAdminUserIdRef = React.useRef<typeof adminUserId>(undefined);
   const resolvedPermissionsRef = React.useRef(permissions);
 
   React.useEffect(() => {

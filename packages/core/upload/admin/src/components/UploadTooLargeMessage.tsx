@@ -83,9 +83,9 @@ export const useUploadTooLargeMessage = () => {
         limit: 'limit' in error ? formatSizeLimit(error.limit) : undefined,
       });
       const hint = formatMessage(messages.hint, {
-        maxFileSize: <SettingName>{settings.maxFileSize}</SettingName>,
-        bodyMiddleware: <SettingName>{settings.bodyMiddleware}</SettingName>,
-        sizeLimit: <SettingName>{settings.sizeLimit}</SettingName>,
+        maxFileSize: <SettingName key="maxFileSize">{settings.maxFileSize}</SettingName>,
+        bodyMiddleware: <SettingName key="bodyMiddleware">{settings.bodyMiddleware}</SettingName>,
+        sizeLimit: <SettingName key="sizeLimit">{settings.sizeLimit}</SettingName>,
       });
 
       return {

@@ -17,7 +17,7 @@ type Resize = {
 };
 
 export const useCropImg = () => {
-  const cropperRef = React.useRef<Cropper>();
+  const cropperRef = React.useRef<Cropper>(undefined);
   const [isCropping, setIsCropping] = React.useState(false);
   const [size, setSize] = React.useState<Size>({ width: undefined, height: undefined });
 

@@ -281,7 +281,7 @@ HeaderLayout.displayName = 'HeaderLayout';
  * useResizeObserver: hook that observes the size of an element and calls a callback when it changes.
  */
 const useResizeObserver = (
-  sources: React.RefObject<HTMLElement> | React.RefObject<HTMLElement>[],
+  sources: React.RefObject<HTMLElement | null> | React.RefObject<HTMLElement | null>[],
   onResize: ResizeObserverCallback
 ) => {
   const handleResize = useCallbackRef(onResize);

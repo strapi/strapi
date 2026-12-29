@@ -92,7 +92,7 @@ export const MediaLibrary = () => {
     isLoading: permissionsLoading,
   } = useMediaLibraryPermissions();
   const { isEnabled: isAiEnabled, status: aiMetadataStatus } = useAIMetadataEnabled();
-  const currentFolderToEditRef = React.useRef<HTMLDivElement>();
+  const currentFolderToEditRef = React.useRef<HTMLDivElement>(undefined);
   const { formatMessage } = useIntl();
   const { pathname } = useLocation();
   const { trackUsage } = useTracking();

@@ -1370,16 +1370,24 @@ export const FormModal = () => {
                     },
                     {
                       oldName: (
-                        <Typography fontWeight="bold">{storageChangeWarning.oldName}</Typography>
+                        <Typography key="oldName" fontWeight="bold">
+                          {storageChangeWarning.oldName}
+                        </Typography>
                       ),
                       newName: (
-                        <Typography fontWeight="bold">{storageChangeWarning.newName}</Typography>
+                        <Typography key="newName" fontWeight="bold">
+                          {storageChangeWarning.newName}
+                        </Typography>
                       ),
                       oldType: (
-                        <Typography fontWeight="bold">{storageChangeWarning.oldType}</Typography>
+                        <Typography key="oldType" fontWeight="bold">
+                          {storageChangeWarning.oldType}
+                        </Typography>
                       ),
                       newType: (
-                        <Typography fontWeight="bold">{storageChangeWarning.newType}</Typography>
+                        <Typography key="newType" fontWeight="bold">
+                          {storageChangeWarning.newType}
+                        </Typography>
                       ),
                     }
                   )}

@@ -22,7 +22,9 @@ const getScrollParent = (element: HTMLElement | null): HTMLElement | null => {
  * Returns `true` once the element has come close to the viewport of its scroll container, then
  * keeps returning `true`. Without `IntersectionObserver` (e.g. JSDOM), it always returns `true`.
  */
-const useHasBeenNearViewport = <TElement extends HTMLElement>(ref: React.RefObject<TElement>) => {
+const useHasBeenNearViewport = <TElement extends HTMLElement>(
+  ref: React.RefObject<TElement | null>
+) => {
   const [hasBeenNearViewport, setHasBeenNearViewport] = React.useState(
     () => typeof IntersectionObserver === 'undefined'
   );

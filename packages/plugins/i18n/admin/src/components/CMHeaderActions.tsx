@@ -98,7 +98,7 @@ const LocaleOption = ({
         defaultMessage: 'Create <bold>{locale}</bold> locale',
       },
       {
-        bold: (locale: React.ReactNode) => <b>{locale}</b>,
+        bold: (locale: React.ReactNode) => <b key="bold">{locale}</b>,
         locale: locale.name,
       }
     );

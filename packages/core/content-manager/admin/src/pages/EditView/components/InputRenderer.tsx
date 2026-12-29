@@ -383,7 +383,7 @@ const useFieldHint = (
             defaultMessage: ' / ',
           })
         : null,
-      br: <br />,
+      br: <br key="br" />,
     }
   );
 };

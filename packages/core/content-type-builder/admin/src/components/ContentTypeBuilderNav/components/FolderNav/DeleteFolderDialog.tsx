@@ -51,7 +51,14 @@ export const DeleteFolderDialog = ({
           defaultMessage:
             'You are about to delete the folder named {name} and its deletable contents ({contentTypes, plural, =0 {{subfolders, plural, one {# subfolder} other {# subfolders}}} one {# application content type{subfolders, plural, =0 {} one {, # subfolder} other {, # subfolders}}} other {# application content types{subfolders, plural, =0 {} one {, # subfolder} other {, # subfolders}}}}). Are you sure you want to proceed?',
         },
-        { name: <Typography fontWeight="bold">{folderName}</Typography>, ...counts }
+        {
+          name: (
+            <Typography key="name" fontWeight="bold">
+              {folderName}
+            </Typography>
+          ),
+          ...counts,
+        }
       );
     }
 
@@ -61,7 +68,13 @@ export const DeleteFolderDialog = ({
         defaultMessage:
           'You are about to delete the folder named {name}. Are you sure you want to proceed?',
       },
-      { name: <Typography fontWeight="bold">{folderName}</Typography> }
+      {
+        name: (
+          <Typography key="name" fontWeight="bold">
+            {folderName}
+          </Typography>
+        ),
+      }
     );
   }, [formatMessage, folderName, mode, counts]);
 

@@ -67,7 +67,7 @@ const DropFilesMessageImpl = styled(Box)<{ $leftContentWidth: number }>`
 `;
 
 interface DropFilesMessageProps {
-  uploadDropZoneRef?: React.RefObject<HTMLDivElement>;
+  uploadDropZoneRef?: React.RefObject<HTMLDivElement | null>;
   folderName: string;
 }
 

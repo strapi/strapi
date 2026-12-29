@@ -1,6 +1,5 @@
 import { useRef, useEffect, useState } from 'react';
 
-import { Box } from '@strapi/design-system';
 import { styled } from 'styled-components';
 
 import { isImeComposing } from '../../../utils/isImeComposing';
@@ -12,7 +11,7 @@ interface TextAreaProps {
   placeholder?: string;
 }
 
-const TextAreaElement = styled(Box).attrs({ as: 'textarea' })`
+const TextAreaElement = styled.textarea`
   border: none;
   resize: none;
   background: transparent;

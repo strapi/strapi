@@ -7,7 +7,7 @@ import * as React from 'react';
 const useElementOnScreen = <TElement extends HTMLElement = HTMLElement>(
   onVisiblityChange: (isVisible: boolean) => void,
   options?: IntersectionObserverInit
-): React.RefObject<TElement> => {
+): React.RefObject<TElement | null> => {
   const containerRef = React.useRef<TElement>(null);
 
   React.useEffect(() => {
@@ -17,7 +17,7 @@ const useElementOnScreen = <TElement extends HTMLElement = HTMLElement>(
     }, options);
 
     if (containerEl) {
-      observer.observe(containerRef.current);
+      observer.observe(containerEl);
     }
 
     return () => {

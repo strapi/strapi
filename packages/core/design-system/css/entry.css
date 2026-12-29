@@ -1,0 +1,25 @@
+/* Compiled by scripts/build-css.mjs. Only the HeroUI components that src/ draws with are listed. */
+@layer theme, base, components, utilities;
+
+@import 'tailwindcss/theme.css' layer(theme);
+@import '@heroui/styles/dist/themes/shared/theme.css';
+@import '@heroui/styles/dist/themes/default/variables.css' layer(theme);
+@import '@heroui/styles/dist/base/overlay-motion.css' layer(base);
+
+@import '@heroui/styles/dist/components/alert.css' layer(components);
+@import '@heroui/styles/dist/components/avatar.css' layer(components);
+@import '@heroui/styles/dist/components/button.css' layer(components);
+@import '@heroui/styles/dist/components/checkbox.css' layer(components);
+@import '@heroui/styles/dist/components/chip.css' layer(components);
+@import '@heroui/styles/dist/components/menu-item.css' layer(components);
+@import '@heroui/styles/dist/components/progress-bar.css' layer(components);
+@import '@heroui/styles/dist/components/radio.css' layer(components);
+@import '@heroui/styles/dist/components/spinner.css' layer(components);
+@import '@heroui/styles/dist/components/switch.css' layer(components);
+@import '@heroui/styles/dist/components/tabs.css' layer(components);
+@import '@heroui/styles/dist/components/tag.css' layer(components);
+
+@import '@heroui/styles/dist/utilities/index.css';
+@import '@heroui/styles/dist/variants/index.css';
+
+@import './strapi.css' layer(components);

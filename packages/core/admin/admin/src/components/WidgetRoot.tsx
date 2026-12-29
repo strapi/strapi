@@ -181,7 +181,9 @@ export const WidgetRoot = ({
           <DragIconButton
             variant="tertiary"
             size="XS"
-            ref={drag}
+            ref={(node: HTMLButtonElement | null) => {
+              drag(node);
+            }}
             tabIndex={-1}
             label={formatMessage({
               id: 'HomePage.widget.drag',

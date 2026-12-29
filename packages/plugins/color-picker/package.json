@@ -65,7 +65,7 @@
     "@strapi/design-system": "2.7.0",
     "@strapi/icons": "2.7.0",
     "react-colorful": "5.9.0",
-    "react-intl": "6.6.2"
+    "react-intl": "7.1.14"
   },
   "devDependencies": {
     "@strapi/strapi": "5.68.0",

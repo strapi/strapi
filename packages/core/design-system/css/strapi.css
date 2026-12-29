@@ -1,0 +1,323 @@
+/*
+ * What HeroUI does not cover: the variants that only Strapi has, and the state attributes that
+ * Radix sets (`data-state`, `data-highlighted`) where HeroUI expects those of React Aria.
+ */
+
+/* Buttons */
+.button--success {
+  --button-bg: var(--success);
+  --button-bg-hover: var(--success-hover);
+  --button-bg-pressed: var(--success-hover);
+  --button-fg: var(--success-foreground);
+}
+
+.button--success-soft {
+  --button-bg: var(--success-soft);
+  --button-bg-hover: var(--success-soft-hover);
+  --button-bg-pressed: var(--success-soft-hover);
+  --button-fg: var(--success-soft-foreground);
+}
+
+.button--xs {
+  @apply h-7 px-2 text-xs md:h-6;
+
+  &.button--icon-only {
+    @apply w-7 p-0 md:w-6;
+  }
+}
+
+/* A disabled button still shows its tooltip, and the reason it is disabled */
+.button:disabled,
+.button[aria-disabled='true'] {
+  pointer-events: auto;
+  transform: none;
+  background-color: var(--button-bg);
+}
+
+.button-group {
+  @apply inline-flex items-center;
+
+  > .button {
+    @apply rounded-none;
+  }
+
+  > .button:first-child {
+    @apply rounded-s-3xl;
+  }
+
+  > .button:last-child {
+    @apply rounded-e-3xl;
+  }
+
+  > .button:first-child:last-child {
+    @apply rounded-3xl;
+  }
+}
+
+/* Radio: Radix puts the state on the button */
+.radio[data-state='checked'] .radio__control {
+  @apply border-transparent bg-accent;
+}
+
+.radio:focus-visible .radio__control {
+  @apply status-focused;
+}
+
+/* Tabs */
+.tabs__list.tabs__list-container {
+  @apply flex w-full;
+}
+
+.tabs__tab[data-state='active'] {
+  @apply text-segment-foreground opacity-100;
+}
+
+.tabs__tab[data-disabled] {
+  @apply status-disabled;
+  pointer-events: auto;
+}
+
+.tabs__tab[data-invalid='true'] {
+  @apply text-danger;
+}
+
+.tabs__tab--underline {
+  @apply relative flex w-auto items-center px-4 py-3.5 text-xs font-medium text-muted outline-none;
+  cursor: var(--cursor-interactive);
+
+  &::after {
+    content: '';
+    @apply absolute inset-x-4 bottom-0 h-0.5 rounded-full bg-accent opacity-0;
+    transition: opacity 150ms var(--ease-smooth);
+  }
+
+  &[data-state='active'] {
+    @apply text-foreground;
+
+    &::after {
+      @apply opacity-100;
+    }
+  }
+
+  &:hover {
+    @apply text-foreground;
+  }
+
+  &:focus-visible {
+    @apply status-focused rounded-xl;
+  }
+
+  &[data-disabled] {
+    opacity: var(--disabled-opacity);
+    cursor: var(--cursor-disabled);
+  }
+
+  &[data-invalid='true'] {
+    @apply text-danger;
+
+    &::after {
+      @apply bg-danger;
+    }
+  }
+}
+
+/* Menus and the panels that open next to a trigger */
+.menu-item[data-highlighted],
+.menu-item[data-state='open'] {
+  @apply bg-default;
+}
+
+.menu-item[data-disabled] {
+  opacity: var(--disabled-opacity);
+  cursor: var(--cursor-disabled);
+}
+
+.menu-item--danger {
+  @apply text-danger;
+
+  &[data-highlighted] {
+    background-color: var(--danger-soft);
+  }
+}
+
+.overlay-panel {
+  @apply bg-overlay text-overlay-foreground;
+  border-radius: min(32px, var(--radius-2xl));
+  box-shadow: var(--overlay-shadow);
+}
+
+.overlay-tooltip {
+  @apply max-w-xs bg-overlay px-3 py-1.5 text-xs text-overlay-foreground wrap-anywhere;
+  border-radius: min(32px, var(--radius-xl));
+  box-shadow: var(--overlay-shadow);
+}
+
+/* Modal and dialog */
+.modal-backdrop {
+  @apply fixed inset-0 bg-backdrop;
+}
+
+.modal-panel {
+  @apply fixed top-1/2 left-1/2 flex -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden bg-overlay text-overlay-foreground outline-none;
+  border-radius: min(32px, var(--radius-3xl));
+  box-shadow: var(--overlay-shadow);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .modal-backdrop[data-state='open'] {
+    animation: strapi-fade-in 150ms var(--ease-out);
+  }
+
+  .modal-backdrop[data-state='closed'] {
+    animation: strapi-fade-out 100ms var(--ease-out);
+  }
+
+  .modal-panel[data-state='open'] {
+    animation: strapi-modal-in 250ms var(--ease-out-quad);
+  }
+
+  .modal-panel[data-state='closed'] {
+    animation: strapi-modal-out 100ms var(--ease-out);
+  }
+
+  .overlay-panel[data-state='open'],
+  .overlay-tooltip[data-state='delayed-open'],
+  .overlay-tooltip[data-state='instant-open'] {
+    animation: strapi-panel-in 150ms var(--ease-smooth);
+  }
+
+  .overlay-panel[data-state='closed'] {
+    animation: strapi-fade-out 100ms var(--ease-smooth);
+  }
+}
+
+@keyframes strapi-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes strapi-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes strapi-panel-in {
+  from {
+    opacity: 0;
+    scale: 0.95;
+  }
+}
+
+@keyframes strapi-modal-in {
+  from {
+    opacity: 0;
+    scale: 1.05;
+  }
+}
+
+@keyframes strapi-modal-out {
+  to {
+    opacity: 0;
+    scale: 0.95;
+  }
+}
+
+/* The Radix elements that hold the HeroUI parts are buttons */
+.checkbox,
+.radio,
+.switch {
+  @apply w-fit shrink-0 border-0 bg-transparent p-0;
+
+  &[data-disabled] {
+    opacity: var(--disabled-opacity);
+    cursor: var(--cursor-disabled);
+  }
+}
+
+.checkbox__control,
+.radio__control {
+  @apply size-5;
+}
+
+.radio[data-state='checked'] .radio__indicator:empty::before {
+  @apply bg-accent-foreground;
+  scale: 0.4286;
+}
+
+/* Tabs */
+.tabs-root {
+  @apply relative w-full;
+}
+
+.tabs-panel {
+  @apply relative bg-surface;
+}
+
+.tabs__list--underline {
+  @apply relative flex;
+}
+
+.tabs__tab[data-state='active'] {
+  @apply bg-segment shadow-surface;
+}
+
+/* Chip */
+.chip__action {
+  @apply inline-flex size-4 items-center justify-center rounded-full border-0 bg-transparent p-0.5;
+  color: inherit;
+  cursor: var(--cursor-interactive);
+
+  &:hover {
+    background-color: color-mix(in oklab, currentColor 15%, transparent);
+  }
+
+  &:disabled {
+    cursor: var(--cursor-disabled);
+  }
+
+  svg {
+    @apply size-full;
+  }
+
+  svg path {
+    fill: currentColor;
+  }
+}
+
+/* Alert */
+.alert__indicator svg path {
+  fill: currentColor;
+}
+
+.alert__close {
+  @apply inline-flex size-6 shrink-0 items-center justify-center rounded-full border-0 bg-transparent p-1 text-muted;
+  cursor: var(--cursor-interactive);
+
+  &:hover {
+    @apply bg-default text-foreground;
+  }
+}
+
+/* Avatar */
+.avatar--strapi {
+  @apply rounded-full uppercase;
+}
+
+.avatar-stack > .avatar + .avatar {
+  @apply -ms-4;
+}
+
+.avatar-preview {
+  @apply size-16 rounded-full object-cover;
+}
+
+/* Progress bar */
+.progress-bar--strapi {
+  width: 6.4rem;
+
+  &.progress-bar--strapi-sm {
+    width: 4.9rem;
+  }
+}

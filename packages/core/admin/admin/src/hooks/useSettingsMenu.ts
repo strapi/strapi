@@ -74,7 +74,7 @@ const useSettingsMenu = (): {
   const rawSettings = useStrapiApp('useSettingsMenu', (state) => state.settings);
   const settings = React.useMemo(() => normalizeSettings(rawSettings), [rawSettings]);
   const permissions = useSelector(selectAdminPermissions);
-  const resolvedAdminUserIdRef = React.useRef<typeof adminUserId>();
+  const resolvedAdminUserIdRef = React.useRef<typeof adminUserId>(undefined);
   const resolvedPermissionsRef = React.useRef(permissions);
 
   /**

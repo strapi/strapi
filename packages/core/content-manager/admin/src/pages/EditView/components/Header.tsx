@@ -381,7 +381,10 @@ const Information = ({ activeTab }: InformationProps) => {
         },
         {
           time: (
-            <RelativeTime timestamp={new Date(publishDocument?.[PUBLISHED_AT_ATTRIBUTE_NAME])} />
+            <RelativeTime
+              key="time"
+              timestamp={new Date(publishDocument?.[PUBLISHED_AT_ATTRIBUTE_NAME])}
+            />
           ),
           isAnonymous: !publishDocument?.[PUBLISHED_BY_ATTRIBUTE_NAME],
           author: publishDocument?.[PUBLISHED_BY_ATTRIBUTE_NAME]
@@ -404,6 +407,7 @@ const Information = ({ activeTab }: InformationProps) => {
         {
           time: (
             <RelativeTime
+              key="time"
               timestamp={new Date(createAndUpdateDocument?.[UPDATED_AT_ATTRIBUTE_NAME])}
             />
           ),
@@ -426,6 +430,7 @@ const Information = ({ activeTab }: InformationProps) => {
         {
           time: (
             <RelativeTime
+              key="time"
               timestamp={new Date(createAndUpdateDocument?.[CREATED_AT_ATTRIBUTE_NAME])}
             />
           ),

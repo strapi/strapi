@@ -141,6 +141,7 @@ ${error.stack}
                   {
                     link: (
                       <Link
+                        key="link"
                         isExternal
                         // hack to get rid of the current endIcon, which should be removable by using `null`.
                         endIcon
