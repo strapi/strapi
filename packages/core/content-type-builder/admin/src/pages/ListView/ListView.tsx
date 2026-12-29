@@ -2,7 +2,6 @@
 import { Layouts, tours } from '@strapi/admin/strapi-admin';
 import { Box, Button, Flex, Typography } from '@strapi/design-system';
 import { Information, Pencil, Plus } from '@strapi/icons';
-import upperFirst from 'lodash/upperFirst';
 import { useIntl } from 'react-intl';
 import { Navigate, useParams } from 'react-router-dom';
 import { styled } from 'styled-components';
@@ -173,7 +172,7 @@ const ListView = () => {
           </Flex>
         </Flex>
       )}
-      <LayoutsHeaderCustom id="title" primaryAction={primaryAction} title={upperFirst(label)} />
+      <LayoutsHeaderCustom id="title" primaryAction={primaryAction} title={label} />
       <Layouts.Content>
         <Box
           background="neutral0"
