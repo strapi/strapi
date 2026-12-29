@@ -45,15 +45,6 @@ jest.mock('../FormInputs/DynamicZone/Field', () => ({
   useDynamicZone: () => false,
 }));
 
-jest.mock('../../../../preview/components/InputPopover', () => ({
-  useHasInputPopoverParent: () => false,
-  usePreviewPopoverBlockIndex: () => undefined,
-}));
-
-jest.mock('../../../../preview/hooks/usePreviewInputManager', () => ({
-  usePreviewInputManager: () => ({}),
-}));
-
 const document = {
   document: { documentId: 'doc' },
   schema: { kind: 'collectionType' },

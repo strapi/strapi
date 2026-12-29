@@ -1,4 +1,4 @@
-import * as React from 'react';
+import type * as React from 'react';
 
 import { Flex, Grid, LinkButton, Typography } from '@strapi/design-system';
 import { ExternalLink } from '@strapi/icons';
@@ -85,52 +85,7 @@ const PlanCard = () => {
   const licenseStatus = licenseLimitsData?.data?.licenseStatus ?? 'none';
   const planPriceId = licenseLimitsData?.data?.planPriceId ?? undefined;
 
-  // `useEnterprise`'s `enabled` option only ANDs with `isEE` - it can never force the EE body
-  // on for a non-EE instance. An expired/unknown license still needs to show its retained
-  // details even though `isEE` is (correctly) false, and an active one must show too when
-  // /admin/project-type failed and left `isEE` false. So the license body is loaded manually
-  // here instead, gated on this wider predicate.
-  // Deliberately an allowlist rather than `!== 'none'`: if `licenseStatus` is ever missing
-  // (an older bundle, a consumer building `window.strapi` itself), this must fall back to the
-  // Community body instead of loading the license section.
-  const shouldShowLicenseDetails =
-    window.strapi.isEE ||
-    licenseStatus === 'active' ||
-    licenseStatus === 'expired' ||
-    licenseStatus === 'unknown';
-  const [LicenseBody, setLicenseBody] = React.useState<React.ComponentType | null>(null);
-
-  React.useEffect(() => {
-    if (!shouldShowLicenseDetails) {
-      return undefined;
-    }
-
-    let active = true;
-
-    import('../../../../../../../ee/admin/src/pages/SettingsPage/pages/ApplicationInfoPage/components/LicenseInfo')
-      .then((mod) => {
-        if (active) {
-          setLicenseBody(() => mod.LicenseInfoEE);
-        }
-      })
-      .catch((err) => {
-        // A chunk can stop loading mid-session (a redeploy replaced the bundle). The body stays
-        // empty rather than falling back to the CE body, which would label this instance
-        // Community.
-        console.error(err);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [shouldShowLicenseDetails]);
-
-  // Render nothing for the body while the EE module is still loading (rather than the CE
-  // body) so the card never briefly shows "Community" before swapping to the actual license
-  // details. Once we know for certain there is no license to show, fall back to the CE body.
-  const PlanCardBody = isLicenseLoading
-    ? null
-    : (LicenseBody ?? (shouldShowLicenseDetails ? null : PlanCardBodyCE));
+  const PlanCardBody = isLicenseLoading ? null : PlanCardBodyCE;
 
   const licensedPlan = getLicensedPlan({
     licenseStatus,

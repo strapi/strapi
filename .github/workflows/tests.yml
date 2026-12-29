@@ -33,7 +33,6 @@ jobs:
       test_helpers: ${{ steps.filter.outputs.test_helpers }}
       migrations: ${{ steps.filter.outputs.migrations }}
       tests: ${{ steps.filter.outputs.tests }}
-      docs: ${{ steps.filter.outputs.docs }}
       global: ${{ steps.filter.outputs.global }}
       is_local: ${{ github.event.pull_request.head.repo.full_name == github.repository && !(github.actor == 'dependabot[bot]' || github.actor == 'dependabot-preview[bot]') }}
       playwright: ${{ steps.playwright.outputs.version }}
@@ -90,29 +89,6 @@ jobs:
       # restoring the output of `build`.
       - name: Monorepo build
         run: yarn nx run-many --targets build --nx-ignore-cycles --skip-nx-cache
-
-  docs_build:
-    name: 'docs build (node: ${{ matrix.node }})'
-    runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
-    needs: [conditions]
-    if: ${{ needs.conditions.outputs.docs == 'true' || needs.conditions.outputs.global == 'true' }}
-    strategy:
-      matrix:
-        node: [22, 24, 26]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ matrix.node }}
-
-      - name: Monorepo install
-        uses: ./.github/actions/yarn-nm-install
-      - name: Install docs dependencies
-        working-directory: docs
-        run: yarn install --frozen-lockfile
-      - name: Run docs build
-        working-directory: docs
-        run: yarn build
 
   pretty:
     name: 'pretty (node: ${{ matrix.node }})'
@@ -297,7 +273,6 @@ jobs:
 
   # Checks that changes do not break the Strapi Enterprise plugins, with the oldest version of
   # each plugin that we support and with the latest one.
-  # See docs/docs/contributing/03-testing/e2e/03-enterprise-plugins.md.
   #
   # - Only release PRs (from or to `releases/*`) are blocked by this job. Elsewhere, a failure
   #   shows in the checks but does not fail the workflow.
@@ -737,7 +712,6 @@ jobs:
         lint_oxlint,
         build,
         build_compat,
-        docs_build,
         typescript,
         unit_back,
         unit_back_vitest,

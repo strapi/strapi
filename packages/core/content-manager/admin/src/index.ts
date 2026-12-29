@@ -5,9 +5,7 @@ import { CheckCircle, Feather, Pencil, PuzzlePiece } from '@strapi/icons';
 
 import { PLUGIN_ID } from './constants/plugin';
 import { ContentManagerPlugin } from './content-manager';
-import { historyAdmin } from './history';
 import { reducer } from './modules/reducers';
-import { previewAdmin } from './preview';
 import { routes } from './router';
 import { prefixPluginTranslations } from './utils/translations';
 
@@ -105,14 +103,6 @@ export default {
       // Fallback: add to the end if the target widget aren't found
       return [lastEditedWidget, lastPublishedWidget, ...widgets, entriesWidget];
     });
-  },
-  bootstrap(app: StrapiApp) {
-    if (typeof historyAdmin.bootstrap === 'function') {
-      historyAdmin.bootstrap(app);
-    }
-    if (typeof previewAdmin.bootstrap === 'function') {
-      previewAdmin.bootstrap(app);
-    }
   },
   async registerTrads({ locales }: { locales: string[] }) {
     const importedTrads = await Promise.all(

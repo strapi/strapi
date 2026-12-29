@@ -5,8 +5,8 @@ import { Cross } from '@strapi/icons';
 import { useIntl } from 'react-intl';
 import { styled } from 'styled-components';
 
-import { useLicenseLimits } from '../../../../../ee/admin/src/hooks/useLicenseLimits';
 import lightIllustration from '../../../assets/images/free-trial.png';
+import { useLicenseLimits } from '../../../ee';
 import { useScopedPersistentState } from '../../../hooks/usePersistentState';
 
 const StyledModalContent = styled(Modal.Content)`

@@ -10,7 +10,6 @@ import { Form, FormHelpers } from '../../../../../components/Form';
 import { InputRenderer } from '../../../../../components/FormInputs/Renderer';
 import { Layouts } from '../../../../../components/Layouts/Layout';
 import { BackButton } from '../../../../../features/BackButton';
-import { useEnterprise } from '../../../../../hooks/useEnterprise';
 
 import { EventTableCE } from './EventsTable';
 import { HeadersInput } from './HeadersInput';
@@ -48,13 +47,6 @@ const WebhookForm = ({
 }: WebhookFormProps) => {
   const { formatMessage } = useIntl();
   const [showTriggerResponse, setShowTriggerResponse] = React.useState(false);
-  const EventTable = useEnterprise(
-    EventTableCE,
-    async () =>
-      (
-        await import('../../../../../../../ee/admin/src/pages/SettingsPage/pages/Webhooks/components/EventsTable')
-      ).EventsTableEE
-  );
 
   /**
    * Map the headers into a form that can be used within the formik form
@@ -66,11 +58,6 @@ const WebhookForm = ({
 
     return Object.entries(headers).map(([key, value]) => ({ key, value }));
   };
-
-  // block rendering until the EE component is fully loaded
-  if (!EventTable) {
-    return null;
-  }
 
   return (
     <Form
@@ -180,7 +167,7 @@ const WebhookForm = ({
                     ))}
                   </Grid.Root>
                   <HeadersInput />
-                  <EventTable />
+                  <EventTableCE />
                 </Flex>
               </Box>
             </Flex>

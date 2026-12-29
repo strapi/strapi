@@ -38,8 +38,8 @@ const writeCachedHash = async (cwd: string, hash: string): Promise<void> => {
  * From V5 this will be imported from the package.json of `@strapi/strapi`.
  */
 const ADMIN_PEER_DEPS = {
-  react: '^18.0.0',
-  'react-dom': '^18.0.0',
+  react: '^19.0.0',
+  'react-dom': '^19.0.0',
   'react-router-dom': '^6.0.0',
   'styled-components': '^6.0.0',
 } as const;

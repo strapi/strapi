@@ -5,16 +5,12 @@ import { describe, test, expect } from 'vitest';
  * database rejected longer values and the admin got a 500 instead of a validation error.
  */
 import { validateRoleCreateInput, validateRoleUpdateInput } from '../role';
-import { validateRoleCreateInput as validateEERoleCreateInput } from '../../../../ee/server/src/validation/role';
 
 const tooLong = 'a'.repeat(256);
 const atLimit = 'a'.repeat(255);
 
 describe('Role validation', () => {
-  describe.each([
-    ['validateRoleCreateInput', validateRoleCreateInput],
-    ['EE validateRoleCreateInput', validateEERoleCreateInput],
-  ])('%s', (_, validate) => {
+  describe.each([['validateRoleCreateInput', validateRoleCreateInput]])('%s', (_, validate) => {
     test('rejects a description longer than 255 characters', async () => {
       await expect(validate({ name: 'Editor', description: tooLong })).rejects.toMatchObject({
         name: 'ValidationError',

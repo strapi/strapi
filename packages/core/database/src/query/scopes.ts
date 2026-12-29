@@ -12,8 +12,7 @@ export type QueryScopeContext = {
 };
 
 /**
- * Unstable: narrows queries with a where condition per model. Rules:
- * docs/docs/packages/core/database/05-query-scopes.md
+ * Unstable: narrows queries with a where condition per model.
  */
 export interface QueryScope {
   /** Sync, must not query the database. Use only columns of the scoped table. Return null to leave the query unscoped */

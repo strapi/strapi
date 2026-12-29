@@ -564,20 +564,20 @@ test('as a seeded user', async ({ browser, server, seed, unique }) => {
 
 ## Environment variables
 
-| Variable                           | Default | Effect                                                                                                                                      |
-| ---------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `TESTS_WEBKIT`                     | unset   | `true` adds the `webkit` project locally                                                                                                    |
-| `CI`                               | unset   | Adds the `webkit` project, forbids `test.only`, JUnit and HTML                                                                              |
-| `STRAPI_TEST_EDITION`              | `ce`    | `ee` runs the `@ee` and `@smoke` tests only                                                                                                 |
-| `STRAPI_LICENSE`                   | unset   | The license of `ee` runs, required there; dropped in `ce` runs                                                                              |
-| `STRAPI_DISABLE_LICENSE_PING`      | unset   | `true` checks a gold license offline, as CI's EE jobs do (see [License](#license))                                                          |
-| `TESTS_PORT_BASE`                  | `8600`  | First port of the suites; the ui suite uses the first range                                                                                 |
-| `TESTS_REGENERATE`                 | unset   | `true` regenerates the app and rebuilds its admin panel                                                                                     |
-| `PIWI_DASHBOARD_URL`               | unset   | Adds the Piwi reporter (flaky tracking), see below                                                                                          |
-| `PIWI_FIXTURES`                    | unset   | `true`, with the reporter: Piwi capture (slows each test)                                                                                   |
-| `STRAPI_ENTERPRISE_PLUGINS_PATH`   | unset   | Enables the plugins installed there in the app ([Enterprise plugins](../../docs/docs/contributing/03-testing/e2e/03-enterprise-plugins.md)) |
-| `PLAYWRIGHT_TRACE_SNAPSHOTS`       | unset   | `false` records traces without DOM and network snapshots                                                                                    |
-| `TESTS_REQUIRE_ENTERPRISE_PLUGINS` | unset   | `true` fails the run without the plugins path or when no Enterprise plugins test ran                                                        |
+| Variable                           | Default | Effect                                                                               |
+| ---------------------------------- | ------- | ------------------------------------------------------------------------------------ |
+| `TESTS_WEBKIT`                     | unset   | `true` adds the `webkit` project locally                                             |
+| `CI`                               | unset   | Adds the `webkit` project, forbids `test.only`, JUnit and HTML                       |
+| `STRAPI_TEST_EDITION`              | `ce`    | `ee` runs the `@ee` and `@smoke` tests only                                          |
+| `STRAPI_LICENSE`                   | unset   | The license of `ee` runs, required there; dropped in `ce` runs                       |
+| `STRAPI_DISABLE_LICENSE_PING`      | unset   | `true` checks a gold license offline, as CI's EE jobs do (see [License](#license))   |
+| `TESTS_PORT_BASE`                  | `8600`  | First port of the suites; the ui suite uses the first range                          |
+| `TESTS_REGENERATE`                 | unset   | `true` regenerates the app and rebuilds its admin panel                              |
+| `PIWI_DASHBOARD_URL`               | unset   | Adds the Piwi reporter (flaky tracking), see below                                   |
+| `PIWI_FIXTURES`                    | unset   | `true`, with the reporter: Piwi capture (slows each test)                            |
+| `STRAPI_ENTERPRISE_PLUGINS_PATH`   | unset   | Enables the plugins installed there in the app                                       |
+| `PLAYWRIGHT_TRACE_SNAPSHOTS`       | unset   | `false` records traces without DOM and network snapshots                             |
+| `TESTS_REQUIRE_ENTERPRISE_PLUGINS` | unset   | `true` fails the run without the plugins path or when no Enterprise plugins test ran |
 
 ### License
 

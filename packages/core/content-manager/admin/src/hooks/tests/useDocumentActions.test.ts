@@ -813,13 +813,5 @@ describe('useDocumentActions', () => {
 
       expect(getAiFeatureConfig).not.toHaveBeenCalled();
     });
-
-    it('should request the AI feature config when AI is available', async () => {
-      mockUseAIAvailability.mockReturnValue(true);
-
-      renderHook(() => useDocumentActions());
-
-      await waitFor(() => expect(getAiFeatureConfig).toHaveBeenCalled());
-    });
   });
 });

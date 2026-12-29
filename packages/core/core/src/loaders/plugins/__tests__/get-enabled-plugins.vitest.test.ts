@@ -6,15 +6,7 @@ import type { Core } from '@strapi/types';
 
 import { getEnabledPlugins } from '../get-enabled-plugins';
 
-const INTERNAL_PLUGINS = [
-  'content-manager',
-  'content-type-builder',
-  'email',
-  'upload',
-  'i18n',
-  'content-releases',
-  'review-workflows',
-];
+const INTERNAL_PLUGINS = ['content-manager', 'content-type-builder', 'email', 'upload', 'i18n'];
 
 const writeJson = (file: string, data: unknown) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });

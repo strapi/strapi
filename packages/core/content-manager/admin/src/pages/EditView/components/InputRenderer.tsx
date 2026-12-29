@@ -18,11 +18,6 @@ import { useDocumentLayout } from '../../../hooks/useDocumentLayout';
 import { useShouldLockNonLocalizedField } from '../../../hooks/useI18nFieldLock';
 import { useLazyComponents } from '../../../hooks/useLazyComponents';
 import {
-  useHasInputPopoverParent,
-  usePreviewPopoverBlockIndex,
-} from '../../../preview/components/InputPopover';
-import { usePreviewInputManager } from '../../../preview/hooks/usePreviewInputManager';
-import {
   getConditionDependencyPaths,
   getConditionDependencySubscriptionValue,
 } from '../../../utils/conditionalFields';
@@ -82,9 +77,7 @@ const BaseInputRenderer = ({
     document.schema?.kind === 'collectionType' ? 'collection-types' : 'single-types';
 
   const isInDynamicZone = useDynamicZone('isInDynamicZone', (state) => state.isInDynamicZone);
-  const isInPreviewPopover = useHasInputPopoverParent();
-  const blockIndex = usePreviewPopoverBlockIndex();
-  const shouldIgnorePermissions = isInDynamicZone || isInPreviewPopover;
+  const shouldIgnorePermissions = isInDynamicZone;
   const componentLevel = useComponent('InputRenderer', (state) => state.level);
 
   const isFormDisabled = useForm('InputRenderer', (state) => state.disabled);
@@ -101,9 +94,7 @@ const BaseInputRenderer = ({
   const editableFields = idToCheck ? canUpdateFields : canCreateFields;
   const readableFields = idToCheck ? canReadFields : canCreateFields;
 
-  // Everything preview related
-  const previewProps = usePreviewInputManager(inputProps.name, inputProps.attribute);
-  const props = { ...inputProps, ...previewProps };
+  const props = inputProps;
 
   /**
    * Component fields are always readable and editable,
@@ -174,7 +165,6 @@ const BaseInputRenderer = ({
       <FormInputRenderer
         key={`input-${props.name}-${localeKey}`}
         {...props}
-        {...previewProps}
         hint={hint}
         // @ts-expect-error – this workaround lets us display that the custom field is missing.
         type={props.attribute.customField}
@@ -214,20 +204,13 @@ const BaseInputRenderer = ({
           hint={hint}
           type={props.type}
           disabled={fieldIsDisabled}
-          autoFocus={isInPreviewPopover && blockIndex == null}
-          livePreviewSync={isInPreviewPopover}
-          blockIndex={blockIndex}
         />
       );
     case 'component':
-      // Preview focus/blur handlers are not used for data-structure roots (component/dynamic zone).
-      // Dropping them avoids unstable function props cascading through memoized component trees.
-      const { onBlur: _onComponentBlur, onFocus: _onComponentFocus, ...componentProps } = props;
-
       return (
         <ComponentInput
           key={`input-${props.name}-${localeKey}`}
-          {...componentProps}
+          {...props}
           hint={hint}
           layout={getComponentLayout(components, props.attribute.component)}
           disabled={fieldIsDisabled}
@@ -236,13 +219,10 @@ const BaseInputRenderer = ({
         </ComponentInput>
       );
     case 'dynamiczone':
-      // Same rationale as `component` above: keep data-structure root props stable.
-      const { onBlur: _onDzBlur, onFocus: _onDzFocus, ...dynamicZoneProps } = props;
-
       return (
         <DynamicZone
           key={`input-${props.name}-${localeKey}`}
-          {...dynamicZoneProps}
+          {...props}
           hint={hint}
           disabled={fieldIsDisabled}
         />
@@ -288,7 +268,6 @@ const BaseInputRenderer = ({
         <FormInputRenderer
           key={`input-${props.name}-${localeKey}`}
           {...restEnumProps}
-          {...previewProps}
           hint={hint}
           options={props.attribute.enum.map((value) => ({ value }))}
           // @ts-expect-error – Temp workaround so we don't forget custom-fields don't work!
@@ -303,7 +282,6 @@ const BaseInputRenderer = ({
         <FormInputRenderer
           key={`input-${props.name}-${localeKey}`}
           {...restProps}
-          {...previewProps}
           hint={hint}
           // @ts-expect-error – Temp workaround so we don't forget custom-fields don't work!
           type={props.customField ? 'custom-field' : props.type}

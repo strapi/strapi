@@ -6,7 +6,7 @@ import { isAfter, subDays } from 'date-fns';
 import { useIntl } from 'react-intl';
 import { styled } from 'styled-components';
 
-import { useLicenseLimits } from '../../../../../ee/admin/src/hooks/useLicenseLimits';
+import { useLicenseLimits } from '../../../ee';
 import { useScopedPersistentState } from '../../../hooks/usePersistentState';
 
 const StyledModalContent = styled(Modal.Content)`

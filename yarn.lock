@@ -8897,8 +8897,8 @@ __metadata:
     eslint-config-custom: "npm:5.68.0"
     jest-environment-jsdom: "npm:29.6.1"
     jest-styled-components: "npm:7.1.1"
-    react: "npm:18.3.1"
-    react-dom: "npm:18.3.1"
+    react: "npm:19.3.1"
+    react-dom: "npm:19.3.1"
     react-query: "npm:3.39.3"
     styled-components: "npm:6.4.1"
     tsconfig: "npm:5.68.0"
@@ -8979,10 +8979,10 @@ __metadata:
     passport-local: "npm:1.0.0"
     pluralize: "npm:8.0.0"
     qs: "npm:6.17.2"
-    react: "npm:18.3.1"
+    react: "npm:19.3.1"
     react-dnd: "npm:16.0.1"
     react-dnd-html5-backend: "npm:16.0.1"
-    react-dom: "npm:18.3.1"
+    react-dom: "npm:19.3.1"
     react-intl: "npm:6.6.2"
     react-query: "npm:3.39.3"
     react-redux: "npm:8.1.3"
@@ -9001,8 +9001,8 @@ __metadata:
     zod: "npm:4.6.7"
   peerDependencies:
     "@strapi/data-transfer": ^5.0.0
-    react: ^18.0.0
-    react-dom: ^18.0.0
+    react: ^19.0.0
+    react-dom: ^19.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
   peerDependenciesMeta:
@@ -9106,10 +9106,10 @@ __metadata:
     msw: "npm:2.13.4"
     prismjs: "npm:1.30.0"
     qs: "npm:6.17.2"
-    react: "npm:18.3.1"
+    react: "npm:19.3.1"
     react-dnd: "npm:16.0.1"
     react-dnd-html5-backend: "npm:16.0.1"
-    react-dom: "npm:18.3.1"
+    react-dom: "npm:19.3.1"
     react-intl: "npm:6.6.2"
     react-query: "npm:3.39.3"
     react-redux: "npm:8.1.3"
@@ -9124,64 +9124,12 @@ __metadata:
     zod: "npm:4.6.7"
   peerDependencies:
     "@strapi/admin": ^5.0.0
-    react: ^18.0.0
-    react-dom: ^18.0.0
+    react: ^19.0.0
+    react-dom: ^19.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
   peerDependenciesMeta:
     "@strapi/admin":
-      optional: true
-  languageName: unknown
-  linkType: soft
-
-"@strapi/content-releases@npm:5.68.0, @strapi/content-releases@workspace:*, @strapi/content-releases@workspace:packages/core/content-releases":
-  version: 0.0.0-use.local
-  resolution: "@strapi/content-releases@workspace:packages/core/content-releases"
-  dependencies:
-    "@reduxjs/toolkit": "npm:1.9.7"
-    "@strapi/admin": "npm:5.68.0"
-    "@strapi/admin-test-utils": "npm:5.68.0"
-    "@strapi/content-manager": "npm:5.68.0"
-    "@strapi/database": "npm:5.68.0"
-    "@strapi/design-system": "npm:2.7.0"
-    "@strapi/icons": "npm:2.7.0"
-    "@strapi/types": "npm:5.68.0"
-    "@strapi/utils": "npm:5.68.0"
-    "@testing-library/dom": "npm:10.4.2"
-    "@testing-library/jest-dom": "npm:6.9.1"
-    "@testing-library/react": "npm:16.3.3"
-    "@testing-library/user-event": "npm:14.6.15"
-    "@types/jest": "npm:29.5.2"
-    "@types/koa": "npm:2.15.2"
-    "@types/node": "npm:22.20.0"
-    date-fns: "npm:2.30.0"
-    date-fns-tz: "npm:2.0.1"
-    formik: "npm:2.4.9"
-    jest: "npm:29.6.0"
-    koa: "npm:2.16.4"
-    lodash: "npm:4.18.1"
-    msw: "npm:2.13.4"
-    qs: "npm:6.17.2"
-    react: "npm:18.3.1"
-    react-dom: "npm:18.3.1"
-    react-intl: "npm:6.6.2"
-    react-query: "npm:3.39.3"
-    react-redux: "npm:8.1.3"
-    react-router-dom: "npm:6.30.6"
-    styled-components: "npm:6.4.1"
-    typescript: "npm:5.9.3"
-    yup: "npm:0.32.9"
-  peerDependencies:
-    "@strapi/admin": ^5.0.0
-    "@strapi/content-manager": ^5.0.0
-    react: ^18.0.0
-    react-dom: ^18.0.0
-    react-router-dom: ^6.30.3
-    styled-components: ^6.0.0
-  peerDependenciesMeta:
-    "@strapi/admin":
-      optional: true
-    "@strapi/content-manager":
       optional: true
   languageName: unknown
   linkType: soft
@@ -9212,7 +9160,7 @@ __metadata:
     "@types/micromatch": "npm:^4.0.10"
     "@types/node": "npm:22.20.0"
     "@types/pluralize": "npm:0.0.33"
-    "@types/react": "npm:18.3.2"
+    "@types/react": "npm:19.3.4"
     ai: "npm:6.0.277"
     date-fns: "npm:2.30.0"
     fs-extra: "npm:11.4.1"
@@ -9226,8 +9174,8 @@ __metadata:
     msw: "npm:2.13.4"
     pluralize: "npm:8.0.0"
     qs: "npm:6.17.2"
-    react: "npm:18.3.1"
-    react-dom: "npm:18.3.1"
+    react: "npm:19.3.1"
+    react-dom: "npm:19.3.1"
     react-dropzone: "npm:14.3.8"
     react-intl: "npm:6.6.2"
     react-markdown: "npm:10.1.0"
@@ -9241,8 +9189,8 @@ __metadata:
     zod: "npm:4.6.7"
   peerDependencies:
     "@strapi/admin": ^5.0.0
-    react: ^18.0.0
-    react-dom: ^18.0.0
+    react: ^19.0.0
+    react-dom: ^19.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
   peerDependenciesMeta:
@@ -9483,8 +9431,8 @@ __metadata:
     koa-body: "npm:6.0.1"
     koa2-ratelimit: "npm:^1.1.3"
     lodash: "npm:4.18.1"
-    react: "npm:18.3.1"
-    react-dom: "npm:18.3.1"
+    react: "npm:19.3.1"
+    react-dom: "npm:19.3.1"
     react-intl: "npm:6.6.2"
     react-query: "npm:3.39.3"
     react-router-dom: "npm:6.30.6"
@@ -9497,8 +9445,8 @@ __metadata:
     "@strapi/admin": ^5.0.0
     "@types/koa": ^2.13.5 || ^3
     koa: ^2.15.2
-    react: ^18.0.0
-    react-dom: ^18.0.0
+    react: ^19.0.0
+    react-dom: ^19.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
   peerDependenciesMeta:
@@ -9592,8 +9540,8 @@ __metadata:
     lodash: "npm:4.18.1"
     msw: "npm:2.13.4"
     qs: "npm:6.17.2"
-    react: "npm:18.3.1"
-    react-dom: "npm:18.3.1"
+    react: "npm:19.3.1"
+    react-dom: "npm:19.3.1"
     react-intl: "npm:6.6.2"
     react-query: "npm:3.39.3"
     react-redux: "npm:8.1.3"
@@ -9604,8 +9552,8 @@ __metadata:
   peerDependencies:
     "@strapi/admin": ^5.0.0
     "@strapi/content-manager": ^5.0.0
-    react: ^18.0.0
-    react-dom: ^18.0.0
+    react: ^19.0.0
+    react-dom: ^19.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
   peerDependenciesMeta:
@@ -9685,8 +9633,8 @@ __metadata:
     "@strapi/icons": "npm:2.7.0"
     "@strapi/strapi": "npm:5.68.0"
     eslint-config-custom: "npm:5.68.0"
-    react: "npm:18.3.1"
-    react-dom: "npm:18.3.1"
+    react: "npm:19.3.1"
+    react-dom: "npm:19.3.1"
     react-intl: "npm:6.6.2"
     react-router-dom: "npm:6.30.6"
     styled-components: "npm:6.4.1"
@@ -9695,8 +9643,8 @@ __metadata:
   peerDependencies:
     "@strapi/admin": ^5.0.0
     "@strapi/strapi": ^5.0.0
-    react: ^18.0.0
-    react-dom: ^18.0.0
+    react: ^19.0.0
+    react-dom: ^19.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
   peerDependenciesMeta:
@@ -9719,9 +9667,9 @@ __metadata:
     "@types/jest": "npm:29.5.2"
     "@types/node": "npm:22.20.0"
     jest: "npm:29.6.0"
-    react: "npm:18.3.1"
+    react: "npm:19.3.1"
     react-colorful: "npm:5.9.0"
-    react-dom: "npm:18.3.1"
+    react-dom: "npm:19.3.1"
     react-intl: "npm:6.6.2"
     react-router-dom: "npm:6.30.6"
     styled-components: "npm:6.4.1"
@@ -9730,8 +9678,8 @@ __metadata:
     vitest-config: "npm:5.68.0"
   peerDependencies:
     "@strapi/strapi": ^5.0.0
-    react: ^18.0.0
-    react-dom: ^18.0.0
+    react: ^19.0.0
+    react-dom: ^19.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
   languageName: unknown
@@ -9773,8 +9721,8 @@ __metadata:
     msw: "npm:2.13.4"
     openapi-types: "npm:12.1.3"
     path-to-regexp: "npm:8.4.2"
-    react: "npm:18.3.1"
-    react-dom: "npm:18.3.1"
+    react: "npm:19.3.1"
+    react-dom: "npm:19.3.1"
     react-intl: "npm:6.6.2"
     react-router-dom: "npm:6.30.6"
     styled-components: "npm:6.4.1"
@@ -9785,8 +9733,8 @@ __metadata:
     yup: "npm:0.32.9"
   peerDependencies:
     "@strapi/strapi": ^5.0.0
-    react: ^18.0.0
-    react-dom: ^18.0.0
+    react: ^19.0.0
+    react-dom: ^19.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
   languageName: unknown
@@ -9822,8 +9770,8 @@ __metadata:
     lodash: "npm:4.18.1"
     nexus: "npm:1.3.0"
     pluralize: "npm:8.0.0"
-    react: "npm:18.3.1"
-    react-dom: "npm:18.3.1"
+    react: "npm:19.3.1"
+    react-dom: "npm:19.3.1"
     react-router-dom: "npm:6.30.6"
     styled-components: "npm:6.4.1"
     tsconfig: "npm:5.68.0"
@@ -9833,8 +9781,8 @@ __metadata:
   peerDependencies:
     "@strapi/admin": ^5.0.0
     "@strapi/strapi": ^5.0.0
-    react: ^18.0.0
-    react-dom: ^18.0.0
+    react: ^19.0.0
+    react-dom: ^19.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
   peerDependenciesMeta:
@@ -9853,8 +9801,8 @@ __metadata:
     "@strapi/icons": "npm:2.7.0"
     "@strapi/strapi": "npm:5.68.0"
     "@types/node": "npm:22.20.0"
-    react: "npm:18.3.1"
-    react-dom: "npm:18.3.1"
+    react: "npm:19.3.1"
+    react-dom: "npm:19.3.1"
     react-router-dom: "npm:6.30.6"
     styled-components: "npm:6.4.1"
     vitest: "catalog:"
@@ -9862,8 +9810,8 @@ __metadata:
   peerDependencies:
     "@strapi/admin": ^5.0.0
     "@strapi/strapi": ^5.0.0
-    react: ^18.0.0
-    react-dom: ^18.0.0
+    react: ^19.0.0
+    react-dom: ^19.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
   peerDependenciesMeta:
@@ -9896,8 +9844,8 @@ __metadata:
     lodash: "npm:4.18.1"
     msw: "npm:2.13.4"
     prop-types: "npm:^15.8.1"
-    react: "npm:18.3.1"
-    react-dom: "npm:18.3.1"
+    react: "npm:19.3.1"
+    react-dom: "npm:19.3.1"
     react-intl: "npm:6.6.2"
     react-query: "npm:3.39.3"
     react-redux: "npm:8.1.3"
@@ -9910,8 +9858,8 @@ __metadata:
   peerDependencies:
     "@strapi/admin": ^5.0.0
     "@strapi/strapi": ^5.0.0
-    react: ^18.0.0
-    react-dom: ^18.0.0
+    react: ^19.0.0
+    react-dom: ^19.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
   peerDependenciesMeta:
@@ -10039,59 +9987,6 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/review-workflows@npm:5.68.0, @strapi/review-workflows@workspace:packages/core/review-workflows":
-  version: 0.0.0-use.local
-  resolution: "@strapi/review-workflows@workspace:packages/core/review-workflows"
-  dependencies:
-    "@reduxjs/toolkit": "npm:1.9.7"
-    "@strapi/admin": "npm:5.68.0"
-    "@strapi/content-manager": "npm:5.68.0"
-    "@strapi/design-system": "npm:2.7.0"
-    "@strapi/icons": "npm:2.7.0"
-    "@strapi/types": "npm:5.68.0"
-    "@strapi/utils": "npm:5.68.0"
-    "@testing-library/dom": "npm:10.4.2"
-    "@testing-library/jest-dom": "npm:6.9.1"
-    "@testing-library/react": "npm:16.3.3"
-    "@types/jest": "npm:29.5.2"
-    "@types/node": "npm:22.20.0"
-    date-fns: "npm:2.30.0"
-    fractional-indexing: "npm:4.0.0"
-    jest: "npm:29.6.0"
-    koa: "npm:2.16.4"
-    koa-body: "npm:6.0.1"
-    lodash: "npm:4.18.1"
-    msw: "npm:2.13.4"
-    react: "npm:18.3.1"
-    react-dnd: "npm:16.0.1"
-    react-dnd-html5-backend: "npm:16.0.1"
-    react-dom: "npm:18.3.1"
-    react-intl: "npm:6.6.2"
-    react-redux: "npm:8.1.3"
-    react-router-dom: "npm:6.30.6"
-    semver: "npm:7.8.6"
-    styled-components: "npm:6.4.1"
-    vitest: "catalog:"
-    vitest-config: "npm:5.68.0"
-    yup: "npm:0.32.9"
-  peerDependencies:
-    "@strapi/admin": ^5.0.0
-    "@strapi/content-manager": ^5.0.0
-    "@strapi/types": ^5.0.0
-    react: ^18.0.0
-    react-dom: ^18.0.0
-    react-router-dom: ^6.30.3
-    styled-components: ^6.0.0
-  peerDependenciesMeta:
-    "@strapi/admin":
-      optional: true
-    "@strapi/content-manager":
-      optional: true
-    "@strapi/types":
-      optional: true
-  languageName: unknown
-  linkType: soft
-
 "@strapi/strapi@npm:5.68.0, @strapi/strapi@workspace:*, @strapi/strapi@workspace:packages/core/strapi":
   version: 0.0.0-use.local
   resolution: "@strapi/strapi@workspace:packages/core/strapi"
@@ -10100,7 +9995,6 @@ __metadata:
     "@strapi/admin": "npm:5.68.0"
     "@strapi/cloud-cli": "npm:5.68.0"
     "@strapi/content-manager": "npm:5.68.0"
-    "@strapi/content-releases": "npm:5.68.0"
     "@strapi/content-type-builder": "npm:5.68.0"
     "@strapi/core": "npm:5.68.0"
     "@strapi/data-transfer": "npm:5.68.0"
@@ -10111,7 +10005,6 @@ __metadata:
     "@strapi/logger": "npm:5.68.0"
     "@strapi/openapi": "npm:5.68.0"
     "@strapi/permissions": "npm:5.68.0"
-    "@strapi/review-workflows": "npm:5.68.0"
     "@strapi/types": "npm:5.68.0"
     "@strapi/typescript-utils": "npm:5.68.0"
     "@strapi/upload": "npm:5.68.0"
@@ -10157,8 +10050,8 @@ __metadata:
     postcss: "npm:8.5.35"
     postcss-loader: "npm:8.2.2"
     prettier: "npm:3.10.3"
-    react: "npm:18.3.1"
-    react-dom: "npm:18.3.1"
+    react: "npm:19.3.1"
+    react-dom: "npm:19.3.1"
     react-refresh: "npm:0.19.0"
     read-pkg-up: "npm:7.0.1"
     resolve-from: "npm:5.0.0"
@@ -10177,8 +10070,8 @@ __metadata:
     yalc: "npm:1.0.0-pre.53"
     yup: "npm:0.32.9"
   peerDependencies:
-    react: ^18.0.0
-    react-dom: ^18.0.0
+    react: ^19.0.0
+    react-dom: ^19.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
   bin:
@@ -10191,7 +10084,6 @@ __metadata:
   resolution: "@strapi/tests-api@workspace:tests/api"
   dependencies:
     "@sinonjs/fake-timers": "npm:10.0.2"
-    "@strapi/content-releases": "workspace:*"
     "@strapi/data-transfer": "workspace:*"
     "@strapi/database": "workspace:*"
     "@strapi/tests-shared": "workspace:*"
@@ -10254,8 +10146,8 @@ __metadata:
     knex: "npm:3.3.0"
     mysql2: "npm:3.25.0"
     pg: "npm:8.23.1"
-    react: "npm:18.3.1"
-    react-dom: "npm:18.3.1"
+    react: "npm:19.3.1"
+    react-dom: "npm:19.3.1"
     react-router-dom: "npm:6.30.6"
     styled-components: "npm:6.4.1"
     tsconfig: "workspace:*"
@@ -10442,9 +10334,9 @@ __metadata:
     mime-types: "npm:2.1.35"
     msw: "npm:2.13.4"
     qs: "npm:6.17.2"
-    react: "npm:18.3.1"
+    react: "npm:19.3.1"
     react-dnd: "npm:16.0.1"
-    react-dom: "npm:18.3.1"
+    react-dom: "npm:19.3.1"
     react-intl: "npm:6.6.2"
     react-query: "npm:3.39.3"
     react-redux: "npm:8.1.3"
@@ -10456,8 +10348,8 @@ __metadata:
     zod: "npm:4.6.7"
   peerDependencies:
     "@strapi/admin": ^5.0.0
-    react: ^18.0.0
-    react-dom: ^18.0.0
+    react: ^19.0.0
+    react-dom: ^19.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
   peerDependenciesMeta:
@@ -11791,13 +11683,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/prop-types@npm:*":
-  version: 15.7.5
-  resolution: "@types/prop-types@npm:15.7.5"
-  checksum: 10c0/648aae41423821c61c83823ae36116c8d0f68258f8b609bdbc257752dcd616438d6343d554262aa9a7edaee5a19aca2e028a74fa2d0f40fffaf2816bc7056857
-  languageName: node
-  linkType: hard
-
 "@types/qs@npm:*":
   version: 6.9.7
   resolution: "@types/qs@npm:6.9.7"
@@ -11812,21 +11697,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/react-dom@npm:18.3.0":
-  version: 18.3.0
-  resolution: "@types/react-dom@npm:18.3.0"
-  dependencies:
-    "@types/react": "npm:*"
-  checksum: 10c0/6c90d2ed72c5a0e440d2c75d99287e4b5df3e7b011838cdc03ae5cd518ab52164d86990e73246b9d812eaf02ec351d74e3b4f5bd325bf341e13bf980392fd53b
-  languageName: node
-  linkType: hard
-
-"@types/react-dom@npm:^18":
-  version: 18.3.7
-  resolution: "@types/react-dom@npm:18.3.7"
+"@types/react-dom@npm:19.3.0, @types/react-dom@npm:^19":
+  version: 19.3.0
+  resolution: "@types/react-dom@npm:19.3.0"
   peerDependencies:
-    "@types/react": ^18.0.0
-  checksum: 10c0/8bd309e2c3d1604a28a736a24f96cbadf6c05d5288cfef8883b74f4054c961b6b3a5e997fd5686e492be903c8f3380dba5ec017eff3906b1256529cd2d39603e
+    "@types/react": ^19.3.0
+  checksum: 10c0/ce0066d28b62bc6afdd17ca84756b8fbe0f6ffc0c8b1e60739abc30e81510da2edbc1007e6ab3d974d30f5a8c25bb0f7de8d7ce09736c909fe84c0f9aed0b946
   languageName: node
   linkType: hard
 
@@ -11848,13 +11724,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/react@npm:18.3.2":
-  version: 18.3.2
-  resolution: "@types/react@npm:18.3.2"
+"@types/react@npm:19.3.4":
+  version: 19.3.4
+  resolution: "@types/react@npm:19.3.4"
   dependencies:
-    "@types/prop-types": "npm:*"
-    csstype: "npm:^3.0.2"
-  checksum: 10c0/9fb2f1fcf7e889ee4ea7c3c5978df595c66e770e5fd3a245dbdd2589b9b911524c11dab25a6275d8af4e336e4cb5fa850d447884b84c335a187a338c89df99ba
+    csstype: "npm:^3.2.2"
+  checksum: 10c0/e064123fbae0fc1440a97737f1a54f344aae2d324f53822845c55fb2f11b5adfd55a93125200c70febbd14ee3018baf308c9c417e3a2c7179cfe9aad47a8173c
   languageName: node
   linkType: hard
 
@@ -14785,12 +14660,12 @@ __metadata:
     "@strapi/plugin-users-permissions": "workspace:*"
     "@strapi/strapi": "workspace:*"
     "@types/node": "npm:22.20.0"
-    "@types/react": "npm:^18"
-    "@types/react-dom": "npm:^18"
+    "@types/react": "npm:^19"
+    "@types/react-dom": "npm:^19"
     better-sqlite3: "npm:12.11.1"
     mysql2: "npm:3.25.0"
-    react: "npm:18.3.1"
-    react-dom: "npm:18.3.1"
+    react: "npm:19.3.1"
+    react-dom: "npm:19.3.1"
     react-router-dom: "npm:6.30.6"
     styled-components: "npm:6.4.1"
     typescript: "npm:^5"
@@ -15338,6 +15213,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"csstype@npm:^3.2.2":
+  version: 3.2.4
+  resolution: "csstype@npm:3.2.4"
+  checksum: 10c0/29568f520e1e47b2e6e88e2cffe3b5369f08c1245c73e69595623cafb38816bd353387e0d665ce4330cfe2c9244f2a4671abe761cbd0b535bc27fab12b6b8a25
+  languageName: node
+  linkType: hard
+
 "custom-media-element@npm:~1.3.1, custom-media-element@npm:~1.3.2":
   version: 1.3.2
   resolution: "custom-media-element@npm:1.3.2"
@@ -15400,15 +15282,6 @@ __metadata:
     es-errors: "npm:^1.3.0"
     is-data-view: "npm:^1.0.1"
   checksum: 10c0/fa7aa40078025b7810dcffc16df02c480573b7b53ef1205aa6a61533011005c1890e5ba17018c692ce7c900212b547262d33279fde801ad9843edc0863bf78c4
-  languageName: node
-  linkType: hard
-
-"date-fns-tz@npm:2.0.1":
-  version: 2.0.1
-  resolution: "date-fns-tz@npm:2.0.1"
-  peerDependencies:
-    date-fns: 2.x
-  checksum: 10c0/f860dda9e3d38bc99dc325c678cafb94b3a18c12b1fea0e2f4e451396ea6c4cacced683066c669a67ec380f64fdda83aa4c414a207029b647faa2b76b2a5c6e3
   languageName: node
   linkType: hard
 
@@ -16069,11 +15942,11 @@ __metadata:
     "@strapi/plugin-users-permissions": "workspace:*"
     "@strapi/strapi": "workspace:*"
     "@types/node": "npm:22.20.0"
-    "@types/react": "npm:^18"
-    "@types/react-dom": "npm:^18"
+    "@types/react": "npm:^19"
+    "@types/react-dom": "npm:^19"
     better-sqlite3: "npm:12.11.1"
-    react: "npm:18.3.1"
-    react-dom: "npm:18.3.1"
+    react: "npm:19.3.1"
+    react-dom: "npm:19.3.1"
     react-router-dom: "npm:6.30.6"
     styled-components: "npm:6.4.1"
     typescript: "npm:^5"
@@ -18259,8 +18132,8 @@ __metadata:
     mysql2: "npm:3.25.0"
     passport-google-oauth2: "npm:0.2.0"
     pg: "npm:8.23.1"
-    react: "npm:18.3.1"
-    react-dom: "npm:18.3.1"
+    react: "npm:19.3.1"
+    react-dom: "npm:19.3.1"
     react-intl: "npm:6.6.2"
     react-router-dom: "npm:6.30.6"
     strapi-plugin-workspace-plugin: "workspace:*"
@@ -20807,8 +20680,8 @@ __metadata:
     "@strapi/plugin-users-permissions": "workspace:*"
     "@strapi/strapi": "workspace:*"
     better-sqlite3: "npm:12.11.1"
-    react: "npm:18.3.1"
-    react-dom: "npm:18.3.1"
+    react: "npm:19.3.1"
+    react-dom: "npm:19.3.1"
     react-router-dom: "npm:6.30.6"
     styled-components: "npm:6.4.1"
   languageName: unknown
@@ -20828,8 +20701,8 @@ __metadata:
     mysql2: "npm:3.25.0"
     passport-google-oauth2: "npm:0.2.0"
     pg: "npm:8.23.1"
-    react: "npm:18.3.1"
-    react-dom: "npm:18.3.1"
+    react: "npm:19.3.1"
+    react-dom: "npm:19.3.1"
     react-router-dom: "npm:6.30.6"
     styled-components: "npm:6.4.1"
   languageName: unknown
@@ -21653,7 +21526,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"loose-envify@npm:^1.0.0, loose-envify@npm:^1.1.0, loose-envify@npm:^1.4.0":
+"loose-envify@npm:^1.0.0, loose-envify@npm:^1.4.0":
   version: 1.4.0
   resolution: "loose-envify@npm:1.4.0"
   dependencies:
@@ -25009,15 +24882,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-dom@npm:18.3.1, react-dom@npm:^18.0.0":
-  version: 18.3.1
-  resolution: "react-dom@npm:18.3.1"
+"react-dom@npm:19.3.1, react-dom@npm:^19.0.0":
+  version: 19.3.1
+  resolution: "react-dom@npm:19.3.1"
   dependencies:
-    loose-envify: "npm:^1.1.0"
-    scheduler: "npm:^0.23.2"
+    scheduler: "npm:^0.28.0"
   peerDependencies:
-    react: ^18.3.1
-  checksum: 10c0/a752496c1941f958f2e8ac56239172296fcddce1365ce45222d04a1947e0cc5547df3e8447f855a81d6d39f008d7c32eab43db3712077f09e3f67c4874973e85
+    react: ^19.3.1
+  checksum: 10c0/382700916313b2ebc46acee80642f300bb8601eac6a9e7fefade5b8b30e66b05bf3aaa56a3c964589fcd578d27b486e847470c2697d879264e766661ff49fac7
   languageName: node
   linkType: hard
 
@@ -25307,12 +25179,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react@npm:18.3.1, react@npm:^18.0.0":
-  version: 18.3.1
-  resolution: "react@npm:18.3.1"
-  dependencies:
-    loose-envify: "npm:^1.1.0"
-  checksum: 10c0/283e8c5efcf37802c9d1ce767f302dd569dd97a70d9bb8c7be79a789b9902451e0d16334b05d73299b20f048cbc3c7d288bbbde10b701fa194e2089c237dbea3
+"react@npm:19.3.1, react@npm:^19.0.0":
+  version: 19.3.1
+  resolution: "react@npm:19.3.1"
+  checksum: 10c0/f0ed036d1223562c09c8347858ca712733ea6e27a30db709ee9c3f3f176d3e9e767afce735d59956addf3d030102e256bba82dea635fc1bdb0e01107e98fef10
   languageName: node
   linkType: hard
 
@@ -26140,12 +26010,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"scheduler@npm:^0.23.2":
-  version: 0.23.2
-  resolution: "scheduler@npm:0.23.2"
-  dependencies:
-    loose-envify: "npm:^1.1.0"
-  checksum: 10c0/26383305e249651d4c58e6705d5f8425f153211aef95f15161c151f7b8de885f24751b377e4a0b3dd42cce09aad3f87a61dab7636859c0d89b7daf1a1e2a5c78
+"scheduler@npm:^0.28.0":
+  version: 0.28.0
+  resolution: "scheduler@npm:0.28.0"
+  checksum: 10c0/783c8e5ce89d41273a02ed6dc0e3d24bd60e05c9e8f7e3adfc6c82e7c69935500d90e343f1ee26d592fc7504e8a2532573c6368def3e93bfe812391fa53efaf4
   languageName: node
   linkType: hard
 
@@ -26948,8 +26816,8 @@ __metadata:
     "@strapi/icons": "npm:2.7.0"
     "@strapi/strapi": "workspace:*"
     eslint: "npm:8.57.1"
-    react: "npm:^18.0.0"
-    react-dom: "npm:^18.0.0"
+    react: "npm:^19.0.0"
+    react-dom: "npm:^19.0.0"
     react-router-dom: "npm:^6.30.6"
     styled-components: "npm:6.4.1"
   peerDependencies:
@@ -26988,8 +26856,8 @@ __metadata:
     "@types/eslint": "npm:8.56.12"
     "@types/fs-extra": "npm:11.0.4"
     "@types/prompts": "npm:2.4.9"
-    "@types/react": "npm:18.3.2"
-    "@types/react-dom": "npm:18.3.0"
+    "@types/react": "npm:19.3.4"
+    "@types/react-dom": "npm:19.3.0"
     "@typescript-eslint/eslint-plugin": "npm:6.21.0"
     "@typescript-eslint/parser": "npm:6.21.0"
     "@vitest/coverage-v8": "catalog:"

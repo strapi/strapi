@@ -1,3 +1,11 @@
+# Libre Strapi
+
+> This project is not affiliated with strapi and we respect the strapi enterprise feature, please consider to use their [official paid plan](https://strapi.io/pricing-self-hosted) for this
+
+Libre Strapi is a community fork of [Strapi](https://github.com/strapi/strapi). It ships no code under the Strapi Enterprise license, see [LIBRE.md](./LIBRE.md). For usage, read the [original Strapi documentation](https://docs.strapi.io). The original README follows.
+
+---
+
 <p align="center">
   <a href="https://strapi.io/#gh-light-mode-only">
     <img src="https://strapi.io/assets/strapi-logo-dark.svg" width="318px" alt="Strapi logo" />

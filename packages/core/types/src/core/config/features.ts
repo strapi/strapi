@@ -1,7 +1,6 @@
 /**
  * Feature flags for enabling experimental or upcoming breaking changes.
  *
- * @see docs/docs/architecture/10-future-flags.md
  */
 export interface FeaturesFutureFlags {
   experimental_firstPublishedAt?: boolean;

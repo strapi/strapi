@@ -1,5 +1,3 @@
-import _ from 'lodash';
-
 import bootstrap from './bootstrap';
 import register from './register';
 import destroy from './destroy';
@@ -10,10 +8,8 @@ import services from './services';
 import controllers from './controllers';
 import contentTypes from './content-types';
 import middlewares from './middlewares';
-import getEEAdmin from '../../ee/server/src';
 
-// eslint-disable-next-line import/no-mutable-exports
-let admin = {
+export default {
   bootstrap,
   register,
   destroy,
@@ -26,15 +22,6 @@ let admin = {
   middlewares,
 };
 
-const mergeRoutes = (a: any, b: any, key: string) => {
-  return Array.isArray(a) && Array.isArray(b) && key === 'routes' ? a.concat(b) : undefined;
-};
-
-if (strapi.EE) {
-  admin = _.mergeWith({}, admin, getEEAdmin(), mergeRoutes);
-}
-
-export default admin;
 export type {
   ExtensibleForm as unstable_ExtensibleForm,
   FormContext as unstable_FormContext,

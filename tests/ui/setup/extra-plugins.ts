@@ -8,8 +8,7 @@ import { ENTERPRISE_PLUGINS_CONFIG } from '../tests/enterprise-plugins/plugins-c
 
 /**
  * A folder where npm installed Strapi plugins that don't come from this repo: the Enterprise
- * plugins, which `tests/ui/scripts/install-enterprise-plugins.sh` installs (see
- * docs/docs/contributing/03-testing/e2e/03-enterprise-plugins.md). Unset in every other run.
+ * plugins, which `tests/ui/scripts/install-enterprise-plugins.sh` installs. Unset in every other run.
  */
 export const EXTRA_PLUGINS_ENV_VAR = 'STRAPI_ENTERPRISE_PLUGINS_PATH';
 

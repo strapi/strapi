@@ -1,1 +1,1 @@
-yarn exec lint-staged --concurrent 8
+bun run lint-staged --concurrent 8

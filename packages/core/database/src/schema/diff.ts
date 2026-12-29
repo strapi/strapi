@@ -40,6 +40,15 @@ const RESERVED_TABLE_NAMES = [
   'strapi_database_schema',
 ];
 
+/**
+ * Tables that Strapi creates in every edition for features this fork does not ship. The first sync
+ * of an existing database finds them tracked but without a model, and would drop them with their
+ * rows. The names cover the relation tables too, which start with the name of their owner table,
+ * or end with the workflow attribute that joins an entry to its stage or assignee.
+ */
+const UNSHIPPED_FEATURE_TABLES =
+  /^strapi_(audit_logs|history_versions|releases|release_actions|workflows|workflows_stages)(_|$)|_strapi_(stage|assignee)_(lnk|links)$/;
+
 const statuses = {
   CHANGED: 'CHANGED',
   UNCHANGED: 'UNCHANGED',
@@ -444,7 +453,8 @@ export default (db: Database) => {
     for (const databaseTable of databaseSchema.tables) {
       const isInUserSchema = helpers.hasTable(userSchema, databaseTable.name);
       const wasTracked = previousSchema && helpers.hasTable(previousSchema, databaseTable.name);
-      const isReserved = reservedTables.has(databaseTable.name);
+      const isReserved =
+        reservedTables.has(databaseTable.name) || UNSHIPPED_FEATURE_TABLES.test(databaseTable.name);
 
       // NOTE: if db table is not in the user schema and is not in the previous stored schema leave it alone. it is a user custom table that we should not touch
       if (!isInUserSchema && !wasTracked) {

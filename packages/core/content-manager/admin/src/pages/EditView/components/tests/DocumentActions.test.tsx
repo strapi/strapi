@@ -105,7 +105,6 @@ jest.mock('../../../../hooks/useDocumentContext', () => ({
 jest.mock('../../../../features/DocumentRBAC', () => ({
   useDocumentRBAC: () => ({ canPublish: true, canReadFields: [] }),
 }));
-jest.mock('../../../../preview/pages/Preview', () => ({ usePreviewContext: () => false }));
 jest.mock('../../../../services/documents', () => ({
   useGetDraftRelationCountQuery: (...args: unknown[]) => mockUseDraftRelationCountQuery(...args),
   useLazyGetDraftRelationCountQuery: () => [mockCountDraftRelations, { isError: false }],

@@ -1,13 +1,50 @@
+import type * as React from 'react';
+
 import { Navigate, useLocation, useMatch } from 'react-router-dom';
 
+import { useTypedDispatch } from '../../core/store/hooks';
 import { useAuth } from '../../features/Auth';
-import { useEnterprise } from '../../hooks/useEnterprise';
+import { useStrapiApp } from '../../features/StrapiApp';
+import { login } from '../../reducer';
 import { useInitQuery } from '../../services/admin';
-import { retryDynamicImport } from '../../utils/retryDynamicImport';
+import { resetSessionExpiredNotification } from '../../utils/getFetchClient';
 
-import { Login as LoginCE } from './components/Login';
-import { AUTH_TYPES, FORMS, FormDictionary, isAuthType } from './constants';
+import { Login } from './components/Login';
+import { AUTH_TYPES, FORMS, isAuthType } from './constants';
 import { getRedirectTo } from './utils';
+
+interface PasskeyLoginProps {
+  onAuthenticated: (token: string) => void;
+}
+
+/* -------------------------------------------------------------------------------------------------
+ * PasskeyLogin
+ * -----------------------------------------------------------------------------------------------*/
+
+// `strapi-plugin-admin-passkeys` patches this file in upstream Strapi, and leaves it alone when it
+// finds the marker below. Keep the marker while that plugin runs its patch script.
+// strapi-passkeys-login v1
+
+/**
+ * Renders the `passkeys.login` component a plugin registers. The access token it returns starts the
+ * session, and `AuthPage` then redirects.
+ */
+const PasskeyLogin = () => {
+  const dispatch = useTypedDispatch();
+  const Component = useStrapiApp('PasskeyLogin', (state) => state.components['passkeys.login']) as
+    React.ComponentType<PasskeyLoginProps> | undefined;
+
+  if (!Component) {
+    return null;
+  }
+
+  const handleAuthenticated = (token: string) => {
+    resetSessionExpiredNotification();
+    dispatch(login({ token, persist: false }));
+  };
+
+  return <Component onAuthenticated={handleAuthenticated} />;
+};
 
 /* -------------------------------------------------------------------------------------------------
  * AuthPage
@@ -19,38 +56,14 @@ const AuthPage = () => {
   const authType = match?.params.authType;
   const { data } = useInitQuery();
   const { hasAdmin } = data ?? {};
-  const Login = useEnterprise(
-    LoginCE,
-    async () =>
-      (
-        await retryDynamicImport(
-          () => import('../../../../ee/admin/src/pages/AuthPage/components/Login')
-        )
-      ).LoginEE
-  );
-  const forms = useEnterprise<FormDictionary, Partial<FormDictionary>>(
-    FORMS,
-    async () =>
-      (await retryDynamicImport(() => import('../../../../ee/admin/src/pages/AuthPage/constants')))
-        .FORMS,
-    {
-      combine(ceForms, eeForms) {
-        return {
-          ...ceForms,
-          ...eeForms,
-        };
-      },
-      defaultValue: FORMS,
-    }
-  );
 
   const { token } = useAuth('AuthPage', (auth) => auth);
 
-  if (!isAuthType(authType) || !forms) {
+  if (!isAuthType(authType)) {
     return <Navigate to="/" />;
   }
 
-  const Component = forms[authType];
+  const Component = FORMS[authType];
 
   // Redirect the user to the login page if
   // the endpoint does not exists
@@ -86,12 +99,12 @@ const AuthPage = () => {
     );
   }
 
-  if (Login && authType === AUTH_TYPES.LOGIN) {
-    // Assign the component to render for the login form
-    return <Login />;
-  } else if (authType === AUTH_TYPES.LOGIN && !Login) {
-    // block rendering until the Login EE component is fully loaded
-    return null;
+  if (authType === AUTH_TYPES.LOGIN) {
+    return (
+      <Login>
+        <PasskeyLogin />
+      </Login>
+    );
   }
 
   return <Component hasAdmin={hasAdmin} />;

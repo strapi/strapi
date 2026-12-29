@@ -18,7 +18,7 @@ jest.mock('../../../hooks/useMediaQuery', () => ({
   useMediaQuery: jest.fn(() => true),
 }));
 
-jest.mock('../../../../../ee/admin/src/hooks/useLicenseLimits', () => ({
+jest.mock('../../../ee', () => ({
   useLicenseLimits: jest.fn(() => ({
     license: {
       features: [],

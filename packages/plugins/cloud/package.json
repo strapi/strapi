@@ -57,8 +57,8 @@
     "@strapi/admin": "5.68.0",
     "@strapi/strapi": "5.68.0",
     "eslint-config-custom": "5.68.0",
-    "react": "18.3.1",
-    "react-dom": "18.3.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "react-router-dom": "6.30.6",
     "styled-components": "6.4.1",
     "tsconfig": "5.68.0",
@@ -67,8 +67,8 @@
   "peerDependencies": {
     "@strapi/admin": "^5.0.0",
     "@strapi/strapi": "^5.0.0",
-    "react": "^18.0.0",
-    "react-dom": "^18.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
     "react-router-dom": "^6.30.3",
     "styled-components": "^6.0.0"
   },

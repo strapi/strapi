@@ -8,8 +8,6 @@ import permissionChecker from './permission-checker';
 import permission from './permission';
 import populateBuilder from './populate-builder';
 import uid from './uid';
-import history from '../history';
-import preview from '../preview';
 import homepage from '../homepage';
 import customOrder from '../custom-order';
 import documentMetadata from './document-metadata';
@@ -28,8 +26,6 @@ export default {
   permission,
   'populate-builder': populateBuilder,
   uid,
-  ...(history.services ? history.services : {}),
-  ...(preview.services ? preview.services : {}),
   ...(customOrder.services ? customOrder.services : {}),
   ...homepage.services,
 };

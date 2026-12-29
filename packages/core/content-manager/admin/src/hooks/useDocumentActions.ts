@@ -12,7 +12,6 @@ import { useIntl, type MessageDescriptor } from 'react-intl';
 import { useNavigate } from 'react-router-dom';
 
 import { useRelationModal } from '../pages/EditView/components/FormInputs/Relations/RelationModal';
-import { usePreviewContext } from '../preview/pages/Preview';
 import {
   useAutoCloneDocumentMutation,
   useCloneDocumentMutation,
@@ -61,10 +60,7 @@ type BulkOperationResponse<TResponse extends { data: unknown; error?: unknown }>
 
 type QueryParams = Record<string, unknown>;
 
-type UseDocumentActions = (
-  fromPreview?: boolean,
-  fromRelationModal?: boolean
-) => {
+type UseDocumentActions = (fromRelationModal?: boolean) => {
   /**
    * @description Attempts to clone a document based on the provided sourceId.
    * This will return a list of the fields as an error if it's unable to clone.
@@ -208,9 +204,7 @@ const useDocumentActions: UseDocumentActions = () => {
   const isAiI18nConfigured = Boolean(aiFeatureConfig?.isAiI18nConfigured);
 
   // Get metadata from context providers for tracking purposes
-  const previewContext = usePreviewContext('useDocumentActions', () => true, false);
   const relationContext = useRelationModal('useDocumentActions', () => true, false);
-  const fromPreview = previewContext != undefined;
   const fromRelationModal = relationContext != undefined;
 
   const [deleteDocument, { isLoading: isDeleting }] = useDeleteDocumentMutation();
@@ -371,7 +365,6 @@ const useDocumentActions: UseDocumentActions = () => {
 
         trackUsage('didPublishEntry', {
           documentId,
-          fromPreview,
           fromRelationModal,
           ...(isAiAvailable ? { isAiI18nConfigured } : {}),
         });
@@ -397,7 +390,6 @@ const useDocumentActions: UseDocumentActions = () => {
     [
       trackUsage,
       publishDocument,
-      fromPreview,
       fromRelationModal,
       toggleNotification,
       formatMessage,
@@ -474,7 +466,6 @@ const useDocumentActions: UseDocumentActions = () => {
         trackUsage('didEditEntry', {
           ...trackerProperty,
           documentId: res.data.data.documentId,
-          fromPreview,
           fromRelationModal,
           ...(isAiAvailable ? { isAiI18nConfigured } : {}),
         });
@@ -501,7 +492,6 @@ const useDocumentActions: UseDocumentActions = () => {
     [
       trackUsage,
       updateDocument,
-      fromPreview,
       fromRelationModal,
       toggleNotification,
       formatMessage,
@@ -621,7 +611,6 @@ const useDocumentActions: UseDocumentActions = () => {
         trackUsage('didCreateEntry', {
           ...trackerProperty,
           documentId: res.data.data.documentId,
-          fromPreview,
           fromRelationModal,
           ...(isAiAvailable ? { isAiI18nConfigured } : {}),
         });
@@ -650,7 +639,6 @@ const useDocumentActions: UseDocumentActions = () => {
       createDocument,
       formatAPIError,
       formatMessage,
-      fromPreview,
       fromRelationModal,
       toggleNotification,
       trackUsage,

@@ -69,10 +69,6 @@ reviews:
         Validate GitHub Actions workflows for pinned action versions, correct
         permissions scoping, and shell-injection-safe use of `${{ }}` in run
         steps.
-    - path: 'docs/**'
-      instructions: >-
-        Documentation files. Check for clarity, broken links, and consistent
-        terminology. Prose nits are low priority.
 
   # Static analysis tools relevant to this repo.
   tools:

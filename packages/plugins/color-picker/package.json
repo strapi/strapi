@@ -76,8 +76,8 @@
     "@types/jest": "29.5.2",
     "@types/node": "22.20.0",
     "jest": "29.6.0",
-    "react": "18.3.1",
-    "react-dom": "18.3.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "react-router-dom": "6.30.6",
     "styled-components": "6.4.1",
     "typescript": "5.9.3",
@@ -86,8 +86,8 @@
   },
   "peerDependencies": {
     "@strapi/strapi": "^5.0.0",
-    "react": "^18.0.0",
-    "react-dom": "^18.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
     "react-router-dom": "^6.30.3",
     "styled-components": "^6.0.0"
   },

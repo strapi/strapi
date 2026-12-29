@@ -37,7 +37,6 @@ import { useDocumentActionConfirm } from '../../../hooks/useDocumentActionConfir
 import { useDocumentActions } from '../../../hooks/useDocumentActions';
 import { useDocumentContext } from '../../../hooks/useDocumentContext';
 import { useOmitLockedSharedFieldsOnLocaleCreate } from '../../../hooks/useI18nFieldLock';
-import { usePreviewContext } from '../../../preview/pages/Preview';
 import { CLONE_PATH, LIST_PATH } from '../../../router';
 import {
   useGetDraftRelationCountQuery,
@@ -66,7 +65,7 @@ import {
 
 import type { DocumentActionComponent } from '../../../content-manager';
 
-type PublishConfirmDialogScope = 'panel' | 'preview' | 'relation-modal';
+type PublishConfirmDialogScope = 'panel' | 'relation-modal';
 
 const publishConfirmDialogOpeners = new Map<PublishConfirmDialogScope, () => void>();
 
@@ -779,7 +778,6 @@ const PublishAction: DocumentActionComponent = ({
     ({ canPublish, canReadFields }) => ({ canPublish, canReadFields })
   );
   const { publish, isLoading } = useDocumentActions();
-  const onPreview = usePreviewContext('PublishAction', (state) => state.onPreview, false);
   const [fetchDraftDocument] = useLazyGetDocumentQuery();
   const [countDraftRelations, { isError: isErrorDraftRelations }] =
     useLazyGetDraftRelationCountQuery();
@@ -809,9 +807,7 @@ const PublishAction: DocumentActionComponent = ({
   const fromRelationModal = relationContext != undefined;
   const publishConfirmScope: PublishConfirmDialogScope = fromRelationModal
     ? 'relation-modal'
-    : onPreview
-      ? 'preview'
-      : 'panel';
+    : 'panel';
 
   const dispatch = useRelationModal('PublishAction', (state) => state.dispatch);
   const fieldToConnect = useRelationModal(
@@ -1094,9 +1090,6 @@ const PublishAction: DocumentActionComponent = ({
       }
     } finally {
       setSubmitting(false);
-      if (onPreview) {
-        onPreview();
-      }
     }
   };
 
@@ -1301,7 +1294,6 @@ const UpdateAction: DocumentActionComponent = ({
   } = useDocumentContext('UpdateAction');
   const omitLockedSharedFields = useOmitLockedSharedFieldsOnLocaleCreate();
   const [{ rawQuery }] = useQueryParams();
-  const onPreview = usePreviewContext('UpdateAction', (state) => state.onPreview, false);
 
   const isSubmitting = useForm('UpdateAction', ({ isSubmitting }) => isSubmitting);
   const modified = useForm('UpdateAction', ({ modified }) => modified);
@@ -1549,9 +1541,6 @@ const UpdateAction: DocumentActionComponent = ({
         payload: [GUIDED_TOUR_REQUIRED_ACTIONS.contentManager.createContent],
       });
       setSubmitting(false);
-      if (onPreview) {
-        onPreview();
-      }
     }
   };
 

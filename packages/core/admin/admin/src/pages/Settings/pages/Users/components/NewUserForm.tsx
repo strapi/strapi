@@ -21,7 +21,6 @@ import { UnsavedChangesModal } from '../../../../../components/UnsavedChangesMod
 import { useNotification } from '../../../../../features/Notifications';
 import { useStrapiApp } from '../../../../../features/StrapiApp';
 import { useAPIErrorHandler } from '../../../../../hooks/useAPIErrorHandler';
-import { useEnterprise } from '../../../../../hooks/useEnterprise';
 import { useCreateUserMutation } from '../../../../../services/users';
 import { FormLayoutInputProps } from '../../../../../types/forms';
 import { isBaseQueryError } from '../../../../../utils/baseQuery';
@@ -50,45 +49,6 @@ const ModalForm = ({ onToggle }: ModalFormProps) => {
     _unstableFormatAPIError: formatAPIError,
     _unstableFormatValidationErrors: formatValidationErrors,
   } = useAPIErrorHandler();
-  const roleLayout = useEnterprise<FormLayout, FormLayout, FormLayout>(
-    ROLE_LAYOUT,
-    async () =>
-      (
-        await import('../../../../../../../ee/admin/src/pages/SettingsPage/pages/Users/components/ModalForm')
-      ).ROLE_LAYOUT,
-    {
-      combine(ceRoles, eeRoles) {
-        return [...ceRoles, ...eeRoles];
-      },
-
-      defaultValue: [],
-    }
-  );
-
-  const initialValues = useEnterprise<InitialData>(
-    FORM_INITIAL_VALUES,
-    async () =>
-      (
-        await import('../../../../../../../ee/admin/src/pages/SettingsPage/pages/Users/components/ModalForm')
-      ).FORM_INITIAL_VALUES,
-    {
-      combine(ceValues, eeValues) {
-        return {
-          ...ceValues,
-          ...eeValues,
-        };
-      },
-
-      defaultValue: FORM_INITIAL_VALUES,
-    }
-  );
-  const MagicLink = useEnterprise(
-    MagicLinkCE,
-    async () =>
-      (
-        await import('../../../../../../../ee/admin/src/pages/SettingsPage/pages/Users/components/MagicLinkEE')
-      ).MagicLinkEE
-  );
 
   const [createUser] = useCreateUserMutation();
 
@@ -134,11 +94,6 @@ const ModalForm = ({ onToggle }: ModalFormProps) => {
 
   const { buttonSubmitLabel, isDisabled, next } = STEPPER[currentStep];
 
-  // block rendering until the EE component is fully loaded
-  if (!MagicLink) {
-    return null;
-  }
-
   return (
     // The list page only mounts this component while the modal is open.
     <UnsavedChangesModal
@@ -163,7 +118,7 @@ const ModalForm = ({ onToggle }: ModalFormProps) => {
         </Modal.Header>
         <Form
           method={currentStep === 'create' ? 'POST' : 'PUT'}
-          initialValues={createdUserValues ?? initialValues ?? {}}
+          initialValues={createdUserValues ?? FORM_INITIAL_VALUES}
           onSubmit={handleSubmit}
           validationSchema={
             formFields.replaces('user', 'roles') ? REPLACED_ROLES_SCHEMA : FORM_SCHEMA
@@ -175,7 +130,7 @@ const ModalForm = ({ onToggle }: ModalFormProps) => {
                 <Modal.Body>
                   <Flex direction="column" alignItems="stretch" gap={6}>
                     {currentStep !== 'create' && (
-                      <MagicLink registrationToken={registrationToken} />
+                      <MagicLinkCE registrationToken={registrationToken} />
                     )}
                     <Box>
                       <Typography variant="beta" tag="h2">
@@ -225,7 +180,7 @@ const ModalForm = ({ onToggle }: ModalFormProps) => {
                               <SelectRoles disabled={isDisabled} />
                             </Grid.Item>
                           )}
-                          {roleLayout.map((row) => {
+                          {ROLE_LAYOUT.map((row) => {
                             return row.map(({ size, ...field }) => {
                               return (
                                 <Grid.Item

@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
-import { getMonorepoAliases, getMonorepoEeAdminSource } from './aliases';
+import { getMonorepoAliases } from './aliases';
 import { loadStrapiMonorepo } from './monorepo';
 
 import type { BuildContext } from '../create-build-context';
@@ -14,8 +14,6 @@ const HOST_ADMIN_PACKAGES = [
   '@strapi/email',
   '@strapi/upload',
   '@strapi/i18n',
-  '@strapi/content-releases',
-  '@strapi/review-workflows',
 ];
 
 type ScanContext = Pick<BuildContext, 'cwd' | 'runtimeDir' | 'plugins' | 'customisations'>;
@@ -65,14 +63,10 @@ const getScanRoots = async (ctx: ScanContext, dev: boolean): Promise<string[]> =
     }
   });
 
-  // The `@strapi/admin` alias names `admin/src` only, so the Enterprise tree is a second root
-  const eeAdminSource = getMonorepoEeAdminSource({ monorepo });
-  const eeRoots = eeAdminSource ? [eeAdminSource] : [];
-
   const appRoots = ctx.customisations ? [path.dirname(ctx.customisations.path)] : [];
 
   // A package can be both a host dependency and an enabled plugin
-  return [...new Set([...hostRoots, ...pluginRoots, ...eeRoots, ...appRoots])];
+  return [...new Set([...hostRoots, ...pluginRoots, ...appRoots])];
 };
 
 /**

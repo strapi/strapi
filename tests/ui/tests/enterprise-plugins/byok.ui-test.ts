@@ -18,8 +18,7 @@ const TRANSLATED_COUNTRY_NAME_BY_LOCALE = {
   es: 'Alemania',
 };
 
-// Runs only where the Enterprise plugins are installed (the `e2e_enterprise_plugins` CI job). See
-// docs/docs/contributing/03-testing/e2e/03-enterprise-plugins.md.
+// Runs only where the Enterprise plugins are installed (the `e2e_enterprise_plugins` CI job).
 test.describe('BYOK plugin', { tag: '@ee' }, () => {
   test.skip(
     !process.env[EXTRA_PLUGINS_ENV_VAR],

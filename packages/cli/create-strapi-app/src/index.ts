@@ -250,8 +250,8 @@ async function run(args: string[]): Promise<void> {
       '@strapi/plugin-users-permissions': version,
       '@strapi/plugin-cloud': version,
       // third party
-      react: '^18.0.0',
-      'react-dom': '^18.0.0',
+      react: '^19.0.0',
+      'react-dom': '^19.0.0',
       // Match @strapi/* peer ranges (^6.30.3) so npm peer resolution stays clean
       'react-router-dom': '^6.30.3',
       'styled-components': '^6.0.0',

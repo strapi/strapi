@@ -4,8 +4,6 @@ import { lazy } from 'react';
 import { Navigate, RouteObject, useParams } from 'react-router-dom';
 
 import { COLLECTION_TYPES, SINGLE_TYPES } from './constants/collections';
-import { routes as historyRoutes } from './history/routes';
-import { routes as previewRoutes } from './preview/routes';
 
 const ProtectedEditViewPage = lazy(() =>
   import('./pages/EditView/EditViewPage').then((mod) => ({ default: mod.ProtectedEditViewPage }))
@@ -90,8 +88,6 @@ const routes: RouteObject[] = [
     path: 'no-content-types',
     Component: NoContentType,
   },
-  ...historyRoutes,
-  ...previewRoutes,
 ];
 
 export { routes, CLONE_PATH, LIST_PATH };

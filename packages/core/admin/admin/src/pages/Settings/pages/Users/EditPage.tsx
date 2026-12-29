@@ -18,7 +18,6 @@ import { BackButton } from '../../../../features/BackButton';
 import { useNotification } from '../../../../features/Notifications';
 import { useStrapiApp } from '../../../../features/StrapiApp';
 import { useAPIErrorHandler } from '../../../../hooks/useAPIErrorHandler';
-import { useEnterprise } from '../../../../hooks/useEnterprise';
 import { useRBAC } from '../../../../hooks/useRBAC';
 import { selectAdminPermissions } from '../../../../selectors';
 import { useAdminUsers, useUpdateUserMutation } from '../../../../services/users';
@@ -61,13 +60,6 @@ const EditPage = () => {
   const navigate = useNavigate();
   const { toggleNotification } = useNotification();
   const formFields = useStrapiApp('EditPage', (state) => state.formFields);
-  const MagicLink = useEnterprise(
-    MagicLinkCE,
-    async () =>
-      (
-        await import('../../../../../../ee/admin/src/pages/SettingsPage/pages/Users/components/MagicLinkEE')
-      ).MagicLinkEE
-  );
   const {
     _unstableFormatAPIError: formatAPIError,
     _unstableFormatValidationErrors: formatValidationErrors,
@@ -120,7 +112,7 @@ const EditPage = () => {
     }
   }, [error, formatAPIError, formatMessage, navigate, toggleNotification]);
 
-  const isLoading = isLoadingAdminUsers || !MagicLink || isLoadingRBAC;
+  const isLoading = isLoadingAdminUsers || isLoadingRBAC;
 
   if (isLoading) {
     return <Page.Loading />;
@@ -227,7 +219,7 @@ const EditPage = () => {
               <Layouts.Content>
                 {user?.registrationToken && (
                   <Box paddingBottom={6}>
-                    <MagicLink registrationToken={user.registrationToken} />
+                    <MagicLinkCE registrationToken={user.registrationToken} />
                   </Box>
                 )}
                 <Flex direction="column" alignItems="stretch" gap={7}>

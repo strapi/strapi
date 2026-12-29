@@ -2,7 +2,6 @@ import { errors } from '@strapi/utils';
 import { type HttpHandler, http, HttpResponse } from 'msw';
 
 import { COLLECTION_TYPES, SINGLE_TYPES } from '../src/constants/collections';
-import { historyHandlers } from '../src/history/tests/server';
 
 import { mockData } from './mockData';
 
@@ -444,5 +443,4 @@ export const handlers: HttpHandler[] = [
   /**
    * Content History
    */
-  ...historyHandlers,
 ];

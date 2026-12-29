@@ -3,15 +3,12 @@ import * as React from 'react';
 import sortBy from 'lodash/sortBy';
 import { useSelector } from 'react-redux';
 
-import { useIsAuditLogsDisabledByConfig } from '../../../ee/admin/src/hooks/useIsAuditLogsDisabledByConfig';
 import { SETTINGS_LINKS_CE, SettingsMenuLink } from '../constants';
 import { useAppInfo } from '../features/AppInfo';
 import { getAdminUserId, useAuth } from '../features/Auth';
 import { useStrapiApp } from '../features/StrapiApp';
 import { selectAdminPermissions } from '../selectors';
 import { PermissionMap } from '../types/permissions';
-
-import { useEnterprise } from './useEnterprise';
 
 import type {
   StrapiAppSetting,
@@ -84,26 +81,7 @@ const useSettingsMenu = (): {
    * memoize the return value of this function to avoid re-computing it on every render
    * because it's used in an effect it ends up re-running recursively.
    */
-  const ceLinks = React.useMemo(() => SETTINGS_LINKS_CE(), []);
-
-  const { admin: adminLinks, global: globalLinks } = useEnterprise(
-    ceLinks,
-    async () => (await import('../../../ee/admin/src/constants')).SETTINGS_LINKS_EE(),
-    {
-      combine(ceLinks, eeLinks) {
-        return {
-          admin: [...eeLinks.admin, ...ceLinks.admin],
-          global: [...ceLinks.global, ...eeLinks.global],
-        };
-      },
-      defaultValue: {
-        admin: [],
-        global: [],
-      },
-    }
-  );
-
-  const { isDisabledByConfig: isAuditLogsDisabledByConfig } = useIsAuditLogsDisabledByConfig();
+  const { admin: adminLinks, global: globalLinks } = React.useMemo(() => SETTINGS_LINKS_CE(), []);
 
   const addPermissions = React.useCallback(
     (link: SettingsMenuLink) => {
@@ -188,9 +166,7 @@ const useSettingsMenu = (): {
       {
         id: 'permissions',
         intlLabel: { id: 'Settings.permissions', defaultMessage: 'Administration Panel' },
-        links: adminLinks
-          .filter((link) => isAuditLogsDisabledByConfig === false || link.id !== 'auditLogs')
-          .map(addPermissions),
+        links: adminLinks.map(addPermissions),
       },
       ...Object.values(otherSections),
     ]);
@@ -203,7 +179,6 @@ const useSettingsMenu = (): {
   }, [
     adminLinks,
     globalLinks,
-    isAuditLogsDisabledByConfig,
     settings,
     shouldUpdateStrapi,
     addPermissions,

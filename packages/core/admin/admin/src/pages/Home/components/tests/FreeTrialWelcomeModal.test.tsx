@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from '@tests/utils';
 
-import { useLicenseLimits } from '../../../../../../ee/admin/src/hooks/useLicenseLimits';
+import { useLicenseLimits } from '../../../../ee';
 import { FreeTrialWelcomeModal } from '../FreeTrialWelcomeModal';
 
 jest.mock('../../../../services/admin', () => ({
@@ -11,7 +11,7 @@ jest.mock('../../../../services/admin', () => ({
   })),
 }));
 
-jest.mock('../../../../../../ee/admin/src/hooks/useLicenseLimits', () => ({
+jest.mock('../../../../ee', () => ({
   useLicenseLimits: jest.fn(() => ({
     license: {
       isTrial: true,

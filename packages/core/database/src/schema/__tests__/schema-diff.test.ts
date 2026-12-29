@@ -1257,4 +1257,30 @@ describe('diffSchemas', () => {
       },
     });
   });
+
+  test('Keeps the tables of features this fork does not ship', async () => {
+    const table = (name: string): Table => ({ name, columns: [], indexes: [], foreignKeys: [] });
+    const kept = [
+      'strapi_audit_logs',
+      'strapi_audit_logs_user_lnk',
+      'strapi_history_versions',
+      'strapi_releases',
+      'strapi_release_actions',
+      'strapi_release_actions_release_lnk',
+      'strapi_workflows',
+      'strapi_workflows_stages_workflow_lnk',
+      'articles_strapi_stage_lnk',
+      'articles_strapi_assignee_lnk',
+    ].map(table);
+    const dropped = ['articles', 'strapi_releases2'].map(table);
+    const databaseSchema: Schema = { tables: [...kept, ...dropped] };
+
+    const { diff } = await diffSchemas({
+      databaseSchema,
+      userSchema: { tables: [] },
+      previousSchema: databaseSchema,
+    });
+
+    expect(diff.tables.removed).toStrictEqual(dropped);
+  });
 });

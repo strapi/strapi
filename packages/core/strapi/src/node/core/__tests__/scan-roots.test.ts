@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 import { getScanRoots, HOST_ADMIN_PACKAGES } from '../scan-roots';
-import { getMonorepoAliases, getMonorepoEeAdminSource } from '../aliases';
+import { getMonorepoAliases } from '../aliases';
 import { loadStrapiMonorepo } from '../monorepo';
 
 import type { BuildContext } from '../../create-build-context';
@@ -156,7 +156,7 @@ describe('getScanRoots', () => {
     expect(roots).toContain('/app/src/admin');
   });
 
-  test('scans the served source and the Enterprise tree in monorepo development', async () => {
+  test('scans the served source in monorepo development', async () => {
     (loadStrapiMonorepo as jest.Mock).mockResolvedValue({ path: MONOREPO });
     (getMonorepoAliases as jest.Mock).mockReturnValue({
       '@strapi/admin/strapi-admin': '/repo/packages/core/admin/admin/src',
@@ -169,7 +169,6 @@ describe('getScanRoots', () => {
     );
 
     expect(roots).toContain('/repo/packages/core/admin/admin/src');
-    expect(roots).toContain('/repo/packages/core/admin/ee/admin/src');
     expect(roots).toContain('/repo/packages/plugins/color-picker/admin/src');
     expect(roots).not.toContain('/node_modules/@strapi/admin/dist/admin');
   });
@@ -241,12 +240,5 @@ describe('the host admin packages', () => {
       expect(source).toBeDefined();
       expect(existsSync(String(source))).toBe(true);
     });
-  });
-
-  test('name an Enterprise source directory that exists', () => {
-    const eeAdminSource = getMonorepoEeAdminSource({ monorepo: { path: monorepoPath } });
-
-    expect(eeAdminSource).toBeDefined();
-    expect(existsSync(String(eeAdminSource))).toBe(true);
   });
 });

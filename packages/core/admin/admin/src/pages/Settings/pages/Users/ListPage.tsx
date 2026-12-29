@@ -19,7 +19,6 @@ import { useTypedSelector } from '../../../../core/store/hooks';
 import { useAuth } from '../../../../features/Auth';
 import { useNotification } from '../../../../features/Notifications';
 import { useAPIErrorHandler } from '../../../../hooks/useAPIErrorHandler';
-import { useEnterprise } from '../../../../hooks/useEnterprise';
 import { useRBAC } from '../../../../hooks/useRBAC';
 import {
   useSettingsListFilters,
@@ -64,22 +63,6 @@ const ListPageCE = () => {
   });
   const { user: currentUser } = useAuth('ListPageCE', (auth) => auth);
   const { pagination, users = [] } = data ?? {};
-
-  const CreateAction = useEnterprise(
-    CreateActionCE,
-    async () =>
-      (
-        await import('../../../../../../ee/admin/src/pages/SettingsPage/pages/Users/components/CreateActionEE')
-      ).CreateActionEE
-  );
-
-  const LicenseLimitBanner = useEnterprise(
-    null,
-    async () =>
-      (
-        await import('../../../../../../ee/admin/src/pages/SettingsPage/pages/Users/components/LicenseLimitBanner')
-      ).LicenseLimitBanner
-  );
 
   const headers = useSettingsListHeaders('users', TABLE_HEADERS);
 
@@ -130,11 +113,6 @@ const ListPageCE = () => {
     setShowDeleteConfirmation(false);
   };
 
-  // block rendering until the EE component is fully loaded
-  if (!CreateAction) {
-    return null;
-  }
-
   if (isError) {
     return <Page.Error />;
   }
@@ -150,14 +128,13 @@ const ListPageCE = () => {
         )}
       </Page.Title>
       <Layouts.Header
-        primaryAction={canCreate && <CreateAction onClick={handleToggle} />}
+        primaryAction={canCreate && <CreateActionCE onClick={handleToggle} />}
         title={title}
         subtitle={formatMessage({
           id: 'Settings.permissions.users.listview.header.subtitle',
           defaultMessage: 'All the users who have access to the Strapi admin panel',
         })}
       />
-      {LicenseLimitBanner && <LicenseLimitBanner />}
       <Layouts.Action
         startActions={
           <>

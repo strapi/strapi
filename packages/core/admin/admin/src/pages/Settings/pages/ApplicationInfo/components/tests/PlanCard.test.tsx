@@ -2,13 +2,6 @@ import { render, screen } from '@tests/utils';
 
 import { PlanCard } from '../PlanCard';
 
-jest.mock(
-  '../../../../../../../../ee/admin/src/pages/SettingsPage/pages/ApplicationInfoPage/components/LicenseInfo',
-  () => ({
-    LicenseInfoEE: () => <div>ee license body</div>,
-  })
-);
-
 type LicenseStatus = 'none' | 'active' | 'expired' | 'unknown';
 
 interface MockLicenseLimitsQueryResult {
@@ -72,19 +65,6 @@ describe('PlanCard', () => {
 
     expect(await screen.findByText('Community')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /see all plans/i })).toBeInTheDocument();
-    expect(screen.queryByText('ee license body')).not.toBeInTheDocument();
-  });
-
-  it('loads the EE license body and shows "View subscription" for an expired, retained Enterprise license', async () => {
-    setStrapiFixture({ isEE: false, projectType: 'Community' });
-    setLicenseLimits('expired', 'enterprise-plan');
-
-    render(<PlanCard />);
-
-    expect(await screen.findByText('ee license body')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /view subscription/i })).toBeInTheDocument();
-    // isEE stays false: this is display-only, not a feature unlock.
-    expect(window.strapi.isEE).toBe(false);
   });
 
   it('does not label an unreadable license as Enterprise when no plan type was verified', async () => {
@@ -112,17 +92,5 @@ describe('PlanCard', () => {
     expect(screen.queryByRole('link', { name: /see all plans/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /view subscription/i })).not.toBeInTheDocument();
     expect(screen.queryByText('Community')).not.toBeInTheDocument();
-  });
-
-  it('shows the license body for an active license even when isEE is still false', async () => {
-    // If /admin/project-type failed or answered before the license loaded, window.strapi.isEE
-    // stays false while license-limit says active; that must not paint the Community body.
-    setStrapiFixture({ isEE: false, projectType: 'Community' });
-    setLicenseLimits('active', 'enterprise-plan');
-
-    render(<PlanCard />);
-
-    expect(await screen.findByText('ee license body')).toBeInTheDocument();
-    expect(screen.queryByText(/current plan/i)).not.toBeInTheDocument();
   });
 });

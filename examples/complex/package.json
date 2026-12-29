@@ -50,15 +50,15 @@
     "@strapi/strapi": "workspace:*",
     "better-sqlite3": "12.11.1",
     "mysql2": "3.25.0",
-    "react": "18.3.1",
-    "react-dom": "18.3.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "react-router-dom": "6.30.6",
     "styled-components": "6.4.1"
   },
   "devDependencies": {
     "@types/node": "22.20.0",
-    "@types/react": "^18",
-    "@types/react-dom": "^18",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
     "typescript": "^5"
   },
   "engines": {

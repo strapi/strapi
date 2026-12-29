@@ -30,7 +30,7 @@ export const ADMIN_VITE_ALIAS_MODULES = [
   'react-dnd-html5-backend',
   // react-query holds its QueryClient on a module-scope React context. @strapi/admin mounts the
   // only QueryClientProvider (admin/src/components/Providers.tsx), while @strapi/upload,
-  // @strapi/content-manager, @strapi/content-releases, @strapi/content-type-builder,
+  // @strapi/content-manager, @strapi/content-type-builder,
   // @strapi/email, @strapi/plugin-i18n and @strapi/plugin-users-permissions each declare
   // react-query@3.39.3 themselves. npm hoisting collapses those onto one copy, so the provider
   // and every useQuery/useQueryClient call share a context only by accident of the install
