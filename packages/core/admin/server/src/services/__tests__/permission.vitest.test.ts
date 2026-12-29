@@ -194,6 +194,71 @@ describe('Permission Service', () => {
       expect(dbDelete).toHaveBeenNthCalledWith(2, { where: { id: 4 } });
     });
 
+    test.each([
+      { mfaEnabled: false, kept: true },
+      { mfaEnabled: true, kept: false },
+    ])(
+      'keeps a role grant of a two-factor settings action while the feature is off (feature on: $mfaEnabled)',
+      async ({ mfaEnabled, kept }) => {
+        // With the feature off its actions are not registered, but a custom role's grant of them is
+        // dormant rather than stale: turning the feature back on must find it where it was.
+        const permsInDb = [
+          withRole({
+            id: 1,
+            action: 'admin::security-settings.read',
+            actionParameters: {},
+            subject: null,
+            properties: {},
+          }),
+          withRole({
+            id: 2,
+            action: 'admin::security-settings.update',
+            actionParameters: {},
+            subject: null,
+            properties: {},
+          }),
+          withRole({
+            id: 3,
+            action: 'admin::gone.read',
+            actionParameters: {},
+            subject: null,
+            properties: {},
+          }),
+        ];
+
+        const findMany = vi.fn(() => Promise.resolve(permsInDb));
+        const cleanPermissionFields = vi.fn((perms: unknown[]) => perms);
+        const dbDelete = vi.fn(({ where }: { where: { id: number } }) =>
+          Promise.resolve({ where: { id: where.id } })
+        );
+        const update = vi.fn(() => Promise.resolve());
+
+        global.strapi = merge({}, global.strapi, {
+          db: { query: () => ({ findMany, delete: dbDelete, update }) },
+          admin: {
+            services: {
+              'content-type': { cleanPermissionFields },
+              mfa: { isEnabled: vi.fn(() => mfaEnabled) },
+              permission: {
+                actionProvider: {
+                  has: vi.fn(() => false),
+                  get: vi.fn(() => undefined),
+                },
+              },
+            },
+          },
+          eventHub: { emit: vi.fn() },
+        });
+
+        await cleanPermissionsInDatabase();
+
+        const deletedIds = dbDelete.mock.calls.map((c) => (c ? c[0].where.id : undefined));
+        expect(deletedIds).toContain(3);
+        expect(deletedIds.includes(1)).toBe(!kept);
+        expect(deletedIds.includes(2)).toBe(!kept);
+      }
+    );
+
     test('removes orphaned permissions (no role AND no apiToken) but keeps role-only and apiToken-only', async () => {
       const permsInDb = [
         {

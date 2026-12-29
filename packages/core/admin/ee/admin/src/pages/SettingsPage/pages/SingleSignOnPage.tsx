@@ -1,3 +1,5 @@
+import * as React from 'react';
+
 import {
   Button,
   Flex,
@@ -21,16 +23,20 @@ import { InputRenderer } from '../../../../../../admin/src/components/FormInputs
 import { GradientBadge } from '../../../../../../admin/src/components/GradientBadge';
 import { Layouts } from '../../../../../../admin/src/components/Layouts/Layout';
 import { Page } from '../../../../../../admin/src/components/PageHelpers';
+import { StepUpDialog } from '../../../../../../admin/src/components/StepUp/StepUpDialog';
 import { useTypedSelector } from '../../../../../../admin/src/core/store/hooks';
 import { useNotification } from '../../../../../../admin/src/features/Notifications';
 import { useAdminRoles } from '../../../../../../admin/src/hooks/useAdminRoles';
 import { useAPIErrorHandler } from '../../../../../../admin/src/hooks/useAPIErrorHandler';
+import { useMfaErrorMessage } from '../../../../../../admin/src/hooks/useMfaErrorMessage';
 import { useRBAC } from '../../../../../../admin/src/hooks/useRBAC';
 import {
   useGetProviderOptionsQuery,
   useUpdateProviderOptionsMutation,
 } from '../../../../../../admin/src/services/auth';
+import { useGetMfaStatusQuery } from '../../../../../../admin/src/services/mfa';
 import { isBaseQueryError } from '../../../../../../admin/src/utils/baseQuery';
+import { isMfaFeatureEnabled } from '../../../../../../admin/src/utils/mfaFeature';
 import { translatedErrors } from '../../../../../../admin/src/utils/translatedErrors';
 import { ProvidersOptions } from '../../../../../../shared/contracts/admin';
 
@@ -63,6 +69,18 @@ export const SingleSignOnPage = () => {
   const [updateProviderOptions, { isLoading: isSubmittingForm }] =
     useUpdateProviderOptionsMutation();
 
+  // With two-factor authentication on, the server asks for a step-up
+  // (`sso.providers.options.update`): the SSO-locked roles decide who is exempt from it. A 404
+  // (the server's kill switch) leaves `mfaStatus` undefined: no step-up.
+  const mfaFeature = isMfaFeatureEnabled();
+  const { data: mfaStatus } = useGetMfaStatusQuery(undefined, { skip: !mfaFeature });
+  const requiresStepUp = mfaFeature && mfaStatus !== undefined;
+  const toMfaMessage = useMfaErrorMessage();
+  const [pendingSave, setPendingSave] = React.useState<{
+    body: ProvidersOptions.Request['body'];
+    helpers: FormHelpers<ProvidersOptions.Request['body']>;
+  } | null>(null);
+
   const {
     isLoading: isLoadingPermissions,
     allowedActions: { canUpdate, canRead: canReadRoles },
@@ -75,14 +93,27 @@ export const SingleSignOnPage = () => {
     skip: !canReadRoles,
   });
 
-  const handleSubmit = async (
+  /**
+   * Resolves to a step-up refusal to show in the dialog, which then stays open for a new step-up,
+   * or `undefined` once the save went through or failed in a way the page shows itself.
+   */
+  const save = async (
     body: ProvidersOptions.Request['body'],
-    helpers: FormHelpers<ProvidersOptions.Request['body']>
-  ) => {
+    helpers: FormHelpers<ProvidersOptions.Request['body']>,
+    reauthToken?: string
+  ): Promise<string | undefined> => {
     try {
-      const res = await updateProviderOptions(body);
+      const res = await updateProviderOptions(reauthToken ? { ...body, reauthToken } : body);
 
       if ('error' in res) {
+        const code = isBaseQueryError(res.error)
+          ? (res.error.details as { code?: unknown } | undefined)?.code
+          : undefined;
+        if (reauthToken && typeof code === 'string' && code.startsWith('MFA_REAUTH')) {
+          return toMfaMessage(res.error);
+        }
+
+        setPendingSave(null);
         if (isBaseQueryError(res.error) && res.error.name === 'ValidationError') {
           helpers.setErrors(formatValidationErrors(res.error));
         } else {
@@ -92,14 +123,16 @@ export const SingleSignOnPage = () => {
           });
         }
 
-        return;
+        return undefined;
       }
 
+      setPendingSave(null);
       toggleNotification({
         type: 'success',
         message: formatMessage({ id: 'notification.success.saved' }),
       });
     } catch {
+      setPendingSave(null);
       toggleNotification({
         type: 'danger',
         message: formatMessage({
@@ -108,6 +141,20 @@ export const SingleSignOnPage = () => {
         }),
       });
     }
+
+    return undefined;
+  };
+
+  const handleSubmit = async (
+    body: ProvidersOptions.Request['body'],
+    helpers: FormHelpers<ProvidersOptions.Request['body']>
+  ) => {
+    if (requiresStepUp) {
+      setPendingSave({ body, helpers });
+      return;
+    }
+
+    await save(body, helpers);
   };
 
   const isLoadingData = isLoadingRoles || isLoadingPermissions || isLoadingProviderOptions;
@@ -262,6 +309,28 @@ export const SingleSignOnPage = () => {
             </>
           )}
         </Form>
+        {/* Outside the form: a submit in the dialog must not also submit the settings form. */}
+        <StepUpDialog
+          open={pendingSave !== null}
+          onClose={() => setPendingSave(null)}
+          action="sso.providers.options.update"
+          title={formatMessage({
+            id: 'Settings.sso.stepUp.title',
+            defaultMessage: 'Save the Single Sign-On settings?',
+          })}
+          confirmLabel={formatMessage({ id: 'global.save', defaultMessage: 'Save' })}
+          variant="default"
+          iconTone="primary"
+          onConfirm={async (reauthToken) =>
+            pendingSave ? save(pendingSave.body, pendingSave.helpers, reauthToken) : undefined
+          }
+        >
+          {formatMessage({
+            id: 'Settings.sso.stepUp.description',
+            defaultMessage:
+              'These settings decide who can sign in with Single Sign-On, with which role, and who is exempt from two-factor authentication. Confirm it is you to save them.',
+          })}
+        </StepUpDialog>
       </Page.Main>
     </>
   );

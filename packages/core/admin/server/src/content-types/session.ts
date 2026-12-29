@@ -50,6 +50,12 @@ export default {
       private: true,
       searchable: false,
     },
+    familyId: {
+      type: 'string',
+      configurable: false,
+      private: true,
+      searchable: false,
+    },
     origin: {
       type: 'string',
       required: true,

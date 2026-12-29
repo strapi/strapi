@@ -30,9 +30,13 @@ jest.mock('../../../utils/data-transfer', () => {
       destroy: jest.fn(),
       contentTypes: {
         'api::article.article': {},
+        'admin::user': {},
         'plugin::upload.file': {},
         'plugin::upload.folder': {},
       },
+      get: jest.fn(() => ({
+        get: () => [{ uid: 'strapi::core-store' }, { uid: 'admin::mfa-factor' }],
+      })),
     }),
     buildTransferTable: jest.fn(() => {
       return {
@@ -208,6 +212,22 @@ describe('Import', () => {
           assets: false,
           entities: expect.objectContaining({
             exclude: expect.arrayContaining([...UPLOAD_CONTENT_TYPE_UIDS]),
+          }),
+        }),
+      })
+    );
+  });
+
+  it('keeps protected admin models out of the restore deletion', async () => {
+    await expectExit(0, async () => {
+      await importAction({ file: 'test.tar', exclude: [], only: [] });
+    });
+
+    expect(strapiDataTransfer.providers.createLocalStrapiDestinationProvider).toHaveBeenCalledWith(
+      expect.objectContaining({
+        restore: expect.objectContaining({
+          entities: expect.objectContaining({
+            exclude: expect.arrayContaining(['admin::user', 'admin::mfa-factor']),
           }),
         }),
       })

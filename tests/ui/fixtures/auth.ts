@@ -115,6 +115,13 @@ export const logIn = async (
   }
 };
 
+/**
+ * The storage state of a logged-out browser, for `browser.newContext({ storageState: LOGGED_OUT })`.
+ * A context from the `browser` fixture otherwise gets the test's options, the role's storage
+ * state included, and starts logged in.
+ */
+export const LOGGED_OUT = { cookies: [], origins: [] };
+
 /** Log one role in and save its storage state (see `logIn`). */
 const saveStorageState = async (server: Server, role: Role, file: string) => {
   const { storageState } = await logIn(server, CREDENTIALS[role]);

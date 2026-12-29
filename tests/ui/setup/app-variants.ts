@@ -32,6 +32,11 @@ export const APP_VARIANTS = {
   'legacy-media-library': { config: { features: { useLegacyMediaLibrary: true } } },
   /** The strapi-cloud plugin, which shows the "Deploy now" home widget. */
   'strapi-cloud': { dependencies: ['@strapi/plugin-cloud'] },
+  /**
+   * Two-factor authentication (`future.unstableAdminMfa`): the profile, login, Security and Users
+   * screens of the feature exist only with the flag on.
+   */
+  'admin-mfa': { config: { features: { future: { unstableAdminMfa: true } } } },
 } satisfies Record<string, AppVariantDefinition>;
 
 export type AppVariant = keyof typeof APP_VARIANTS;

@@ -4,15 +4,20 @@ import type { AdminUser } from '../../../shared/contracts/shared';
 import { getService } from '../utils';
 import { normalizeEmail } from '../utils/normalize-email';
 import { validateProfileUpdateInput } from '../validation/user';
+import { getCallingAdminToken } from '../services/permission/ceiling-requester';
+import { sendEmailChangedNotice } from '../utils/email-changed-notice';
 import { GetMe, GetOwnPermissions, UpdateMe } from '../../../shared/contracts/users';
 import { getSessionManager } from '../../../shared/utils/session-auth';
 
 export default {
   async getMe(ctx: Context) {
-    const userInfo = getService('user').sanitizeUser(ctx.state.user as AdminUser);
+    const user = ctx.state.user as AdminUser;
+    const userInfo = getService('user').sanitizeUser(user);
 
     ctx.body = {
-      data: userInfo,
+      // Lets the profile tell an account that signs in through its identity provider, whose email
+      // it cannot edit, from one with a local password.
+      data: { ...userInfo, hasLocalPassword: Boolean(user.password) },
     } satisfies GetMe.Response;
   },
 
@@ -25,16 +30,55 @@ export default {
     const authServer = getService('auth');
 
     const { currentPassword, ...userInfo } = data;
+    const currentUser = ctx.state.user as AdminUser;
 
     const isChangingPassword = Boolean(currentPassword && userInfo.password);
+    // Resending the stored address (the profile form always sends it) is not a change.
+    const isChangingEmail =
+      userInfo.email !== undefined && userInfo.email !== currentUser.email?.toLowerCase();
 
-    if (currentPassword && userInfo.password) {
+    // An admin token acts for its owner but is not an interactive login: it can edit the profile,
+    // never the credentials that sign the owner in.
+    if (
+      getCallingAdminToken(ctx) !== null &&
+      (isChangingEmail || userInfo.password !== undefined)
+    ) {
+      return ctx.forbidden('An API token cannot change the account email or password');
+    }
+
+    if (isChangingEmail) {
+      // An account with no local password signs in through its identity provider, which matches it
+      // by email. Its address is managed there (or by an administrator), not from the profile.
+      if (!currentUser.password) {
+        return ctx.badRequest('ValidationError', {
+          email: ['Your email is managed by your identity provider'],
+        });
+      }
+
+      if (!currentPassword) {
+        return ctx.badRequest('ValidationError', {
+          currentPassword: ['Your current password is required to change your email'],
+        });
+      }
+    }
+
+    if (currentPassword && (userInfo.password || isChangingEmail)) {
       const isValid = await authServer.validatePassword(currentPassword, ctx.state.user.password);
 
       if (!isValid) {
         return ctx.badRequest('ValidationError', {
           currentPassword: ['Invalid credentials'],
         });
+      }
+    }
+
+    // With two-factor authentication on, changing a sign-in credential (email or password) of an
+    // enrolled account also spends a step-up, which such an account obtains with its second
+    // factor. After the password, so a wrong password burns no token.
+    if (isChangingEmail || isChangingPassword) {
+      const mfa = getService('mfa');
+      if (mfa.isEnabled() && (await mfa.isEnrolled(String(currentUser.id)))) {
+        await mfa.consumeStepUp(ctx, 'users.me.credentials');
       }
     }
 
@@ -68,8 +112,15 @@ export default {
       return ctx.notFound('User does not exist');
     }
 
+    if (isChangingEmail) {
+      sendEmailChangedNotice(currentUser, String(userInfo.email));
+    }
+
     ctx.body = {
-      data: userService.sanitizeUser(updatedUser),
+      data: {
+        ...userService.sanitizeUser(updatedUser),
+        hasLocalPassword: Boolean(currentUser.password || userInfo.password),
+      },
     } satisfies UpdateMe.Response;
   },
 

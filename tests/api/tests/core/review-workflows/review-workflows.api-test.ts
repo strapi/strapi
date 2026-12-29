@@ -473,6 +473,7 @@ describeIfFeature(
             'email',
             'resetPasswordToken',
             'registrationToken',
+            'registrationTokenExpiresAt',
             'isActive',
             'roles',
             'blocked',

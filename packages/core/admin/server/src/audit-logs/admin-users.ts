@@ -10,6 +10,7 @@ export const AUDITED_EVENTS = {
   PASSWORD_RESET_CONFIRM: 'admin-user.password-reset.confirm',
   PASSWORD_UPDATE: 'admin-user.password.update',
   INVITE_ACCEPT: 'admin-user.invite.accept',
+  INVITE_REGENERATE: 'admin-user.invite.regenerate',
 } as const;
 
 /**
@@ -83,6 +84,9 @@ export interface CreateDetails {
 export type CreateEvent = AdminUserEvent & Omit<CreateDetails, 'email'>;
 export type UpdateEvent = AdminUserEvent & { changes: AdminUserChanges };
 export type PasswordResetCreateEvent = AdminUserEvent & { expiresAt: string | Date };
+
+/** A new invitation link issued for a user who has not registered, and when it expires. */
+export type InviteRegenerateEvent = AdminUserEvent & { expiresAt: string | Date };
 
 /** Sorted, so order alone is not a change. */
 export const toRoleIds = (roles: AdminUserSnapshot['roles']): Data.ID[] =>
@@ -257,6 +261,14 @@ export const registerAdminUserAuditEvents = (auditLogsLifecycle: AuditLogsLifecy
     AUDITED_EVENTS.INVITE_ACCEPT,
     (event: AdminUserEvent) => ({ resource: resource(event) }),
     withoutSession
+  );
+
+  auditLogsLifecycle.registerEvent<{ expiresAt: string }>(
+    AUDITED_EVENTS.INVITE_REGENERATE,
+    (event: InviteRegenerateEvent) => ({
+      resource: resource(event),
+      details: { expiresAt: new Date(event.expiresAt).toISOString() },
+    })
   );
 
   auditLogsLifecycle.registerEvent<undefined>(

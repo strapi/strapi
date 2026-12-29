@@ -54,6 +54,7 @@ describe('SessionManager Factory', () => {
     sessionManager.defineOrigin('admin', config);
 
     mockCrypto.randomBytes.mockReturnValue(Buffer.from('abcdef1234567890', 'hex') as any);
+    mockCrypto.randomUUID.mockReturnValue('00000000-0000-4000-8000-000000000001');
     mockJwt.sign.mockReturnValue('test-jwt-token' as any);
   });
 
@@ -116,6 +117,7 @@ describe('SessionManager Factory', () => {
           sessionId: 'abcdef1234567890',
           deviceId,
           origin,
+          familyId: '00000000-0000-4000-8000-000000000001',
           childId: null,
           type: 'refresh',
           status: 'active',
@@ -180,6 +182,7 @@ describe('SessionManager Factory', () => {
       expect(result).toEqual({
         token: 'test-jwt-token',
         sessionId: 'abcdef1234567890',
+        familyId: '00000000-0000-4000-8000-000000000001',
         absoluteExpiresAt: expect.any(String),
       });
     });
@@ -209,6 +212,7 @@ describe('SessionManager Factory', () => {
           userId,
           sessionId: 'abcdef1234567890',
           origin,
+          familyId: '00000000-0000-4000-8000-000000000001',
           childId: null,
           type: 'refresh',
           status: 'active',
@@ -1040,6 +1044,214 @@ describe('SessionManager sessions management', () => {
 
       expect(result).toBe(false);
       expect(mockQuery.delete).not.toHaveBeenCalled();
+    });
+  });
+});
+
+/**
+ * Evaluates a provider `where` against rows the way SQL does, three-valued: a comparison with a
+ * null column is unknown, and `$or` / `$not` over unknown stay unknown, so the row is not matched.
+ */
+type Tri = boolean | null;
+const evalWhere = (where: Record<string, any>, row: Record<string, any>): Tri => {
+  const and = (values: Tri[]): Tri => {
+    if (values.includes(false)) return false;
+    return values.includes(null) ? null : true;
+  };
+  const or = (values: Tri[]): Tri => {
+    if (values.includes(true)) return true;
+    return values.includes(null) ? null : false;
+  };
+  const compare = (column: string, condition: any): Tri => {
+    const value = row[column] ?? null;
+    if (condition === null) return value === null;
+    if (typeof condition === 'object') {
+      return and(
+        Object.entries(condition).map(([op, operand]): Tri => {
+          if (op === '$ne') {
+            if (operand === null) return value !== null;
+            return value === null ? null : value !== operand;
+          }
+          if (op === '$notNull') return operand ? value !== null : value === null;
+          if (op === '$null') return operand ? value === null : value !== null;
+          throw new Error(`operator ${op} not handled`);
+        })
+      );
+    }
+    return value === null ? null : value === condition;
+  };
+  return and(
+    Object.entries(where).map(([key, condition]): Tri => {
+      if (key === '$or') return or(condition.map((w: any) => evalWhere(w, row)));
+      if (key === '$and') return and(condition.map((w: any) => evalWhere(w, row)));
+      if (key === '$not') {
+        const inner = evalWhere(condition, row);
+        return inner === null ? null : !inner;
+      }
+      return compare(key, condition);
+    })
+  );
+};
+
+describe('SessionManager login families', () => {
+  let rows: Array<Record<string, any>>;
+  let mockQuery: any;
+  let sessionManager: any;
+  let provider: SessionProvider;
+
+  const row = (sessionId: string, extra: Record<string, any> = {}) => ({
+    userId: 'u1',
+    origin: 'admin',
+    sessionId,
+    familyId: null,
+    status: 'active',
+    ...extra,
+  });
+
+  beforeEach(() => {
+    rows = [
+      // family F1: a root rotated twice, every status
+      row('f1-a', { familyId: 'F1', status: 'rotated' }),
+      row('f1-b', { familyId: 'F1', status: 'rotated' }),
+      row('f1-c', { familyId: 'F1' }),
+      // family F2 of the same user, one active row, one rotated
+      row('f2-a', { familyId: 'F2', status: 'rotated' }),
+      row('f2-b', { familyId: 'F2' }),
+      // rows from before families existed: L1 is its own family, its post-upgrade child names it
+      row('legacy-1'),
+      row('legacy-1-child', { familyId: 'legacy-1' }),
+      row('legacy-2', { status: 'rotated' }),
+      // same family id, other user or other origin: never touched
+      row('other-user', { userId: 'u2', familyId: 'F2' }),
+      row('other-origin', { origin: 'users-permissions', familyId: 'F2' }),
+    ];
+    mockQuery = {
+      findOne: vi.fn(async ({ where }) => rows.find((r) => evalWhere(where, r) === true) ?? null),
+      deleteMany: vi.fn(async ({ where }) => {
+        rows = rows.filter((r) => evalWhere(where, r) !== true);
+      }),
+      create: vi.fn(async ({ data }) => ({ ...data, createdAt: new Date() })),
+      update: vi.fn(),
+    };
+    const mockDb = { query: vi.fn().mockReturnValue(mockQuery) } as any;
+    provider = createDatabaseProvider(mockDb, 'admin::session');
+    sessionManager = createSessionManager({ db: mockDb });
+    sessionManager.defineOrigin('admin', {
+      jwtSecret: 'test-secret',
+      accessTokenLifespan: 3600,
+      maxRefreshTokenLifespan: 30 * 24 * 3600,
+      idleRefreshTokenLifespan: 7 * 24 * 3600,
+      maxSessionLifespan: 7 * 24 * 3600,
+      idleSessionLifespan: 3600,
+    });
+    mockCrypto.randomBytes.mockReturnValue(Buffer.from('abcdef1234567890', 'hex') as any);
+    mockCrypto.randomUUID.mockReturnValue('00000000-0000-4000-8000-0000000000aa');
+    mockJwt.sign.mockReturnValue('test-jwt-token' as any);
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const remaining = () => rows.map((r) => r.sessionId);
+
+  describe('generateRefreshToken', () => {
+    it('starts a new family on every login and returns its id', async () => {
+      const result = await sessionManager('admin').generateRefreshToken('u1', 'device');
+
+      expect(result.familyId).toBe('00000000-0000-4000-8000-0000000000aa');
+      expect(mockQuery.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ familyId: '00000000-0000-4000-8000-0000000000aa' }),
+      });
+    });
+  });
+
+  describe('rotateRefreshToken', () => {
+    const rotate = async (current: Record<string, any>) => {
+      mockJwt.verify.mockReturnValue({
+        userId: 'u1',
+        sessionId: current.sessionId,
+        type: 'refresh',
+      } as any);
+      mockQuery.findOne.mockResolvedValueOnce({
+        ...current,
+        childId: null,
+        createdAt: new Date(),
+        expiresAt: new Date(Date.now() + 3600_000),
+        absoluteExpiresAt: new Date(Date.now() + 24 * 3600_000),
+      });
+      await sessionManager('admin').rotateRefreshToken('refresh-token');
+      return mockQuery.create.mock.calls[0][0].data;
+    };
+
+    it('gives the child the family of its parent', async () => {
+      const child = await rotate(row('f1-c', { familyId: 'F1' }));
+      expect(child.familyId).toBe('F1');
+    });
+
+    it("gives the child of a row created before families the parent's session id", async () => {
+      const child = await rotate(row('legacy-1'));
+      expect(child.familyId).toBe('legacy-1');
+    });
+  });
+
+  describe('findSession', () => {
+    it('returns the row of the origin with its family, whatever its status', async () => {
+      await expect(sessionManager('admin').findSession('f1-a')).resolves.toMatchObject({
+        sessionId: 'f1-a',
+        familyId: 'F1',
+        status: 'rotated',
+      });
+    });
+
+    it('resolves a row created before families to its own session id', async () => {
+      await expect(sessionManager('admin').findSession('legacy-2')).resolves.toMatchObject({
+        familyId: 'legacy-2',
+      });
+    });
+
+    it('returns null for another origin, an unknown id or an empty id', async () => {
+      await expect(sessionManager('admin').findSession('other-origin')).resolves.toBeNull();
+      await expect(sessionManager('admin').findSession('nope')).resolves.toBeNull();
+      await expect(sessionManager('admin').findSession('')).resolves.toBeNull();
+      expect(mockQuery.findOne).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('invalidateOtherFamilies', () => {
+    it('keeps only the rows of the kept family, every status, in one statement', async () => {
+      await sessionManager('admin').invalidateOtherFamilies('u1', 'F1');
+
+      expect(mockQuery.deleteMany).toHaveBeenCalledTimes(1);
+      expect(remaining()).toEqual(['f1-a', 'f1-b', 'f1-c', 'other-user', 'other-origin']);
+    });
+
+    it('keeps a family that began before families existed, and its later children', async () => {
+      await sessionManager('admin').invalidateOtherFamilies('u1', 'legacy-1');
+
+      expect(remaining()).toEqual(['legacy-1', 'legacy-1-child', 'other-user', 'other-origin']);
+    });
+
+    it('signs every login of the user out when the kept family has no row left', async () => {
+      await sessionManager('admin').invalidateOtherFamilies('u1', 'gone');
+
+      expect(remaining()).toEqual(['other-user', 'other-origin']);
+    });
+
+    it('refuses an empty user or family id rather than widen the delete', async () => {
+      await expect(sessionManager('admin').invalidateOtherFamilies('', 'F1')).rejects.toThrow();
+      await expect(sessionManager('admin').invalidateOtherFamilies('u1', '')).rejects.toThrow();
+      expect(mockQuery.deleteMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('DatabaseSessionProvider deleteOtherFamilies', () => {
+    it('scopes the delete to the user and origin', async () => {
+      await provider.deleteOtherFamilies({ userId: 'u1', origin: 'admin', keepFamilyId: 'F1' });
+
+      for (const [{ where }] of mockQuery.deleteMany.mock.calls) {
+        expect(where).toMatchObject({ userId: 'u1', origin: 'admin' });
+      }
     });
   });
 });

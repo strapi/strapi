@@ -1013,6 +1013,40 @@ describe('Role', () => {
       expect(deleteByIds).toHaveBeenCalledWith([3]);
     });
 
+    test('keeps a grant of a two-factor settings action while the feature is off', async () => {
+      // The edit page cannot send an action that is not registered, so without this every role save
+      // made while the feature is off would delete the role's two-factor settings grants.
+      const findMany = vi.fn(() =>
+        Promise.resolve([
+          { id: 3, action: 'admin::security-settings.read' },
+          { id: 4, action: 'admin::webhooks.read' },
+        ])
+      );
+      const deleteByIds = vi.fn();
+
+      global.strapi = {
+        admin: {
+          services: {
+            metrics: { sendDidUpdateRolePermissions: vi.fn() },
+            mfa: { isEnabled: vi.fn(() => false) },
+            permission: {
+              findMany,
+              createMany: vi.fn(() => Promise.resolve([])),
+              actionProvider: { values: vi.fn(() => []) },
+              deleteByIds,
+            },
+            role: { getSuperAdmin: vi.fn(() => Promise.resolve({ id: 0 })) },
+            'api-token-admin': { syncPermissionsForRole: vi.fn() },
+          },
+        },
+        eventHub: { emit: vi.fn() },
+      } as any;
+
+      await assignPermissions(1, []);
+
+      expect(deleteByIds).toHaveBeenCalledWith([4]);
+    });
+
     test('Create new permissions', async () => {
       const permissions = Array(5)
         .fill(0)

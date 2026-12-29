@@ -5,6 +5,7 @@ import {
   assignResetPasswordToken,
   assertResetPasswordTokenIsValid,
   completePasswordReset,
+  completePasswordResetWithMfa,
 } from '../../../../server/src/services/auth';
 
 const { ApplicationError } = errors;
@@ -49,13 +50,9 @@ const forgotPassword = async ({ email }: any = {}) => {
     });
 };
 
-/**
- * Reset a user password
- * @param {Object} param params
- * @param {string} param.resetPasswordToken token generated to request a password reset
- * @param {string} param.password new user password
- */
-const resetPassword = async ({ resetPasswordToken, password }: any = {}) => {
+/** The active account a reset token belongs to, refused when it is locked to SSO, once the token
+ * is known to be valid. */
+const findResettableUser = async (resetPasswordToken: string) => {
   const matchingUser = await strapi.db
     .query('admin::user')
     .findOne({ where: { resetPasswordToken, isActive: true } });
@@ -66,10 +63,30 @@ const resetPassword = async ({ resetPasswordToken, password }: any = {}) => {
 
   await assertResetPasswordTokenIsValid(matchingUser);
 
+  return matchingUser;
+};
+
+/**
+ * Reset a user password
+ * @param {Object} param params
+ * @param {string} param.resetPasswordToken token generated to request a password reset
+ * @param {string} param.password new user password
+ */
+const resetPassword = async ({ resetPasswordToken, password }: any = {}) => {
+  const matchingUser = await findResettableUser(resetPasswordToken);
+
   return completePasswordReset(matchingUser, password);
+};
+
+/** `resetPassword` for the reset endpoint, aware of the second factor (see the CE service). */
+const resetPasswordWithMfa = async ({ resetPasswordToken, password }: any = {}) => {
+  const matchingUser = await findResettableUser(resetPasswordToken);
+
+  return completePasswordResetWithMfa(matchingUser, password);
 };
 
 export default {
   forgotPassword,
   resetPassword,
+  resetPasswordWithMfa,
 };

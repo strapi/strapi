@@ -64,8 +64,15 @@ export default {
       private: true,
       searchable: false,
     },
+    // sha256 hex of the invitation token; the plaintext is only ever in the invitation link
     registrationToken: {
       type: 'string',
+      configurable: false,
+      private: true,
+      searchable: false,
+    },
+    registrationTokenExpiresAt: {
+      type: 'datetime',
       configurable: false,
       private: true,
       searchable: false,
@@ -113,6 +120,9 @@ export default {
         hidden: true,
       },
       registrationToken: {
+        hidden: true,
+      },
+      registrationTokenExpiresAt: {
         hidden: true,
       },
     },

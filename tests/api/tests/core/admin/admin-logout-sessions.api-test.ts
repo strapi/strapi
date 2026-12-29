@@ -1,8 +1,9 @@
+import path from 'node:path';
 import type { UID } from '@strapi/types';
 import jwt from 'jsonwebtoken';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
-import { queryDb, stopAllServers } from '@strapi/tests-shared';
+import { queryDb, runInServer, scaffoldServerScript, stopAllServers } from '@strapi/tests-shared';
 
 import { getAdminSecret, getCookie, REFRESH_COOKIE, superAdminLoginInfo } from './utils/sessions';
 import { createClient, setupApp, type TestApp } from '../../helpers';
@@ -23,7 +24,12 @@ describe('Admin Logout Sessions', () => {
   const cookieName = REFRESH_COOKIE;
 
   beforeAll(async () => {
-    ctx = await setupApp({ name: 'admin-logout-sessions' });
+    ctx = await setupApp({
+      name: 'admin-logout-sessions',
+      scaffold(app) {
+        scaffoldServerScript(app, path.join(__dirname, 'server/admin-logout-revoke-failure.js'));
+      },
+    });
     secret = await getAdminSecret(ctx.server);
   });
 
@@ -56,6 +62,29 @@ describe('Admin Logout Sessions', () => {
     expect(cookie).toBeDefined();
     // expired cookie is set
     expect(cookie).toMatch(/expires=/i);
+  });
+
+  it('logout clears the cookie and answers a 500 when the session cannot be revoked', async () => {
+    const rq = createClient(ctx.server);
+    const loginRes = await rq.post('/admin/login', { body: superAdminLoginInfo });
+    expect(loginRes.status).toBe(200);
+
+    const cookiePair = getCookie(loginRes, cookieName)!.split(';')[0];
+    const tokenRes = await rq.post('/admin/access-token', { headers: { Cookie: cookiePair } });
+    expect(tokenRes.status).toBe(200);
+    const accessToken = tokenRes.body?.data?.token as string;
+
+    await runInServer(ctx.server, 'admin-logout-revoke-failure', 'failNextRevoke');
+
+    const res = await rq.post('/admin/logout', { token: accessToken });
+    expect(res.status).toBe(500);
+    expect(getCookie(res, cookieName)).toMatch(/expires=/i);
+
+    // The revoke did not happen: the refresh session still works, and the admin was told so.
+    // The exchange above rotated the refresh token, so the rotated one is the live one.
+    const rotatedPair = (getCookie(tokenRes, cookieName) ?? cookiePair).split(';')[0];
+    const stillValid = await rq.post('/admin/access-token', { headers: { Cookie: rotatedPair } });
+    expect(stillValid.status).toBe(200);
   });
 
   const deviceId = '22222222-2222-4222-8222-222222222222';

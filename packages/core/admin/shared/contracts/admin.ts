@@ -167,7 +167,10 @@ export declare namespace Plugins {
 }
 
 /**
- * /providers/options - Single Sign On setting options
+ * /providers/options - Single Sign On setting options. With two-factor authentication on, `PUT`
+ * refuses an admin API token and spends a step-up for `sso.providers.options.update`, sent in the
+ * `X-Strapi-Reauth` header: the SSO-locked roles decide who is exempt from two-factor
+ * authentication.
  */
 export declare namespace ProvidersOptions {
   interface SSOProviderOptions {

@@ -5,11 +5,23 @@ import type { Core } from '@strapi/types';
 import { ProviderTransferError } from '../../../../../errors/providers';
 import { IConfiguration, Transaction } from '../../../../../types';
 import { restoreProjectSettingsRow } from '../../../../utils/project-settings-logos';
+import { checkCoreStoreKey } from '../../../../transfer-policy';
 
 const omitInvalidCreationAttributes = <T extends object>(data: T) => omit(data, ['id']);
 
+/** What `restoreCoreStore` did not write. */
+export type SkippedCoreStoreRow = { skipped: string };
+
 const restoreCoreStore = async <T extends { value: unknown }>(strapi: Core.Strapi, values: T) => {
   const data = omitInvalidCreationAttributes(values);
+
+  // The destination's own security settings stay; see `checkCoreStoreKey`. A key outside the
+  // allowed characters is skipped too: the database could match it to a protected row.
+  const { key } = data as { key?: unknown };
+  if (checkCoreStoreKey(strapi, key) !== 'allowed') {
+    return { skipped: String(key) } satisfies SkippedCoreStoreRow;
+  }
+
   const row = await restoreProjectSettingsRow(
     strapi,
     data as unknown as { key: string; value: unknown }
@@ -21,6 +33,19 @@ const restoreCoreStore = async <T extends { value: unknown }>(strapi: Core.Strap
       value: JSON.stringify(row.value),
     },
   });
+};
+
+const isSkipped = (result: unknown): result is SkippedCoreStoreRow =>
+  typeof result === 'object' && result !== null && 'skipped' in result;
+
+const warnSkippedKeys = (strapi: Core.Strapi, keys: string[]) => {
+  if (keys.length > 0) {
+    strapi.log?.warn(
+      `Data transfer did not write these core_store rows (admin security settings, or a key with characters outside A-Z a-z 0-9 _ . : @ / -): ${keys
+        .map((key) => JSON.stringify(key))
+        .join(', ')}`
+    );
+  }
 };
 
 const restoreWebhooks = async <T extends { value: unknown }>(strapi: Core.Strapi, values: T) => {
@@ -42,8 +67,14 @@ export const createConfigurationWriteStream = async (
   strapi: Core.Strapi,
   transaction?: Transaction
 ) => {
+  const skippedKeys: string[] = [];
+
   return new Writable({
     objectMode: true,
+    final(callback) {
+      warnSkippedKeys(strapi, skippedKeys);
+      callback();
+    },
     async write<T extends { id: number }>(
       config: IConfiguration<T>,
       _encoding: BufferEncoding,
@@ -51,7 +82,10 @@ export const createConfigurationWriteStream = async (
     ) {
       await transaction?.attach(async () => {
         try {
-          await restoreConfigs(strapi, config);
+          const result = await restoreConfigs(strapi, config);
+          if (isSkipped(result)) {
+            skippedKeys.push(result.skipped);
+          }
         } catch (error) {
           return callback(
             new ProviderTransferError(

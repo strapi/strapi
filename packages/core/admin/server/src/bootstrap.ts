@@ -10,7 +10,9 @@ import {
 } from './services/token';
 import adminActions from './config/admin-actions';
 import adminConditions from './config/admin-conditions';
+import { MFA_ACTION_UIDS } from './services/permission/dormant-actions';
 import constants from './services/constants';
+import mfa from './mfa';
 import { persistTablesWithPrefix } from '../../ee/server/src/services/persist-tables';
 import {
   DEFAULT_MAX_REFRESH_TOKEN_LIFESPAN,
@@ -28,7 +30,9 @@ const defaultAdminAuthSettings = {
 };
 
 const registerPermissionActions = async () => {
-  await getService('permission').actionProvider.registerMany(adminActions.actions);
+  // The two-factor actions are registered by the feature's own bootstrap (`mfa/index.ts`)
+  const actions = adminActions.actions.filter((action) => !MFA_ACTION_UIDS.has(action.uid));
+  await getService('permission').actionProvider.registerMany(actions);
 };
 
 const registerAdminConditions = async () => {
@@ -267,6 +271,8 @@ export default async ({ strapi }: { strapi: Core.Strapi }) => {
   await registerAdminConditions();
   await registerPermissionActions();
   registerModelHooks();
+  // Two-factor authentication: its actions, lifecycles and boot work, only with its future flag on
+  await mfa.bootstrap({ strapi });
 
   const permissionService = getService('permission');
   const userService = getService('user');

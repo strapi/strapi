@@ -16,6 +16,8 @@ import { registerTokenAuditEvents } from '../../../server/src/audit-logs/tokens'
 import { registerAdminUserAuditEvents } from '../../../server/src/audit-logs/admin-users';
 import { registerWebhookAuditEvents } from '../../../server/src/audit-logs/webhooks';
 import { registerAuthAuditEvents } from '../../../server/src/audit-logs/auth';
+import { registerMfaAuditEvents } from '../../../server/src/audit-logs/mfa';
+import { isMfaFlagOn } from '../../../server/src/mfa/flag';
 import { registerSsoSettingsAuditEvents } from '../../../server/src/audit-logs/sso-settings';
 import { registerProjectSettingsAuditEvents } from '../../../server/src/audit-logs/project-settings';
 
@@ -65,6 +67,10 @@ const getAdminEE = () => {
         registerAdminUserAuditEvents(auditLogsLifecycle);
         registerWebhookAuditEvents(auditLogsLifecycle);
         registerAuthAuditEvents(auditLogsLifecycle);
+        // Two-factor events exist only with its future flag on
+        if (isMfaFlagOn(strapi)) {
+          registerMfaAuditEvents(auditLogsLifecycle, { strapi });
+        }
         registerSsoSettingsAuditEvents(auditLogsLifecycle);
         registerProjectSettingsAuditEvents(auditLogsLifecycle);
 

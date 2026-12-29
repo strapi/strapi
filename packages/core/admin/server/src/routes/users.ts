@@ -67,6 +67,17 @@ export default [
     },
   },
   {
+    method: 'POST',
+    path: '/users/:id/registration-token',
+    handler: 'user.regenerateRegistrationToken',
+    config: {
+      policies: [
+        'admin::isAuthenticatedAdmin',
+        { name: 'admin::hasPermissions', config: { actions: ['admin::users.update'] } },
+      ],
+    },
+  },
+  {
     method: 'DELETE',
     path: '/users/:id',
     handler: 'user.deleteOne',

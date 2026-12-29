@@ -69,7 +69,7 @@ test.describe('Home as super admin', () => {
     await profile.firstname.fill('Ted');
     await profile.lastname.fill('Lasso');
     await profile.email.fill('ted.lasso@afcrichmond.co.uk');
-    await profile.save();
+    await profile.saveEmailChange(admin.password);
     await home.open();
 
     await expect(profileWidget.getByText('Ted Lasso')).toBeVisible();

@@ -27,6 +27,7 @@ import {
   type CeilingRequester,
 } from './permission/ceiling-requester';
 import { toEnforcedCeilingPermissions } from './permission/enforced-permissions';
+import { isDormantAction } from './permission/dormant-actions';
 
 const { SUPER_ADMIN_CODE, CONTENT_TYPE_SECTION, ROLE_TEXT_MAX_LENGTH } = roleConstants;
 
@@ -441,11 +442,15 @@ const assignPermissions = async (
     arePermissionsEqual
   ).filter((permission: Permission) => !internalActions.has(permission.action));
 
+  // A dormant grant (its feature is off, so the edit page could not send it) is kept, not deleted
   const permissionsToDelete = differenceWith(
     existingPermissions,
     permissionsWithRole,
     arePermissionsEqual
-  ).filter((permission: Permission) => !internalActions.has(permission.action));
+  ).filter(
+    (permission: Permission) =>
+      !internalActions.has(permission.action) && !isDormantAction(permission.action)
+  );
 
   const permissionsToReturn = differenceBy(permissionsToDelete, existingPermissions, 'id');
 

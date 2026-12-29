@@ -40,7 +40,7 @@ The fetch client builds the headers with `Headers.set()`. Header names are case-
 2. The provider headers, in the order the providers were registered.
 3. The `headers` option of the call.
 
-A provider cannot replace `Authorization`, `Content-Type` or `Accept`: these headers are left out of its result. A `headers` option of the call replaces a provider header with the same name.
+A provider cannot replace `Authorization`, `Content-Type` or `Accept`: these headers are left out of its result. A `headers` option of the call replaces a provider header with the same name. The admin's step-up token uses this option: with two-factor authentication on, the sensitive requests send `X-Strapi-Reauth` as a `headers` option of the call (for example `stepUpConfig` in `admin/src/services/mfa.ts`), so a provider cannot replace it.
 
 A value that is `undefined` or `null` only skips the entry of that provider. If an earlier provider returned a value for the same name, the request still sends that value. If no provider returns a value, the request goes out without the header. Thus the server must reject a request that needs the header and does not have it. For a `FormData` body, `post` and `put` remove `Content-Type`, so the browser sets the multipart boundary.
 
@@ -120,9 +120,9 @@ The request fails instead of going out without the header, because the server co
 
 ## CORS
 
-When the admin is hosted on another origin than the server, the browser sends a preflight request before a request with a custom header. The `strapi::cors` middleware only allows `Content-Type`, `Authorization`, `Origin` and `Accept` by default ([`cors.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/middlewares/cors.ts)). Core does not add the provider headers to this list. The project adds the header names to the `headers` option of `strapi::cors`, or the browser blocks the requests.
+When the admin is hosted on another origin than the server, the browser sends a preflight request before a request with a custom header. The `strapi::cors` middleware only allows `Content-Type`, `Authorization`, `Origin`, `Accept` and `X-Strapi-Reauth` by default ([`cors.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/middlewares/cors.ts)). Core does not add the provider headers to this list. The project adds the header names to the `headers` option of `strapi::cors`, or the browser blocks the requests.
 
-The middleware merges the options with `{ ...defaults, ...config }`, so a `headers` option replaces the default list. It does not add to it. Keep the default headers in the list. The object entry replaces the `'strapi::cors'` string entry in `config/middlewares.js`. Keep one entry: Strapi mounts the entries in order, and `@koa/cors` ends an `OPTIONS` preflight, so the first cors entry answers the preflight and a second one never runs for it.
+The middleware merges the options with `{ ...defaults, ...config }`, so a `headers` option replaces the default list. It does not add to it. Keep the default headers in the list, `X-Strapi-Reauth` included: it carries the step-up token of the admin's sensitive requests (see [Step-up re-authentication](../../../architecture/12-admin-two-factor.md#step-up-re-authentication)), and without it those requests fail from another origin. The object entry replaces the `'strapi::cors'` string entry in `config/middlewares.js`. Keep one entry: Strapi mounts the entries in order, and `@koa/cors` ends an `OPTIONS` preflight, so the first cors entry answers the preflight and a second one never runs for it.
 
 ```js title="config/middlewares.js"
 module.exports = [
@@ -130,7 +130,14 @@ module.exports = [
   {
     name: 'strapi::cors',
     config: {
-      headers: ['Content-Type', 'Authorization', 'Origin', 'Accept', 'x-strapi-space'],
+      headers: [
+        'Content-Type',
+        'Authorization',
+        'Origin',
+        'Accept',
+        'X-Strapi-Reauth',
+        'x-strapi-space',
+      ],
     },
   },
   // ...

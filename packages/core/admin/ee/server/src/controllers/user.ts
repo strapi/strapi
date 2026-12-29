@@ -7,6 +7,11 @@ import { validateUserCreationInput } from '../validation/user';
 import { validateUserUpdateInput } from '../../../../server/src/validation/user';
 import { normalizeEmail } from '../../../../server/src/utils/normalize-email';
 import { parseRouteId } from '../../../../server/src/utils/route-id';
+import {
+  afterUserCredentialChange,
+  checkUserCreation,
+  checkUserCredentialChange,
+} from '../../../../server/src/utils/user-credential-change';
 import { getService } from '../utils';
 import { isSsoLocked } from '../utils/sso-lock';
 
@@ -65,6 +70,12 @@ export default {
       throw new ForbiddenError('Your license user limit is reached. You cannot create a new user.');
     }
 
+    // Last before the save, so a request refused above spends no step-up
+    const refuse = await checkUserCreation(ctx);
+    if (refuse !== null) {
+      return refuse();
+    }
+
     const createdUser = await save(
       () => getService('user').create(attributes),
       (created: { id: Data.ID }) => getService('user').deleteById(created.id)
@@ -91,9 +102,21 @@ export default {
       ability: ctx.state.userAbility,
       entityId: id,
     });
-    const data = normalizeEmail(body);
+    const normalized = normalizeEmail(body);
 
-    await validateUserUpdateInput(data);
+    await validateUserUpdateInput(normalized);
+
+    const { currentPassword, ...data } = normalized;
+    const { refuse, ...credentialChange } = await checkUserCredentialChange(
+      ctx,
+      id,
+      data,
+      currentPassword
+    );
+
+    if (refuse !== null) {
+      return refuse();
+    }
 
     if (_.has(data, 'email')) {
       const uniqueEmailCheck = await getService('user').exists({
@@ -124,6 +147,8 @@ export default {
     if (!updatedUser) {
       return ctx.notFound('User does not exist');
     }
+
+    await afterUserCredentialChange(id, credentialChange, data.email);
 
     ctx.body = {
       data: getService('user').sanitizeUser(updatedUser),

@@ -1,0 +1,601 @@
+import type { Context } from 'koa';
+import { errors } from '@strapi/utils';
+import { getService } from '../utils';
+import {
+  validateEmptyBody,
+  validateMfaCodeInput,
+  validateMfaNoticesSeenInput,
+  validateReauthInput,
+  validateRegisterPasskeyInput,
+  validateRemovePasskeyInput,
+} from '../validation/authentication/mfa';
+import {
+  getSessionManager,
+  buildSessionMetadataFromContext,
+  MFA_TRUST_COOKIE_NAME,
+  clearTrustCookie,
+} from '../../../shared/utils/session-auth';
+import { hasSuperAdminRole } from '../domain/user';
+import { MFA_ERROR_CODES } from '../../../shared/utils/mfa-error-codes';
+import { PASSKEYS_DISABLED, PASSKEY_NEEDS_ENROLMENT } from '../services/mfa-passkeys';
+
+import type { AdminUser } from '../../../shared/contracts/shared';
+import type {
+  Me,
+  Enrol,
+  VerifyEnrolment,
+  RegenerateRecoveryCodes,
+  Notices,
+  RecentEvents,
+  MarkNoticesSeen,
+  ListTrustedDevices,
+  RevokeTrustedDevice,
+  ListUserTrustedDevices,
+  ListPasskeys,
+  PasskeyRegistrationOptions,
+  RegisterPasskey,
+  DeletePasskey,
+  ListUserPasskeys,
+  Reauth,
+  ReauthOptions,
+  StepUpAction,
+} from '../../../shared/contracts/mfa';
+
+/** Every route carries `admin::isMfaEnabled`, which 404s before any handler runs, and
+ * `admin::isSessionAuthenticated`, which refuses an admin API token: a step-up proves an
+ * interactive login, and a token is not one. */
+const mfaService = () => getService('mfa');
+
+const { ForbiddenError, ValidationError } = errors;
+
+type MfaService = ReturnType<typeof mfaService>;
+
+/** Run *before* the step-up is checked, so no token is spent on a request that can never succeed.
+ * A passkey is added to an enrolled account, never as its first factor, hence the enrolment check. */
+const assertPasskeyRegistrationAllowed = async (mfa: MfaService, userId: string): Promise<void> => {
+  if (!(await mfa.passkeySettings()).enabled) {
+    throw new ValidationError(PASSKEYS_DISABLED);
+  }
+  if (!(await mfa.isEnrolled(userId))) {
+    throw new ValidationError(PASSKEY_NEEDS_ENROLMENT);
+  }
+};
+
+/** Before the step-up, for the actions that only make sense on an account with a factor. */
+const assertEnrolled = async (mfa: MfaService, userId: string): Promise<void> => {
+  if (!(await mfa.isEnrolled(userId))) {
+    throw new ValidationError('Two-factor authentication is not enabled for your account');
+  }
+};
+
+const currentSessionIdOf = (ctx: Context) => (ctx.state.session as { id?: string } | undefined)?.id;
+
+/** `/mfa/disable`'s refusal, shared by every path that can remove an account's last factor. */
+const assertMayRemoveLastFactor = async (mfa: MfaService, user: AdminUser): Promise<void> => {
+  if (await mfa.isMfaRequiredFor(user)) {
+    throw new errors.PolicyError(
+      'Two-factor authentication is required for your account and cannot be disabled.',
+      { code: MFA_ERROR_CODES.REQUIRED }
+    );
+  }
+};
+
+/** What the service needs to end a removal of the caller's own factor: their session stays signed
+ * in, and the request context goes on the `disabled` event. */
+const ownRemoval = (ctx: Context) => ({
+  keepSessionId: currentSessionIdOf(ctx),
+  metadata: buildSessionMetadataFromContext(ctx),
+});
+
+/** The body checks of a step-up request, then the token spent: in that order, so a malformed
+ * request does not burn the token. */
+const spendStepUp = async (
+  ctx: Context,
+  mfa: MfaService,
+  action: StepUpAction,
+  options: { subjectId?: AdminUser['id'] } = {}
+): Promise<void> => {
+  await validateEmptyBody(ctx.request.body ?? {});
+  await mfa.consumeStepUp(ctx, action, options);
+};
+
+/**
+ * The gate every administrator action that lowers *another* user's protection shares (reset,
+ * unlock, removing their passkeys). Run after the target is known and before anything is changed:
+ *
+ * - Only a super admin may do it to a super admin. `admin::users.update` alone would otherwise
+ *   let a lesser administrator strip a super admin's second factor and hand that account a fresh,
+ *   password-only grace window.
+ * - The acting administrator spends a step-up naming the target, so a stolen administrator
+ *   session is not enough on its own. An administrator with no local password steps up with a
+ *   recent login.
+ */
+const authorizeActionOnUser = async (
+  ctx: Context,
+  mfa: MfaService,
+  target: AdminUser,
+  action: StepUpAction
+): Promise<void> => {
+  const actor = ctx.state.user as AdminUser;
+  if (hasSuperAdminRole(target) && !hasSuperAdminRole(actor)) {
+    // A `PolicyError`, not a bare `ForbiddenError`: the route's authorize step turns those into a
+    // 403 without the code the admin panel reads
+    throw new errors.PolicyError(
+      'Only a super admin can change the two-factor settings of a super admin',
+      {
+        code: MFA_ERROR_CODES.SUPER_ADMIN_TARGET,
+      }
+    );
+  }
+
+  await spendStepUp(ctx, mfa, action, { subjectId: target.id });
+};
+
+/** `ctx.state.session` names the session row; the step-up binds to its login family. */
+const currentFamilyId = async (ctx: Context, mfa: MfaService): Promise<string> => {
+  const family = await mfa.sessionFamily(currentSessionIdOf(ctx));
+  if (!family) {
+    throw new ForbiddenError('A step-up needs an interactive admin session');
+  }
+  return family.familyId;
+};
+
+export default {
+  async me(ctx: Context) {
+    const mfa = mfaService();
+
+    // `ctx.state.user` is the raw row, so `password` is present whenever the account has one
+    ctx.body = {
+      data: await mfa.describeAccount(ctx, ctx.state.user as AdminUser),
+    } satisfies Me.Response;
+  },
+
+  /**
+   * `POST /mfa/reauth/options`: the WebAuthn options of a passkey step-up, on a challenge bound to
+   * the caller's login. Evaluates no factor, so it charges no attempt; the account's throttle is
+   * still checked.
+   */
+  async reauthOptions(ctx: Context) {
+    const mfa = mfaService();
+
+    await validateEmptyBody(ctx.request.body ?? {});
+    const familyId = await currentFamilyId(ctx, mfa);
+
+    ctx.body = {
+      data: await mfa.reauthenticationOptions(String(ctx.state.user.id), familyId),
+    } satisfies ReauthOptions.Response;
+  },
+
+  /**
+   * `POST /mfa/reauth`: proves the caller is still the account holder, by the method the account is
+   * allowed, and returns a single-use step-up token for one action.
+   */
+  async reauth(ctx: Context) {
+    const mfa = mfaService();
+
+    await validateReauthInput(ctx.request.body ?? {});
+    const body = ctx.request.body as Reauth.Request['body'];
+
+    ctx.body = { data: await mfa.issueStepUp(ctx, body) } satisfies Reauth.Response;
+  },
+
+  /**
+   * Step-up `mfa.enrol`. An account with no factor steps up with its password; replacing the
+   * authenticator, or adding one beside a passkey, takes a second factor (the step-up's method
+   * matrix).
+   */
+  async enrol(ctx: Context) {
+    const mfa = mfaService();
+    const userId = String(ctx.state.user.id);
+
+    await mfa.assertEnrolmentPossible(userId);
+    await spendStepUp(ctx, mfa, 'mfa.enrol');
+
+    const { secret, otpauthUri } = await mfa.beginEnrolment(userId);
+    ctx.body = { data: { secret, otpauthUri } } satisfies Enrol.Response;
+  },
+
+  /**
+   * Activates the pending authenticator, then signs out every other login of the account (see
+   * `confirmEnrolment`). The caller's own login stays signed in.
+   */
+  async verifyEnrolment(ctx: Context) {
+    const mfa = mfaService();
+
+    // Before the code is checked, as for disable: the eviction is part of the change, so a
+    // deployment that cannot evict must not activate the authenticator and then fail.
+    const sessionManager = getSessionManager();
+    if (!sessionManager) {
+      return ctx.internalServerError();
+    }
+
+    await validateMfaCodeInput(ctx.request.body ?? {});
+    const { code } = ctx.request.body as VerifyEnrolment.Request['body'];
+    const userId = String(ctx.state.user.id);
+
+    // Activates the app, signs the other logins out, then records and announces the change
+    const { recoveryCodes, replaced } = await mfa.confirmEnrolment(userId, code, ownRemoval(ctx));
+
+    ctx.body = { data: { recoveryCodes, replaced } } satisfies VerifyEnrolment.Response;
+  },
+
+  async regenerateRecoveryCodes(ctx: Context) {
+    const mfa = mfaService();
+
+    const userId = String(ctx.state.user.id);
+
+    await assertEnrolled(mfa, userId);
+    await spendStepUp(ctx, mfa, 'mfa.recovery-codes.regenerate');
+    // A new set, recorded and announced as regenerated
+    const recoveryCodes = await mfa.regenerateRecoveryCodes(userId);
+
+    ctx.body = { data: { recoveryCodes } } satisfies RegenerateRecoveryCodes.Response;
+  },
+
+  async acknowledgeRecoveryCodes(ctx: Context) {
+    const mfa = mfaService();
+
+    await mfa.acknowledgeCodes(String(ctx.state.user.id));
+    ctx.status = 204;
+  },
+
+  async disable(ctx: Context) {
+    const mfa = mfaService();
+
+    // Before the step-up: eviction is not optional for a disable, so a deployment that cannot evict
+    // must not spend a token, let alone disable, and then fail on the step that matters.
+    if (!getSessionManager()) {
+      return ctx.internalServerError();
+    }
+
+    // The profile hides the button; this refusal is what makes that more than cosmetic.
+    await assertMayRemoveLastFactor(mfa, ctx.state.user as AdminUser);
+
+    const userId = String(ctx.state.user.id);
+    await assertEnrolled(mfa, userId);
+
+    // Session authority alone is not enough: the session may be the thing that was taken.
+    await spendStepUp(ctx, mfa, 'mfa.disable');
+    // The service signs the other devices out inside the removal's transaction, so a failed
+    // eviction leaves the factor in place
+    await mfa.disable(userId, ownRemoval(ctx));
+
+    ctx.status = 204;
+  },
+
+  /**
+   * Removes the authenticator app and keeps the passkeys. When the app is the account's last
+   * factor this is `/mfa/disable`, refusal and eviction included. Step-up `mfa.totp.remove`.
+   */
+  async removeTotp(ctx: Context) {
+    const mfa = mfaService();
+
+    if (!getSessionManager()) {
+      return ctx.internalServerError();
+    }
+
+    const user = ctx.state.user as AdminUser;
+    const userId = String(user.id);
+
+    // Before anything is spent, as for disable: only the last factor going is a disable. The
+    // service decides again inside its transaction, where a concurrent removal cannot slip past.
+    const required = await mfa.isMfaRequiredFor(user);
+    if (required && (await mfa.isTotpLastFactor(userId))) {
+      await assertMayRemoveLastFactor(mfa, user);
+    }
+    await mfa.assertTotpRemovable(userId);
+
+    await spendStepUp(ctx, mfa, 'mfa.totp.remove');
+    // Records and announces the removal itself, as a disable when the app was the last factor
+    await mfa.removeTotp(userId, { required, ...ownRemoval(ctx) });
+
+    ctx.status = 204;
+  },
+
+  async notices(ctx: Context) {
+    const mfa = mfaService();
+
+    ctx.body = {
+      data: await mfa.unseenEvents(String(ctx.state.user.id), currentSessionIdOf(ctx)),
+    } satisfies Notices.Response;
+  },
+
+  async recentEvents(ctx: Context) {
+    const mfa = mfaService();
+
+    ctx.body = {
+      data: await mfa.recentEvents(String(ctx.state.user.id), currentSessionIdOf(ctx)),
+    } satisfies RecentEvents.Response;
+  },
+
+  async markNoticesSeen(ctx: Context) {
+    const mfa = mfaService();
+
+    await validateMfaNoticesSeenInput(ctx.request.body ?? {});
+    const { ids } = ctx.request.body as MarkNoticesSeen.Request['body'];
+
+    await mfa.markEventsSeen(String(ctx.state.user.id), ids, currentSessionIdOf(ctx));
+    ctx.status = 204;
+  },
+
+  /** 404 unknown user, 400 not locked. */
+  async unlockUser(ctx: Context) {
+    const mfa = mfaService();
+
+    const { id } = ctx.params as { id: string };
+    const target = await getService('user').findOne(id);
+    if (!target) {
+      return ctx.notFound('User does not exist');
+    }
+
+    await authorizeActionOnUser(ctx, mfa, target, 'mfa.users.unlock');
+
+    const unlocked = await mfa.unlock(String(target.id), { byUserId: String(ctx.state.user.id) });
+    if (!unlocked) {
+      return ctx.badRequest('This account is not locked');
+    }
+
+    ctx.status = 204;
+  },
+
+  /**
+   * The way back in for a user who lost their authenticator and spent their recovery codes;
+   * without it the account is only recoverable from a shell, which a Cloud customer has not got.
+   * 204 whether or not the target was enrolled: an account with no second factor already satisfies
+   * the intent.
+   */
+  async resetUser(ctx: Context) {
+    const mfa = mfaService();
+
+    const { id } = ctx.params as { id: string };
+    const target = await getService('user').findOne(id);
+    if (!target) {
+      return ctx.notFound('User does not exist');
+    }
+
+    // Administrator recovery, for *another* account. Turned on yourself it is a cheaper
+    // `/mfa/disable`: no second factor, and no `isMfaRequiredFor` refusal. Under
+    // `mode: 'required'` that is an escape hatch -- `disable()` leaves `graceUntil` null, so the
+    // next login stamps a fresh grace and the holder has the full window of password-only access
+    // again, repeatable. It also lets a stolen session strip the factor that session should have
+    // needed. Anyone entitled to drop their own factor can do it through `/mfa/disable`, which
+    // takes a second factor.
+    if (String(target.id) === String(ctx.state.user.id)) {
+      throw new ValidationError(
+        'Use the two-factor settings in your profile to remove your own authenticator.'
+      );
+    }
+
+    await authorizeActionOnUser(ctx, mfa, target, 'mfa.users.reset');
+
+    await mfa.resetUser(String(target.id), { byUserId: String(ctx.state.user.id) });
+
+    ctx.status = 204;
+  },
+
+  /** The service hashes the presented cookie to mark the current row; the hash never reaches the
+   * response. */
+  async listTrustedDevices(ctx: Context) {
+    const mfa = mfaService();
+
+    ctx.body = {
+      data: await mfa.listTrustedDevices(
+        String(ctx.state.user.id),
+        ctx.cookies.get(MFA_TRUST_COOKIE_NAME)
+      ),
+    } satisfies ListTrustedDevices.Response;
+  },
+
+  async revokeTrustedDevice(ctx: Context) {
+    const mfa = mfaService();
+
+    // A non-integer id is a 500 on Postgres, not a miss.
+    const { id } = ctx.params as RevokeTrustedDevice.Params;
+    if (!/^\d+$/.test(id)) {
+      return ctx.notFound('Trusted device not found');
+    }
+
+    const result = await mfa.revokeTrustedDevice(
+      String(ctx.state.user.id),
+      id,
+      ctx.cookies.get(MFA_TRUST_COOKIE_NAME)
+    );
+    if (!result.revoked) {
+      return ctx.notFound('Trusted device not found');
+    }
+    if (result.current) {
+      clearTrustCookie(ctx);
+    }
+
+    ctx.status = 204;
+  },
+
+  async revokeAllTrustedDevices(ctx: Context) {
+    const mfa = mfaService();
+
+    await mfa.revokeAllTrustedDevices(String(ctx.state.user.id));
+    // Unconditionally: whatever cookie this browser holds no longer matches a row.
+    clearTrustCookie(ctx);
+
+    ctx.status = 204;
+  },
+
+  /** `current` is meaningless when looking at another user's browsers, so it is stripped. */
+  async listUserTrustedDevices(ctx: Context) {
+    const mfa = mfaService();
+
+    const { id } = ctx.params as { id: string };
+    const target = await getService('user').findOne(id);
+    if (!target) {
+      return ctx.notFound('User does not exist');
+    }
+
+    const devices = await mfa.listTrustedDevices(String(target.id));
+    ctx.body = {
+      data: devices.map(({ id: rowId, deviceName, createdAt, expiresAt, lastUsedAt }) => ({
+        id: rowId,
+        deviceName,
+        createdAt,
+        expiresAt,
+        lastUsedAt,
+      })),
+    } satisfies ListUserTrustedDevices.Response;
+  },
+
+  /** Security-positive, unlike a reset: it forces the second factor back on, so it is not an
+   * escalation path. */
+  async revokeUserTrustedDevices(ctx: Context) {
+    const mfa = mfaService();
+
+    const { id } = ctx.params as { id: string };
+    const target = await getService('user').findOne(id);
+    if (!target) {
+      return ctx.notFound('User does not exist');
+    }
+
+    await mfa.revokeAllTrustedDevices(String(target.id), {
+      byUserId: String(ctx.state.user.id),
+    });
+
+    ctx.status = 204;
+  },
+
+  /**
+   * Checks the step-up `mfa.passkeys.add` without spending it: the new credential satisfies every
+   * future challenge on its own, so a stolen session alone must not be enough to add one. The
+   * token is spent by `registerPasskey`, so a cancelled browser prompt costs nothing and can be
+   * retried while the token lives.
+   */
+  async passkeyRegistrationOptions(ctx: Context) {
+    const mfa = mfaService();
+
+    const userId = String(ctx.state.user.id);
+    await assertPasskeyRegistrationAllowed(mfa, userId);
+
+    await validateEmptyBody(ctx.request.body ?? {});
+    await mfa.peekStepUp(ctx, 'mfa.passkeys.add');
+
+    const options = await mfa.passkeyRegistrationOptions(userId);
+
+    ctx.body = { data: options } satisfies PasskeyRegistrationOptions.Response;
+  },
+
+  /** Spends the step-up the options route checked. The ceremony itself is single-use. */
+  async registerPasskey(ctx: Context) {
+    const mfa = mfaService();
+
+    const userId = String(ctx.state.user.id);
+    await assertPasskeyRegistrationAllowed(mfa, userId);
+
+    await validateRegisterPasskeyInput(ctx.request.body ?? {});
+    const { name, registration } = ctx.request.body as RegisterPasskey.Request['body'];
+    await mfa.consumeStepUp(ctx, 'mfa.passkeys.add');
+
+    ctx.body = {
+      data: await mfa.registerPasskey(userId, name.trim(), registration),
+    } satisfies RegisterPasskey.Response;
+  },
+
+  /** The caller's own passkeys. Empty while the policy is off (see the service). */
+  async listPasskeys(ctx: Context) {
+    const mfa = mfaService();
+
+    ctx.body = {
+      data: await mfa.listPasskeys(String(ctx.state.user.id)),
+    } satisfies ListPasskeys.Response;
+  },
+
+  /** Works even when the policy is off: removing a credential is never the dangerous direction. */
+  async deletePasskey(ctx: Context) {
+    const mfa = mfaService();
+
+    // The schema carries the same digits-only guard `revokeTrustedDevice` applies inline -- a
+    // non-integer id is a 500 on Postgres, not a miss.
+    await validateRemovePasskeyInput(ctx.request.body ?? {});
+    const { id } = ctx.request.body as DeletePasskey.Request['body'];
+    const user = ctx.state.user as AdminUser;
+    const userId = String(user.id);
+
+    // The last factor going is a disable, refusal and eviction included, checked before anything
+    // is spent. The service decides again inside its transaction, where a concurrent removal
+    // cannot slip past.
+    const required = await mfa.isMfaRequiredFor(user);
+    if (await mfa.isPasskeyLastFactor(userId)) {
+      if (!getSessionManager()) {
+        return ctx.internalServerError();
+      }
+      await assertMayRemoveLastFactor(mfa, user);
+    }
+
+    // Registering a credential takes a step-up; removing one takes the same. Otherwise a stolen
+    // session can strip the holder's hardware keys, a factor they may need when their phone is not
+    // to hand.
+    await mfa.consumeStepUp(ctx, 'mfa.passkeys.remove');
+
+    const { deleted } = await mfa.deletePasskey(userId, id, { required, ...ownRemoval(ctx) });
+    if (!deleted) {
+      return ctx.notFound('Passkey not found');
+    }
+
+    ctx.status = 204;
+  },
+
+  /**
+   * An administrator's view of another user's passkeys (route permission `admin::users.read`):
+   * a count only, of the stored rows whatever the policy says. The user edit page needs a number,
+   * not an inventory of somebody's hardware.
+   */
+  async listUserPasskeys(ctx: Context) {
+    const mfa = mfaService();
+
+    const { id } = ctx.params as { id: string };
+    const target = await getService('user').findOne(id);
+    if (!target) {
+      return ctx.notFound('User does not exist');
+    }
+
+    ctx.body = {
+      data: { count: await mfa.countStoredPasskeys(String(target.id)) },
+    } satisfies ListUserPasskeys.Response;
+  },
+
+  /**
+   * Administrator removal (route permission `admin::users.update`, the permission that already
+   * lets an administrator reset another user's second factor -- so this is not an escalation).
+   * `clearPasskeys` is deliberately silent, so the event and the notice are recorded here; the
+   * owner's own `deletePasskey` records its own inside the service because only it sees the row's
+   * name. Recorded only when something was actually removed, so an administrator acting on an
+   * empty list leaves no notice behind, matching `revokeUserTrustedDevices`.
+   */
+  async deleteUserPasskeys(ctx: Context) {
+    const mfa = mfaService();
+
+    const { id } = ctx.params as { id: string };
+    const target = await getService('user').findOne(id);
+    if (!target) {
+      return ctx.notFound('User does not exist');
+    }
+
+    // Removing the last factor signs the user out everywhere, so a deployment that cannot must
+    // refuse before anything is removed, as `disable` does
+    if (!getSessionManager()) {
+      return ctx.internalServerError();
+    }
+
+    // Administrator recovery for *another* account, for the reason `resetUser` gives: on yourself
+    // it would remove a factor with no code and no `MFA_REQUIRED` refusal.
+    if (String(target.id) === String(ctx.state.user.id)) {
+      throw new ValidationError(
+        'Use the two-factor settings in your profile to remove your own passkeys.'
+      );
+    }
+
+    await authorizeActionOnUser(ctx, mfa, target, 'mfa.users.passkeys.remove');
+
+    // When the passkeys were the user's last factor, their recovery codes and trusted devices go
+    // too and every session of theirs is signed out, as by a reset. The service records the events.
+    await mfa.clearPasskeys(String(target.id), { byUserId: String(ctx.state.user.id) });
+
+    ctx.status = 204;
+  },
+};
