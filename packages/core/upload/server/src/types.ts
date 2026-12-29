@@ -106,6 +106,17 @@ export interface Folder {
   files?: File[];
 }
 
+/**
+ * Formats a breakpoint can convert an image to
+ */
+export type BreakpointFormat = 'webp' | 'avif' | 'jpeg' | 'png';
+
+/**
+ * A responsive format: the size alone keeps the format of the uploaded image, the object form
+ * converts it to `format`
+ */
+export type Breakpoint = number | { breakpoint: number; format: BreakpointFormat };
+
 export interface Config {
   provider: string;
   sizeLimit?: number;
@@ -116,6 +127,8 @@ export interface Config {
     concurrency?: number;
     limitInputPixels?: number | boolean;
   };
+  /** Responsive formats generated on upload, by format key. Defaults to large, medium and small. */
+  breakpoints?: Record<string, Breakpoint>;
   /** Server-side ceiling: files processed in parallel within a single request. */
   concurrentUploadSize?: number;
   /** Client-side parallelism: how many upload requests the admin fires at once. */

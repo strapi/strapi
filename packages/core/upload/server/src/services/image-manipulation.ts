@@ -1,12 +1,14 @@
 import fs from 'fs';
-import { join } from 'path';
+import { join, parse } from 'path';
 import sharp, { type Metadata, type ResizeOptions, type SharpOptions } from 'sharp';
 import crypto from 'crypto';
 import { strings, file as fileUtils } from '@strapi/utils';
 
 import { getService } from '../utils';
 
-import type { Config, UploadableFile } from '../types';
+import { BREAKPOINT_FORMATS, resolveBreakpoint } from '../breakpoints';
+
+import type { Breakpoint, BreakpointFormat, Config, UploadableFile } from '../types';
 
 type Dimensions = {
   width: number | null;
@@ -76,6 +78,9 @@ const getDimensions = async (file: UploadableFile): Promise<Dimensions> => {
   return { width, height };
 };
 
+// Breakpoint formats sharp can write an animation to
+const ANIMATED_BREAKPOINT_FORMATS = new Set<BreakpointFormat>(['webp']);
+
 const THUMBNAIL_RESIZE_OPTIONS = {
   width: 245,
   height: 156,
@@ -91,32 +96,47 @@ const resizeFileTo = async (
   }: {
     name: string;
     hash: string;
-  }
+  },
+  format: BreakpointFormat | null = null
 ) => {
   const filePath = file.tmpWorkingDirectory ? join(file.tmpWorkingDirectory, hash) : hash;
+  // Only read every frame when the output can hold them: sharp writes the frames of an
+  // animated image stacked in one tall still image when the output format has no animation.
+  const sharpOptions = {
+    ...getSharpOptions(),
+    animated: format === null || ANIMATED_BREAKPOINT_FORMATS.has(format),
+  };
 
   let newInfo;
   if (!file.filepath) {
-    const transform = sharp({ ...getSharpOptions(), animated: true })
+    const transform = sharp(sharpOptions)
       .resize(options)
       .on('info', (info) => {
         newInfo = info;
       });
 
+    if (format) {
+      transform.toFormat(format);
+    }
+
     await writeStreamToFile(file.getStream().pipe(transform), filePath);
   } else {
-    newInfo = await sharp(file.filepath, { ...getSharpOptions(), animated: true })
-      .resize(options)
-      .toFile(filePath);
+    const transform = sharp(file.filepath, sharpOptions).resize(options);
+
+    if (format) {
+      transform.toFormat(format);
+    }
+
+    newInfo = await transform.toFile(filePath);
   }
 
   const { width, height, size, pageHeight } = newInfo ?? {};
 
   const newFile: UploadableFile = {
-    name,
+    name: format ? `${parse(name).name}${BREAKPOINT_FORMATS[format].ext}` : name,
     hash,
-    ext: file.ext,
-    mime: file.mime,
+    ext: format ? BREAKPOINT_FORMATS[format].ext : file.ext,
+    mime: format ? BREAKPOINT_FORMATS[format].mime : file.mime,
     filepath: filePath,
     path: file.path || null,
     getStream: () => fs.createReadStream(filePath),
@@ -220,26 +240,36 @@ const DEFAULT_BREAKPOINTS = {
   large: 1000,
   medium: 750,
   small: 500,
-};
+} satisfies Record<string, Breakpoint>;
 
 const getBreakpoints = () =>
-  strapi.config.get<Record<string, number>>('plugin::upload.breakpoints', DEFAULT_BREAKPOINTS);
+  strapi.config.get<Record<string, Breakpoint>>('plugin::upload.breakpoints', DEFAULT_BREAKPOINTS);
 
 const generateResponsiveFormats = async (file: UploadableFile) => {
   const { responsiveDimensions = false } = (await getService('upload').getSettings()) ?? {};
 
   if (!responsiveDimensions) return [];
 
-  const originalDimensions = await getDimensions(file);
+  // Read once: each call decodes the image header again
+  const metadata = await getMetadata(file);
+  const originalDimensions = { width: metadata.width ?? null, height: metadata.height ?? null };
+  const originalFormat = getFormat(metadata);
 
   const breakpoints = getBreakpoints();
   const results = [];
 
   for (const key of Object.keys(breakpoints)) {
-    const breakpoint = breakpoints[key];
+    const resolved = resolveBreakpoint(breakpoints[key]);
+
+    // Unusable entry, or one that would only repeat the uploaded image's own format
+    if (!resolved || resolved.format === originalFormat) {
+      continue;
+    }
+
+    const { breakpoint, format } = resolved;
 
     if (breakpointSmallerThan(breakpoint, originalDimensions)) {
-      results.push(await generateBreakpoint(key, { file, breakpoint }));
+      results.push(await generateBreakpoint(key, { file, breakpoint, format }));
     }
   }
 
@@ -248,7 +278,11 @@ const generateResponsiveFormats = async (file: UploadableFile) => {
 
 const generateBreakpoint = async (
   key: string,
-  { file, breakpoint }: { file: UploadableFile; breakpoint: number }
+  {
+    file,
+    breakpoint,
+    format,
+  }: { file: UploadableFile; breakpoint: number; format: BreakpointFormat | null }
 ) => {
   const newFile = await resizeFileTo(
     file,
@@ -260,7 +294,8 @@ const generateBreakpoint = async (
     {
       name: `${key}_${file.name}`,
       hash: `${key}_${file.hash}`,
-    }
+    },
+    format
   );
   return {
     key,

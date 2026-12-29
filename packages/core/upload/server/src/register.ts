@@ -11,6 +11,7 @@ import type { Config, File, InputFile } from './types';
 import { aiMetadataJob } from './models/ai-metadata-job';
 import { registerUploadMcpTools } from './mcp';
 import { warnOnSizeLimitMismatch } from './size-limit-warning';
+import { warnOnInvalidBreakpoints } from './breakpoints';
 import type { UploadTooLargeDetails } from '../../shared/contracts/files';
 
 const { PayloadTooLargeError } = errors;
@@ -40,6 +41,7 @@ export async function register({ strapi }: { strapi: Core.Strapi }) {
   strapi.plugin('upload').provider = createProvider(uploadConfig);
 
   warnOnSizeLimitMismatch({ strapi });
+  warnOnInvalidBreakpoints({ strapi });
 
   // Rewrites richtext / blocks URLs persisted with a (now expired) signature
   strapi.db.migrations.providers.internal.register(unsignRichtextAndBlocksUrls);
