@@ -227,6 +227,7 @@ describe('Simple Test GraphQL Users API End to End', () => {
               jwt
               user {
                 id
+                documentId
                 email
               }
             }
@@ -275,6 +276,7 @@ describe('Simple Test GraphQL Users API End to End', () => {
               jwt
               user {
                 id
+                documentId
                 email
               }
             }
@@ -356,8 +358,8 @@ describe('Simple Test GraphQL Users API End to End', () => {
     test('Update a user', async () => {
       const res = await graphqlQuery({
         query: /* GraphQL */ `
-          mutation updateUser($id: ID!, $data: UsersPermissionsUserInput!) {
-            updateUsersPermissionsUser(id: $id, data: $data) {
+          mutation updateUser($documentId: ID!, $data: UsersPermissionsUserInput!) {
+            updateUsersPermissionsUser(documentId: $documentId, data: $data) {
               data {
                 attributes {
                   username
@@ -368,7 +370,7 @@ describe('Simple Test GraphQL Users API End to End', () => {
           }
         `,
         variables: {
-          id: data.user.id,
+          documentId: data.user.documentId,
           data: { username: 'User Test' },
         },
       });
@@ -404,8 +406,8 @@ describe('Simple Test GraphQL Users API End to End', () => {
 
       const res = await graphqlQuery({
         query: /* GraphQL */ `
-          mutation updateUser($id: ID!, $data: UsersPermissionsUserInput!) {
-            updateUsersPermissionsUser(id: $id, data: $data) {
+          mutation updateUser($documentId: ID!, $data: UsersPermissionsUserInput!) {
+            updateUsersPermissionsUser(documentId: $documentId, data: $data) {
               data {
                 attributes {
                   username
@@ -415,7 +417,7 @@ describe('Simple Test GraphQL Users API End to End', () => {
           }
         `,
         variables: {
-          id: data.user.id,
+          documentId: data.user.documentId,
           data: { role: role.documentId },
         },
       });
@@ -440,8 +442,8 @@ describe('Simple Test GraphQL Users API End to End', () => {
     test('Delete a user', async () => {
       const res = await graphqlQuery({
         query: /* GraphQL */ `
-          mutation deleteUser($id: ID!) {
-            deleteUsersPermissionsUser(id: $id) {
+          mutation deleteUser($documentId: ID!) {
+            deleteUsersPermissionsUser(documentId: $documentId) {
               data {
                 attributes {
                   username
@@ -452,7 +454,7 @@ describe('Simple Test GraphQL Users API End to End', () => {
           }
         `,
         variables: {
-          id: data.user.id,
+          documentId: data.user.documentId,
         },
       });
 
@@ -635,6 +637,7 @@ describe('Advanced Test GraphQL Users API End to End', () => {
               jwt
               user {
                 id
+                documentId
                 email
               }
             }
@@ -671,6 +674,7 @@ describe('Advanced Test GraphQL Users API End to End', () => {
               jwt
               user {
                 id
+                documentId
                 email
               }
             }
@@ -705,8 +709,8 @@ describe('Advanced Test GraphQL Users API End to End', () => {
     test('Update a user', async () => {
       const res = await graphqlQuery({
         query: /* GraphQL */ `
-          mutation updateUser($id: ID!, $data: UsersPermissionsUserInput!) {
-            updateUsersPermissionsUser(id: $id, data: $data) {
+          mutation updateUser($documentId: ID!, $data: UsersPermissionsUserInput!) {
+            updateUsersPermissionsUser(documentId: $documentId, data: $data) {
               data {
                 attributes {
                   username
@@ -721,7 +725,7 @@ describe('Advanced Test GraphQL Users API End to End', () => {
           }
         `,
         variables: {
-          id: data.user.id,
+          documentId: data.user.documentId,
           data: {
             username: 'User Test',
             someComponent: { name: 'Changed Name', isTesting: false },
@@ -753,8 +757,8 @@ describe('Advanced Test GraphQL Users API End to End', () => {
     test('Delete a user', async () => {
       const res = await graphqlQuery({
         query: /* GraphQL */ `
-          mutation deleteUser($id: ID!) {
-            deleteUsersPermissionsUser(id: $id) {
+          mutation deleteUser($documentId: ID!) {
+            deleteUsersPermissionsUser(documentId: $documentId) {
               data {
                 attributes {
                   username
@@ -769,7 +773,7 @@ describe('Advanced Test GraphQL Users API End to End', () => {
           }
         `,
         variables: {
-          id: data.user.id,
+          documentId: data.user.documentId,
         },
       });
 
