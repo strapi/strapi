@@ -42,6 +42,8 @@ const createQueryBuilder = () => {
   return qb;
 };
 
+const createPermissionChecker = jest.fn();
+
 const setupStrapi = (queryBuilder: ReturnType<typeof createQueryBuilder>) => {
   global.strapi = {
     getModel: jest.fn((uid: string) => {
@@ -60,7 +62,7 @@ const setupStrapi = (queryBuilder: ReturnType<typeof createQueryBuilder>) => {
       'content-manager': {
         services: {
           'permission-checker': {
-            create: jest.fn().mockReturnValue({
+            create: createPermissionChecker.mockReturnValue({
               can: { read: jest.fn().mockReturnValue(true) },
               cannot: { read: jest.fn().mockReturnValue(false) },
               readRules: createReadRules(),
@@ -210,9 +212,12 @@ describe('findAvailable client sort and filters', () => {
       canRead: () => true,
     };
     const read = jest.fn(async (query: object) => query);
-    const { create } = global.strapi.plugins['content-manager'].services['permission-checker'];
 
-    create.mockReturnValue({ ...create(), readRules, sanitizedQuery: { read } });
+    createPermissionChecker.mockReturnValue({
+      ...createPermissionChecker(),
+      readRules,
+      sanitizedQuery: { read },
+    });
 
     return { read };
   };

@@ -1,6 +1,6 @@
 import '@strapi/types';
 import passport from '../../../../../server/src/services/passport';
-import createProviderRegistry from './provider-registry';
+import createProviderRegistry, { type ProviderRegistry } from './provider-registry';
 
 export const providerRegistry = createProviderRegistry();
 const errorMessage = 'SSO is disabled. Its functionnalities cannot be accessed.';
@@ -20,9 +20,8 @@ export const syncProviderRegistryWithConfig = () => {
 
   const { providers = [] } = strapi.config.get('admin.auth', {}) as any;
 
-  // TODO
-  // @ts-expect-error check map types
-  providerRegistry.registerMany(providers);
+  // The registry is declared as a plain map
+  (providerRegistry as ProviderRegistry).registerMany(providers);
 };
 
 export const SSOAuthEventsMapper = {

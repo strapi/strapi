@@ -15,7 +15,12 @@ const toPersistedForm = (attributes: Schema.ContentType['attributes'] | undefine
   JSON.parse(JSON.stringify(attributes ?? null));
 
 export interface ContentTypesSyncInput {
-  oldContentTypes: Record<string, Schema.ContentType>;
+  /**
+   * The schemas saved at the previous start: `undefined` when the core store table does not exist yet,
+   * `null` when it has no saved schemas. Without strict types, as on develop.
+   */
+  oldContentTypes:
+    Record<string, Schema.ContentType> | (Core.IsStrict extends true ? null | undefined : never);
   contentTypes: Record<string, Schema.ContentType>;
 }
 

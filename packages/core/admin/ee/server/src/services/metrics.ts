@@ -1,8 +1,13 @@
 import type { Core } from '@strapi/types';
 import { getService } from '../utils';
+import type { ProviderRegistry } from './passport/provider-registry';
 
-const getSSOProvidersList = async () => {
-  const { providerRegistry } = strapi.service('admin::passport');
+// Without strict types, `any` as on develop
+const getSSOProvidersList = async (): Promise<Core.IsStrict extends true ? string[] : any> => {
+  // Without strict types, the registry is typed as a plain map
+  const { providerRegistry } = strapi.service('admin::passport') as {
+    providerRegistry: ProviderRegistry;
+  };
 
   return providerRegistry.getAll().map(({ uid }: { uid: string }) => uid);
 };

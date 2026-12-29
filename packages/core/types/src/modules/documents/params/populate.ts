@@ -1,6 +1,7 @@
 import type * as Schema from '../../../schema';
 
 import type * as UID from '../../../uid';
+import type { IsStrict } from '../../../core/strictness';
 import type {
   Constants,
   Guard,
@@ -55,6 +56,14 @@ export type ArrayNotation<TSchemaUID extends UID.Schema> = Exclude<
   StringNotation<TSchemaUID>,
   WildcardNotation
 >[];
+
+/**
+ * Array notation for populate, readonly (an `as const` tuple or a `readonly X[]`). Strict types only:
+ * `never` without them, so the accepted params stay develop's.
+ */
+export type ReadonlyArrayNotation<TSchemaUID extends UID.Schema> = IsStrict extends false
+  ? never
+  : ReadonlyArray<Exclude<StringNotation<TSchemaUID>, WildcardNotation>>;
 
 type GetPopulatableKeysWithTarget<TSchemaUID extends UID.Schema> = Extract<
   Schema.PopulatableAttributeNames<TSchemaUID>,
@@ -121,7 +130,7 @@ export type ObjectNotation<TSchemaUID extends UID.Schema> = [
 ]
   ? If<
       And<
-        Constants.AreSchemaRegistriesExtended,
+        Constants.IsSchemaRegistered<TSchemaUID>,
         // If TSchemaUID === UID.Schema, then ignore it and move to loose types
         // Note: Currently, this only ignores TSchemaUID when it's equal to UID.Schema, it won't work if UID.(ContentType|Component) is passed as parameter
         DoesNotExtends<UID.Schema, TSchemaUID>
@@ -166,4 +175,7 @@ export type NestedParams<TSchemaUID extends UID.Schema> = Params.Pick<
 >;
 
 export type Any<TSchemaUID extends UID.Schema> =
-  StringNotation<TSchemaUID> | ArrayNotation<TSchemaUID> | ObjectNotation<TSchemaUID>;
+  | StringNotation<TSchemaUID>
+  | ArrayNotation<TSchemaUID>
+  | ObjectNotation<TSchemaUID>
+  | ReadonlyArrayNotation<TSchemaUID>;

@@ -2,7 +2,9 @@ import _, { type PropertyPath, flatten } from 'lodash';
 import { yup } from '@strapi/utils';
 import type { Core, UID, Struct } from '@strapi/types';
 
+import type { ControllerFactory } from '../../registries/controllers';
 import { removeNamespace } from '../../registries/namespace';
+import type { ServiceFactory } from '../../registries/services';
 import { validateModule } from './validation';
 
 interface LifecyclesState {
@@ -11,17 +13,38 @@ interface LifecyclesState {
   destroy?: boolean;
 }
 
+/**
+ * Routers keyed by name: a router, or a factory called with `{ strapi }` when the routes are
+ * registered (`services/server/register-routes.ts`), as plugins declare them; the routers built from
+ * them after. A plugin may declare one array of routes, and an API router file an array of routes:
+ * arrays stay arrays. Without strict types, as on develop.
+ */
+type ModuleRoutes = Core.IsStrict extends true
+  ? Core.ModuleRoutes | Core.RouteInput[]
+  : Core.Module['routes'];
+
+/** A lifecycle may be synchronous: `createModule` awaits the result. */
+type LifecycleResult = Core.IsStrict extends true ? void | Promise<void> : Promise<void>;
+
+/** `undefined` when nothing is registered under the name, as the `get` of the registries. */
+type Registered<T> = Core.IsStrict extends true ? T | undefined : T;
+
 export interface RawModule {
   config?: Record<string, unknown>;
-  routes?: Core.Module['routes'];
-  controllers?: Core.Module['controllers'];
-  services?: Core.Module['services'];
-  contentTypes?: Core.Module['contentTypes'];
+  routes?: ModuleRoutes;
+  // Registered as is: the registries call a factory once, with `{ strapi }`.
+  controllers?: Core.IsStrict extends true
+    ? Record<string, ControllerFactory>
+    : Core.Module['controllers'];
+  services?: Core.IsStrict extends true ? Record<string, ServiceFactory> : Core.Module['services'];
+  contentTypes?: Core.IsStrict extends true
+    ? Core.RawModuleInput['contentTypes']
+    : Core.Module['contentTypes'];
   policies?: Core.Module['policies'];
   middlewares?: Core.Module['middlewares'];
-  bootstrap?: (params: { strapi: Core.Strapi }) => Promise<void>;
-  register?: (params: { strapi: Core.Strapi }) => Promise<void>;
-  destroy?: (params: { strapi: Core.Strapi }) => Promise<void>;
+  bootstrap?: (params: { strapi: Core.Strapi }) => LifecycleResult;
+  register?: (params: { strapi: Core.Strapi }) => LifecycleResult;
+  destroy?: (params: { strapi: Core.Strapi }) => LifecycleResult;
 }
 
 export interface Module {
@@ -30,17 +53,17 @@ export interface Module {
   destroy: () => Promise<void>;
   isDestroyed: () => boolean;
   load: () => void;
-  routes: Core.Module['routes'];
+  routes: ModuleRoutes;
   config<T = unknown>(key: PropertyPath, defaultVal?: T): T; // TODO: this mirrors ConfigProvider.get, we should use it directly
   contentType: (ctName: UID.ContentType) => Struct.ContentTypeSchema;
   contentTypes: Record<string, Struct.ContentTypeSchema>;
-  service: (serviceName: UID.Service) => Core.Service;
+  service: (serviceName: UID.Service) => Registered<Core.Service>;
   services: Record<string, Core.Service>;
-  policy: (policyName: UID.Policy) => Core.Policy;
+  policy: (policyName: UID.Policy) => Registered<Core.Policy>;
   policies: Record<string, Core.Policy>;
   middleware: (middlewareName: UID.Middleware) => Core.Middleware;
   middlewares: Record<string, Core.Middleware>;
-  controller: (controllerName: UID.Controller) => Core.Controller;
+  controller: (controllerName: UID.Controller) => Registered<Core.Controller>;
   controllers: Record<string, Core.Controller>;
 }
 
@@ -118,10 +141,10 @@ export const createModule = (
     get routes() {
       return rawModule.routes ?? {};
     },
-    set routes(routes: Record<string, Core.Router>) {
+    set routes(routes: ModuleRoutes) {
       rawModule.routes = routes;
     },
-    config(path: PropertyPath, defaultValue: unknown) {
+    config<T = unknown>(path: PropertyPath, defaultValue?: T): T {
       const pathArray = flatten([namespace, path]);
       return strapi.get('config').get(pathArray, defaultValue);
     },

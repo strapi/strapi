@@ -1,6 +1,7 @@
 import type * as Schema from '../../../schema';
 
 import type * as UID from '../../../uid';
+import type { IsStrict } from '../../../core/strictness';
 import type { Guard } from '../../../utils';
 
 // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -67,6 +68,14 @@ export type ArrayNotation<TSchemaUID extends UID.Schema> =
   StringNotation<TSchemaUID>[] | ObjectNotation<TSchemaUID>[];
 
 /**
+ * Array notation for a sort, readonly (an `as const` tuple or a `readonly X[]`). Strict types only:
+ * `never` without them, so the accepted params stay develop's.
+ */
+export type ReadonlyArrayNotation<TSchemaUID extends UID.Schema> = IsStrict extends false
+  ? never
+  : ReadonlyArray<StringNotation<TSchemaUID>> | ReadonlyArray<ObjectNotation<TSchemaUID>>;
+
+/**
  * Object notation for a sort
  *
  * @example
@@ -105,4 +114,7 @@ export type ObjectNotation<TSchemaUID extends UID.Schema> = {
  * type K = { author: { email: 'asc', role: { name: 'desc' } } }; // ✅
  */
 export type Any<TSchemaUID extends UID.Schema> =
-  StringNotation<TSchemaUID> | ArrayNotation<TSchemaUID> | ObjectNotation<TSchemaUID>;
+  | StringNotation<TSchemaUID>
+  | ArrayNotation<TSchemaUID>
+  | ObjectNotation<TSchemaUID>
+  | ReadonlyArrayNotation<TSchemaUID>;

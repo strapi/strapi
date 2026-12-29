@@ -14,6 +14,9 @@ backend:
   # Root vitest config: lists the vitest projects that `yarn test:unit:vitest` runs.
   - 'vitest.config.ts'
   - 'packages/core/database/**'
+  - 'packages/core/types/**'
+  - 'packages/core/strapi/strict-types.d.ts'
+  - 'packages/**/tsconfig*.json'
   - 'jest-preset.unit.js'
 frontend:
   - 'packages/**/shared/**'
@@ -45,6 +48,9 @@ migrations:
   - 'examples/complex/config/**'
   - 'examples/complex/src/**'
   - 'examples/complex/package.json'
+# The strict types example application, checked by the `typescript` job only (`yarn test:types:example`)
+strict_types_example:
+  - 'examples/strict-types/**'
 docs:
   - 'docs/**'
   - '**/*.{md,mdx}'

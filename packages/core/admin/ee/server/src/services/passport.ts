@@ -1,6 +1,7 @@
 import { errors } from '@strapi/utils';
 import createLocalStrategy from '../../../../server/src/services/passport/local-strategy';
 import sso from './passport/sso';
+import type { ProviderRegistry } from './passport/provider-registry';
 import { isSsoLocked } from '../utils/sso-lock';
 
 const { UnauthorizedError } = errors;
@@ -31,9 +32,8 @@ const getPassportStrategies = () => {
     sso.syncProviderRegistryWithConfig();
   }
 
-  // TODO
-  // @ts-expect-error check map types
-  const providers = sso.providerRegistry.getAll();
+  // The registry is declared as a plain map
+  const providers = (sso.providerRegistry as ProviderRegistry).getAll();
   const strategies = providers.map((provider: any) => provider.createStrategy(strapi));
 
   return [localStrategy, ...strategies];

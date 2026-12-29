@@ -11,6 +11,7 @@ each package.
 | `api/`       | `@strapi/tests-api`       | Vitest, `*.api-test.ts` ([helpers](api/README.md))                                            |
 | `cli/`       | `@strapi/tests-cli`       | Vitest, `*.cli-test.ts` ([README](cli/README.md))                                             |
 | `migration/` | `@strapi/tests-migration` | v4 → v5 upgrade of `examples/complex`, `yarn test:migrations` ([README](migration/README.md)) |
+| `types/`     | `@strapi/tests-types`     | node:test and the TypeScript compiler API, no app ([run](#type-checks))                       |
 
 ## Run
 
@@ -70,6 +71,23 @@ on Chromium locally and on Chromium and WebKit in CI. See the [ui README](ui/REA
   Strapi rejects the license and boots as CE, the run fails instead of testing CE. A CE run
   removes any license from the app env. See [Edition](#edition).
 - **Windows** is not supported yet: stopping a server signals its process group.
+
+## Type checks
+
+`types/` checks what an application sees of the published types. It boots no app: each check
+compiles programs against the built packages with the TypeScript compiler API, so build first.
+Each check is a script of the `@strapi/tests-types` workspace; the root `test:types:*` scripts run
+it, and CI runs them in the `typescript` job.
+
+| Folder                  | Checks                                                                                                                                                                                                      | Run                                       |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `registries/`           | The registered contracts, from consumer programs in three module resolutions: plain fixtures (`consumer.test.cjs`) and program shapes (`program-shape.test.cjs`).                                           | `yarn test:types:registries`              |
+| `contract-any/`         | No new `any` in the registered contracts, against `known-any.json` (`check.cjs`).                                                                                                                           | `yarn test:types:contract-any`            |
+| `strict-off-parity/`    | With strict types off, the exported `any`s, the exported types (additions pass) and type generation match the merge base's, and the parity fixtures compile against it, without an application (`run.cjs`). | `yarn test:types:strict-off --build-base` |
+| `examples/strict-types` | The strict types example application: its type generation, then `tsc` (`test:example`, the example's `test:ts`).                                                                                            | `yarn test:types:example`                 |
+
+`yarn test:ts` runs `registries/`, the example and `contract-any/`, as `yarn workspace
+@strapi/tests-types test` does. Lint: `yarn nx run @strapi/tests-types:lint`.
 
 ## Postgres and MySQL
 

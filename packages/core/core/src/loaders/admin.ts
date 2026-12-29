@@ -1,5 +1,5 @@
 import _ from 'lodash';
-import type { Core, Struct } from '@strapi/types';
+import type { Core } from '@strapi/types';
 import { getGlobalId } from '../domain/content-type';
 
 export default async function loadAdmin(strapi: Core.Strapi) {
@@ -13,13 +13,14 @@ export default async function loadAdmin(strapi: Core.Strapi) {
   strapi.get('config').set('admin', _.merge(strapi.admin?.config, userAdminConfig));
 }
 
-const formatContentTypes = (contentTypes: Record<string, { schema: Struct.ContentTypeSchema }>) => {
+const formatContentTypes = (contentTypes: Core.AdminModule['contentTypes']) => {
   Object.values(contentTypes).forEach((definition) => {
+    // A declared schema has no `uid` yet: `getGlobalId` reads its `info` and `globalId` only.
     const { schema } = definition;
 
     Object.assign(schema, {
       plugin: 'admin',
-      globalId: getGlobalId(schema, 'admin'),
+      globalId: getGlobalId(schema as Parameters<typeof getGlobalId>[0], 'admin'),
     });
   });
 

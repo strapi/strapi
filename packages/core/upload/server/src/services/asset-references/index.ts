@@ -1,6 +1,6 @@
 import { async, contentTypes as contentTypesUtils, errors } from '@strapi/utils';
 
-import type { Core, Data, Schema, UID } from '@strapi/types';
+import type { Core, Data, Modules, Schema, UID } from '@strapi/types';
 
 import { ACTIONS, FILE_MODEL_UID, FOLDER_MODEL_UID } from '../../constants';
 import { getService } from '../../utils';
@@ -33,13 +33,21 @@ type Owner = {
 type FindUsageCountsOptions = {
   fileIds: Data.ID[];
   folderIds: Data.ID[];
-  userAbility: unknown;
+  userAbility: UserAbility;
 };
+
+/**
+ * The ability of the admin user, which the Content Manager permission checker takes. Without
+ * strict types it stays `unknown`, as on develop (as in `find-entity-and-check-permissions.ts`).
+ */
+type UserAbility = Core.IsStrict extends true
+  ? Modules.MCP.McpHandlerContext['userAbility']
+  : unknown;
 
 type FindReferencesPageOptions = Pick<
   BuildReferencesPageOptions,
   'status' | 'search' | 'page' | 'pageSize'
-> & { userAbility: unknown };
+> & { userAbility: UserAbility };
 
 /**
  * Whether the main field can be shown as a title: a scalar attribute that the Content Manager
@@ -409,7 +417,7 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
   const findReadAccess = async (
     uid: UID.ContentType,
     versions: ReferencingVersion[],
-    userAbility: unknown,
+    userAbility: UserAbility,
     mainField: string
   ): Promise<{
     readableIds: Set<string> | 'all';
@@ -461,7 +469,7 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
    * files matching `where`, applying the conditions of the upload read permission (`is-creator`…)
    * in the database. It runs no query for a user whose permission has no condition.
    */
-  const createFilesReadGuard = (userAbility: unknown) => {
+  const createFilesReadGuard = (userAbility: UserAbility) => {
     const pm = strapi.service('admin::permission').createPermissionsManager({
       ability: userAbility,
       action: ACTIONS.read,

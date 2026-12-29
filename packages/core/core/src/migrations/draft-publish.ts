@@ -1,12 +1,18 @@
 import { contentTypes as contentTypesUtils, async } from '@strapi/utils';
-import type { Schema } from '@strapi/types';
+import type { Core, Schema } from '@strapi/types';
 
 import { getBatchToDiscard } from './database/5.0.0-discard-drafts';
 
-export interface Input {
-  oldContentTypes: Record<string, Schema.ContentType>;
-  contentTypes: Record<string, Schema.ContentType>;
-}
+/**
+ * With strict types, the context of the `strapi::content-types.beforeSync` and `afterSync` hooks.
+ * Without, as on develop.
+ */
+export type Input = Core.IsStrict extends true
+  ? Core.ContentTypesSyncContext
+  : {
+      oldContentTypes: Record<string, Schema.ContentType>;
+      contentTypes: Record<string, Schema.ContentType>;
+    };
 
 /**
  * Enable draft and publish for content types.

@@ -1,6 +1,6 @@
 import { get, property, flow, pick, uniq, flatten } from 'lodash';
 import { contentTypes as contentTypesUtils, errors, traverseEntity } from '@strapi/utils';
-import type { Core, Data, UID } from '@strapi/types';
+import type { Core, Data, Modules, UID } from '@strapi/types';
 import type { FillFromLocale } from '../../../shared/contracts/content-manager';
 import { getService } from '../utils';
 import {
@@ -25,7 +25,7 @@ const getFirstLevelPath = (paths: string[]) => paths.map((path) => path.split('.
  */
 const sanitizeRelatedEntries = (
   model: UID.ContentType,
-  userAbility: unknown,
+  userAbility: Modules.MCP.McpHandlerContext['userAbility'],
   data: Record<string, unknown>
 ) =>
   traverseEntity(
