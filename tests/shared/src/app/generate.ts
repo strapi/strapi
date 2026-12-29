@@ -52,7 +52,7 @@ export const generateApp = async ({ name, overwrite = true }: GenerateAppOptions
   const scope: Scope = {
     name,
     rootPath: dir,
-    packageManager: 'yarn',
+    packageManager: 'npm',
     database: {
       client: 'sqlite',
       connection: { filename: '.tmp/data.db' },

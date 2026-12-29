@@ -27,7 +27,6 @@ test.describe('a test that needs a flag the instance does not have', () => {
   //   the failure unexpected instead.
   // No `beforeAll` in this block: when one fails, which it does here since `requirementsCheck`
   // also runs for hooks, Playwright skips `afterEach` and this check would never run.
-  // eslint-disable-next-line no-empty-pattern
   test.afterEach(async ({}, testInfo) => {
     expect(testInfo.status).not.toBe('skipped');
     if (testInfo.status === 'failed' && !testInfo.error?.message?.includes(MISSING_FLAG)) {

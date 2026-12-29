@@ -96,7 +96,6 @@ describe('the instance', () => {
   });
 
   // Vitest passes the suite second; the first argument must be a pattern.
-  // eslint-disable-next-line no-empty-pattern
   afterAll(async ({}, suite) => {
     await stopAllServers();
     if (isFilteredRun(suite)) {

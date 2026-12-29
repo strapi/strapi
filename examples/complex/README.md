@@ -2,7 +2,7 @@
 
 **Canonical Strapi app for v4→v5 migration integration tests and benchmarks.** It ships rich schemas (relations, dynamic zones, i18n, draft/publish, stress cases), seed scripts, `validate-migration.ts`, and database tooling used by CI and local workflows.
 
-> **Location:** this directory stays at `examples/complex` (Yarn workspace name `complex`) for historical reasons. It is **test infrastructure**, not a casual demo like `getstarted`. Test orchestration lives in [`tests/migration/`](../../tests/migration/README.md). **Future:** we may relocate the app under `tests/migration/` (e.g. `tests/migration/fixture/`) so ownership and CI path filters are clearer; until then, treat changes here as changes to the migration-test contract.
+> **Location:** this directory stays at `examples/complex` (workspace name `complex`) for historical reasons. It is **test infrastructure**, not a casual demo like `getstarted`. Test orchestration lives in [`tests/migration/`](../../tests/migration/README.md). **Future:** we may relocate the app under `tests/migration/` (e.g. `tests/migration/fixture/`) so ownership and CI path filters are clearer; until then, treat changes here as changes to the migration-test contract.
 
 ## Content Types
 
@@ -41,7 +41,7 @@ This fixture includes tools for testing migrations between Strapi v4 and v5 by c
 1. **Create/Update the external v4 project:**
 
    ```bash
-   yarn setup:v4
+   bun run setup:v4
    ```
 
    This creates a Strapi v4 project outside the monorepo (default: a sibling directory named `complex-v4`). You can override the location via `V4_OUTSIDE_DIR`.
@@ -50,7 +50,7 @@ This fixture includes tools for testing migrations between Strapi v4 and v5 by c
 
    ```bash
    cd <path-printed-by-setup>
-   yarn install
+   bun install
    ```
 
 3. **Configure the v4 project** (only if you need custom DB creds):
@@ -63,7 +63,7 @@ This fixture includes tools for testing migrations between Strapi v4 and v5 by c
 4. **Start the v4 project:**
 
    ```bash
-   yarn develop:postgres    # or :mysql, :mariadb, :sqlite
+   bun run develop:postgres    # or :mysql, :mariadb, :sqlite
    ```
 
 ### Database Management
@@ -71,12 +71,12 @@ This fixture includes tools for testing migrations between Strapi v4 and v5 by c
 The same per-command pattern applies to `postgres`, `mysql`, `mariadb`, and `sqlite`:
 
 ```bash
-yarn db:start:<db>                 # start the DB container (no-op for sqlite)
-yarn db:stop:<db>                  # stop the DB container (no-op for sqlite)
-yarn db:snapshot:<db> <name>       # snapshot current DB state
-yarn db:restore:<db> <name>        # restore DB from a named snapshot
-yarn db:wipe:<db>                  # drop + recreate (clean slate)
-yarn db:check:<db>                 # print table row counts (runs ANALYZE first for fresh stats)
+bun run db:start:<db>                 # start the DB container (no-op for sqlite)
+bun run db:stop:<db>                  # stop the DB container (no-op for sqlite)
+bun run db:snapshot:<db> <name>       # snapshot current DB state
+bun run db:restore:<db> <name>        # restore DB from a named snapshot
+bun run db:wipe:<db>                  # drop + recreate (clean slate)
+bun run db:check:<db>                 # print table row counts (runs ANALYZE first for fresh stats)
 ```
 
 Snapshots live in `snapshots/` and are gitignored:
@@ -91,12 +91,12 @@ Snapshots live in `snapshots/` and are gitignored:
 Same UX as MySQL; Compose maps host **`MARIADB_PORT` → container 3306** (default host port **3307** so it can run beside MySQL on **3306**).
 
 ```bash
-yarn db:start:mariadb
-yarn db:stop:mariadb
-yarn db:snapshot:mariadb <name>
-yarn db:restore:mariadb <name>
-yarn db:wipe:mariadb
-yarn db:check:mariadb
+bun run db:start:mariadb
+bun run db:stop:mariadb
+bun run db:snapshot:mariadb <name>
+bun run db:restore:mariadb <name>
+bun run db:wipe:mariadb
+bun run db:check:mariadb
 ```
 
 ### Typical Migration Testing Workflow
@@ -104,20 +104,20 @@ yarn db:check:mariadb
 1. **Setup v4 project** (if not already done):
 
    ```bash
-   yarn setup:v4
+   bun run setup:v4
    ```
 
 2. **Wipe the database** (ensures v4 format, no v5 schema):
 
    ```bash
-   yarn db:wipe:postgres
+   bun run db:wipe:postgres
    ```
 
 3. **Start v4 project** (in separate terminal, use the path printed by setup):
 
    ```bash
    cd <path-printed-by-setup>
-   yarn develop:postgres
+   bun run develop:postgres
    ```
 
    (v4 will automatically start its database if needed)
@@ -125,14 +125,14 @@ yarn db:check:mariadb
 4. **Seed test data** in the v4 project:
 
    ```bash
-   yarn seed
+   bun run seed
    ```
 
 5. **Create snapshot:**
 
    ```bash
    cd examples/complex
-   yarn db:snapshot:postgres mybackup
+   bun run db:snapshot:postgres mybackup
    ```
 
 6. **Stop v4 server** (Ctrl+C in v4 terminal)
@@ -140,7 +140,7 @@ yarn db:check:mariadb
 7. **Start v5 server** with the same database:
 
    ```bash
-   yarn develop:postgres
+   bun run develop:postgres
    ```
 
    Migrations will run automatically on startup.
@@ -148,7 +148,7 @@ yarn db:check:mariadb
 8. **Validate migration** (no HTTP server needed):
 
    ```bash
-   yarn test:migration
+   bun run test:migration
    ```
 
    This includes a **document_id backfill** check (internal migration `5.0.0-02-created-document-id`): every table with a `documentId` attribute, including upload **`files`**, must have no `NULL` `document_id` after migrations. The v4 seed always creates media files so the `files` table is populated before the v4→v5 upgrade.
@@ -158,30 +158,30 @@ yarn db:check:mariadb
 10. **Restore snapshot** to reset database:
 
     ```bash
-    yarn db:restore:postgres mybackup
+    bun run db:restore:postgres mybackup
     ```
 
 11. **Repeat from step 7** to test fixes
 
-**Note:** The database container stays running even after stopping Strapi, so you can inspect the database or run multiple tests without restarting the container. Manual workflows use Compose project name `strapi_complex` so they do not collide with other containers (automated `yarn test:migrations` uses `strapi_migration_v5` by default).
+**Note:** The database container stays running even after stopping Strapi, so you can inspect the database or run multiple tests without restarting the container. Manual workflows use Compose project name `strapi_complex` so they do not collide with other containers (automated `bun run test:migrations` uses `strapi_migration_v5` by default).
 
 ## Automated migration test (monorepo)
 
 From the **repository root** (quick smoke, ~1–2 min on a warm tree):
 
 ```bash
-yarn test:migrations:smoke
+bun run test:migrations:smoke
 ```
 
-Full flow after `yarn build` (or `--skip-build` when dist is current):
+Full flow after `bun run build` (or `--skip-build` when dist is current):
 
 ```bash
-yarn test:migrations --initial legacy --database sqlite --skip-build
+bun run test:migrations --initial legacy --database sqlite --skip-build
 ```
 
 You must pass **`--initial <4.x semver>`** (or use **`--scenario tests/migration/scenarios/v4-to-head.json`**): v4 baseline npm version. The **last step is always workspace** (this monorepo). There is **no** final Strapi version flag.
 
-The orchestrator (`tests/migration/scripts/run-migration-scenario.ts`) wipes `examples/complex/.migration-v5/`, scaffolds a disposable v4 app via `scripts/setup-v4-project.ts`, seeds it, then validates on the same database against workspace Strapi. **Postgres / MySQL / MariaDB** legs start DB containers via `examples/complex/docker-compose.dev.yml`; **sqlite** uses a local file and needs no Docker. Compose project `strapi_migration_v5` by default. **Instant dry-run:** `yarn test:migrations:plan --initial legacy`.
+The orchestrator (`tests/migration/scripts/run-migration-scenario.ts`) wipes `examples/complex/.migration-v5/`, scaffolds a disposable v4 app via `scripts/setup-v4-project.ts`, seeds it, then validates on the same database against workspace Strapi. **Postgres / MySQL / MariaDB** legs start DB containers via `examples/complex/docker-compose.dev.yml`; **sqlite** uses a local file and needs no Docker. Compose project `strapi_migration_v5` by default. **Instant dry-run:** `bun run test:migrations:plan --initial legacy`.
 
 **CI:** [`tests/migration/README.md`](../../tests/migration/README.md) (`migration_v5` job, Node 20, latest v4 from `@strapi/strapi@legacy`).
 
@@ -195,13 +195,13 @@ Options:
 
 Optional env: [`tests/migration/v5/.env.example`](../../tests/migration/v5/.env.example). Strapi v4 scaffold targets **Node ≤ 20** (CI passes `--initial-node 20`). Env defaults (`DATABASE_CLIENT`, `MIGRATION_MULTIPLIER` / `SEED_MULTIPLIER`) apply when the matching CLI flag is omitted.
 
-Pass flags after the script name (avoid an extra `--` before `--database` or Yarn may not forward options).
+Pass flags after the script name (avoid an extra `--` before `--database`, or the option may not be forwarded).
 
 Examples:
 
-- `yarn test:migrations --initial legacy --database sqlite --skip-build`
-- `yarn test:migrations --scenario tests/migration/scenarios/v4-to-head.json`
-- `yarn test:migrations --initial-node 20` — fail fast if Node major ≠ 20
+- `bun run test:migrations --initial legacy --database sqlite --skip-build`
+- `bun run test:migrations --scenario tests/migration/scenarios/v4-to-head.json`
+- `bun run test:migrations --initial-node 20` — fail fast if Node major ≠ 20
 
 Checkpoints: [`tests/migration/CHECKPOINTS.md`](../../tests/migration/CHECKPOINTS.md).
 
@@ -213,22 +213,22 @@ For reviewing PRs that touch v4→v5 migration code, this project ships a benchm
 
 ```bash
 # One-time setup
-yarn setup:v4
-cd ../../complex-v4 && yarn install && cd -
+bun run setup:v4
+cd ../../complex-v4 && bun install && cd -
 
 # Seed data (one snapshot per DB × multiplier, kept in snapshots/)
-yarn bench:seed --db postgres --multiplier 100
+bun run bench:seed --db postgres --multiplier 100
 
 # Capture baseline — on develop (or whatever you're comparing against)
-yarn bench:run --db postgres --multiplier 100 --label baseline
+bun run bench:run --db postgres --multiplier 100 --label baseline
 
 # Capture candidate — git checkout or cherry-pick the PR, rebuild, then:
-yarn workspace @strapi/database run build
-yarn workspace @strapi/core run build
-yarn bench:run --db postgres --multiplier 100 --label pr-xxxxx
+bun run --cwd @strapi/database run build
+bun run --cwd @strapi/core run build
+bun run bench:run --db postgres --multiplier 100 --label pr-xxxxx
 
 # Generate matrix comparison report
-yarn bench:compare --baseline baseline --candidate pr-xxxxx
+bun run bench:compare --baseline baseline --candidate pr-xxxxx
 ```
 
 Reports land in `results/`:
@@ -238,19 +238,19 @@ Reports land in `results/`:
 
 ### Bench subcommands
 
-- **`yarn bench:seed --db <db> --multiplier <n>`** — wipe + boot v4 + seed + snapshot. One-time per (db, multiplier). Runtime scales with multiplier; at `m=100` expect ~8–10 min per DB depending on hardware.
-- **`yarn bench:run --db <db> --multiplier <n> --label <label>`** — restore snapshot + spawn Strapi v5 in migrate-then-exit mode + capture per-migration timings via a Node `--require` preload that wraps the internal migration runner logger (`migrating`/`migrated` events). Emits a result JSON to `results/<db>-<label>-<timestamp>.json`. Typically ~15s to several minutes depending on dataset size.
-- **`yarn bench:compare --baseline <label> --candidate <label>`** — render a multiplier × database matrix plus per-cell per-migration breakdowns, to both markdown and self-contained HTML. Accepts partial data (missing cells render as `—`).
-- **`yarn bench:suite --multiplier <n> [--dbs postgres,mysql,mariadb,sqlite]`** — chained `bench:run` across DBs for a given multiplier. Runs under whatever Strapi version is currently checked out; label via `--label`.
+- **`bun run bench:seed --db <db> --multiplier <n>`** — wipe + boot v4 + seed + snapshot. One-time per (db, multiplier). Runtime scales with multiplier; at `m=100` expect ~8–10 min per DB depending on hardware.
+- **`bun run bench:run --db <db> --multiplier <n> --label <label>`** — restore snapshot + spawn Strapi v5 in migrate-then-exit mode + capture per-migration timings via a Node `--require` preload that wraps the internal migration runner logger (`migrating`/`migrated` events). Emits a result JSON to `results/<db>-<label>-<timestamp>.json`. Typically ~15s to several minutes depending on dataset size.
+- **`bun run bench:compare --baseline <label> --candidate <label>`** — render a multiplier × database matrix plus per-cell per-migration breakdowns, to both markdown and self-contained HTML. Accepts partial data (missing cells render as `—`).
+- **`bun run bench:suite --multiplier <n> [--dbs postgres,mysql,mariadb,sqlite]`** — chained `bench:run` across DBs for a given multiplier. Runs under whatever Strapi version is currently checked out; label via `--label`.
 
 ### Workflow for reviewing a migration-perf PR
 
 1. On `develop`, seed once per (db, multiplier) you want data for.
-2. Run baselines: `yarn bench:run --db <db> --multiplier <n> --label baseline`.
+2. Run baselines: `bun run bench:run --db <db> --multiplier <n> --label baseline`.
 3. Cherry-pick the PR's commits (or `gh pr checkout`), rebuild `@strapi/database` and `@strapi/core`.
 4. Run candidates with the same `(db, multiplier)` combinations, `--label pr-xxxxx`.
 5. Reset cherry-pick + rebuild.
-6. `yarn bench:compare --baseline baseline --candidate pr-xxxxx` — paste the markdown into a PR comment; attach the zipped HTML as an upload (GitHub comments don't render `.html` directly).
+6. `bun run bench:compare --baseline baseline --candidate pr-xxxxx` — paste the markdown into a PR comment; attach the zipped HTML as an upload (GitHub comments don't render `.html` directly).
 
 Snapshots are reused across `bench:run` invocations — you only re-seed when the schema itself changes.
 
@@ -268,10 +268,10 @@ Snapshots are reused across `bench:run` invocations — you only re-seed when th
 The easiest way to start Strapi with a specific database:
 
 ```bash
-yarn develop:postgres     # PostgreSQL container + Strapi dev server
-yarn develop:mysql        # MySQL container + Strapi dev server
-yarn develop:mariadb      # MariaDB container + Strapi dev server
-yarn develop:sqlite       # SQLite file (no container) + Strapi dev server
+bun run develop:postgres     # PostgreSQL container + Strapi dev server
+bun run develop:mysql        # MySQL container + Strapi dev server
+bun run develop:mariadb      # MariaDB container + Strapi dev server
+bun run develop:sqlite       # SQLite file (no container) + Strapi dev server
 ```
 
 These commands:
@@ -290,32 +290,32 @@ These commands:
 Set the override env var if you have a local DB already bound to the default port:
 
 ```bash
-POSTGRES_PORT=5433 yarn develop:postgres
+POSTGRES_PORT=5433 bun run develop:postgres
 ```
 
 ### Standard Strapi Commands
 
-- `yarn develop` — Start development server (defaults to PostgreSQL; requires a running DB)
-- `yarn build` — Build for production
-- `yarn start` — Start production server
-- `yarn strapi` — Run Strapi CLI commands
+- `bun run develop` — Start development server (defaults to PostgreSQL; requires a running DB)
+- `bun run build` — Build for production
+- `bun run start` — Start production server
+- `bun run strapi` — Run Strapi CLI commands
 
 ## V5 Seeding (Large Dataset)
 
 Use the v5 seeder in this project to generate a large dataset for homepage perf testing:
 
 ```bash
-yarn seed:v5
+bun run seed:v5
 ```
 
 You can scale the volume with a multiplier:
 
 ```bash
-yarn seed:v5 -- --multiplier 20
+bun run seed:v5 -- --multiplier 20
 ```
 
 Or:
 
 ```bash
-SEED_MULTIPLIER=20 yarn seed:v5
+SEED_MULTIPLIER=20 bun run seed:v5
 ```

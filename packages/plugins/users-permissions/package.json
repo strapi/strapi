@@ -40,18 +40,17 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "run -T npm-run-all clean build:code",
-    "build:code": "run -T rollup -c",
-    "clean": "run -T rimraf dist",
-    "lint": "run -T eslint . --max-warnings=0",
-    "test:front": "run -T jest --config ./jest.config.front.js",
-    "test:front:watch": "run -T jest --config ./jest.config.front.js --watchAll",
-    "test:unit": "run -T jest",
-    "test:unit:watch": "run -T jest --watch",
-    "watch": "run -T rollup -c -w"
+    "build": "bun run clean && bun run build:code",
+    "build:code": "rollup -c",
+    "clean": "rm -rf dist",
+    "test:front": "jest --config ./jest.config.front.js",
+    "test:front:watch": "jest --config ./jest.config.front.js --watchAll",
+    "test:unit": "jest",
+    "test:unit:watch": "jest --watch",
+    "watch": "rollup -c -w"
   },
   "dependencies": {
-    "@strapi/design-system": "2.7.0",
+    "@strapi/design-system": "2.7.1",
     "@strapi/icons": "2.7.0",
     "@strapi/utils": "5.68.0",
     "bcryptjs": "3.0.3",

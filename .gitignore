@@ -138,12 +138,6 @@ front-workspace.code-workspace
 ############################
 
 .pnp.*
-.yarn/*
-!.yarn/patches
-!.yarn/plugins
-!.yarn/releases
-!.yarn/sdks
-!.yarn/versions
 yarn-error.log
 pnpm-debug.log
 npm-debug.log

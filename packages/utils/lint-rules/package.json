@@ -1,0 +1,23 @@
+{
+  "name": "lint-rules",
+  "version": "5.68.0",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "exports": {
+    "./lodash-rules.js": "./lodash-rules.js"
+  },
+  "scripts": {
+    "test:ts": "bun check -p tsconfig.json",
+    "test:unit:vitest": "vitest run",
+    "test:unit:vitest:watch": "vitest --watch"
+  },
+  "devDependencies": {
+    "tsconfig": "5.68.0",
+    "vitest": "catalog:",
+    "vitest-config": "5.68.0"
+  },
+  "engines": {
+    "node": ">=22.0.0 <=26.x.x"
+  }
+}

@@ -36,16 +36,15 @@
     "dist/"
   ],
   "scripts": {
-    "build": "run -T npm-run-all clean --parallel build:code build:types",
-    "build:code": "run -T run-p build:code:rollup copy-files",
-    "build:code:rollup": "run -T rollup -c",
-    "build:types": "run -T tsc -p tsconfig.build.json --emitDeclarationOnly",
-    "clean": "run -T rimraf ./dist",
+    "build": "bun run clean && bun run --parallel build:code build:types",
+    "build:code": "bun run --parallel build:code:rollup copy-files",
+    "build:code:rollup": "rollup -c",
+    "build:types": "tsc -p tsconfig.build.json --emitDeclarationOnly",
+    "clean": "rm -rf dist",
     "copy-files": "copyfiles -u 1 -a 'src/templates/**/*' 'src/files/**/*' dist",
-    "lint": "run -T eslint . --max-warnings=0",
-    "test:ts": "run -T tsc -p tsconfig.json",
-    "watch": "run -T rollup -c -w",
-    "test:unit:vitest": "run -T nx run generators:build && run -T vitest run",
+    "test:ts": "bun check -p tsconfig.json",
+    "watch": "rollup -c -w",
+    "test:unit:vitest": "nx run generators:build && vitest run",
     "test:unit:vitest:watch": "vitest --watch"
   },
   "dependencies": {
@@ -67,7 +66,6 @@
     "@types/jscodeshift": "17.3.0",
     "@types/node": "22.20.0",
     "copyfiles": "2.4.1",
-    "eslint-config-custom": "5.68.0",
     "outdent": "^0.8.0",
     "tsconfig": "5.68.0",
     "vitest": "catalog:",

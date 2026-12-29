@@ -5,19 +5,19 @@
  * Validation always runs against `examples/complex` + workspace packages.
  *
  * Usage (repo root):
- *   yarn test:migrations --initial <4.x semver> [options]
- *   yarn test:migrations --scenario tests/migration/scenarios/v4-to-head.json
+ *   bun run test:migrations --initial <4.x semver> [options]
+ *   bun run test:migrations --scenario tests/migration/scenarios/v4-to-head.json
  *
  * Examples:
- *   yarn test:migrations --initial legacy --database sqlite --skip-build
- *   yarn test:migrations --scenario tests/migration/scenarios/v4-to-head.json
- *   yarn test:migrations --initial legacy --initial-node 20
+ *   bun run test:migrations --initial legacy --database sqlite --skip-build
+ *   bun run test:migrations --scenario tests/migration/scenarios/v4-to-head.json
+ *   bun run test:migrations --initial legacy --initial-node 20
  *
  * When --scenario is omitted, you must pass **--initial** (no default). When --scenario is set,
  * `--initial` / `--via` are ignored.
  *
  * Duration: full runs are usually on the order of 1–4 minutes with `--database sqlite --skip-build` on
- * a warm machine; cold nested `yarn install` can be longer. CI uses `timeout 25m` as a safety cap.
+ * a warm machine; cold nested `bun install` can be longer. CI uses `timeout 25m` as a safety cap.
  * Use `--print-plan` to resolve the scenario and exit without installs (resolving `legacy` needs npm).
  */
 
@@ -113,7 +113,7 @@ const argv = yargs(hideBin(process.argv))
   .option('build', {
     type: 'boolean',
     default: false,
-    describe: 'Run `yarn build` at repo root before testing',
+    describe: 'Run `bun run build` at repo root before testing',
   })
   .option('skip-build', {
     type: 'boolean',
@@ -125,7 +125,7 @@ const argv = yargs(hideBin(process.argv))
     type: 'boolean',
     default: false,
     describe:
-      'Only resolve and print the migration plan (JSON) and exit: no build, no Docker, no yarn in nested apps',
+      'Only resolve and print the migration plan (JSON) and exit: no build, no Docker, no install in nested apps',
   })
   .help()
   .parse();

@@ -4,9 +4,9 @@ Optional contributor sandbox plugin for the Strapi monorepo.
 
 ## Try it in getstarted
 
-1. From this folder, run `yarn build` (uses `npx @strapi/sdk-plugin@6.0.1` — not a workspace dependency).
+1. From this folder, run `bun run build` (uses `npx @strapi/sdk-plugin@6.0.1` — not a workspace dependency).
 2. In `examples/getstarted/config/plugins.js`, set `todo.enabled` to `true`.
-3. From `examples/getstarted`, run `yarn develop`.
+3. From `examples/getstarted`, run `bun run develop`.
 
 `dist/` is gitignored; the build step is required before enabling the plugin.
 

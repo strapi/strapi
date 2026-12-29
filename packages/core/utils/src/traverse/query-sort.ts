@@ -111,7 +111,6 @@ const sort = traverseFactory()
     transform: cloneDeep,
 
     remove(key, data) {
-      // oxlint-disable-next-line no-unused-vars
       const { [key]: ignored, ...rest } = data;
 
       return rest;

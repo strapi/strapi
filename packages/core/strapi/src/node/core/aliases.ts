@@ -7,7 +7,7 @@ import { StrapiMonorepo } from './monorepo';
  * from `src` to `lib`.
  *
  * This file is currently read by:
- * - Webpack when running the dev server (only when running in this monorepo)
+ * - Vite when running the dev server (only when running in this monorepo)
  */
 const devAliases: Record<string, string> = {
   '@strapi/admin/strapi-admin': './packages/core/admin/admin/src',

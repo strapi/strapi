@@ -110,7 +110,7 @@ const expectGeneratedUploadPolicy = (pluginsConfig: string) => {
 describe.concurrent('create-strapi-app', () => {
   beforeAll(() => {
     if (!fs.existsSync(path.join(path.dirname(bin), '..', 'dist'))) {
-      throw new Error('create-strapi-app is not built: run `yarn nx build create-strapi-app`.');
+      throw new Error('create-strapi-app is not built: run `bun run nx build create-strapi-app`.');
     }
   });
 

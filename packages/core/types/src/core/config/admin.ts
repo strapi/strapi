@@ -144,7 +144,7 @@ export interface Admin {
 
   // optional - admin panel URL and legacy dev-server settings
   /**
-   * Legacy option from when the admin panel ran on a separate webpack dev server
+   * Legacy option from when the admin panel ran on a separate dev server
    * (pre–v5 admin build pipeline). Not read by Strapi v5.
    *
    * For split deployment, use `admin.url` with `server.url` and `serveAdminPanel: false`.
@@ -152,7 +152,7 @@ export interface Admin {
    */
   host?: string;
   /**
-   * Legacy option from when the admin panel ran on a separate webpack dev server
+   * Legacy option from when the admin panel ran on a separate dev server
    * (pre–v5 admin build pipeline). Not read by Strapi v5.
    *
    * For split deployment, use `admin.url` with `server.url` and `serveAdminPanel: false`.

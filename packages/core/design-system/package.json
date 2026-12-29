@@ -1,6 +1,6 @@
 {
   "name": "@strapi/design-system",
-  "version": "2.7.0",
+  "version": "2.7.1",
   "description": "The Strapi design system API, drawn with HeroUI",
   "repository": {
     "type": "git",
@@ -44,14 +44,13 @@
     "**/*.css"
   ],
   "scripts": {
-    "build": "run -T npm-run-all clean --parallel build:code build:types",
-    "build:code": "run -T rollup -c && node scripts/build-css.mjs",
-    "build:types": "run -T tsc -p tsconfig.build.json --emitDeclarationOnly",
-    "clean": "run -T rimraf ./dist",
-    "lint": "run -T eslint . --max-warnings=0",
-    "test:front": "run -T jest --config ./jest.config.front.js",
-    "test:ts:front": "run -T tsc -p tsconfig.json",
-    "watch": "run -T rollup -c -w"
+    "build": "bun run clean && bun run --parallel build:code build:types",
+    "build:code": "rollup -c && node scripts/build-css.mjs",
+    "build:types": "tsc -p tsconfig.build.json --emitDeclarationOnly",
+    "clean": "rm -rf dist",
+    "test:front": "jest --config ./jest.config.front.js",
+    "test:ts:front": "bun check -p tsconfig.json",
+    "watch": "rollup -c -w"
   },
   "dependencies": {
     "@codemirror/lang-json": "6.0.1",

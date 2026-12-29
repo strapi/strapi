@@ -59,7 +59,7 @@ const filesUnder = (dir: string): string[] =>
 /**
  * What shapes the generated app: the Strapi version (its package.json), the generation code of
  * this package and what create-strapi-app copies from (its `dist` and `templates`). Hashed by
- * content, so a `yarn build` that changes nothing keeps the app.
+ * content, so a `bun run build` that changes nothing keeps the app.
  */
 const appFingerprint = () => {
   const hash = sha();
@@ -83,7 +83,7 @@ const appFingerprint = () => {
 /**
  * What shapes the admin bundle, on top of the app: the `STRAPI_*` env of the run (the build bakes
  * `STRAPI_ADMIN_*`, `STRAPI_AI_URL` and `STRAPI_ANALYTICS_URL` into the bundle) and the built
- * workspace packages. A `yarn build` or `yarn watch` rewrites their `dist`, so the admin is rebuilt
+ * workspace packages. A `bun run build` or `bun run watch` rewrites their `dist`, so the admin is rebuilt
  * after it: the files' count and newest mtime are enough, and much faster than hashing them.
  */
 const adminFingerprint = (inputs: string) => {

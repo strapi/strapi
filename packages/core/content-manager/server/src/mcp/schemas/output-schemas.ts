@@ -97,9 +97,7 @@ export const buildListOutputSchema = (
  * Delete handlers return an empty data object, so do not require document relation fields.
  */
 export const buildDeleteOutputSchema = (
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   _attributes: Struct.SchemaAttributes,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   _readFields: Set<string> | null
 ): z.ZodObject<z.ZodRawShape> =>
   z

@@ -7,7 +7,7 @@
 # - Majors: manual only for npm version updates (see ignore); security majors still open.
 version: 2
 updates:
-  # Yarn workspaces monorepo — scan package.json files from the repo root.
+  # Bun workspaces monorepo — scan package.json files from the repo root.
   - package-ecosystem: npm
     directory: /
     # Version-update groups: one PR per toolchain family instead of one PR per package.
@@ -104,14 +104,6 @@ updates:
           - 'vitest'
           - '@vitest/*'
 
-      webpack:
-        applies-to: version-updates
-        patterns:
-          - 'webpack'
-          - 'webpack-*'
-          - 'html-webpack-plugin'
-          - 'mini-css-extract-plugin'
-
       # Security update groups override GitHub's default npm_and_yarn mega-PR.
       # Related families stay grouped; all other advisories open one PR per dependency.
       babel-security:
@@ -205,14 +197,6 @@ updates:
         patterns:
           - 'vitest'
           - '@vitest/*'
-
-      webpack-security:
-        applies-to: security-updates
-        patterns:
-          - 'webpack'
-          - 'webpack-*'
-          - 'html-webpack-plugin'
-          - 'mini-css-extract-plugin'
 
     # Conventional commit prefix; scope comes from the updated package name.
     commit-message:

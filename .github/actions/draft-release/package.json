@@ -8,8 +8,7 @@
     "node": ">=22.0.0 <=26.x.x"
   },
   "scripts": {
-    "lint": "run -T eslint . --max-warnings=0",
-    "test:ts": "run -T tsc --noEmit --project tsconfig.json",
+    "test:ts": "bun check -p tsconfig.json",
     "test:unit": "node --test \"__tests__/**/*.test.ts\"",
     "test:unit:watch": "node --test --watch \"__tests__/**/*.test.ts\""
   },

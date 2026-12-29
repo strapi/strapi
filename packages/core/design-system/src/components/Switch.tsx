@@ -31,10 +31,10 @@ const Switch = React.forwardRef<HTMLButtonElement, Base.SwitchProps>(
           ref={ref}
           checked={checked}
           disabled={disabled}
-          onCheckedChange={Base.composeEventHandlers(
-            onCheckedChange as unknown as React.EventHandler<React.SyntheticEvent> | undefined,
-            (value) => setChecked(value as unknown as boolean)
-          )}
+          onCheckedChange={(isChecked) => {
+            onCheckedChange?.(isChecked);
+            setChecked(isChecked);
+          }}
           {...props}
           className={cx('switch switch--md', className)}
         >

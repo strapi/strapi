@@ -42,16 +42,15 @@
     "dist/"
   ],
   "scripts": {
-    "build": "run -T npm-run-all clean --parallel build:code build:types",
-    "build:code": "run -T  rollup -c",
-    "build:types": "run -T tsc -p tsconfig.build.json --emitDeclarationOnly",
-    "watch": "run -T rollup -c -w",
-    "clean": "run -T rimraf ./dist",
-    "lint": "run -T eslint . --max-warnings=0",
-    "prepublishOnly": "yarn clean && yarn build",
-    "test:ts": "run -T tsc -p tsconfig.json",
-    "test:unit": "run -T jest",
-    "test:unit:watch": "run -T jest --watch"
+    "build": "bun run clean && bun run --parallel build:code build:types",
+    "build:code": "rollup -c",
+    "build:types": "tsc -p tsconfig.build.json --emitDeclarationOnly",
+    "watch": "rollup -c -w",
+    "clean": "rm -rf dist",
+    "prepublishOnly": "bun run clean && bun run build",
+    "test:ts": "bun check -p tsconfig.json",
+    "test:unit": "jest",
+    "test:unit:watch": "jest --watch"
   },
   "engines": {
     "node": ">=22.0.0 <=26.x.x",

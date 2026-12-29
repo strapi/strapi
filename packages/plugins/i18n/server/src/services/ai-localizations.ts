@@ -274,7 +274,6 @@ const createAILocalizationsService = ({ strapi }: { strapi: Core.Strapi }) => {
        */
       const minimalContentTypeSchema = Object.fromEntries(
         Object.entries(schema.attributes)
-          // eslint-disable-next-line @typescript-eslint/no-unused-vars
           .filter(([_, attr]) => {
             const isLocalized = isLocalizedAttribute(attr);
             const isSupportedType = !UNSUPPORTED_ATTRIBUTE_TYPES.has(attr.type);

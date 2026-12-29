@@ -404,7 +404,6 @@ const providerModule = {
 
       // Merge customParams but preserve critical security parameters
       // Bucket, Key, and Body must not be overridden by customParams
-      // oxlint-disable-next-line no-unused-vars
       const { Bucket, Key, Body, ...safeCustomParams } = customParams as any;
       return { ...params, ...safeCustomParams };
     };
@@ -633,7 +632,6 @@ const providerModule = {
         await upload(newFile, customParams);
 
         if (newKey !== oldKey) {
-          // oxlint-disable-next-line no-unused-vars
           const { Bucket, Key, ...safeParams } = customParams as any;
           const command = new DeleteObjectCommand({
             ...safeParams,
@@ -657,7 +655,6 @@ const providerModule = {
         await upload(newFile, customParams);
 
         if (newKey !== oldKey) {
-          // oxlint-disable-next-line no-unused-vars
           const { Bucket, Key, ...safeParams } = customParams as any;
           const command = new DeleteObjectCommand({
             ...safeParams,
@@ -695,7 +692,6 @@ const providerModule = {
        */
       delete(file: File, customParams = {}): Promise<DeleteObjectCommandOutput> {
         // Spread customParams first, then override with secure values
-        // oxlint-disable-next-line no-unused-vars
         const { Bucket, Key, ...safeParams } = customParams as any;
         const command = new DeleteObjectCommand({
           ...safeParams,

@@ -2,17 +2,10 @@
 
 const { join } = require('path');
 const execa = require('execa');
-const fs = require('fs-extra');
+const { listWorkspaces } = require('./workspaces');
 
 async function run() {
-  const proc = await execa('yarn', ['workspaces', 'list', '--json', '--no-private'], {
-    cwd: join(__dirname, '..'),
-  });
-
-  const packagesDirs = proc.stdout
-    .trim()
-    .split('\n')
-    .map((info) => JSON.parse(info).location);
+  const packagesDirs = listWorkspaces({ private: false }).map(({ location }) => location);
 
   await Promise.all(
     packagesDirs.map(async (dir) => {

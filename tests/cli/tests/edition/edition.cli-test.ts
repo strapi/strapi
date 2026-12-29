@@ -29,7 +29,6 @@ beforeAll(async () => {
 });
 
 // Vitest passes the suite second; the first argument must be a pattern.
-// eslint-disable-next-line no-empty-pattern
 afterAll(async ({}, file) => {
   await stopAllServers();
   if (isFilteredRun(file)) {

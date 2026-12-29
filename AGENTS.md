@@ -1,7 +1,8 @@
 # Strapi Monorepo — Agent Guide
 
 Strapi is an open-source headless CMS.
-Yarn workspaces + Nx monorepo. Node ≥22 ≤26, Yarn 4.
+Bun workspaces + Nx monorepo. Bun ≥1.5, Node ≥22 ≤26.
+Bun installs, lints, formats and type checks (all configured in `bunfig.toml`). Nx orders and caches the builds.
 Target branch: `develop` (not `main`). All PRs go to `develop`.
 
 ---
@@ -12,7 +13,7 @@ Target branch: `develop` (not `main`). All PRs go to `develop`.
 packages/core/       # Framework: strapi, admin, database, content-manager, types, utils…
 packages/plugins/    # Official plugins: users-permissions, i18n, graphql, documentation…
 packages/providers/  # Email + upload provider implementations
-packages/utils/      # Shared tooling: logger, eslint-config-custom, oxlint-config, tsconfig, vitest-config
+packages/utils/      # Shared tooling: logger, lint-rules, tsconfig, vitest-config
 packages/cli/        # CLI tools: create-strapi-app, cloud-cli
 examples/            # Dev sandboxes only — not published, not for production fixes
 tests/               # Test suites: shared/ (@strapi/tests-shared), ui/ (@strapi/tests-e2e, *.ui-test.ts),
@@ -20,7 +21,7 @@ tests/               # Test suites: shared/ (@strapi/tests-shared), ui/ (@strapi
                      #   migration/ (@strapi/tests-migration, v4 → v5 upgrade of examples/complex, CI migration_v5)
 ```
 
-The following are the most important packages (not exhaustive — run `yarn workspaces list` for the full set):
+The following are the most important packages (not exhaustive — run `bun run workspaces list` for the full set):
 
 | Package                            | Description                                               |
 | ---------------------------------- | --------------------------------------------------------- |
@@ -37,16 +38,16 @@ The following are the most important packages (not exhaustive — run `yarn work
 
 **`.ai/skills/`** is the canonical source for committed repo skills. Each subdirectory containing a `SKILL.md` is a skill.
 
-The AI-tooling well-known locations are **symlink targets** maintained by `yarn ai:sync`: `.agents/skills/`, `.claude/skills/`, `.cursor/skills/`.
+The AI-tooling well-known locations are **symlink targets** maintained by `bun run ai:sync`: `.agents/skills/`, `.claude/skills/`, `.cursor/skills/`.
 
-Run `yarn ai:sync` after adding or removing a skill in `.ai/skills/` to keep all three target dirs up to date. Links are local-only (gitignored target dirs) — only `.ai/skills/` content is committed.
+Run `bun run ai:sync` after adding or removing a skill in `.ai/skills/` to keep all three target dirs up to date. Links are local-only (gitignored target dirs) — only `.ai/skills/` content is committed.
 
 On **Windows**, the CLI creates directory **junctions** (no extra setup). Directory symlinks require Developer Mode or an elevated shell.
 
 ```bash
-yarn ai:sync    # idempotent — create/prune .ai links in all 3 tool dirs
-yarn ai:unlink  # remove only .ai-sourced links (leaves brain links intact)
-yarn ai:status  # read-only report: linked / missing / conflict / stale
+bun run ai:sync    # idempotent — create/prune .ai links in all 3 tool dirs
+bun run ai:unlink  # remove only .ai-sourced links (leaves brain links intact)
+bun run ai:status  # read-only report: linked / missing / conflict / stale
 ```
 
 ---
@@ -59,6 +60,7 @@ yarn ai:status  # read-only report: linked / missing / conflict / stale
 - **Polymorphic (morph\*) relations** — Stored as `morphToOne` columns or join tables; `getDeepPopulate` and relation traversal handle each differently.
 - **Plugin system** — Plugins register routes, controllers, services, content types, and middleware via the same `strapi-server` / `strapi-admin` dual structure. Official plugins live in `packages/plugins/`.
 - **Content Types** — Defined using a JSON-based notation (not JSON Schema spec). In an app, each content type has a `schema.json` file — see `examples/getstarted/src/api/category/content-types/category/schema.json`; core packages define theirs in TypeScript (e.g. `packages/core/upload/server/src/content-types/file.ts`). The database layer auto-generates tables from them. Never write raw migrations for content type changes.
+- **Vite only** — `strapi build` and `strapi develop` build the admin with Vite. There is no webpack support.
 - **No Enterprise Edition** — This fork removes all code under the Strapi Enterprise license. Never copy or merge it back. See [LIBRE.md](LIBRE.md).
 - **`@strapi/types`** — Single source of truth for shared TypeScript types. Import from here; improve these types rather than duplicating locally.
 - **MCP server** — Disabled by default (`server.mcp.enabled`). Requires an admin API token; content API tokens are rejected. Endpoint is `POST /mcp`.
@@ -69,16 +71,16 @@ yarn ai:status  # read-only report: linked / missing / conflict / stale
 
 ```bash
 # Initial setup (run once after cloning)
-yarn install
-yarn setup                    # clean + build all packages; hints to run ai:sync if links are missing
-yarn ai:sync          # link .ai/skills into .agents/ .claude/ .cursor/
+bun install
+bun run setup                    # clean + build all packages; hints to run ai:sync if links are missing
+bun run ai:sync          # link .ai/skills into .agents/ .claude/ .cursor/
 ```
 
 ### New worktree bootstrap
 
 - In a newly created worktree, check whether `.claude/skills/git-conventions` resolves to the
   repository's `.ai/skills/git-conventions`. If the link is absent or stale, run
-  `yarn setup:worktree`.
+  `bun run setup:worktree`.
 - If `.brain` exists, do not initialize or refresh it.
 - If `.brain` is absent, look for the user-level `brain-start` skill.
   - If unavailable, continue silently; this is the normal external-contributor path.
@@ -94,16 +96,16 @@ yarn ai:sync          # link .ai/skills into .agents/ .claude/ .cursor/
 ```bash
 # Run the dev sandbox
 cd examples/getstarted
-yarn develop                  # SQLite (default)
+bun run develop                  # SQLite (default)
 
 # Start non-memory databases (postgres/mysql)
 docker-compose -f docker-compose.dev.yml up -d
-DB=postgres yarn develop      # PostgreSQL
-DB=mysql yarn develop         # MySQL
+DB=postgres bun run develop      # PostgreSQL
+DB=mysql bun run develop         # MySQL
 
 # Watch all packages + run sandbox with admin watch (two terminals)
-yarn watch                                           # terminal 1, repo root
-cd examples/getstarted && yarn develop --watch-admin # terminal 2
+bun run watch                                           # terminal 1, repo root
+cd examples/getstarted && bun run develop --watch-admin # terminal 2
 ```
 
 ---
@@ -111,9 +113,9 @@ cd examples/getstarted && yarn develop --watch-admin # terminal 2
 ## Build
 
 ```bash
-yarn build              # all packages (code + types)
-yarn build:code         # faster — skips .d.ts generation
-yarn nx build @strapi/admin   # single package
+bun run build              # all packages (code + types)
+bun run build:code         # faster — skips .d.ts generation
+bun run nx build @strapi/admin   # single package
 ```
 
 ---
@@ -127,9 +129,9 @@ Every new API, E2E or CLI test goes in `tests/`: to write or review one, use the
 Unit test files live in `__tests__/` subdirectories within each package.
 
 ```bash
-yarn test:unit
-yarn test:unit:watch
-yarn test:unit:update         # update snapshots
+bun run test:unit
+bun run test:unit:watch
+bun run test:unit:update         # update snapshots
 ```
 
 ### Frontend tests (admin panel)
@@ -137,48 +139,48 @@ yarn test:unit:update         # update snapshots
 Frontend test files also live in `__tests__/` within their respective packages.
 
 ```bash
-yarn test:front              # run all frontend tests
-yarn test:front:update       # update snapshots
+bun run test:front              # run all frontend tests
+bun run test:front:update       # update snapshots
 ```
 
 ### Type checking
 
 ```bash
-yarn test:ts                 # all packages + front + back
+bun run test:ts                 # all packages + front + back
 ```
 
 ### API integration tests
 
-API integration tests live in `tests/api/tests/`, one folder per domain (`*.api-test.ts`, Vitest, one app per test file). Run `yarn build` first: the generated apps run the workspace packages from their `dist`. CI runs them in the `tests_api` job. See [tests/api/README.md](tests/api/README.md) for the rest.
+API integration tests live in `tests/api/tests/`, one folder per domain (`*.api-test.ts`, Vitest, one app per test file). Run `bun run build` first: the generated apps run the workspace packages from their `dist`. CI runs them in the `tests_api` job. See [tests/api/README.md](tests/api/README.md) for the rest.
 
 ```bash
-yarn workspace @strapi/tests-api test                                     # SQLite
-TESTS_DATABASE=postgres yarn workspace @strapi/tests-api test
-TESTS_DATABASE=mysql yarn workspace @strapi/tests-api test
-yarn workspace @strapi/tests-api test tests/core/upload                   # one folder or file
-STRAPI_TEST_EDITION=ee STRAPI_LICENSE=… yarn workspace @strapi/tests-api test  # EE
+bun run --cwd tests/api test                                     # SQLite
+TESTS_DATABASE=postgres bun run --cwd tests/api test
+TESTS_DATABASE=mysql bun run --cwd tests/api test
+bun run --cwd tests/api test tests/core/upload                   # one folder or file
+STRAPI_TEST_EDITION=ee STRAPI_LICENSE=… bun run --cwd tests/api test  # EE
 ```
 
 ### CLI tests
 
-CLI tests live in `tests/cli/tests/` (Vitest, `*.cli-test.ts`). Run `yarn build` first: the generated apps run the workspace packages from their `dist`. CI runs them in the `tests_cli` job. See [tests/cli/README.md](tests/cli/README.md) for the rest.
+CLI tests live in `tests/cli/tests/` (Vitest, `*.cli-test.ts`). Run `bun run build` first: the generated apps run the workspace packages from their `dist`. CI runs them in the `tests_cli` job. See [tests/cli/README.md](tests/cli/README.md) for the rest.
 
 ```bash
-yarn nx run @strapi/tests-cli:test                            # SQLite
-TESTS_DATABASE=postgres yarn nx run @strapi/tests-cli:test
-TESTS_DATABASE=mysql yarn nx run @strapi/tests-cli:test
+bun run nx run @strapi/tests-cli:test                            # SQLite
+TESTS_DATABASE=postgres bun run nx run @strapi/tests-cli:test
+TESTS_DATABASE=mysql bun run nx run @strapi/tests-cli:test
 ```
 
 ### E2E tests (Playwright)
 
-E2E tests live in `tests/ui/tests/`, one folder per domain (`*.ui-test.ts`). Run `yarn build` first. CI runs them in the `tests_ui` job. See [tests/ui/README.md](tests/ui/README.md) for the rest.
+E2E tests live in `tests/ui/tests/`, one folder per domain (`*.ui-test.ts`). Run `bun run build` first. CI runs them in the `tests_ui` job. See [tests/ui/README.md](tests/ui/README.md) for the rest.
 
 ```bash
-yarn playwright install chromium webkit                                   # once per Playwright version
-yarn nx run @strapi/tests-e2e:test                                        # all tests, Chromium
-yarn nx run @strapi/tests-e2e:test -- --project=chromium tests/app        # one folder
-TESTS_WEBKIT=true yarn nx run @strapi/tests-e2e:test -- --project=webkit  # WebKit
-STRAPI_TEST_EDITION=ee STRAPI_LICENSE=… yarn nx run @strapi/tests-e2e:test  # EE: @ee and @smoke tests
+bun run playwright install chromium webkit                                   # once per Playwright version
+bun run nx run @strapi/tests-e2e:test                                        # all tests, Chromium
+bun run nx run @strapi/tests-e2e:test -- --project=chromium tests/app        # one folder
+TESTS_WEBKIT=true bun run nx run @strapi/tests-e2e:test -- --project=webkit  # WebKit
+STRAPI_TEST_EDITION=ee STRAPI_LICENSE=… bun run nx run @strapi/tests-e2e:test  # EE: @ee and @smoke tests
 ```
 
 ### EE toggles
@@ -190,10 +192,10 @@ STRAPI_TEST_EDITION=ee STRAPI_LICENSE=… yarn nx run @strapi/tests-e2e:test  # 
 All tests must pass before merging. Run at minimum:
 
 ```bash
-yarn test:unit && yarn test:front && yarn test:ts && yarn lint && yarn prettier:check
+bun run test:unit && bun run test:front && bun run test:ts && bun run lint && bun run fmt:check
 ```
 
-E2E (`yarn nx run @strapi/tests-e2e:test`) is slow; CI runs it (`tests_ui`) on every PR that changes packages, tests or CI files.
+E2E (`bun run nx run @strapi/tests-e2e:test`) is slow; CI runs it (`tests_ui`) on every PR that changes packages, tests or CI files.
 
 **When to add or update tests:** Always for bug fixes (reproduce the bug first). For features, add tests when they cover meaningful behaviour — not just to hit coverage numbers. When changing existing behaviour, update the affected tests to match.
 
@@ -219,7 +221,7 @@ fix(database): relation order is lost during publish
 chore(admin): migrate data-fetching to react-query
 ```
 
-Use `yarn commit` for an interactive prompt. Run `yarn version:check` if you've touched any `package.json`.
+Use `bun run commit` for an interactive prompt. Run `bun run version:check` if you've touched any `package.json`.
 
 ### TypeScript
 
@@ -228,15 +230,15 @@ Use `yarn commit` for an interactive prompt. Run `yarn version:check` if you've 
 - Type entity identifiers with `Data.ID` (numeric/db `id`) and `Data.DocumentID` (`documentId`) from `import type { Data } from '@strapi/types'` — never raw `string`, `number` or `string | number`. A value that can be either is `Data.ID | Data.DocumentID`. They may become branded types later, so raw primitives would break.
 - Type schema uids with `UID.ContentType` (content types), `UID.Component` (components) and `UID.Schema` (either) from `import type { UID } from '@strapi/types'`; use `UID.CollectionType` / `UID.SingleType` only when the kind matters — never raw `string`, except in the packages `@strapi/types` itself depends on (`@strapi/utils`, `@strapi/database`, `@strapi/logger`, `@strapi/permissions`; see its `package.json`), which can't import it without a cycle. Uids that may not be registered yet (e.g. in the Content-Type Builder) are `Internal.UID.*`.
 - Give uids and ids their type where the value comes from — annotate params, fields and test fixtures (`const uid: UID.ContentType = 'api::article.article'`) — instead of casting with `as UID.*` / `as Data.ID`. For request params, annotate the destructure at the controller boundary (`const { model }: { model: UID.ContentType } = ctx.params`) rather than casting; the annotation is not a runtime check, so still resolve the uid and fail when it is unknown (as `packages/core/content-manager/server/src/middlewares/routing.ts` does with a 404). Cast only other values from outside the type system: request bodies, DB rows (morph `type` columns, lifecycle `event.model.uid`), stored JSON, and callbacks typed as `string` in the packages above. Existing casts in the codebase are not a precedent.
-- Run `yarn test:ts` before pushing.
+- Run `bun run test:ts` before pushing.
 
 ### Linting & Formatting
 
 ```bash
-yarn lint           # ESLint across all packages
-yarn lint:fix       # auto-fix
-yarn format         # Prettier (2-space indent, single quotes, semicolons, trailing commas, arrow parens, 100-char width, LF)
-yarn prettier:check # check only
+bun run lint           # bun lint, one policy for the repo
+bun run lint:fix       # auto-fix
+bun run fmt            # bun fmt (2-space indent, single quotes, semicolons, trailing commas, arrow parens, 100-char width, LF)
+bun run fmt:check # check only
 ```
 
 ---

@@ -2,7 +2,7 @@
 'use strict';
 
 /**
- * @deprecated Use `yarn verify:translations --fix` instead.
+ * @deprecated Use `bun run verify:translations --fix` instead.
  *
  * Invokes the verifier via absolute paths (node + tsx + script) so we do not
  * resolve executables from PATH (Sonar S4036).

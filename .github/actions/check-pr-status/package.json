@@ -6,10 +6,9 @@
   "main": "dist/index.js",
   "scripts": {
     "build": "NODE_ENV=production ncc build index.js -o dist --minify",
-    "lint": "run -T eslint . --max-warnings=0",
     "watch": "NODE_ENV=production ncc build index.js -w -o dist --minify",
-    "test:unit": "run -T jest",
-    "test:unit:watch": "run -T jest --watch"
+    "test:unit": "jest",
+    "test:unit:watch": "jest --watch"
   },
   "dependencies": {
     "@actions/core": "2.0.3",

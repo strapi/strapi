@@ -28,7 +28,6 @@ const matchAll = (pattern, src) => {
 
   const regexPatternWithGlobal = RegExp(pattern, 'g');
 
-  // eslint-disable-next-line no-cond-assign
   while ((match = regexPatternWithGlobal.exec(src))) {
     const [, group] = match;
 

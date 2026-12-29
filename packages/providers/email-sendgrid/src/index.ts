@@ -1,4 +1,6 @@
-import sendgrid, { MailDataRequired } from '@sendgrid/mail';
+import sendgrid from '@sendgrid/mail';
+
+type MailDataRequired = Exclude<Parameters<typeof sendgrid.send>[0], unknown[]>;
 
 interface Settings {
   defaultFrom: string;

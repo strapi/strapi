@@ -37,7 +37,7 @@ export const getModulePathFrom = (hostPackage: string, mod: string): string => {
 /**
  * Resolve a module to its package root from @strapi/admin's closure.
  *
- * Admin Vite/webpack aliases must resolve from here so pnpm workspaces cannot pick up
+ * Admin Vite aliases must resolve from here so pnpm workspaces cannot pick up
  * a hoisted incompatible major from another package (e.g. @reduxjs/toolkit@2.x elsewhere
  * while admin pins 1.9.x).
  *

@@ -1,5 +1,5 @@
-name: 'Monorepo build (yarn)'
-description: 'Run yarn build with cache enabled'
+name: 'Monorepo build (bun)'
+description: 'Run the build with cache enabled'
 
 runs:
   using: 'composite'
@@ -7,10 +7,10 @@ runs:
   steps:
     - name: ♻️ Restore build cache
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      id: yarn-build-cache
+      id: build-cache
       with:
         path: packages/**/dist
-        key: yarn-build-cache-${{ github.sha }}
+        key: build-cache-${{ github.sha }}
     # Nx task cache from the latest develop build: a PR only rebuilds the packages its changes
     # affect, and Nx restores the rest. Saved from pushes only (see below), so PR runs don't
     # add one cache entry per commit and evict the install caches.
@@ -19,7 +19,7 @@ runs:
     # next. (`--skip-nx-cache` would not do: Nx then writes nothing to the cache either.)
     # Nx only replays local artifacts recorded in its own machine-keyed database, so the folder is
     # served to Nx as a self-hosted remote cache (nx-cache-server.mjs) rather than as `.nx/cache`.
-    - if: ${{ steps.yarn-build-cache.outputs.cache-hit != 'true' && github.event_name != 'push' }}
+    - if: ${{ steps.build-cache.outputs.cache-hit != 'true' && github.event_name != 'push' }}
       name: ♻️ Restore Nx cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
@@ -27,7 +27,7 @@ runs:
         key: nx-build-cache-${{ runner.os }}-${{ github.sha }}
         restore-keys: |
           nx-build-cache-${{ runner.os }}-
-    - if: ${{ steps.yarn-build-cache.outputs.cache-hit != 'true' }}
+    - if: ${{ steps.build-cache.outputs.cache-hit != 'true' }}
       name: 📥 Run build
       shell: bash
       run: |
@@ -42,14 +42,14 @@ runs:
           [ "$attempt" -lt 100 ] || { echo "::error::Nx cache server did not answer after 100 attempts"; exit 1; }
           sleep 0.1
         done
-        yarn nx run-many --targets build --nx-ignore-cycles
+        bun run nx run-many --targets build --nx-ignore-cycles
       env:
         NX_SELF_HOSTED_REMOTE_CACHE_SERVER: http://127.0.0.1:4555
-    - if: ${{ steps.yarn-build-cache.outputs.cache-hit != 'true' }}
+    - if: ${{ steps.build-cache.outputs.cache-hit != 'true' }}
       name: 🔎 Check build outputs
       shell: bash
       run: node "$GITHUB_ACTION_PATH/check-build-outputs.js"
-    - if: ${{ steps.yarn-build-cache.outputs.cache-hit != 'true' && github.event_name == 'push' }}
+    - if: ${{ steps.build-cache.outputs.cache-hit != 'true' && github.event_name == 'push' }}
       name: 💾 Save Nx cache
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:

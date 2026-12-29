@@ -7,6 +7,7 @@ import { checkFieldsAreCorrectlyNested, checkFieldsDontHaveDuplicates } from './
 import actions from '../domain/action/index';
 import constants from '../services/constants';
 
+// oxlint-disable-next-line @typescript-eslint/no-unused-vars -- only its type is used
 const { actionFields } = actions;
 
 const getActionFromProvider = (actionId: string) => {

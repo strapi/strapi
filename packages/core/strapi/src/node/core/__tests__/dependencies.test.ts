@@ -114,8 +114,8 @@ describe('admin peer dependency checks', () => {
 
       expect(missing).toEqual(
         expect.arrayContaining([
-          { name: 'react', wantedVersion: '^18.0.0' },
-          { name: 'react-dom', wantedVersion: '^18.0.0' },
+          { name: 'react', wantedVersion: '^19.0.0' },
+          { name: 'react-dom', wantedVersion: '^19.0.0' },
           { name: 'react-router-dom', wantedVersion: '^6.0.0' },
           { name: 'styled-components', wantedVersion: '^6.0.0' },
         ])
@@ -139,24 +139,24 @@ describe('admin peer dependency checks', () => {
     it('uses yarn when yarn is the package manager', () => {
       getPackageManagerMock.mockReturnValue('yarn');
 
-      expect(getInstallCommandHint([{ name: 'react', wantedVersion: '^18.0.0' }])).toBe(
-        'yarn add react@^18.0.0'
+      expect(getInstallCommandHint([{ name: 'react', wantedVersion: '^19.0.0' }])).toBe(
+        'yarn add react@^19.0.0'
       );
     });
 
     it('uses pnpm when pnpm is the package manager', () => {
       getPackageManagerMock.mockReturnValue('pnpm');
 
-      expect(getInstallCommandHint([{ name: 'react', wantedVersion: '^18.0.0' }])).toBe(
-        'pnpm add --save-prod react@^18.0.0'
+      expect(getInstallCommandHint([{ name: 'react', wantedVersion: '^19.0.0' }])).toBe(
+        'pnpm add --save-prod react@^19.0.0'
       );
     });
 
     it('uses npm without legacy peer deps when npm is the package manager', () => {
       getPackageManagerMock.mockReturnValue('npm');
 
-      expect(getInstallCommandHint([{ name: 'react', wantedVersion: '^18.0.0' }])).toBe(
-        'npm install --save react@^18.0.0'
+      expect(getInstallCommandHint([{ name: 'react', wantedVersion: '^19.0.0' }])).toBe(
+        'npm install --save react@^19.0.0'
       );
     });
   });
@@ -165,12 +165,12 @@ describe('admin peer dependency checks', () => {
     it('logs a command-agnostic install hint', () => {
       const logger = createLogger();
 
-      reportMissingAdminPeerDeps(logger, [{ name: 'react', wantedVersion: '^18.0.0' }]);
+      reportMissingAdminPeerDeps(logger, [{ name: 'react', wantedVersion: '^19.0.0' }]);
 
       expect(logger.error).toHaveBeenCalledWith(
         'Please install them manually before re-running this command:',
         expect.any(String),
-        '  npm install --save react@^18.0.0'
+        '  npm install --save react@^19.0.0'
       );
     });
   });
@@ -179,11 +179,11 @@ describe('admin peer dependency checks', () => {
     it('runs npm install without legacy peer deps', async () => {
       const logger = createLogger();
 
-      await installAdminPeerDeps([{ name: 'react', wantedVersion: '^18.0.0' }], { cwd, logger });
+      await installAdminPeerDeps([{ name: 'react', wantedVersion: '^19.0.0' }], { cwd, logger });
 
       expect(execaMock).toHaveBeenCalledWith(
         'npm',
-        ['install', '--save', 'react@^18.0.0'],
+        ['install', '--save', 'react@^19.0.0'],
         expect.objectContaining({ cwd })
       );
       expect(execaMock.mock.calls[0][1]).not.toContain('--legacy-peer-deps');
@@ -378,11 +378,11 @@ describe('admin peer dependency checks', () => {
         expect(logger.info).toHaveBeenCalledWith(
           'The Strapi admin needs to install the following dependencies:',
           expect.any(String),
-          expect.stringContaining('react@^18.0.0')
+          expect.stringContaining('react@^19.0.0')
         );
         expect(execaMock).toHaveBeenCalledWith(
           'npm',
-          expect.arrayContaining(['install', '--save', 'react@^18.0.0']),
+          expect.arrayContaining(['install', '--save', 'react@^19.0.0']),
           expect.objectContaining({ cwd })
         );
         expect(execaMock.mock.calls[0][1]).not.toContain('--legacy-peer-deps');

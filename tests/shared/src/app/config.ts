@@ -8,8 +8,8 @@ export const REPO_ROOT = path.resolve(__dirname, '../../../..');
 
 /**
  * Generated apps live under the repo root so that Node resolves `@strapi/*` from the root
- * `node_modules`, where Yarn links the workspaces: no yalc and no install in the app.
- * `test-apps/` is git- and prettier-ignored, and outside the Yarn workspaces.
+ * `node_modules`, where Bun links the workspaces: no yalc and no install in the app.
+ * `test-apps/` is ignored by git and `bun fmt`, and outside the workspaces.
  */
 export const APPS_DIR = path.join(REPO_ROOT, 'test-apps', 'next');
 

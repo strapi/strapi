@@ -5,7 +5,7 @@
  *
  * It runs the Strapi CLI as a child in its own process group, and kills the whole group as soon
  * as the test runner that started it goes away. The OS closes the IPC channel even when the
- * runner is killed with SIGKILL (Ctrl-C through yarn and nx, a CI cancel), where no exit handler
+ * runner is killed with SIGKILL (Ctrl-C through bun and nx, a CI cancel), where no exit handler
  * of the runner runs.
  */
 

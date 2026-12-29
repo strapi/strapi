@@ -1,5 +1,6 @@
 import { isEmpty, negate } from 'lodash';
 
+// oxlint-disable-next-line typescript/no-unused-vars -- only its type is used
 const DATE_FUNCTIONS = [
   'getSeconds',
   'getMinutes',

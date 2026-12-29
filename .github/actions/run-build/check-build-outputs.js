@@ -9,15 +9,11 @@
  * `dist/` and its `main` file stops the run at the build, with the package named.
  */
 
-const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const { listWorkspaces } = require('../../../scripts/workspaces');
 
-const workspaces = execFileSync('yarn', ['workspaces', 'list', '--json'], { encoding: 'utf8' })
-  .trim()
-  .split('\n')
-  .map((line) => JSON.parse(line))
-  .filter(({ location }) => location.startsWith('packages/'));
+const workspaces = listWorkspaces().filter(({ location }) => location.startsWith('packages/'));
 
 const missing = [];
 

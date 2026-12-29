@@ -66,15 +66,14 @@
   "source": "./src/index.ts",
   "types": "./dist/index.d.ts",
   "scripts": {
-    "build": "run -T run-p build:code build:types",
-    "build:code": "run -T  rollup -c",
-    "build:types": "run -T tsc -p tsconfig.build.json --emitDeclarationOnly",
-    "watch": "run -T run-p watch:code watch:types",
-    "watch:code": "run -T rollup -c -w",
-    "watch:types": "run -T tsc -p tsconfig.build.json --emitDeclarationOnly -w",
-    "clean": "run -T rimraf ./dist",
-    "lint": "run -T eslint . --max-warnings=0",
-    "test:ts": "run -T tsc -p tsconfig.json"
+    "build": "bun run --parallel build:code build:types",
+    "build:code": "rollup -c",
+    "build:types": "tsc -p tsconfig.build.json --emitDeclarationOnly",
+    "watch": "bun run --parallel watch:code watch:types",
+    "watch:code": "rollup -c -w",
+    "watch:types": "tsc -p tsconfig.build.json --emitDeclarationOnly -w",
+    "clean": "rm -rf dist",
+    "test:ts": "bun check -p tsconfig.json"
   },
   "dependencies": {
     "@juggle/resize-observer": "3.4.0",
@@ -88,7 +87,6 @@
     "@strapi/types": "5.68.0",
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "6.9.1",
-    "eslint-config-custom": "5.68.0",
     "jest-environment-jsdom": "29.6.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",

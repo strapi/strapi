@@ -42,15 +42,11 @@ async function runPinnedStrapiStage(ctx: MigrationContext, stage: PinnedStage): 
     }
   );
 
-  const { nestedYarnInstallEnv } = require('./shared');
-
-  fs.writeFileSync(path.join(pinnedRoot, 'yarn.lock'), '');
-
-  console.log(`\n📦 yarn install (pinned Strapi ${version})...`);
-  await execa('yarn', ['install'], {
+  console.log(`\n📦 bun install (pinned Strapi ${version})...`);
+  await execa('bun', ['install'], {
     cwd: pinnedRoot,
     stdio: 'inherit',
-    env: nestedYarnInstallEnv(stage.dbEnv),
+    env: { ...process.env, ...stage.dbEnv },
   });
 
   const bootScript = path.join(__dirname, 'boot-strapi-once.ts');

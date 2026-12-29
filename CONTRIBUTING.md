@@ -53,22 +53,22 @@ The Strapi core team will review your pull request and either merge it, request 
 ## Contribution Prerequisites
 
 - You have [Node.js](https://nodejs.org/en/) at version `>= v22 and <= v26` installed.
-- You have [Yarn](https://yarnpkg.com/getting-started/install) installed. The repository ships its own Yarn release (see `yarnPath` in `.yarnrc.yml`), so `yarn` uses the pinned version automatically.
+- You have [Bun](https://bun.sh/docs/installation) installed, in the version that `packageManager` names in `package.json`.
 - You are familiar with [Git](https://git-scm.com).
 
 **Before submitting your pull request** make sure the following requirements are fulfilled:
 
 - Fork the repository and create your new branch from `develop`.
-- Run `yarn install` in the root of the repository.
-- Run `yarn setup` in the root of the repository.
+- Run `bun install` in the root of the repository.
+- Run `bun run setup` in the root of the repository.
 - If you've fixed a bug or added code that should be tested, please make sure to add tests
 - Ensure the following test suites are passing:
-  - `yarn test:unit`
-  - `yarn test:front`
-  - `yarn nx run @strapi/tests-e2e:test` (E2E, after `yarn build`)
-    - you **_may_** need to install Playwright browsers first: `yarn playwright install chromium webkit`
+  - `bun run test:unit`
+  - `bun run test:front`
+  - `bun run nx run @strapi/tests-e2e:test` (E2E, after `bun run build`)
+    - you **_may_** need to install Playwright browsers first: `bun run playwright install chromium webkit`
     - Enterprise (EE) E2E: set `STRAPI_TEST_EDITION=ee` and `STRAPI_LICENSE` (see the [ui suite README](./tests/ui/README.md))
-- Make sure your code lints by running `yarn lint`.
+- Make sure your code lints by running `bun run lint`.
 - If your contribution fixes an existing issue, please make sure to link it in your pull request.
 
 ## Development Workflow
@@ -89,9 +89,9 @@ Go to the root of the repository and run the setup:
 
 ```bash
 cd strapi
-yarn install
-yarn setup
-yarn ai:sync  # link AI skills into your local tool directories (.agents/, .claude/, .cursor/)
+bun install
+bun run setup
+bun run ai:sync  # link AI skills into your local tool directories (.agents/, .claude/, .cursor/)
 ```
 
 To set up a checkout created with Git worktrees:
@@ -99,14 +99,14 @@ To set up a checkout created with Git worktrees:
 ```bash
 git worktree add <path> <commit-ish>
 cd <path>
-yarn setup:worktree
+bun run setup:worktree
 ```
 
 ### 4. Start the example application
 
 ```bash
 cd ./examples/getstarted
-yarn develop
+bun run develop
 ```
 
 Make sure to read the [`getstarted` application README](https://github.com/strapi/strapi/blob/main/examples/getstarted/README.md) for more details.
@@ -117,14 +117,14 @@ Start the administration panel server for development:
 
 ```bash
 cd ./packages/core/admin
-yarn watch
+bun run watch
 ```
 
 Run the example application but watching the admin panel:
 
 ```bash
 cd ./examples/getstarted
-yarn develop --watch-admin
+bun run develop --watch-admin
 ```
 
 Both commands must be running at same time; now you will be able to see the admin panel changes on the application example.
@@ -133,31 +133,31 @@ Both commands must be running at same time; now you will be able to see the admi
 
 ### 6. Available commands
 
-- `yarn watch` starts yarn watch in all packages.
-- `yarn build` builds every package (code and types).
-- `yarn commit` runs an interactive commit CLI to help you write a good commit message inline with our git conventions.
-- `yarn setup` installs dependencies.
-- `yarn lint` lints the codebase.
-- `yarn test:front` runs front-end related tests.
-- `yarn test:front:watch` runs an interactive test watcher for the front-end.
-- `yarn test:unit` runs the back-end unit tests.
+- `bun run watch` starts bun run watch in all packages.
+- `bun run build` builds every package (code and types).
+- `bun run commit` runs an interactive commit CLI to help you write a good commit message inline with our git conventions.
+- `bun run setup` installs dependencies.
+- `bun run lint` lints the codebase.
+- `bun run test:front` runs front-end related tests.
+- `bun run test:front:watch` runs an interactive test watcher for the front-end.
+- `bun run test:unit` runs the back-end unit tests.
 
 ---
 
 ## Running the API Integration tests
 
-The API integration tests live in `tests/api`. Build the packages first (`yarn build`), then run them with Vitest:
+The API integration tests live in `tests/api`. Build the packages first (`bun run build`), then run them with Vitest:
 
 ```bash
-$ yarn workspace @strapi/tests-api test
-$ TESTS_DATABASE=postgres yarn workspace @strapi/tests-api test
-$ TESTS_DATABASE=mysql yarn workspace @strapi/tests-api test
+$ bun run --cwd tests/api test
+$ TESTS_DATABASE=postgres bun run --cwd tests/api test
+$ TESTS_DATABASE=mysql bun run --cwd tests/api test
 ```
 
 To run the Enterprise Edition (EE) tests, you need a valid license:
 
 ```bash
-$ STRAPI_TEST_EDITION=ee STRAPI_LICENSE=<license> yarn workspace @strapi/tests-api test
+$ STRAPI_TEST_EDITION=ee STRAPI_LICENSE=<license> bun run --cwd tests/api test
 ```
 
 See [tests/api/README.md](./tests/api/README.md) for databases, ports and how a test file works.
@@ -166,12 +166,12 @@ See [tests/api/README.md](./tests/api/README.md) for databases, ports and how a 
 
 ## Running the CLI tests
 
-The CLI tests live in `tests/cli`. They run the `strapi` and `create-strapi-app` commands in a child process. Build the packages first (`yarn build`), then run them with Vitest:
+The CLI tests live in `tests/cli`. They run the `strapi` and `create-strapi-app` commands in a child process. Build the packages first (`bun run build`), then run them with Vitest:
 
 ```bash
-$ yarn workspace @strapi/tests-cli test
-$ TESTS_DATABASE=postgres yarn workspace @strapi/tests-cli test
-$ TESTS_DATABASE=mysql yarn workspace @strapi/tests-cli test
+$ bun run --cwd tests/cli test
+$ TESTS_DATABASE=postgres bun run --cwd tests/cli test
+$ TESTS_DATABASE=mysql bun run --cwd tests/cli test
 ```
 
 See [tests/cli/README.md](./tests/cli/README.md) for how a test file works and how to debug one.
@@ -183,7 +183,7 @@ See [tests/cli/README.md](./tests/cli/README.md) for how a test file works and h
 The migration tests live in `tests/migration`. They upgrade a Strapi v4 app ([`examples/complex`](./examples/complex/README.md)) to the code of this repository, then check its data. CI runs them in the `migration_v5` job. A quick local run:
 
 ```bash
-$ yarn test:migrations:smoke
+$ bun run test:migrations:smoke
 ```
 
 See [tests/migration/README.md](./tests/migration/README.md) for the full run and the CI setup.
@@ -239,7 +239,7 @@ Examples:
 
 ### Repository Organization
 
-We chose to use a monorepo design using [Yarn Workspaces](https://yarnpkg.com/en/docs/workspaces) in the way [React](https://github.com/facebook/react/tree/master/packages) or [Babel](https://github.com/babel/babel/tree/master/packages) does. This allows us to maintain the whole ecosystem keep it up-to-date and consistent.
+We chose to use a monorepo design using [Bun workspaces](https://bun.sh/docs/install/workspaces) in the way [React](https://github.com/facebook/react/tree/master/packages) or [Babel](https://github.com/babel/babel/tree/master/packages) does. This allows us to maintain the whole ecosystem keep it up-to-date and consistent.
 
 We do our best to keep the develop branch as clean as possible, with tests passing at all times. However, the develop branch can move faster than the release cycle. Therefore check the [releases on npm](https://www.npmjs.com/package/@strapi/strapi) so that you are always up-to-date with the latest stable version.
 
@@ -261,6 +261,6 @@ Before submitting an issue you need to make sure:
   - Make sure your issue body is readable and [well formatted](https://guides.github.com/features/mastering-markdown).
   - Make sure you've stopped the Strapi server with CTRL+C and restarted it.
   - Make sure your application has a clean `node_modules` directory, meaning:
-    - you didn't link any dependencies (e.g., by running `yarn link`)
+    - you didn't link any dependencies (e.g., by running `bun link`)
     - you haven't made any inline changes to files in the `node_modules` directory
-    - you don't have any global dependency loops. If you aren't sure, the easiest way to double-check any of the above is to run: `$ rm -rf node_modules && yarn cache clean && yarn install && yarn setup`.
+    - you don't have any global dependency loops. If you aren't sure, the easiest way to double-check any of the above is to run: `$ rm -rf node_modules && bun pm cache rm && bun install && bun run setup`.

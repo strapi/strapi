@@ -65,7 +65,6 @@ const readStdin = () => {
     stdin.setEncoding('utf8');
     stdin.on('readable', () => {
       let chunk;
-      // eslint-disable-next-line no-cond-assign
       while ((chunk = stdin.read())) {
         result += chunk;
       }

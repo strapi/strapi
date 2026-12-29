@@ -5,7 +5,7 @@ Highly customizable permission engine made for Strapi
 ## Get Started
 
 ```sh
-yarn add @strapi/permissions
+bun add @strapi/permissions
 ```
 
 ```javascript

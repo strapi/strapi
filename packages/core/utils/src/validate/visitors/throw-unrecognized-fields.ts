@@ -15,7 +15,6 @@ import { throwInvalidKey } from '../utils';
 
 const throwUnrecognizedFields: Visitor = (
   { key, attribute, path, schema, parent, allowedExtraRootKeys },
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Visitor type requires second param
   _visitorUtils
 ) => {
   // We only look at properties that are not attributes

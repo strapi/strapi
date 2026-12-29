@@ -267,7 +267,7 @@ export const scaffoldPlugin = (
 };
 
 /**
- * Add a package the repo has to the app's dependencies, as `yarn add` would, for example a
+ * Add a package the repo has to the app's dependencies, as `bun add` would, for example a
  * plugin of the monorepo: `scaffoldDependency(app, '@strapi/plugin-graphql')`. Strapi loads every
  * plugin the app's package.json depends on. Nothing is installed: the package resolves from the
  * repo root, at its workspace version.

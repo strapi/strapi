@@ -1,5 +1,3 @@
-/* eslint-disable react/jsx-no-constructed-context-values */
-
 import * as React from 'react';
 
 import { render as renderAdmin } from '@strapi/strapi/admin/test';

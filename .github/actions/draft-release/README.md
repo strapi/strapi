@@ -326,6 +326,6 @@ those rules forbid.
 
 ### Commands
 
-- `yarn test:unit`: run the `node:test` suites straight off the TypeScript sources
-- `yarn test:ts`: typecheck
-- `yarn lint`: lint
+- `bun run test:unit`: run the `node:test` suites straight off the TypeScript sources
+- `bun run test:ts`: typecheck
+- `bun run lint`: lint

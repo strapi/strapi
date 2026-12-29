@@ -1,18 +1,10 @@
 'use strict';
 
-const { join } = require('path');
 const execa = require('execa');
-const fs = require('fs-extra');
+const { listWorkspaces } = require('./workspaces');
 
 async function run() {
-  const proc = await execa('yarn', ['workspaces', 'list', '--json', '--no-private'], {
-    cwd: join(__dirname, '..'),
-  });
-
-  const packages = proc.stdout
-    .trim()
-    .split('\n')
-    .map((info) => JSON.parse(info).name);
+  const packages = listWorkspaces({ private: false }).map(({ name }) => name);
 
   await execa('npx', ['yalc', 'link', ...packages], { stdio: 'inherit' });
 }

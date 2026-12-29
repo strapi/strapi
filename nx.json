@@ -10,13 +10,11 @@
       "!{projectRoot}/**/__tests__/**",
       "!{projectRoot}/**/*.md",
       "!{projectRoot}/jest.config.js",
-      "!{projectRoot}/jest.config.front.js",
-      "!{projectRoot}/**/tsconfig.eslint.json",
-      "!{projectRoot}/**/.eslintrc.cjs"
+      "!{projectRoot}/jest.config.front.js"
     ]
   },
   "cli": {
-    "packageManager": "yarn"
+    "packageManager": "bun"
   },
   "targetDefaults": {
     "build": {
@@ -46,16 +44,6 @@
     },
     "test:front": {
       "inputs": ["default", "{workspaceRoot}/jest-preset.front.js"],
-      "cache": true
-    },
-    "lint": {
-      "inputs": [
-        "{projectRoot}/**/*.js",
-        "{projectRoot}/**/*.ts",
-        "{projectRoot}/**/.eslintrc.cjs",
-        "{projectRoot}/**/tsconfig.eslint.json",
-        "{workspaceRoot}/packages/utils/eslint-config-custom/**/*"
-      ],
       "cache": true
     }
   },

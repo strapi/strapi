@@ -1,5 +1,6 @@
 import type { Clock, Journal, JournalEntry, JournalEntryState, JournalSnapshot } from './types.ts';
 
+// oxlint-disable-next-line typescript/no-unused-vars -- only its type is used
 const MUTATION_FAILURE_OUTCOMES = ['refused', 'unknown'] as const;
 
 type MutationFailureOutcome = (typeof MUTATION_FAILURE_OUTCOMES)[number];

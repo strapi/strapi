@@ -52,7 +52,7 @@ async function runV5PinnedBaseline(
     }
   );
 
-  const { writeAppDotenv, prepareDockerDatabase, nestedYarnInstallEnv } = require('./shared');
+  const { writeAppDotenv, prepareDockerDatabase } = require('./shared');
   writeAppDotenv({ ...ctx, V4_APP_DIR: pinnedRoot }, dbEnv);
 
   if (database === 'sqlite') {
@@ -64,13 +64,11 @@ async function runV5PinnedBaseline(
     await prepareDockerDatabase(ctx, database);
   }
 
-  fs.writeFileSync(path.join(pinnedRoot, 'yarn.lock'), '');
-
-  console.log(`\n📦 yarn install (v5 baseline ${initialVersion})...`);
-  await execa('yarn', ['install'], {
+  console.log(`\n📦 bun install (v5 baseline ${initialVersion})...`);
+  await execa('bun', ['install'], {
     cwd: pinnedRoot,
     stdio: 'inherit',
-    env: nestedYarnInstallEnv(dbEnv),
+    env: { ...process.env, ...dbEnv },
   });
 
   const scriptsDir = path.join(pinnedRoot, 'scripts');

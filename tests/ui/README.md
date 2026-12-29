@@ -6,9 +6,9 @@ behaviour (apps, ports, databases, resets, edition) is in the [`/tests` README](
 ## Before the first run
 
 ```bash
-yarn install
-yarn build                                  # again after changing anything under packages/
-yarn playwright install chromium webkit     # once per Playwright version
+bun install
+bun run build                                  # again after changing anything under packages/
+bun run playwright install chromium webkit     # once per Playwright version
 ```
 
 ## Run
@@ -18,18 +18,18 @@ the same config, so the same projects, edition filter and global setup apply.
 
 ```bash
 # From the repo root, like CI
-yarn nx run @strapi/tests-e2e:test
-yarn nx run @strapi/tests-e2e:test -- --project=chromium tests/app
+bun run nx run @strapi/tests-e2e:test
+bun run nx run @strapi/tests-e2e:test -- --project=chromium tests/app
 
 # From tests/ui
 cd tests/ui
-yarn test                                   # same as `npx playwright test`
+bun run test                                   # same as `npx playwright test`
 npx playwright test tests/app/browser.ui-test.ts
 npx playwright test --ui                    # UI mode
 ```
 
 - **UI mode**: global setup (see [The app](#the-app)) runs when the UI opens, and every run in
-  that window reuses it. After a `yarn build`, reopen the UI or rerun global setup from its
+  that window reuses it. After a `bun run build`, reopen the UI or rerun global setup from its
   Settings panel. Each run starts the Strapi server again, and the Stop button stops it.
 - **VS Code**: see [VS Code](#vs-code).
 - **A failed test**: its report entry has a `server.log` attachment, what the worker's Strapi
@@ -310,7 +310,7 @@ test('Super Admin can create a new role', { tag: ['@critical'] }, async ({ page 
 ## Migrating a domain
 
 Every domain of the legacy E2E suite (`tests/e2e`) moved here, and the legacy suite, its runner
-(`yarn test:e2e`) and its CI jobs are removed. Every new E2E test goes in this suite: see
+(`bun run test:e2e`) and its CI jobs are removed. Every new E2E test goes in this suite: see
 [Writing a test](#writing-a-test).
 
 ## The schema and the base seed
@@ -399,8 +399,8 @@ saves about 10 s per run and keeps every file of the app as it was:
   (`tests/shared/src/app/generate*` and `config.ts`, the test plugin entry) or
   create-strapi-app (`dist`, `templates`) changed.
 - The admin panel is rebuilt with the app, when `build/` is missing, when a `STRAPI_*` env var of
-  the run changed, or when a package under `packages/` was built again (`yarn build`,
-  `yarn watch`).
+  the run changed, or when a package under `packages/` was built again (`bun run build`,
+  `bun run watch`).
 - `TESTS_REGENERATE=true` deletes the app and starts from a new one. Deleting
   `test-apps/next/ui` does the same.
 
@@ -449,8 +449,8 @@ other configs. Set env vars such as `TESTS_WEBKIT` with the `playwright.env` set
 | `webkit`   | Desktop Safari, scale factor 1 | `develop`   | in CI (`CI` set), or `TESTS_WEBKIT=true` |
 
 ```bash
-TESTS_WEBKIT=true yarn test                       # both projects
-TESTS_WEBKIT=true yarn test --project=webkit      # WebKit only
+TESTS_WEBKIT=true bun run test                       # both projects
+TESTS_WEBKIT=true bun run test --project=webkit      # WebKit only
 ```
 
 Without `TESTS_WEBKIT=true` or `CI`, `--project=webkit` fails with `Project(s) "webkit" not
@@ -472,8 +472,8 @@ database, so spec files run in parallel. The tests of a file run in order in one
 `@strapi/tests-shared`). Pick another count with `--workers`, up to 20.
 
 ```bash
-yarn test --workers=4
-yarn test --shard=1/2   # the first half of the files; --shard=2/2 runs the rest
+bun run test --workers=4
+bun run test --shard=1/2   # the first half of the files; --shard=2/2 runs the rest
 ```
 
 In CI, CE WebKit runs in 6 shards, CE Chromium in 4 and the EE legs in 2. Chromium jobs use the

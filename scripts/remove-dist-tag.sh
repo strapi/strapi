@@ -22,4 +22,7 @@ if [[ "$distTag" == "latest" || "$distTag" == "beta" || "$distTag" == "alpha" ||
 fi
 
 # Run npm dist-tag rm $distTag on each publishable (non-private) package
-yarn workspaces foreach -A --no-private exec "npm dist-tag rm \$(node -p \"require('./package.json').name\") $distTag"
+node -e "require('./scripts/workspaces').listWorkspaces({ private: false }).forEach(({ name }) => console.log(name))" |
+  while read -r name; do
+    npm dist-tag rm "$name" "$distTag"
+  done

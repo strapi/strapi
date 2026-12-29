@@ -144,7 +144,7 @@ export const hasMissingLinks = (repoRoot: string): boolean => {
 export const SETUP_HINT_LINES = [
   '',
   '────────────────────────────────────────────────────────',
-  '  AI tooling missing initialization: run  yarn ai:sync',
+  '  AI tooling missing initialization: run  bun run ai:sync',
   '  Links repo skills (.ai/skills/) into .agents/, .claude/, .cursor/',
   '────────────────────────────────────────────────────────',
   '',

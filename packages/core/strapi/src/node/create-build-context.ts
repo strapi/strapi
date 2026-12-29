@@ -2,6 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import browserslist from 'browserslist';
+import { pathExists } from 'fs-extra';
 import { createStrapi } from '@strapi/core';
 import type { Core, Modules } from '@strapi/types';
 
@@ -17,7 +18,6 @@ interface BaseOptions {
   stats?: boolean;
   minify?: boolean;
   sourcemap?: boolean;
-  bundler?: 'webpack' | 'vite';
   open?: boolean;
 }
 
@@ -164,9 +164,15 @@ const createBuildContext = async ({
 
   const customisations = await loadUserAppFile({ appDir, runtimeDir });
 
-  const features = strapiInstance.config.get('features', undefined);
+  for (const file of ['webpack.config.js', 'webpack.config.mjs', 'webpack.config.ts']) {
+    if (await pathExists(path.join(appDir, 'src', 'admin', file))) {
+      logger.warn(
+        `src/admin/${file} is ignored: the admin panel is always built with Vite. Move your changes to src/admin/vite.config.`
+      );
+    }
+  }
 
-  const { bundler = 'vite', ...restOptions } = options;
+  const features = strapiInstance.config.get('features', undefined);
 
   const scanRoots = await getScanRoots(
     { cwd, runtimeDir, plugins: pluginsWithFront, customisations },
@@ -178,7 +184,6 @@ const createBuildContext = async ({
     appDir,
     adminPath,
     basePath: adminPublicPath,
-    bundler,
     customisations,
     cwd,
     distDir,
@@ -187,7 +192,7 @@ const createBuildContext = async ({
     env,
     features,
     logger,
-    options: restOptions,
+    options,
     plugins: pluginsWithFront,
     runtimeDir,
     scanRoots,

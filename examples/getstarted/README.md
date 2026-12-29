@@ -31,7 +31,7 @@ docker-compose -f docker-compose.dev.yml stop
 ### run the getstarted app with a specific database
 
 ```
-DB={dbName} yarn develop
+DB={dbName} bun run develop
 ```
 
 The way it works is that the `getstarted` app has a specific `database.js` config file that will use the `DB` environment variable to setup the right database connection. You can look at the code [here](./config/database.js)

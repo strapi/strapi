@@ -1,6 +1,0 @@
-{
-  "name": "eslint-config-custom",
-  "version": "5.68.0",
-  "private": true,
-  "main": "index.js"
-}

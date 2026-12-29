@@ -13,7 +13,6 @@ import { filePathToPropPath } from './filepath-to-prop-path';
 export const loadFiles = async <T extends object>(
   dir: string,
   pattern: string,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   { requireFn = importDefault, shouldUseFileNameAsKey = (_: any) => true, globArgs = {} } = {}
 ): Promise<T> => {
   const root = {};

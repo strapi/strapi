@@ -155,7 +155,6 @@ describe('CM API - Pagination', () => {
     let page = 1;
     let totalFromMeta = null;
 
-    // eslint-disable-next-line no-constant-condition
     while (true) {
       const res = await rq({
         method: 'GET',

@@ -4,23 +4,23 @@ The API, E2E (ui) and CLI test suites, which share one foundation (`shared/`), a
 migration suite. Unit and frontend tests live next to the code, in the `__tests__/` folders of
 each package.
 
-| Workspace    | Package                   | Runner                                                                                        |
-| ------------ | ------------------------- | --------------------------------------------------------------------------------------------- |
-| `shared/`    | `@strapi/tests-shared`    | Foundation: app lifecycle, scaffolders, seeders, DB resets, test plugin                       |
-| `ui/`        | `@strapi/tests-e2e`       | Playwright, `*.ui-test.ts` ([README](ui/README.md))                                           |
-| `api/`       | `@strapi/tests-api`       | Vitest, `*.api-test.ts` ([helpers](api/README.md))                                            |
-| `cli/`       | `@strapi/tests-cli`       | Vitest, `*.cli-test.ts` ([README](cli/README.md))                                             |
-| `migration/` | `@strapi/tests-migration` | v4 → v5 upgrade of `examples/complex`, `yarn test:migrations` ([README](migration/README.md)) |
+| Workspace    | Package                   | Runner                                                                                           |
+| ------------ | ------------------------- | ------------------------------------------------------------------------------------------------ |
+| `shared/`    | `@strapi/tests-shared`    | Foundation: app lifecycle, scaffolders, seeders, DB resets, test plugin                          |
+| `ui/`        | `@strapi/tests-e2e`       | Playwright, `*.ui-test.ts` ([README](ui/README.md))                                              |
+| `api/`       | `@strapi/tests-api`       | Vitest, `*.api-test.ts` ([helpers](api/README.md))                                               |
+| `cli/`       | `@strapi/tests-cli`       | Vitest, `*.cli-test.ts` ([README](cli/README.md))                                                |
+| `migration/` | `@strapi/tests-migration` | v4 → v5 upgrade of `examples/complex`, `bun run test:migrations` ([README](migration/README.md)) |
 
 ## Run
 
 ```bash
-yarn install
-yarn build                              # once, and again after changing anything under packages/
-yarn nx run @strapi/tests-api:test
-yarn nx run @strapi/tests-cli:test
-yarn nx run @strapi/tests-e2e:test      # builds the admin of its app when it changed, about 10 s
-yarn nx run @strapi/tests-shared:test:unit:vitest  # unit tests of the shared foundation, no app
+bun install
+bun run build                              # once, and again after changing anything under packages/
+bun run nx run @strapi/tests-api:test
+bun run nx run @strapi/tests-cli:test
+bun run nx run @strapi/tests-e2e:test      # builds the admin of its app when it changed, about 10 s
+bun run nx run @strapi/tests-shared:test:unit:vitest  # unit tests of the shared foundation, no app
 ```
 
 The ui suite also runs with `npx playwright test`, UI mode (`--ui`) and the VS Code extension,
@@ -78,7 +78,7 @@ settings (Postgres user `strapi` on 5432, MySQL `root` on 3306, password `strapi
 
 ```bash
 docker-compose -f docker-compose.dev.yml up -d postgres   # or mysql
-TESTS_DATABASE=postgres yarn nx run @strapi/tests-api:test
+TESTS_DATABASE=postgres bun run nx run @strapi/tests-api:test
 ```
 
 The ui suite always runs on SQLite: its resets are SQLite snapshots.

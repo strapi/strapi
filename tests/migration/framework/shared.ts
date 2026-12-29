@@ -25,18 +25,6 @@ function composeEnv(ctx: MigrationContext, extra: EnvRecord = {}): NodeJS.Proces
   };
 }
 
-/**
- * Env for yarn install in ephemeral apps outside the monorepo workspace.
- * CI PR "hardened mode" forbids lockfile updates unless immutable installs are disabled.
- */
-function nestedYarnInstallEnv(extra: EnvRecord = {}): NodeJS.ProcessEnv {
-  return {
-    ...process.env,
-    YARN_ENABLE_IMMUTABLE_INSTALLS: 'false',
-    ...extra,
-  };
-}
-
 async function dockerComposeDownVolumes(ctx: MigrationContext): Promise<void> {
   // Dynamic require of examples/complex compose (.ts; parent process loads via tsx)
   const { runCompose } = require(path.join(ctx.COMPLEX_DIR, 'scripts', 'compose.ts'));
@@ -263,8 +251,8 @@ async function runWorkspaceBuilds(
   { fullBuild, skipBuild }: WorkspaceBuildOpts
 ): Promise<void> {
   if (fullBuild) {
-    console.log('\n📦 Running yarn build at repo root (first step)...');
-    await execa('yarn', ['build'], { cwd: repoRoot, stdio: 'inherit' });
+    console.log('\n📦 Running bun run build at repo root (first step)...');
+    await execa('bun', ['run', 'build'], { cwd: repoRoot, stdio: 'inherit' });
     return;
   }
   if (!skipBuild) {
@@ -281,11 +269,11 @@ async function runWorkspaceBuilds(
     console.log(
       '\n📦 Building @strapi/core and @strapi/database (migration dist). Use --skip-build to skip.'
     );
-    await execa('yarn', ['workspace', '@strapi/core', 'build'], {
+    await execa('bun', ['run', '--filter', '@strapi/core', 'build'], {
       cwd: repoRoot,
       stdio: 'inherit',
     });
-    await execa('yarn', ['workspace', '@strapi/database', 'build'], {
+    await execa('bun', ['run', '--filter', '@strapi/database', 'build'], {
       cwd: repoRoot,
       stdio: 'inherit',
     });
@@ -298,7 +286,6 @@ async function runWorkspaceBuilds(
 
 module.exports = {
   composeEnv,
-  nestedYarnInstallEnv,
   dockerComposeDownVolumes,
   resolveDockerHostPorts,
   buildDatabaseEnvForClient,

@@ -6,13 +6,13 @@ Validates Strapi admin `react-intl` message descriptors against `en.json` and lo
 
 ```bash
 # Full validation (exit 1 on errors)
-yarn verify:translations
+bun run verify:translations
 
 # Backfill missing en.json keys from defaultMessage, then reorder/prune locale orphans
-yarn verify:translations --fix
+bun run verify:translations --fix
 
 # Scope to one package
-yarn verify:translations --bundle=core/content-manager
+bun run verify:translations --bundle=core/content-manager
 ```
 
 `--fix` always closes `en.json` gaps **before** pruning locales. A key used in code with a
@@ -42,11 +42,11 @@ Admin message namespaces (`global.`, `Settings.`, …) are derived from `core/ad
 
 ## Legacy scripts
 
-- `reorder-admin-translation-files.js` — replaced by `yarn verify:translations --fix`
+- `reorder-admin-translation-files.js` — replaced by `bun run verify:translations --fix`
 - `add-missing-keys-to-other-language.js` — kept for explicit translator workflows
 
 ## Follow-ups
 
 - Run locale hygiene repo-wide and burn down remaining validation debt
-- Wire `yarn verify:translations` into CI once debt is burned down
+- Wire `bun run verify:translations` into CI once debt is burned down
 - Optional later: overwrite/sync existing `en.json` values from `defaultMessage` and align call sites

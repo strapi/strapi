@@ -35,10 +35,10 @@ const VANILLA_TSCONFIG = path.resolve(
 
 const findRepoRoot = (from: string): string => {
   let dir = from;
-  while (!fs.existsSync(path.join(dir, 'yarn.lock'))) {
+  while (!fs.existsSync(path.join(dir, 'bun.lock'))) {
     const parent = path.dirname(dir);
     if (parent === dir) {
-      throw new Error('Could not find the monorepo root (no yarn.lock found)');
+      throw new Error('Could not find the monorepo root (no bun.lock found)');
     }
     dir = parent;
   }

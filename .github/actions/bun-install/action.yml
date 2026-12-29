@@ -1,0 +1,34 @@
+name: 'Monorepo install (bun)'
+description: 'Install Bun and the dependencies in bun.lock, with the download cache restored'
+inputs:
+  ignore-scripts:
+    description: 'Skip the lifecycle scripts of the workspace and its dependencies'
+    required: false
+    default: 'false'
+
+runs:
+  using: 'composite'
+
+  steps:
+    - name: ⚙️ Setup Bun
+      # Installs the version in `packageManager` of the root package.json
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+    - name: ♻️ Restore Bun download cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.bun/install/cache
+        key: bun-install-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+        restore-keys: |
+          bun-install-${{ runner.os }}-
+
+    - name: 📥 Install dependencies
+      shell: bash
+      env:
+        IGNORE_SCRIPTS: ${{ inputs.ignore-scripts }}
+      run: |
+        if [ "$IGNORE_SCRIPTS" = "true" ]; then
+          bun install --frozen-lockfile --ignore-scripts
+        else
+          bun install --frozen-lockfile
+        fi

@@ -45,7 +45,7 @@ async function runV4Baseline(ctx: MigrationContext, opts: V4BaselineOpts): Promi
     }
   );
 
-  const { writeAppDotenv, prepareDockerDatabase, nestedYarnInstallEnv } = require('./shared');
+  const { writeAppDotenv, prepareDockerDatabase } = require('./shared');
   writeAppDotenv(ctx, dbEnv);
 
   if (database === 'sqlite') {
@@ -57,14 +57,11 @@ async function runV4Baseline(ctx: MigrationContext, opts: V4BaselineOpts): Promi
     await prepareDockerDatabase(ctx, database);
   }
 
-  // Empty lockfile marks this directory as a standalone Yarn project (not a monorepo workspace).
-  fs.writeFileSync(path.join(ctx.V4_APP_DIR, 'yarn.lock'), '');
-
-  console.log('\n📦 yarn install (v4 app)...');
-  await execa('yarn', ['install'], {
+  console.log('\n📦 bun install (v4 app)...');
+  await execa('bun', ['install'], {
     cwd: ctx.V4_APP_DIR,
     stdio: 'inherit',
-    env: nestedYarnInstallEnv(dbEnv),
+    env: { ...process.env, ...dbEnv },
   });
 
   console.log('\n🌱 Seeding v4 database...');

@@ -175,7 +175,6 @@ const populate = traverseFactory()
     transform: identity,
 
     remove(key, data) {
-      // oxlint-disable-next-line no-unused-vars
       const { [key]: ignored, ...rest } = data;
 
       return rest;

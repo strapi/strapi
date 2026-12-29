@@ -24,7 +24,7 @@ This action checks a PR labels and status to check that it is ready for merging.
 
 ### Dependencies
 
-- Run `yarn` to install the dependencies
+- Run `bun install` to install the dependencies
 
 ### Development
 
@@ -32,5 +32,5 @@ GitHub Actions does not manage dependencies for us. For this reason, the action 
 
 ### Commands
 
-- `yarn build`: Build the code the must be committed
-- `yarn watch`: Build in watch mode
+- `bun run build`: Build the code the must be committed
+- `bun run watch`: Build in watch mode

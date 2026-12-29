@@ -68,7 +68,6 @@ export const test = appTest.extend<SeedOptions & SeedFixtures, SeedWorkerFixture
   seedPlan: [{}, { option: true }],
 
   unique: [
-    // eslint-disable-next-line no-empty-pattern
     async ({}, use) => {
       let count = 0;
       await use((label) => {
@@ -80,7 +79,6 @@ export const test = appTest.extend<SeedOptions & SeedFixtures, SeedWorkerFixture
   ],
 
   seededCache: [
-    // eslint-disable-next-line no-empty-pattern
     async ({}, use) => {
       await use({ restores: 0, results: new Map() });
     },

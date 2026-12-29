@@ -26,7 +26,6 @@ export default class Dialect {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   configure(conn?: any) {}
 
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   async initialize(_nativeConnection?: unknown) {
     // noop
   }

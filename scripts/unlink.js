@@ -17,7 +17,7 @@ async function run() {
       pkgJSON: fs.readJSONSync(join(dir, 'package.json')),
     }));
 
-  await Promise.all(packages.map(({ dir }) => execa('yarn', ['unlink'], { cwd: dir })));
+  await Promise.all(packages.map(({ dir }) => execa('bun', ['unlink'], { cwd: dir })));
 
   const packageNames = packages.map((p) => p.pkgJSON.name).join(' ');
   console.log(`Package names: \n ${packageNames}\n`);

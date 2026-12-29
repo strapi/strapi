@@ -30,7 +30,7 @@ import type {
 } from '../../../shared/contracts/files';
 import type { FileMetadataResultStatus } from '../store/uploadProgress';
 
-interface UploadFilesArgs {
+export interface UploadFilesArgs {
   formData: FormData;
   totalFiles: number;
   /**
@@ -49,7 +49,7 @@ interface UploadFilesArgs {
   owner?: string;
 }
 
-interface UploadFromUrlsArgs {
+export interface UploadFromUrlsArgs {
   urls: string[];
   folderId: number | null;
   generateAiMetadata: boolean;
@@ -76,7 +76,7 @@ interface RootState {
  * the user re-selecting them. `File`/`AbortController` are non-serializable, so
  * they live here rather than in Redux.
  */
-interface UploadEntry {
+export interface UploadEntry {
   file: File;
   fileInfo: UploadFileInfo;
   onUploaded?: (file: UploadedFile) => void;

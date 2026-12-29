@@ -37,15 +37,14 @@
     "tsconfigs/"
   ],
   "scripts": {
-    "build": "run -T npm-run-all clean --parallel build:code build:types",
-    "build:code": "run -T rollup -c",
-    "build:types": "run -T tsc -p tsconfig.build.json --emitDeclarationOnly",
-    "clean": "run -T rimraf dist",
-    "lint": "run -T eslint . --max-warnings=0",
-    "test:ts": "run -T tsc --noEmit",
-    "test:unit": "run -T jest",
-    "test:unit:watch": "run -T jest --watch",
-    "watch": "run -T rollup -c -w"
+    "build": "bun run clean && bun run --parallel build:code build:types",
+    "build:code": "rollup -c",
+    "build:types": "tsc -p tsconfig.build.json --emitDeclarationOnly",
+    "clean": "rm -rf dist",
+    "test:ts": "bun check",
+    "test:unit": "jest",
+    "test:unit:watch": "jest --watch",
+    "watch": "rollup -c -w"
   },
   "dependencies": {
     "chalk": "4.1.2",
@@ -60,7 +59,6 @@
     "@types/jest": "29.5.2",
     "@types/lodash": "^4.14.191",
     "@types/node": "22.20.0",
-    "eslint-config-custom": "5.68.0",
     "jest": "29.6.0",
     "tsconfig": "5.68.0"
   },

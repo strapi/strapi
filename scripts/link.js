@@ -19,7 +19,7 @@ async function run() {
       };
     });
 
-  await Promise.all(packages.map(({ dir }) => execa('yarn', ['link'], { cwd: dir })));
+  await Promise.all(packages.map(({ dir }) => execa('bun', ['link'], { cwd: dir })));
 
   const packageNames = packages.map((p) => p.pkgJSON.name).join(' ');
   console.log(`Package names: \n ${packageNames}\n`);

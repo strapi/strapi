@@ -4,10 +4,10 @@ The API test suite: Vitest, `*.api-test.ts` files in `tests/api/tests/`. How to 
 databases, ports and resets: [tests/README.md](../README.md).
 
 ```bash
-yarn build                                   # once, and after changing packages/
-yarn workspace @strapi/tests-api test        # SQLite
-TESTS_DATABASE=postgres yarn workspace @strapi/tests-api test
-yarn workspace @strapi/tests-api test tests/requests   # one folder or file
+bun run build                                   # once, and after changing packages/
+bun run --cwd tests/api test        # SQLite
+TESTS_DATABASE=postgres bun run --cwd tests/api test
+bun run --cwd tests/api test tests/requests   # one folder or file
 ```
 
 ## A test file
@@ -167,8 +167,8 @@ expect(await runInServer(ctx.server, 'transactions', 'getKey')).toBe('…');
 ## Debugging a failing test
 
 ```bash
-yarn workspace @strapi/tests-api test <file> -t "<test name>"   # one test; --bail 1 stops at the first failure
-yarn workspace @strapi/tests-api test <file> --inspect-brk --no-file-parallelism   # attach a debugger to port 9229
+bun run --cwd tests/api test <file> -t "<test name>"   # one test; --bail 1 stops at the first failure
+bun run --cwd tests/api test <file> --inspect-brk --no-file-parallelism   # attach a debugger to port 9229
 ```
 
 - **What Strapi printed**: a failed boot or seed throws with the last lines of the server output.

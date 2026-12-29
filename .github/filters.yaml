@@ -11,7 +11,7 @@ backend:
   - 'packages/core/*/vitest.config.ts'
   - 'packages/core/*/tsconfig*.json'
   - 'packages/plugins/*/vitest.config.ts'
-  # Root vitest config: lists the vitest projects that `yarn test:unit:vitest` runs.
+  # Root vitest config: lists the vitest projects that `bun run test:unit:vitest` runs.
   - 'vitest.config.ts'
   - 'packages/core/database/**'
   - 'jest-preset.unit.js'
@@ -28,7 +28,7 @@ frontend:
 # tests/shared.
 test_helpers:
   - 'tests/shared/**'
-# Test suites: linted (ESLint in `lint` and OxLint in `lint_oxlint`, which have no filter), type
+# Test suites: linted by the `lint` job, which has no filter, type
 # checked, and run by the `tests_ui`, `tests_api` and `tests_cli` jobs. Those jobs run on this
 # filter and on `backend`, `frontend` and `global`.
 tests:
@@ -50,9 +50,10 @@ migrations:
 global:
   - 'packages/**/package.json'
   - '.github/actions/draft-release/**'
-  - '.github/actions/yarn-nm-install/*.yml'
+  - '.github/actions/bun-install/*.yml'
   - '.github/workflows/**'
   - '.github/actions/run-build/**'
   - '.github/filters.yaml'
-  - 'yarn.lock'
+  - 'bun.lock'
+  - 'bunfig.toml'
   - 'package.json'

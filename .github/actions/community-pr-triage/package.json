@@ -5,7 +5,7 @@
   "main": "dist/index.cjs",
   "scripts": {
     "build": "tsup",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "bun check"
   },
   "dependencies": {
     "@actions/core": "^2.0.3",

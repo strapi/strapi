@@ -16,7 +16,7 @@ A test that an open PR still adds at a legacy path (the old API, E2E or CLI suit
 
 ## Rules the READMEs don't state
 
-- Run `yarn build` first, and again after a change under `packages/`.
+- Run `bun run build` first, and again after a change under `packages/`.
 - Set up data with the scaffolders and seeders only: no old `.tar` / export datasets, no transfer to import data, no `createTestBuilder`.
 - Drive Strapi from outside: HTTP, or the CLI as a child process. No `global.strapi` and no in-process Strapi in a test.
 - A test that needs only a future flag gets no `@ee` tag.
@@ -28,9 +28,9 @@ A test that an open PR still adds at a legacy path (the old API, E2E or CLI suit
 
 ```bash
 # <pkg>: @strapi/tests-api, @strapi/tests-cli, @strapi/tests-e2e (ui)
-yarn workspace <pkg> test <path>   # by title: -t "…" (Vitest), --grep "…" (Playwright)
-yarn workspace <pkg> lint          # --max-warnings=0: an unused eslint-disable fails too
-yarn workspace <pkg> test:ts
+bun run --cwd <package dir> test <path>   # by title: -t "…" (Vitest), --grep "…" (Playwright)
+bun lint --no-script <path>               # from the repo root; an unused disable comment fails too
+bun run --cwd <package dir> test:ts
 ```
 
 Two checkouts that run suites at the same time collide on ports (`Port … is already in use`): give each its own `TESTS_PORT_BASE`, for example `9800`.

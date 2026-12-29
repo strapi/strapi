@@ -1,5 +1,5 @@
 /**
- * Packs the published packages of this repo as `@yan-ad/libre-*` tarballs. Run `yarn build` first.
+ * Packs the published packages of this repo as `@yan-ad/libre-*` tarballs. Run `bun run build` first.
  *
  *   node scripts/libre/pack.mjs <out-dir>
  *
@@ -42,7 +42,7 @@ const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'libre-pack-'));
 try {
   for (const [name, { dir, manifest }] of packages) {
     if (!fs.existsSync(path.join(dir, 'dist'))) {
-      throw new Error(`${name} is not built. Run "yarn build" first`);
+      throw new Error(`${name} is not built. Run "bun run build" first`);
     }
 
     const stage = path.join(staging, name.replace('@strapi/', ''));

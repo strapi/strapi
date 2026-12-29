@@ -1,1 +1,2 @@
-bun run lint-staged --concurrent 8
+bun lint --staged --max-warnings=0 --no-script
+bun fmt --staged --no-script

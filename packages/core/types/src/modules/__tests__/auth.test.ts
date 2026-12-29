@@ -140,12 +140,12 @@ auth.register('content-api', {
   },
 });
 
-// TypeScript types context-sensitive members in order: with `verify` before `authenticate`,
-// `verify` cannot see what `authenticate` returns.
+// TypeScript 5 types context-sensitive members in order: with `verify` before `authenticate`,
+// `verify` sees `unknown`. Later versions infer it in any order. Both accept the strategy.
 auth.register('content-api', {
   name: 'verify-first',
   verify(authInfo) {
-    true satisfies Equal<typeof authInfo.ability, unknown>;
+    return authInfo.ability !== null;
   },
   authenticate(ctx: Context) {
     return { authenticated: ctx.request.header.authorization !== undefined, ability };

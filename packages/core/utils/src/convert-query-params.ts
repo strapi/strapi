@@ -453,7 +453,6 @@ const createTransformer = ({ getModel, onUnknownFilterKey }: TransformerOptions)
     return pageVal;
   };
 
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const convertPageSizeQueryParams = (pageSize: unknown, _page: unknown): number => {
     const pageSizeVal = toNumber(pageSize);
 

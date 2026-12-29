@@ -27,9 +27,9 @@ jobs:
             echo "::error::npm 11.5.1 or later is required, found $version"
             exit 1
           fi
-      - run: yarn install --immutable
-        env:
-          YARN_ENABLE_SCRIPTS: 'false'
+      - uses: ./.github/actions/bun-install
+        with:
+          ignore-scripts: 'true'
       - run: ./scripts/pre-publish.sh --yes
         env:
           VERSION: '0.0.0-next.${{ github.sha }}'

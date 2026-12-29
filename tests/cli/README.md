@@ -5,10 +5,10 @@ The CLI test suite: Vitest, `*.cli-test.ts` files in `tests/cli/tests/`. A test 
 ports and resets: [tests/README.md](../README.md).
 
 ```bash
-yarn build                                   # once, and after changing packages/
-yarn workspace @strapi/tests-cli test        # SQLite
-TESTS_DATABASE=postgres yarn workspace @strapi/tests-cli test
-yarn workspace @strapi/tests-cli test tests/strapi/version.cli-test.ts   # one folder or file
+bun run build                                   # once, and after changing packages/
+bun run --cwd tests/cli test        # SQLite
+TESTS_DATABASE=postgres bun run --cwd tests/cli test
+bun run --cwd tests/cli test tests/strapi/version.cli-test.ts   # one folder or file
 ```
 
 ## A test file
@@ -58,5 +58,5 @@ Data a command reads comes from `seedApp` of `@strapi/tests-shared`, before the 
   `transfer` adds `cli-<worker>-remote`. The `create-strapi-app` files delete their projects
   after the run. Run the failing file alone to keep its app, then read its files there, and on
   SQLite its database (`.tmp/data.db`).
-- **A debugger**: run `yarn workspace @strapi/tests-cli test <file> --inspect-brk --no-file-parallelism`
+- **A debugger**: run `bun run --cwd tests/cli test <file> --inspect-brk --no-file-parallelism`
   and attach to port 9229. It stops in the test only: the CLI runs in another process.

@@ -91,17 +91,14 @@ describe('createBuildContext', () => {
     jest.clearAllMocks();
   });
 
-  it.each(['vite', 'webpack'] as const)(
-    'holds the Tailwind scan roots and warns nothing under %s',
-    async (bundler) => {
-      const args = { ...buildArgs(buildStrapiMock()), options: { bundler } };
+  it('holds the Tailwind scan roots and warns nothing', async () => {
+    const args = buildArgs(buildStrapiMock());
 
-      const ctx = await createBuildContext(args);
+    const ctx = await createBuildContext(args);
 
-      expect(ctx.scanRoots).toEqual([mockScanRoot]);
-      expect(args.logger.warn).not.toHaveBeenCalled();
-    }
-  );
+    expect(ctx.scanRoots).toEqual([mockScanRoot]);
+    expect(args.logger.warn).not.toHaveBeenCalled();
+  });
 
   it('transports admin.auth.cookie.name into STRAPI_ADMIN_AUTH_COOKIE_NAME', async () => {
     const strapi = buildStrapiMock('my_admin_jwt');

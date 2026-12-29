@@ -42,7 +42,7 @@ reviews:
     - '!**/.nx/**'
     - '!**/.strapi/**'
     - '!**/.cache/**'
-    - '!yarn.lock'
+    - '!bun.lock'
     - '!**/*.snap'
     - '!**/tmp-dts-export/**'
     - '!test-apps/**'

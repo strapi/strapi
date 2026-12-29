@@ -68,7 +68,7 @@ jobs:
         with:
           node-version: 24
       - name: Monorepo install
-        uses: ./.github/actions/yarn-nm-install
+        uses: ./.github/actions/bun-install
       - name: Monorepo build
         uses: ./.github/actions/run-build
 
@@ -84,52 +84,15 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - name: Monorepo install
-        uses: ./.github/actions/yarn-nm-install
+        uses: ./.github/actions/bun-install
       # Builds without the shared caches, so it checks this Node version instead of
       # restoring the output of `build`.
       - name: Monorepo build
-        run: yarn nx run-many --targets build --nx-ignore-cycles --skip-nx-cache
+        run: bun run nx run-many --targets build --nx-ignore-cycles --skip-nx-cache
 
-  pretty:
-    name: 'pretty (node: ${{ matrix.node }})'
-    runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
-    strategy:
-      matrix:
-        node: [22, 24, 26]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ matrix.node }}
-      - name: Monorepo install
-        uses: ./.github/actions/yarn-nm-install
-      - name: Run lint
-        run: yarn prettier:check
-
+  # Formatting and lint are built into Bun: one run covers the repo in seconds, without a build.
   lint:
-    name: 'lint (node: ${{ matrix.node }})'
-    needs: [build] # build is needed so that imports can be verified
-    runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
-    strategy:
-      matrix:
-        node: [22, 24, 26]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0 # needed for nx-set-shas
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ matrix.node }}
-      - uses: nrwl/nx-set-shas@afb73a62d26e41464e9254689e1fd6122ee683c1 # v5.0.1
-      - name: Monorepo install
-        uses: ./.github/actions/yarn-nm-install
-      - name: Monorepo build
-        uses: ./.github/actions/run-build
-      - name: Run lint
-        run: yarn nx affected --target=lint --parallel --nx-ignore-cycles
-
-  lint_oxlint:
-    name: 'lint_oxlint'
+    name: 'lint'
     runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -138,11 +101,13 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 22
+          node-version: 24
       - name: Monorepo install
-        uses: ./.github/actions/yarn-nm-install
-      - name: Run OxLint
-        run: yarn lint:oxlint
+        uses: ./.github/actions/bun-install
+      - name: Check formatting
+        run: bun run fmt:check
+      - name: Run lint
+        run: bun run lint
 
   typescript:
     name: 'typescript (node: ${{ matrix.node }})'
@@ -161,23 +126,21 @@ jobs:
           node-version: ${{ matrix.node }}
       - uses: nrwl/nx-set-shas@afb73a62d26e41464e9254689e1fd6122ee683c1 # v5.0.1
       - name: Monorepo install
-        uses: ./.github/actions/yarn-nm-install
+        uses: ./.github/actions/bun-install
       - name: Monorepo build
         uses: ./.github/actions/run-build
-      - name: TSC for packages
-        run: yarn nx affected --target=test:ts --nx-ignore-cycles
-      - name: TSC for back
-        run: yarn nx affected --target=test:ts:back --nx-ignore-cycles
-      - name: TSC for front
-        run: yarn nx affected --target=test:ts:front --nx-ignore-cycles
+      - name: Type check packages
+        run: bun run nx affected --target=test:ts --nx-ignore-cycles
+      - name: Type check back
+        run: bun run nx affected --target=test:ts:back --nx-ignore-cycles
+      - name: Type check front
+        run: bun run nx affected --target=test:ts:front --nx-ignore-cycles
 
   unit_back:
     if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true'
     name: 'unit_back (node: ${{ matrix.node }})'
     needs: [conditions, build]
     runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
-    env:
-      YARN_ENABLE_IMMUTABLE_INSTALLS: false
     strategy:
       matrix:
         node: [22, 24, 26]
@@ -190,11 +153,11 @@ jobs:
           node-version: ${{ matrix.node }}
       - uses: nrwl/nx-set-shas@afb73a62d26e41464e9254689e1fd6122ee683c1 # v5.0.1
       - name: Monorepo install
-        uses: ./.github/actions/yarn-nm-install
+        uses: ./.github/actions/bun-install
       - name: Monorepo build
         uses: ./.github/actions/run-build
       - name: Run tests
-        run: yarn nx affected --target=test:unit --nx-ignore-cycles -- --coverage
+        run: bun run nx affected --target=test:unit --nx-ignore-cycles -- --coverage
 
       - name: Upload coverage artifacts
         if: matrix.node == 24 # Only upload from one node version to avoid conflicts
@@ -222,12 +185,12 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - name: Monorepo install
-        uses: ./.github/actions/yarn-nm-install
+        uses: ./.github/actions/bun-install
       - name: Monorepo build
         uses: ./.github/actions/run-build
       - name: Run Vitest unit tests
         # Collect coverage on one node version only, the one that uploads the report
-        run: yarn test:unit:vitest ${{ matrix.node == 24 && '--coverage' || '' }}
+        run: bun run test:unit:vitest ${{ matrix.node == 24 && '--coverage' || '' }}
 
       - name: Upload coverage artifacts
         if: matrix.node == 24 # Only upload from one node version to avoid conflicts
@@ -255,11 +218,11 @@ jobs:
           node-version: ${{ matrix.node }}
       - uses: nrwl/nx-set-shas@afb73a62d26e41464e9254689e1fd6122ee683c1 # v5.0.1
       - name: Monorepo install
-        uses: ./.github/actions/yarn-nm-install
+        uses: ./.github/actions/bun-install
       - name: Monorepo build
         uses: ./.github/actions/run-build
       - name: Run tests
-        run: yarn nx affected --target=test:front --nx-ignore-cycles -- --runInBand --coverage
+        run: bun run nx affected --target=test:front --nx-ignore-cycles -- --runInBand --coverage
 
       - name: Upload coverage artifacts
         if: matrix.node == 24 # Only upload from one node version to avoid conflicts
@@ -313,7 +276,7 @@ jobs:
           node-version: 22
 
       - name: Monorepo install
-        uses: ./.github/actions/yarn-nm-install
+        uses: ./.github/actions/bun-install
 
       - name: Monorepo build
         uses: ./.github/actions/run-build
@@ -332,7 +295,7 @@ jobs:
       # path is unset or when none of its tests ran.
       - name: Run [EE] e2e enterprise plugins E2E tests
         id: e2e
-        run: yarn nx run @strapi/tests-e2e:test --skip-nx-cache -- --project=chromium tests/enterprise-plugins
+        run: bun run nx run @strapi/tests-e2e:test --skip-nx-cache -- --project=chromium tests/enterprise-plugins
         env:
           STRAPI_TEST_EDITION: ee
           TESTS_REQUIRE_ENTERPRISE_PLUGINS: 'true'
@@ -368,17 +331,17 @@ jobs:
         with:
           node-version: 20
       - name: Monorepo install
-        uses: ./.github/actions/yarn-nm-install
+        uses: ./.github/actions/bun-install
       # Host runs the orchestrator (run-migration-scenario.js) and workspace validation.
       # The v4 baseline is scaffolded and seeded on the host (Node 20). Compose is
       # only used to start postgres/mysql/mariadb services when the matrix leg needs them.
       - name: Monorepo build
         uses: ./.github/actions/run-build
       - name: Migration fixture unit tests
-        run: yarn test:migrations:unit
+        run: bun run test:migrations:unit
       # Latest Strapi v4 line: npm dist-tag `legacy` on @strapi/strapi (resolved by the orchestrator).
       - name: Run migration integration test
-        run: timeout 25m yarn test:migrations --initial legacy --initial-node 20 --database ${{ matrix.database }} --skip-build
+        run: timeout 25m bun run test:migrations --initial legacy --initial-node 20 --database ${{ matrix.database }} --skip-build
 
   sonarqube:
     name: SonarQube Analysis
@@ -436,7 +399,7 @@ jobs:
 
   # /tests suites. They run on the package filters (`backend`, `frontend`, like `typescript`),
   # plus tests/** and `global` changes (CI files, root package.json and its Playwright pin,
-  # yarn.lock). nx affected replaces these filters later: the suites depend on
+  # bun.lock). nx affected replaces these filters later: the suites depend on
   # @strapi/tests-shared, which depends on @strapi/strapi, so a change in a tested package
   # triggers them.
   #
@@ -497,13 +460,13 @@ jobs:
         with:
           node-version: 24
       - name: Monorepo install
-        uses: ./.github/actions/yarn-nm-install
+        uses: ./.github/actions/bun-install
       - name: Monorepo build
         uses: ./.github/actions/run-build
       - name: Run the ui suite
         # WebKit runs one worker per job: two WebKit workers and their two Strapi servers overload
         # the runner, and long tests run past their 30 s budget. Chromium keeps the default (2).
-        run: yarn nx run @strapi/tests-e2e:test --skip-nx-cache -- --project=${{ matrix.project }} --shard=${{ matrix.shard }}/${{ (matrix.edition == 'ee' && 2) || (matrix.project == 'webkit' && 6) || 4 }} ${{ matrix.project == 'webkit' && '--workers=1' || '' }}
+        run: bun run nx run @strapi/tests-e2e:test --skip-nx-cache -- --project=${{ matrix.project }} --shard=${{ matrix.shard }}/${{ (matrix.edition == 'ee' && 2) || (matrix.project == 'webkit' && 6) || 4 }} ${{ matrix.project == 'webkit' && '--workers=1' || '' }}
         env:
           STRAPI_TEST_EDITION: ${{ matrix.edition }}
           STRAPI_LICENSE: ${{ matrix.edition == 'ee' && secrets.strapiLicense || '' }}
@@ -580,11 +543,11 @@ jobs:
         with:
           node-version: 24
       - name: Monorepo install
-        uses: ./.github/actions/yarn-nm-install
+        uses: ./.github/actions/bun-install
       - name: Monorepo build
         uses: ./.github/actions/run-build
       - name: Run the api suite
-        run: yarn nx run @strapi/tests-api:test --skip-nx-cache -- --shard=${{ matrix.shard }}/3
+        run: bun run nx run @strapi/tests-api:test --skip-nx-cache -- --shard=${{ matrix.shard }}/3
         env:
           TESTS_DATABASE: ${{ matrix.database }}
           STRAPI_TEST_EDITION: ${{ matrix.edition }}
@@ -648,11 +611,11 @@ jobs:
         with:
           node-version: 24
       - name: Monorepo install
-        uses: ./.github/actions/yarn-nm-install
+        uses: ./.github/actions/bun-install
       - name: Monorepo build
         uses: ./.github/actions/run-build
       - name: Run the cli suite
-        run: yarn nx run @strapi/tests-cli:test --skip-nx-cache
+        run: bun run nx run @strapi/tests-cli:test --skip-nx-cache
         env:
           TESTS_DATABASE: ${{ matrix.database }}
           STRAPI_TEST_EDITION: ${{ matrix.edition }}
@@ -676,9 +639,9 @@ jobs:
         with:
           node-version: 24
       - name: Install dependencies
-        uses: ./.github/actions/yarn-nm-install
+        uses: ./.github/actions/bun-install
       - name: Check package versions
-        run: yarn version:check
+        run: bun run version:check
 
   # A test added at a legacy path (see scripts/check-legacy-test-paths.mjs) would never run.
   legacy_test_paths:

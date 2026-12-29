@@ -167,8 +167,6 @@ dist
 .pnp.*
 
 ### Node Patch ###
-# Serverless Webpack directories
-.webpack/
 
 # Optional stylelint cache
 

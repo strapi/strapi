@@ -25,7 +25,7 @@ export type {
 } from './providers/upload';
 
 declare global {
-  // eslint-disable-next-line vars-on-top,no-var
+  // eslint-disable-next-line vars-on-top
   var strapi: Strapi;
 
   // eslint-disable-next-line @typescript-eslint/no-namespace

@@ -226,7 +226,6 @@ export const test = base.extend<
   },
 
   databaseOwner: [
-    // eslint-disable-next-line no-empty-pattern
     async ({}, use) => {
       await use({ restores: 0 });
     },

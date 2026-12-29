@@ -1,8 +1,10 @@
 {
   "compilerOptions": {
     "target": "es2023",
-    "module": "CommonJS",
-    "moduleResolution": "node",
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "resolvePackageJsonExports": false,
+    "types": ["node"],
     "strict": true,
     "esModuleInterop": true,
     "outDir": "dist",

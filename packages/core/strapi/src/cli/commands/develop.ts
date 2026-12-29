@@ -1,6 +1,6 @@
 import { createCommand } from 'commander';
-import cluster from 'node:cluster';
 import type { StrapiCommand } from '../types';
+import { createBundlerOption } from '../utils/bundler-option';
 import type { DevelopOptions } from '../../node/develop';
 import { handleUnexpectedError } from '../../node/core/errors';
 
@@ -8,14 +8,6 @@ type DevelopCLIOptions = DevelopOptions;
 
 const action = async (options: DevelopCLIOptions) => {
   try {
-    if (cluster.isPrimary) {
-      if (options.bundler === 'webpack') {
-        options.logger.warn(
-          '[@strapi/strapi]: Using webpack as a bundler is deprecated. You should migrate to vite.'
-        );
-      }
-    }
-
     // Loaded lazily: every command is registered on CLI startup, so a static import would make
     // `strapi start` load the whole admin build toolchain (including admin source via staticFiles).
     const { develop: nodeDevelop } = await import('../../node/develop');
@@ -31,7 +23,7 @@ const action = async (options: DevelopCLIOptions) => {
 const command: StrapiCommand = ({ ctx }) => {
   return createCommand('develop')
     .alias('dev')
-    .option('--bundler [bundler]', 'Bundler to use (webpack or vite)', 'vite')
+    .addOption(createBundlerOption())
     .option('-d, --debug', 'Enable debugging mode with verbose logs', false)
     .option('--silent', "Don't log anything", false)
     .option('--polling', 'Watch for file changes in network directories', false)
