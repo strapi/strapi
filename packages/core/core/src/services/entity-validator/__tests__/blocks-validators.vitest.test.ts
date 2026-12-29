@@ -554,4 +554,18 @@ describe('Blocks validator', () => {
       expect(validator(mixed)).rejects.toThrow(errors.YupValidationError);
     });
   });
+
+  describe('Null nodes', () => {
+    const validator = strapiUtils.validateYupSchema(
+      Validators.blocks({ attr: { type: 'blocks' } }, { isDraft: false })
+    );
+
+    it.each([
+      ['a block node', [null]],
+      ['an inline node', [{ type: 'paragraph', children: [null] }]],
+      ['a list child', [{ type: 'list', format: 'ordered', children: [null] }]],
+    ])('Should reject %s that is null with a validation error', async (_, value) => {
+      await expect(validator(value)).rejects.toThrow(errors.YupValidationError);
+    });
+  });
 });

@@ -425,21 +425,23 @@ describeIfFeature(
         entry = body.data;
       });
 
-      test('GET .../stages excludes restricted stage for denied role', async () => {
+      const listedStages = (res: {
+        body: { data?: Array<{ name: string; canTransitionTo: boolean }> };
+      }) => (res.body.data ?? []).map(({ name, canTransitionTo }) => ({ name, canTransitionTo }));
+
+      test('GET .../stages lists the restricted stage as locked for denied role', async () => {
         const res = await deniedRequest.get(stagesEndpoint(productUID, entry.documentId));
 
-        // A failed request has no stages either: the check below would pass on a 403
         expect(res.status).toBe(200);
-        // The denied user should not see the "Restricted" stage in available stages
-        const stageNames = (res.body.data || []).map((s: { name: string }) => s.name);
-        expect(stageNames).not.toContain('Restricted');
+        expect(listedStages(res)).toEqual([{ name: 'Restricted', canTransitionTo: false }]);
+        expect(res.body.data[0]).not.toHaveProperty('permissions');
       });
 
-      test('GET .../stages includes restricted stage for allowed role', async () => {
+      test('GET .../stages lists the restricted stage as open for allowed role', async () => {
         const res = await allowedRequest.get(stagesEndpoint(productUID, entry.documentId));
 
-        const stageNames = (res.body.data || []).map((s: { name: string }) => s.name);
-        expect(stageNames).toContain('Restricted');
+        expect(res.status).toBe(200);
+        expect(listedStages(res)).toEqual([{ name: 'Restricted', canTransitionTo: true }]);
       });
 
       test('PUT .../stage returns 403 when denied role transitions to restricted stage', async () => {

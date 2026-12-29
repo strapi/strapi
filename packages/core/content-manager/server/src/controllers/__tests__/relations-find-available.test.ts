@@ -1,6 +1,16 @@
 import createContext from 'unit-test-utils/create-context';
 import relations from '../relations';
 
+/**
+ * Read rules of a role without conditions: every entry has the fields of the rules.
+ */
+const createReadRules = () => ({
+  cannotRead: () => false,
+  requiresEntity: async () => false,
+  sanitizeFields: async (entry: object) => entry,
+  sanitizeSort: async (sort: unknown) => sort,
+});
+
 const SHOP_UID = 'api::shop.shop';
 const TAG_UID = 'api::tag.tag';
 
@@ -53,6 +63,8 @@ const setupStrapi = (queryBuilder: ReturnType<typeof createQueryBuilder>) => {
             create: jest.fn().mockReturnValue({
               can: { read: jest.fn().mockReturnValue(true) },
               cannot: { read: jest.fn().mockReturnValue(false) },
+              readRules: createReadRules(),
+              sanitizeQuery: jest.fn(async (query: object) => query),
               sanitizedQuery: { read: jest.fn().mockResolvedValue({}) },
             }),
           },
@@ -180,5 +192,55 @@ describe('findAvailable search and omitted ids', () => {
     await relations.findAvailable(createCtx({ idsToOmit: ['3', '3', '4'] }));
 
     expect(getFindPageParams().filters.$and).toContainEqual({ id: { $notIn: ['3', '4'] } });
+  });
+});
+
+describe('findAvailable client sort and filters', () => {
+  /**
+   * Sets up a permission checker whose sanitized read query is the query it is given, with read
+   * rules that have conditions or not.
+   */
+  const setupPermissionChecker = ({ conditions }: { conditions: boolean }) => {
+    setupStrapi(createQueryBuilder());
+
+    const readRules = {
+      ...createReadRules(),
+      requiresEntity: async () => conditions,
+      getConditionsQuery: async () => ({ select: ['id'], populate: {} }),
+      canRead: () => true,
+    };
+    const read = jest.fn(async (query: object) => query);
+    const { create } = global.strapi.plugins['content-manager'].services['permission-checker'];
+
+    create.mockReturnValue({ ...create(), readRules, sanitizedQuery: { read } });
+
+    return { read };
+  };
+
+  const getFindPageParams = () => {
+    const { findPage } = (global.strapi.db.query as jest.Mock).mock.results[0].value;
+    return findPage.mock.calls[0][0];
+  };
+
+  const clientQuery = { sort: 'secret:asc', filters: { secret: { $eq: 'a' } } };
+
+  test('ignores the client sort and filters when the read rules have conditions', async () => {
+    const { read } = setupPermissionChecker({ conditions: true });
+
+    await relations.findAvailable(createCtx({ ...clientQuery }));
+
+    expect(read).toHaveBeenCalledWith({});
+    // The entries are sorted on the main field the rules without conditions grant
+    expect(getFindPageParams().sort).toBe('name');
+    expect(getFindPageParams().filters.$and).not.toContainEqual(clientQuery.filters);
+  });
+
+  test('keeps the client sort and filters when the read rules have no conditions', async () => {
+    const { read } = setupPermissionChecker({ conditions: false });
+
+    await relations.findAvailable(createCtx({ ...clientQuery }));
+
+    expect(read).toHaveBeenCalledWith(clientQuery);
+    expect(getFindPageParams().sort).toBe('secret:asc');
   });
 });

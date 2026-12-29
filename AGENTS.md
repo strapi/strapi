@@ -12,7 +12,7 @@ Target branch: `develop` (not `main`). All PRs go to `develop`.
 packages/core/       # Framework: strapi, admin, database, content-manager, types, utils…
 packages/plugins/    # Official plugins: users-permissions, i18n, graphql, documentation…
 packages/providers/  # Email + upload provider implementations
-packages/utils/      # Shared tooling: logger, eslint-config, tsconfig, vitest-config
+packages/utils/      # Shared tooling: logger, eslint-config-custom, oxlint-config, tsconfig, vitest-config
 packages/cli/        # CLI tools: create-strapi-app, cloud-cli
 examples/            # Dev sandboxes only — not published, not for production fixes
 docs/                # Contributor docs site (contributor.strapi.io); package docs mirror packages/ under docs/docs/packages/
@@ -59,7 +59,7 @@ yarn ai:status  # read-only report: linked / missing / conflict / stale
 - **Document Service** — The primary high-level API for content (`strapi.documents`). Replaced the legacy Entity Service. Always use this for reading/writing content — never raw DB queries unless you're working inside `@strapi/database` itself.
 - **Polymorphic (morph\*) relations** — Contributor doc: [docs/docs/packages/core/database/01-relations/polymorphic-relations.md](docs/docs/packages/core/database/01-relations/polymorphic-relations.md) (storage, DB populate, and how `getDeepPopulate` / relation traversal interact with `morphToOne` and join-based morphs).
 - **Plugin system** — Plugins register routes, controllers, services, content types, and middleware via the same `strapi-server` / `strapi-admin` dual structure. Official plugins live in `packages/plugins/`.
-- **Content Types** — Defined using a JSON-based notation (not JSON Schema spec). Each content type has a `schema.json` file — see any `packages/core/content-manager/server/src/content-types/` for examples. The database layer auto-generates tables from them. Never write raw migrations for content type changes.
+- **Content Types** — Defined using a JSON-based notation (not JSON Schema spec). In an app, each content type has a `schema.json` file — see `examples/getstarted/src/api/category/content-types/category/schema.json`; core packages define theirs in TypeScript (e.g. `packages/core/upload/server/src/content-types/file.ts`). The database layer auto-generates tables from them. Never write raw migrations for content type changes.
 - **EE / CE split** — Some features are Enterprise Edition only, gated at runtime. See EE toggles in the Testing section below.
 - **`@strapi/types`** — Single source of truth for shared TypeScript types. Import from here; improve these types rather than duplicating locally.
 - **MCP server** — Disabled by default (`server.mcp.enabled`). Requires an admin API token; content API tokens are rejected. Endpoint is `POST /mcp`. Contributor doc: [docs/docs/packages/core/core/mcp-server.md](docs/docs/packages/core/core/mcp-server.md).
@@ -216,7 +216,7 @@ Valid types: `feat` `fix` `chore` `ci` `docs` `enhancement` `test` `revert` `sec
 
 ```bash
 feat(content-manager): add bulk delete action
-fix(database): preserve relation order during publish
+fix(database): relation order is lost during publish
 chore(admin): migrate data-fetching to react-query
 ```
 
@@ -263,7 +263,7 @@ yarn prettier:check # check only
 
 ## Notes for Agents
 
-- **`examples/`** apps are sandboxes only — use them to reproduce and test fixes, never commit changes to them unless specifically asked to do so. **Exception:** `examples/complex` is the **migration test fixture** (schemas, seeds, `validate-migration.js`, DB tooling); CI runs `migration_v5` against it via `tests/migration/`. It may relocate under `tests/migration/` in the future.
+- **`examples/`** apps are sandboxes only — use them to reproduce and test fixes, never commit changes to them unless specifically asked to do so. **Exception:** `examples/complex` is the **migration test fixture** (schemas, seeds, `scripts/validate-migration.ts`, DB tooling); CI runs `migration_v5` against it via `tests/migration/`. It may relocate under `tests/migration/` in the future.
 - **Workspace deps** — internal `packages/` deps reference each other with pinned semver versions (e.g. `"5.42.0"`), not `workspace:*`. The `workspace:*` protocol is only used in `examples/` apps, the private `tests/*` test workspaces (never published, so they follow the workspace instead of a release version), and some root devDeps.
 - **Entity Service is deprecated** — always use the Document Service (`strapi.documents`) for content operations.
 - **Lifecycle phases** — `strapi.isLoaded` becomes `true` only when `load()` finishes, so it is `false` in every `register` and `bootstrap` function. Services and plugins are available from `register` on, but `strapi.db.query()`, `strapi.documents(uid)` methods and `strapi.store` work only from `strapi.db.init()` on (see the "Ready from" table of the page below). Query the database from a `bootstrap` function or later, never from `register`: models exist after `strapi.db.init()` and tables after `strapi.db.schema.sync()`, both early in the bootstrap phase. See [docs/docs/architecture/02-server-lifecycle.md](docs/docs/architecture/02-server-lifecycle.md).

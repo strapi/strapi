@@ -35,6 +35,7 @@ interface Version {
   locale: string | null;
   isPublished: boolean;
   fields: { path: string; requiredField: boolean }[];
+  fileIds: Data.ID[];
   [key: string]: unknown;
 }
 
@@ -116,12 +117,13 @@ describe('Upload - asset references', () => {
       fileIds: names.map((name) => files[name]),
     });
 
-  // Ids and timestamps change on each run, and the fields have a test of their own
+  // Ids and timestamps change on each run, and the fields and files have tests of their own
   const withoutVolatileKeys = ({
     id: _id,
     documentId: _documentId,
     updatedAt: _updatedAt,
     fields: _fields,
+    fileIds: _fileIds,
     ...version
   }: Version) => version;
 
@@ -304,5 +306,29 @@ describe('Upload - asset references', () => {
       article({ title: 'Modified', localeHasPublishedVersion: true }),
       ...draftAndPublished({ title: 'Published' }),
     ]);
+  });
+
+  test('tells which of the files each version references', async () => {
+    const versions = await findReferencingVersions(
+      'cover.jpg',
+      'seo.jpg',
+      'locales.jpg',
+      'unused.jpg'
+    );
+    const fileIdsByTitle = (title: string) =>
+      versions
+        .filter((version) => version.title === title)
+        .map(({ fileIds }) => [...fileIds].sort((a, b) => Number(a) - Number(b)));
+
+    const sorted = (...names: string[]) =>
+      names.map((name) => files[name]).sort((a, b) => Number(a) - Number(b));
+
+    // Through a direct media field and through a component
+    expect(fileIdsByTitle('Published')).toEqual([
+      sorted('cover.jpg', 'seo.jpg'),
+      sorted('cover.jpg', 'seo.jpg'),
+    ]);
+    expect(fileIdsByTitle('Localized')).toEqual([sorted('locales.jpg'), sorted('locales.jpg')]);
+    expect(fileIdsByTitle('Localisé')).toEqual([sorted('locales.jpg')]);
   });
 });

@@ -684,6 +684,83 @@ describeIfFeature('cms-content-history', getServer, 'History API', () => {
       ).toBe(false);
     });
 
+    test('Ignores filters on the version data, so fields the role cannot read do not change the results', async () => {
+      const hiddenValue = 'zq-hidden-marker-7f3a';
+
+      // The role can read `name` only. `description` is a field it cannot read.
+      const userInfo = {
+        firstname: 'nameonly',
+        lastname: 'User',
+        email: 'nameonly.user@strapi.io',
+        password: 'Password123',
+      };
+      const seeded = await seed(ctx.server, {
+        adminRoles: [
+          {
+            name: 'role-history-name-only',
+            code: 'role-history-name-only',
+            description: 'Can only read the name field of products',
+            permissions: [
+              {
+                action: 'plugin::content-manager.explorer.read',
+                subject: collectionTypeUid,
+                properties: { fields: ['name'], locales: ['en'] },
+              },
+            ],
+          },
+        ],
+        adminUsers: [{ ...userInfo, roles: ['role-history-name-only'] }],
+      });
+      const restrictedRq = asRq(await createAdminClient(ctx.server, userInfo));
+
+      try {
+        const entry = await createEntry({
+          uid: collectionTypeUid,
+          data: { name: 'Filter product', description: hiddenValue },
+        });
+        const { documentId } = entry.data;
+
+        await updateEntry({
+          documentId,
+          uid: collectionTypeUid,
+          data: { name: 'Filter product 2' },
+        });
+        await settleHistory();
+
+        const baseUrl = `/content-manager/history-versions?contentType=${collectionTypeUid}&documentId=${documentId}&locale=en`;
+        const read = (query = '') => restrictedRq({ method: 'GET', url: `${baseUrl}${query}` });
+
+        const baseline = await read();
+        const matching = await read('&filters[data][$containsi]=marker-7f3a');
+        const matchingExact = await read(`&filters[data][$containsi]=${hiddenValue}`);
+        const nonMatching = await read('&filters[data][$containsi]=no-such-value-at-all');
+
+        expect(baseline.statusCode).toBe(200);
+        expect(baseline.body.data).toHaveLength(2);
+
+        // The filter has no effect: the response is the same whether the value matches or not
+        for (const res of [matching, matchingExact, nonMatching]) {
+          expect(res.statusCode).toBe(200);
+          expect(res.body.data.map((version: { id: Data.ID }) => version.id)).toEqual(
+            baseline.body.data.map((version: { id: Data.ID }) => version.id)
+          );
+          expect(res.body.meta.pagination.total).toBe(baseline.body.meta.pagination.total);
+          expect(JSON.stringify(res.body)).not.toContain(hiddenValue);
+        }
+      } finally {
+        await rq({
+          method: 'POST',
+          url: '/admin/users/batch-delete',
+          body: { ids: seeded.adminUsers.map(({ id }) => id) },
+        });
+        await rq({
+          method: 'POST',
+          url: '/admin/roles/batch-delete',
+          body: { ids: seeded.adminRoles.map(({ id }) => id) },
+        });
+      }
+    });
+
     test('Creates a history version when cloning an entry', async () => {
       // Find an entry and clone it
       const { documentId: currentDocumentId, ...currentDocumentData } = await documents<
