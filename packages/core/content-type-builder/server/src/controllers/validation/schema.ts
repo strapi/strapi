@@ -127,6 +127,10 @@ const getEffectiveAttributeNames = (contentType: ContentTypeSchemaAction): strin
   return [...names];
 };
 
+const isDraftAndPublishOnlyReservedName = (name: string) =>
+  isReservedAttributeName(name) &&
+  !contentTypes.isReservedAttributeName(name, { draftAndPublish: false });
+
 export const verifyDraftAndPublishReservedAttributes: SuperRefinement<ContentTypeSchemaAction> = (
   contentType,
   ctx
@@ -145,6 +149,53 @@ export const verifyDraftAndPublishReservedAttributes: SuperRefinement<ContentTyp
       message: contentTypes.getDraftAndPublishEnableBlockedMessage(reservedAttributeNames),
       path: ['draftAndPublish'],
     });
+  }
+};
+
+const verifyContentTypeDraftAndPublish: SuperRefinement<ContentTypeSchemaAction> = (
+  contentType,
+  ctx
+) => {
+  if (contentType.action === 'delete') {
+    return;
+  }
+
+  const existingDraftAndPublish =
+    contentType.action === 'update' && typeof strapi !== 'undefined'
+      ? Boolean(strapi?.contentTypes?.[contentType.uid]?.options?.draftAndPublish)
+      : false;
+  const isDraftAndPublishEnabled = contentType.draftAndPublish ?? existingDraftAndPublish;
+
+  let hasMutationIssue = false;
+
+  if (isDraftAndPublishEnabled) {
+    (contentType.attributes ?? []).forEach((attr, index) => {
+      if (attr.action === 'create' && isDraftAndPublishOnlyReservedName(attr.name)) {
+        hasMutationIssue = true;
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Attribute name is reserved',
+          path: ['attributes', index, 'name'],
+        });
+      }
+    });
+
+    if (contentType.action === 'update') {
+      (contentType.renames ?? []).forEach((hop, index) => {
+        if (isDraftAndPublishOnlyReservedName(hop.newName)) {
+          hasMutationIssue = true;
+          ctx.addIssue({
+            code: 'custom',
+            message: 'Attribute name is reserved',
+            path: ['renames', index, 'newName'],
+          });
+        }
+      });
+    }
+  }
+
+  if (!hasMutationIssue) {
+    verifyDraftAndPublishReservedAttributes(contentType, ctx);
   }
 };
 
@@ -657,15 +708,21 @@ const attributePropertiesSchema = (meta: SchemaMeta) => {
     .superRefine(maxLengthGreaterThanMinLength);
 };
 
-const createAttributeSchema = (meta: SchemaMeta) =>
-  z.object({
+const createAttributeSchema = (meta: SchemaMeta) => {
+  const isNameReserved =
+    meta.modelType === 'contentType'
+      ? (value: string) => contentTypes.isReservedAttributeName(value, { draftAndPublish: false })
+      : isReservedAttributeName;
+
+  return z.object({
     action: z.literal('create'),
     name: z
       .string()
       .regex(NAME_REGEX)
-      .refine((value) => !isReservedAttributeName(value), 'Attribute name is reserved'),
+      .refine((value) => !isNameReserved(value), 'Attribute name is reserved'),
     properties: attributePropertiesSchema(meta),
   });
+};
 
 const updateAttributeSchema = (meta: SchemaMeta) =>
   z.object({
@@ -679,9 +736,11 @@ const updateAttributeSchema = (meta: SchemaMeta) =>
 // The order is significant: the migration replays each hop verbatim.
 // Names end up in generated migration code, so they are held to the attribute
 // name rules. The new name is held to the same reserved-name rules as a newly
-// created attribute. The old name only has to be a name an attribute can
-// legally carry today: `status` is reserved only while draft and publish is
-// enabled, and renaming it away is exactly how a type gets to enable it.
+// created attribute: for content types, `status` is reserved only while draft
+// and publish is enabled (enforced by `verifyDraftAndPublishReservedAttributes`).
+// The old name only has to be a name an attribute can legally carry today:
+// `status` is reserved only while draft and publish is enabled, and renaming it
+// away is exactly how a type gets to enable it.
 const renameHopNameSchema = z.string().min(1).max(64).regex(NAME_REGEX);
 
 const renameHopOldNameSchema = renameHopNameSchema.refine(
@@ -689,22 +748,30 @@ const renameHopOldNameSchema = renameHopNameSchema.refine(
   'Attribute name is reserved'
 );
 
-const renameHopNewNameSchema = renameHopNameSchema.refine(
-  (value) => !isReservedAttributeName(value),
-  'Attribute name is reserved'
-);
+const createRenameHopNewNameSchema = (meta: Pick<SchemaMeta, 'modelType'>) => {
+  const isNameReserved =
+    meta.modelType === 'contentType'
+      ? (value: string) => contentTypes.isReservedAttributeName(value, { draftAndPublish: false })
+      : isReservedAttributeName;
 
-const renamesSchema = z
-  .array(
-    z
-      .object({
-        oldName: renameHopOldNameSchema,
-        newName: renameHopNewNameSchema,
-      })
-      .refine((hop) => hop.oldName !== hop.newName, 'A rename must change the attribute name')
-  )
-  .max(200)
-  .optional();
+  return renameHopNameSchema.refine(
+    (value) => !isNameReserved(value),
+    'Attribute name is reserved'
+  );
+};
+
+const renamesSchema = (meta: Pick<SchemaMeta, 'modelType'>) =>
+  z
+    .array(
+      z
+        .object({
+          oldName: renameHopOldNameSchema,
+          newName: createRenameHopNewNameSchema(meta),
+        })
+        .refine((hop) => hop.oldName !== hop.newName, 'A rename must change the attribute name')
+    )
+    .max(200)
+    .optional();
 
 const deleteAttributeSchema = z.object({
   action: z.literal('delete'),
@@ -745,7 +812,7 @@ const createComponentSchema = baseComponentSchema.extend({
 const updateComponentSchema = baseComponentSchema.extend({
   action: z.literal('update'),
   category: categorySchema.optional(),
-  renames: renamesSchema,
+  renames: renamesSchema({ modelType: 'component' }),
   attributes: z
     .array(
       z.discriminatedUnion('action', [
@@ -821,7 +888,7 @@ const createCollectionTypeSchema = baseCreateContentTypeSchema.extend({
 
 const baseUpdateContentTypeSchema = baseContentTypeSchema.extend({
   action: z.literal('update'),
-  renames: renamesSchema,
+  renames: renamesSchema({ modelType: 'contentType' }),
 });
 
 const updateSingleTypeSchema = baseUpdateContentTypeSchema.extend({
@@ -885,7 +952,7 @@ const schemaSchema = z.object({
           deleteContentTypeSchema,
         ])
         .superRefine(verifySingularAndPluralNames)
-        .superRefine(verifyDraftAndPublishReservedAttributes)
+        .superRefine(verifyContentTypeDraftAndPublish)
     )
     .optional()
     .default([]),

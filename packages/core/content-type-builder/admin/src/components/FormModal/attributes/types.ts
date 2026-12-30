@@ -287,7 +287,8 @@ export const attributeTypes = {
         relation?: Schema.Attribute.RelationKind.WithTarget;
         targetAttribute?: string;
       };
-    }
+    },
+    targetReservedNames: Array<string> = reservedNames
   ) {
     const shape = {
       name: validators.name(usedAttributeNames, reservedNames),
@@ -302,7 +303,7 @@ export const attributeTypes = {
           return yup.string().nullable();
         }
 
-        const schema = yup.string().test(isNameAllowed(reservedNames));
+        const schema = yup.string().test(isNameAllowed(targetReservedNames));
         const initialForbiddenName = [
           ...alreadyTakenTargetAttributes.map(({ name }) => name),
           modifiedData.name,
