@@ -10,6 +10,10 @@ import {
 const DEFAULT_WIDTH = 6 as const;
 const keyFor = (userId: number) => `homepage-layout:${userId}`;
 
+const StoredHomepageLayoutSchema = HomepageLayoutSchema.extend({
+  updatedAt: HomepageLayoutSchema.shape.updatedAt.optional(),
+});
+
 const isContentTypeVisible = (model: any) =>
   model?.pluginOptions?.['content-type-builder']?.visible !== false;
 
@@ -54,7 +58,14 @@ export const homepageService = ({ strapi }: { strapi: Core.Strapi }) => {
       return null;
     }
 
-    return HomepageLayoutSchema.parse(value);
+    // An unreadable stored layout must not block the next save from replacing it
+    const result = StoredHomepageLayoutSchema.safeParse(value);
+    if (!result.success) {
+      strapi.log.warn(`Ignoring the invalid stored homepage layout of admin user ${userId}`);
+      return null;
+    }
+
+    return { ...result.data, updatedAt: result.data.updatedAt ?? new Date().toISOString() };
   };
 
   const updateHomepageLayout = async (userId: number, input: unknown): Promise<HomepageLayout> => {
@@ -62,10 +73,7 @@ export const homepageService = ({ strapi }: { strapi: Core.Strapi }) => {
 
     const key = keyFor(userId);
 
-    const currentRaw = await adminStore.get({ key });
-    const current: HomepageLayout | null = currentRaw
-      ? HomepageLayoutSchema.parse(currentRaw)
-      : null;
+    const current = await getHomepageLayout(userId);
 
     const widgetsNext = write.widgets ?? current?.widgets ?? [];
 
