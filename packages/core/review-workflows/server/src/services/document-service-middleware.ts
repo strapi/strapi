@@ -33,6 +33,28 @@ const getEntityStage = async (uid: any, id: any, params: any) => {
 };
 
 /**
+ * Get the stage of every draft a publish call targets: the draft of one locale, of several locales
+ * (`locale` is then an array) or of all of them (`'*'`), which `findOne` does not accept.
+ * A document without a draft in the targeted locales has no stage to return.
+ */
+const getDraftStages = async (uid: any, documentId: any, locale: any) => {
+  const drafts = await strapi.documents(uid).findMany({
+    filters: { documentId },
+    locale,
+    status: 'draft',
+    populate: {
+      [ENTITY_STAGE_ATTRIBUTE]: {
+        populate: {
+          workflow: true,
+        },
+      },
+    },
+  });
+
+  return drafts.map((draft: any) => draft?.[ENTITY_STAGE_ATTRIBUTE] ?? {});
+};
+
+/**
  * An update creates a new locale of a document when the requested locale has no entry yet
  */
 const isLocaleCreation = async (uid: any, params: any) => {
@@ -172,10 +194,14 @@ const checkStageBeforePublish: Middleware = async (ctx, next) => {
     return next();
   }
 
-  const { documentId } = ctx.params;
-  const entryStage = await getEntityStage(ctx.contentType.uid, documentId, ctx.params);
+  const { documentId, locale } = ctx.params;
+  const entryStages = await getDraftStages(ctx.contentType.uid, documentId, locale);
 
-  if (entryStage.id !== workflow.stageRequiredToPublish.id) {
+  // Every targeted locale must be at the required stage
+  if (
+    entryStages.length === 0 ||
+    entryStages.some((entryStage: any) => entryStage.id !== workflow.stageRequiredToPublish.id)
+  ) {
     throw new errors.ValidationError('Entry is not at the required stage to publish');
   }
 
