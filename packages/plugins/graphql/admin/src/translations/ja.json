@@ -1,0 +1,5 @@
+{
+  "plugin.description.long": "デフォルトの API メソッドを持つ GraphQL エンドポイントを追加します。",
+  "plugin.description.short": "デフォルトの API メソッドを持つ GraphQL エンドポイントを追加します。",
+  "plugin.name": "GraphQL"
+}
