@@ -1,7 +1,29 @@
+import { useRBAC } from '@strapi/admin/strapi-admin';
 import { render, screen, server } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 
 import { SettingsPage } from '../SettingsPage';
+
+jest.mock('@strapi/admin/strapi-admin', () => {
+  const actual = jest.requireActual('@strapi/admin/strapi-admin');
+
+  return {
+    ...actual,
+    useRBAC: jest.fn(actual.useRBAC),
+  };
+});
+
+const { useRBAC: actualUseRBAC } = jest.requireActual('@strapi/admin/strapi-admin');
+
+const mockRBAC = (canUpdate: boolean) => {
+  jest.mocked(useRBAC).mockImplementation(
+    () =>
+      ({
+        isLoading: false,
+        allowedActions: { canUpdate, canCreate: true, canDelete: true },
+      }) as unknown as ReturnType<typeof useRBAC>
+  );
+};
 
 const mockSettings = (aiLocalizationsAvailable: boolean) => {
   server.use(
@@ -91,5 +113,29 @@ describe('Settings Page', () => {
         /Everytime you save in the Content Manager, our AI will use your default locale to translate all other locales automatically/i
       )
     ).not.toBeInTheDocument();
+  });
+
+  it('disables the AI translations toggle when the user cannot update locales', async () => {
+    mockRBAC(false);
+    mockSettings(true);
+
+    render(<SettingsPage />);
+
+    expect(await screen.findByRole('heading', { name: 'AI Translations' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox')).toBeDisabled();
+  });
+
+  it('enables the AI translations toggle when the user can update locales', async () => {
+    mockRBAC(true);
+    mockSettings(true);
+
+    render(<SettingsPage />);
+
+    expect(await screen.findByRole('heading', { name: 'AI Translations' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox')).toBeEnabled();
+  });
+
+  afterEach(() => {
+    jest.mocked(useRBAC).mockImplementation(actualUseRBAC);
   });
 });
