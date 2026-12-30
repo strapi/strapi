@@ -161,7 +161,7 @@ const AssigneeSelect = ({ isCompact }: { isCompact?: boolean }) => {
         type: 'success',
         message: formatMessage({
           id: 'review-workflows.assignee.notification.saved',
-          defaultMessage: 'Assignee updated',
+          defaultMessage: 'Assignee updated.',
         }),
       });
     }
@@ -189,7 +189,7 @@ const AssigneeSelect = ({ isCompact }: { isCompact?: boolean }) => {
   });
   const assigneePlaceholder = formatMessage({
     id: 'review-workflows.assignee.placeholder',
-    defaultMessage: 'Select…',
+    defaultMessage: 'Unassigned',
   });
 
   if (isCompact) {

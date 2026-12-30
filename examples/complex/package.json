@@ -2,7 +2,7 @@
   "name": "complex",
   "version": "0.0.0",
   "private": true,
-  "description": "Migration test fixture: Strapi app with rich schemas, seeds, and validators for v4→v5 integration tests (see tests-next/migration/)",
+  "description": "Migration test fixture: Strapi app with rich schemas, seeds, and validators for v4→v5 integration tests (see tests/migration/)",
   "scripts": {
     "build": "strapi build",
     "dev": "strapi develop",
@@ -49,7 +49,7 @@
     "@strapi/plugin-users-permissions": "workspace:*",
     "@strapi/strapi": "workspace:*",
     "better-sqlite3": "12.11.1",
-    "mysql2": "3.23.1",
+    "mysql2": "3.25.0",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "react-router-dom": "6.30.6",

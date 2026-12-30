@@ -55,11 +55,15 @@ describe('Upload content API request schemas', () => {
   });
 
   describe('pagination', () => {
+    test('is not declared on GET /files, which returns every file', () => {
+      expect(getRoute('GET', '/files').request?.query).not.toHaveProperty('pagination');
+    });
+
     test.each([
-      ['GET', '/files?pagination[page]=1&pagination[pageSize]=10'],
+      ['GET', '/files/page?pagination[page]=1&pagination[pageSize]=10'],
       ['GET', '/files/page?pagination[page]=2'],
       ['GET', '/folders?pagination[start]=0&pagination[limit]=-1'],
-      ['GET', '/files?pagination[start]=10&pagination[limit]=5&pagination[withCount]=false'],
+      ['GET', '/files/page?pagination[start]=10&pagination[limit]=5&pagination[withCount]=false'],
       ['GET', '/files/page?pagination[pageSize]=50'],
       ['GET', '/folders?pagination[page]=3&pagination[pageSize]=25&pagination[withCount]=true'],
     ] as const)('accepts %s %s', (method, url) => {
@@ -79,11 +83,11 @@ describe('Upload content API request schemas', () => {
     });
 
     test.each([
-      ['GET', '/files?pagination[start]=', {}],
+      ['GET', '/files/page?pagination[start]=', {}],
       ['GET', '/files/page?pagination[page]=&pagination[pageSize]=10', { pageSize: 10 }],
       ['GET', '/folders?pagination[limit]', {}],
       ['GET', '/files/page?pagination[page]=2&pagination[start]=', { page: 2 }],
-      ['GET', '/files?pagination', {}],
+      ['GET', '/files/page?pagination', {}],
       ['GET', '/folders?pagination=', {}],
     ] as const)('treats an empty pagination value as absent on %s %s', (method, url, expected) => {
       const result = parseQuery(method, url);
@@ -94,7 +98,7 @@ describe('Upload content API request schemas', () => {
     });
 
     test.each([
-      ['GET', '/files?pagination[page]=1&pagination[limit]=10'],
+      ['GET', '/files/page?pagination[page]=1&pagination[limit]=10'],
       ['GET', '/files/page?pagination[page]=0'],
       ['GET', '/folders?pagination[limit]=-2'],
       ['GET', '/folders?pagination[start]=abc'],

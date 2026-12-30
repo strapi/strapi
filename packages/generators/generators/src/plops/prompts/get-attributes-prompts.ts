@@ -7,7 +7,7 @@ interface AttributeAnswer {
   multiple?: boolean;
 }
 
-const DEFAULT_TYPES = [
+export const DEFAULT_TYPES = [
   // advanced types
   'media',
 

@@ -1,4 +1,5 @@
 import { Form } from '@strapi/admin/strapi-admin';
+import { fireEvent } from '@testing-library/react';
 import { render, screen, server, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 
@@ -82,11 +83,11 @@ describe('Stages', () => {
       },
     });
 
-    expect(screen.getByRole('button', { name: 'Add new stage' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add stage' })).toBeInTheDocument();
 
     expect(screen.getAllByRole('button').length).toBe(7);
 
-    await user.click(screen.getByRole('button', { name: 'Add new stage' }));
+    await user.click(screen.getByRole('button', { name: 'Add stage' }));
 
     await waitFor(() => {
       expect(screen.getAllByRole('button').length).toBe(12);
@@ -96,7 +97,7 @@ describe('Stages', () => {
   it('should not render the "add stage" button if canUpdate = false', () => {
     setup({ canUpdate: false });
 
-    expect(screen.queryByRole('button', { name: 'Add new stage' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add stage' })).not.toBeInTheDocument();
   });
 
   it('should render a stage', async () => {
@@ -110,15 +111,14 @@ describe('Stages', () => {
     expect(stageNameInput).toHaveAttribute('name', 'stages.0.name');
     expect(stageNameInput).toHaveValue('stage-1');
 
-    // Color combobox
-    await waitFor(() =>
-      expect(screen.getByRole('combobox', { name: /color/i })).toHaveTextContent('Blue')
-    );
+    // Color swatches
+    expect(await screen.findByRole('radiogroup', { name: /color/i })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Blue' })).toBeChecked();
 
     // Permissions combobox
     await waitFor(() =>
       expect(
-        screen.getByRole('combobox', { name: /roles that can change from this stage/i })
+        screen.getByRole('combobox', { name: /roles that can move entries out of this stage/i })
       ).toHaveTextContent('Editor')
     );
 
@@ -189,8 +189,21 @@ describe('Stages', () => {
     await user.click(screen.getByRole('button', { name: 'stage-2' }));
 
     expect(
-      await screen.findByRole('combobox', { name: /roles that can move content to this stage/i })
+      await screen.findByRole('combobox', { name: /roles that can move entries to this stage/i })
     ).toBeInTheDocument();
+  });
+
+  it('picks a color by clicking its swatch, and shows its name', async () => {
+    const { user } = setup();
+
+    await user.click(screen.getByRole('button', { name: 'stage-1' }));
+    // user-event 14 does not select a radio nested in a label in jsdom; a real click does
+    fireEvent.click(await screen.findByRole('radio', { name: 'Green' }));
+
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Green' })).toBeChecked());
+    expect(screen.getByRole('radio', { name: 'Blue' })).not.toBeChecked();
+    // The legend shows the selected color's name next to "Color"
+    expect(screen.getByRole('radiogroup')).toHaveTextContent(/^Color\s*Green/);
   });
 
   it('should not crash on a custom color code', async () => {
@@ -220,14 +233,12 @@ describe('Stages', () => {
     await waitFor(() => expect(screen.getByRole('textbox')).toBeDisabled());
 
     // Color
-    await waitFor(() =>
-      expect(screen.getByRole('combobox', { name: /color/i })).toHaveAttribute('data-disabled')
-    );
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Blue' })).toBeDisabled());
 
     // Permissions
     await waitFor(() =>
       expect(
-        screen.getByRole('combobox', { name: /roles that can change from this stage/i })
+        screen.getByRole('combobox', { name: /roles that can move entries out of this stage/i })
       ).toHaveAttribute('data-disabled')
     );
 
@@ -243,12 +254,14 @@ describe('Stages', () => {
     await user.click(screen.getByRole('button', { name: 'stage-1' }));
 
     const comboboxEl = await screen.findByRole('combobox', {
-      name: /roles that can change from this stage/i,
+      name: /roles that can move entries out of this stage/i,
     });
 
     expect(comboboxEl).toBeInTheDocument();
 
-    await user.click(getByRole('combobox', { name: /roles that can change from this stage/i }));
+    await user.click(
+      getByRole('combobox', { name: /roles that can move entries out of this stage/i })
+    );
 
     const allRolesOptionEl = await screen.findByRole('option', { name: /All roles/i });
     const editorOptionEl = await screen.findByRole('option', { name: /Editor/i });

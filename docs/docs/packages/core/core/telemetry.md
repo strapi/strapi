@@ -134,6 +134,7 @@ Some events are explicitly anonymous (empty `userId`), e.g. `didStartServer`, `d
 Project/install-level state, often counts or configuration:
 
 - `numberOfAllContentTypes`, `numberOfComponents`, `database`, `plugins` — startup
+- `numberOfContentTypesWithDraftAndPublish`, `numberOfContentTypesWithoutDraftAndPublish`, `numberOfLocalizedFields`, `numberOfRichtextFields`, `numberOfBlocksFields`, `numberOfRichTextCustomFieldsByPlugin`: startup schema snapshot (`services/utils/schema-snapshot.ts`). It counts only the project's own content types (`api::`) and the components they use, also inside other components and dynamic zones. It counts each component once and leaves out the hidden fields (`visible: false`) that Strapi, i18n and Review Workflows add (`createdAt`, `locale`, `strapi_stage`, …). Localized fields follow the i18n rule: on a localized content type, relation and UID fields always count. It asks `strapi.localization` which content types are localized, so it counts no localized fields when no localization plugin is enabled. The number of localized content types is `numberOfContentTypes` in `didInitializeI18n`. `numberOfRichtextFields` counts the built-in Markdown editor. A custom field built on `richtext` or `blocks` counts as a rich text editor under the plugin that registers it, such as `{ ckeditor5: 2 }`, and an application custom field (`global::`) counts under `global`. It sends counts only, never a name.
 - `numberOfLocales` — i18n
 - `uploadProvider`, `privateProvider` — upload init
 - `numberOfActiveAdminUsers` — admin cron
@@ -173,6 +174,19 @@ Metrics service: `packages/core/admin/server/src/services/metrics.ts`.
 | `didCreateFirstContentType` / `didCreateContentType` | Content type create (`_.isEmpty(strapi.apis)` → first) |
 | `didNotCreateContentType`                            | Create failure                                         |
 | `didCreateFirstComponent` / `didCreateComponent`     | Component create (registry size check)                 |
+| `didUpdateCTBSchemaBatch`                            | `POST /update-schema`, with `success` true or false    |
+| `didChangeContentTypeSetting`                        | `POST /update-schema` switches Draft & Publish or i18n |
+
+`didUpdateCTBSchemaBatch` counts the content types and components that the request creates, edits and deletes. An invalid payload sends `success: false` without counts. A request that conflicts with a save in progress sends nothing.
+
+After a successful save, the server also sends one event per content type change. It sends these events from the server because ad blockers drop events sent from the browser:
+
+- `didCreateContentType` for each created content type, with `kind`, `hasDraftAndPublish` and `localized`. It keeps the name of the v4 event.
+- `didChangeContentTypeSetting` for each existing content type whose Draft & Publish or i18n setting the save switches on or off, with `kind`, `setting` (`draftAndPublish` or `i18n`), `oldValue` and `newValue`.
+
+The controller restarts the server only after all events settle, or after 2.5 s, because the restart ends the process and drops a pending event. Code: [`utils/update-schema-telemetry.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/content-type-builder/server/src/utils/update-schema-telemetry.ts).
+
+The admin sends its own `didUpdateCTBSchema` event once per save: `success: true` when the save completes, `success: false` when it fails.
 
 ### Content manager
 

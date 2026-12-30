@@ -1,4 +1,5 @@
 import type { Database } from '..';
+import { createTableIfMissing } from '../utils/create-table-if-missing';
 
 export interface Options {
   db: Database;
@@ -10,13 +11,12 @@ export const createStorage = (opts: Options) => {
 
   const hasMigrationTable = () => db.getSchemaConnection().hasTable(tableName);
 
-  const createMigrationTable = () => {
-    return db.getSchemaConnection().createTable(tableName, (table) => {
+  const createMigrationTable = () =>
+    createTableIfMissing(db, tableName, (table) => {
       table.increments('id');
       table.string('name');
       table.datetime('time', { useTz: false });
     });
-  };
 
   return {
     async logMigration({ name }: { name: string }) {
@@ -36,7 +36,6 @@ export const createStorage = (opts: Options) => {
     async executed() {
       if (!(await hasMigrationTable())) {
         await createMigrationTable();
-        return [];
       }
 
       const logs = await db.getConnection(tableName).select().from(tableName).orderBy('time');

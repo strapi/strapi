@@ -11,6 +11,9 @@ const { ApplicationError } = errors;
 
 export default function createComponentBuilder() {
   return {
+    // The attributes that the save writes for each component it creates or edits
+    savedComponentAttributes: new Map<Internal.UID.Component, Record<string, unknown>>(),
+
     createComponentUID({ category, displayName }: any) {
       return `${strings.nameToSlug(category)}.${strings.nameToSlug(displayName)}`;
     },
@@ -26,6 +29,8 @@ export default function createComponentBuilder() {
       if (!this.components.has(uid)) {
         throw new ApplicationError('component.notFound');
       }
+
+      this.savedComponentAttributes.set(uid, attributes);
 
       return this.components.get(uid).setAttributes(this.convertAttributes(attributes));
     },
@@ -118,6 +123,8 @@ export default function createComponentBuilder() {
       const newAttributes = _.omitBy(infos.attributes, (attr, key) => {
         return _.has(oldAttributes, key) && !isConfigurable(oldAttributes[key]);
       });
+
+      this.savedComponentAttributes.set(uid, newAttributes);
 
       component
         .setUID(newUID)

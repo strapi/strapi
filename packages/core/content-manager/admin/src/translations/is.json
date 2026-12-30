@@ -254,7 +254,7 @@
   "popUpWarning.bodyMessage.contentType.publish.all": "Ertu viss um að þú viljir birta þessar færslur?",
   "popUpWarning.bodyMessage.contentType.unpublish.all": "Ertu viss um að þú viljir afbirta þessar færslur?",
   "popUpWarning.warning.has-draft-relations.title": "Staðfesting",
-  "popUpWarning.warning.has-draft-relations.message": "Þessi færsla er tengd {count, plural, one {# óbirtri færslu} other {# óbirtum færslum}}. {count, plural, one {Þau vensl verða ekki hluti af birtu útgáfunni.} other {Þau vensl verða ekki hluti af birtu útgáfunni.}}",
+  "popUpWarning.warning.has-draft-relations.message": "Þessi færsla er tengd {count, plural, one {# óbirtri færslu} other {# óbirtum færslum}}. {count, plural, one {Þau vensl verða ekki hluti af birtu útgáfunni. Þegar sú færsla hefur verið birt gætir þú þurft að endurbirta þessa færslu til að þau verði með.} other {Þau vensl verða ekki hluti af birtu útgáfunni. Þegar þær færslur hafa verið birtar gætir þú þurft að endurbirta þessa færslu til að þau verði með.}} Til að endurbirta hana þarftu fyrst að gera breytingu á þessari færslu.",
   "popUpWarning.warning.has-draft-m2m-relations.message": "{count, plural, one {# tengd færsla er enn í drögum. Hún birtist á vefnum þegar hún hefur verið birt.} other {# tengdar færslur eru enn í drögum. Þær birtast á vefnum þegar þær hafa verið birtar.}}",
   "popUpWarning.warning.has-draft-m2m-relations.additional": "{count, plural, one {# tengsl af gerðinni margir til margra vísa} other {# tengsl af gerðinni margir til margra vísa}} á færslur í drögum sem verða sýnilegar þegar þær hafa verið birtar.",
   "popUpwarning.warning.has-draft-relations.button-confirm": "Birta án vensla",

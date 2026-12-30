@@ -4,6 +4,7 @@ import { createContext, useNotification } from '@strapi/admin/strapi-admin';
 import { Box, Flex, Popover } from '@strapi/design-system';
 import { useIntl } from 'react-intl';
 
+import { useDocumentRBAC } from '../../features/DocumentRBAC';
 import { type UseDocument } from '../../hooks/useDocument';
 import { useShouldLockNonLocalizedField } from '../../hooks/useI18nFieldLock';
 import { ComponentProvider } from '../../pages/EditView/components/FormInputs/ComponentContext';
@@ -63,9 +64,10 @@ const InputPopover = ({ documentResponse }: { documentResponse: ReturnType<UseDo
   const rootAttributeName = popoverField
     ? parsePathWithIndices(popoverField.path)[0]?.name
     : undefined;
-  const isRootAttributeLocked = useShouldLockNonLocalizedField(
-    rootAttributeName ? schema?.attributes[rootAttributeName] : undefined
-  );
+  const rootAttribute = rootAttributeName ? schema?.attributes[rootAttributeName] : undefined;
+  const isRootAttributeLocked = useShouldLockNonLocalizedField(rootAttribute);
+  const canUpdateFields = useDocumentRBAC('InputPopover', (rbac) => rbac.canUpdateFields);
+  const canUserAction = useDocumentRBAC('InputPopover', (rbac) => rbac.canUserAction);
 
   React.useEffect(() => {
     /**
@@ -162,6 +164,11 @@ const InputPopover = ({ documentResponse }: { documentResponse: ReturnType<UseDo
   }
 
   const iframeRect = iframeRef.current.getBoundingClientRect();
+  // Fields in a dynamic zone have no permission of their own: the zone's applies, as in the edit view
+  const canUserUpdateField =
+    rootAttributeName && rootAttribute?.type === 'dynamiczone'
+      ? canUserAction(rootAttributeName, canUpdateFields, rootAttribute.type)
+      : canUserAction(popoverField.path, canUpdateFields, popoverField.attribute.type);
 
   return (
     <>
@@ -202,7 +209,7 @@ const InputPopover = ({ documentResponse }: { documentResponse: ReturnType<UseDo
                   label={popoverField.path}
                   name={popoverField.path}
                   type={popoverField.attribute.type}
-                  disabled={isRootAttributeLocked}
+                  disabled={isRootAttributeLocked || !canUserUpdateField}
                   visible={true}
                 />
               </ComponentProvider>

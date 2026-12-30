@@ -158,6 +158,10 @@ describe('Vite admin configuration', () => {
     // The monorepo aliases survive the spread
     expect(development['@strapi/admin/strapi-admin']).toEqual(expect.any(String));
 
+    // No key may point at the built admin beside its sources: that is a second copy (#27933)
+    expect(production).toHaveProperty(['@strapi/admin/strapi-admin/ee']);
+    expect(development).not.toHaveProperty(['@strapi/admin/strapi-admin/ee']);
+
     await new Promise<void>((resolve) => {
       mockHttpServer.close(() => resolve());
     });

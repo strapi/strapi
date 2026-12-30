@@ -29,6 +29,7 @@ FolderFormDialog, ImportFromUrlDialog, AssetDetailsDrawerFromUrl
 - The toolbar holds `FilterMenu`, `AssetsSearchInput`, `SearchScopeControls` (only while searching), the plugins' toolbar filters (only when a plugin adds one, see [List columns and filters](../../admin/list-extensions.md#media-library)), `SortMenu` and `ViewToggle`.
 - The view (grid or table) is not list state. `usePersistentState` stores it in `localStorage` under `STRAPI_UPLOAD_LIBRARY_VIEW`.
 - `AssetsView` renders a loader, an error, an empty state, or the list. The list is `AssetsGrid` or `AssetsTable`, followed by the infinite scroll sentinel and the `BulkActionsBar`. With no folder and no asset, a search shows `EmptyState` with "Clear search". Filters without a search show `FilteredEmptyState` with "Clear filters".
+- The cards of `AssetsGrid` render the item badges that plugins describe (`ItemBadges`) after the read-only lock. Badges show in the grid view only, on the Media Library page and in the media picker. An invalid description shows no badge (see [Item badges](../../admin/list-extensions.md#item-badges)).
 - `useListSettings` lets a host turn off the item affordances. Without a provider it returns the page defaults, with the context menus and the bulk actions bar on. The picker turns them off.
 
 ## List state

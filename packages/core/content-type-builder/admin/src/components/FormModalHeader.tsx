@@ -102,14 +102,14 @@ export const FormModalHeader = ({
     {
       label: displayName,
       info: {
-        category: ('category' in type && type?.category) || '',
+        category: (type && 'category' in type && type.category) || '',
         name: type?.info?.displayName,
       },
     },
   ];
 
   if (modalType === 'chooseAttribute') {
-    icon = forTarget === 'component' ? 'component' : 'kind' in type ? type.kind : '';
+    icon = forTarget === 'component' ? 'component' : type && 'kind' in type ? type.kind : '';
   }
 
   if (modalType === 'addComponentToDynamicZone') {

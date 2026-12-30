@@ -368,7 +368,7 @@ describe('UploadProgressDialog', () => {
         })
       );
 
-      expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '25');
+      expect(screen.getByRole('progressbar')).toHaveValue(25);
     });
 
     it('goes back to indeterminate once every byte is in but the row has not completed', () => {

@@ -48,7 +48,7 @@ $RECYCLE.BIN/
 *.dll
 *.exe
 # Deliberate e2e fixture for the upload MIME-denylist test — not a build artifact.
-!tests-next/ui/fixtures/uploads/*.exe
+!tests/ui/fixtures/uploads/*.exe
 *.o
 *.seed
 *.so
