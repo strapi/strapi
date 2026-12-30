@@ -553,7 +553,7 @@ class TransferEngine<
         .join(EOL);
 
       throw new TransferEngineValidationError(
-        `Invalid schema changes detected during integrity checks (using the ${strategy} strategy). Please find a summary of the changes below:\n${formattedDiffs}`,
+        `Invalid schema changes detected during integrity checks (using the ${strategy} strategy). Please find a summary of the changes below:${EOL}${formattedDiffs}`,
         {
           check: 'schema.changes',
           strategy,

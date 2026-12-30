@@ -1248,9 +1248,13 @@ describe('Transfer engine', () => {
               await engine.transfer();
             })()
           ).rejects.toThrow(
-            new TransferEngineValidationError(`Invalid schema changes detected during integrity checks (using the strict strategy). Please find a summary of the changes below:
-- api::homepage.homepage:
-  - Schema value changed at "attributes.createdAt.type": "datetime" (string) => "string" (string)`)
+            new TransferEngineValidationError(
+              [
+                'Invalid schema changes detected during integrity checks (using the strict strategy). Please find a summary of the changes below:',
+                '- api::homepage.homepage:',
+                '  - Schema value changed at "attributes.createdAt.type": "datetime" (string) => "string" (string)',
+              ].join(os.EOL)
+            )
           );
         });
       });
