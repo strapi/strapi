@@ -2,11 +2,14 @@ import cloneDeep from 'lodash/cloneDeep';
 import get from 'lodash/get';
 import * as yup from 'yup';
 
+import type * as z from 'zod/v4';
+
 type YupObjectShape = Parameters<ReturnType<typeof yup.object>['shape']>[0];
 type YupObjectSchema = ReturnType<typeof yup.object>;
+type PluginValidatorShape = Record<string, yup.AnySchema | z.ZodType>;
 type FormSection = unknown;
 type FormExtensionHandler = (props?: unknown) => FormSection[];
-type FormValidator = (args: unknown[]) => YupObjectShape;
+type FormValidator = (args: unknown[]) => PluginValidatorShape;
 type ContentTypeSchemaMutation = (
   data: Record<string, unknown>,
   initialData: Record<string, unknown>
@@ -61,6 +64,34 @@ const reportBrokenHandlerOnce = (handler: FormExtensionHandler, ...message: unkn
 
   reportedBrokenHandlers.add(handler);
   console.error(...message);
+};
+
+const isZodSchema = (schema: unknown): schema is z.ZodType =>
+  typeof schema === 'object' &&
+  schema !== null &&
+  '_zod' in schema &&
+  typeof (schema as z.ZodType).safeParse === 'function';
+
+const toYupShape = (shape: PluginValidatorShape): YupObjectShape => {
+  const result: YupObjectShape = {};
+
+  for (const [key, schema] of Object.entries(shape)) {
+    if (isZodSchema(schema)) {
+      result[key] = yup.mixed().test('zod', function (value) {
+        const parsed = schema.safeParse(value);
+        if (parsed.success) {
+          return true;
+        }
+        const issue = parsed.error.issues[0];
+        const subPath = issue.path.length ? `${this.path}.${issue.path.join('.')}` : this.path;
+        return this.createError({ path: subPath, message: issue.message });
+      });
+    } else {
+      result[key] = schema;
+    }
+  }
+
+  return result;
 };
 
 // The modal reads `name` on every item, to show its value and errors
@@ -256,14 +287,16 @@ export const formsAPI: FormAPI = {
     }
 
     // Otherwise extend the shape with the provided validator
-    return attributeShape.shape({ options: yup.object().shape(validator(validatorArgs)) });
+    return attributeShape.shape({
+      options: yup.object().shape(toYupShape(validator(validatorArgs))),
+    });
   },
 
   makeValidator(target, initShape, ...args) {
     const validators = get(this.types, [...target, 'validators'], []) as FormValidator[];
 
     const pluginOptionsShape = validators.reduce<YupObjectShape>((acc, current) => {
-      const pluginOptionShape = current(args);
+      const pluginOptionShape = toYupShape(current(args));
 
       return { ...acc, ...pluginOptionShape };
     }, {});

@@ -1,5 +1,6 @@
 import { act, fireEvent } from '@testing-library/react';
 import { render, renderHook, screen, waitFor } from '@tests/utils';
+import * as z from 'zod/v4';
 
 import { clearUnsavedChangesChecks, hasUnsavedChanges } from '../../utils/unsavedChangesRegistry';
 import { Blocker, Form, useField } from '../Form';
@@ -202,5 +203,72 @@ describe('Blocker unsaved-changes registration', () => {
 
     await waitFor(() => expect(neverSettles).toHaveBeenCalled());
     expect(hasUnsavedChanges()).toBe(true);
+  });
+});
+
+describe('Form validationSchema with Zod', () => {
+  it('validates values with a Zod schema and surfaces nested field errors', async () => {
+    const onSubmit = jest.fn();
+    const schema = z.object({
+      name: z.string().min(3, 'Name is too short'),
+      nested: z.object({
+        email: z.string().min(1, 'Email is required'),
+      }),
+    });
+
+    const Fields = () => {
+      const name = useField('name');
+      const email = useField('nested.email');
+      return (
+        <>
+          <input
+            aria-label="name"
+            name="name"
+            value={String(name.value ?? '')}
+            onChange={(e) => name.onChange('name', e.target.value)}
+          />
+          {name.error && <span role="alert">{name.error}</span>}
+          <input
+            aria-label="email"
+            name="nested.email"
+            value={String(email.value ?? '')}
+            onChange={(e) => email.onChange('nested.email', e.target.value)}
+          />
+          {email.error && <span role="alert">{email.error}</span>}
+        </>
+      );
+    };
+
+    const { user } = render(
+      <Form
+        method="POST"
+        initialValues={{ name: 'a', nested: { email: '' } }}
+        validationSchema={schema}
+        onSubmit={onSubmit}
+      >
+        <Fields />
+      </Form>
+    );
+
+    // eslint-disable-next-line testing-library/no-node-access
+    fireEvent.submit(screen.getByLabelText('name').closest('form')!);
+
+    expect(await screen.findByText('Name is too short')).toBeInTheDocument();
+    expect(screen.getByText('Email is required')).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await user.clear(screen.getByLabelText('name'));
+    await user.type(screen.getByLabelText('name'), 'Valid');
+    await user.type(screen.getByLabelText('email'), 'a@b.com');
+
+    // eslint-disable-next-line testing-library/no-node-access
+    fireEvent.submit(screen.getByLabelText('name').closest('form')!);
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(
+        { name: 'Valid', nested: { email: 'a@b.com' } },
+        expect.any(Object)
+      );
+    });
   });
 });
