@@ -93,7 +93,7 @@
   "plugin.schema.i18n.localized.label-content-type": "التدويل",
   "plugin.schema.i18n.localized.label-field": "تفعيل تعدد اللغات لهذا الحقل",
   "list-view.table.header.label": "متاح في",
-  "CheckboxConfirmation.Modal.title": "تعطيل التعريب",
+  "CheckboxConfirmation.Modal.title": "تعطيل تعدد اللغات",
   "Settings.locales.modal.locales.label": "اللغات",
   "actions.publish.dialog.title": "تأكيد"
 }
