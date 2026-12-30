@@ -403,7 +403,16 @@ const documentApi = contentManagerApi.injectEndpoints({
           params,
         },
       }),
-      invalidatesTags: (_result, _error, { collectionType, model, documentId }) => {
+      invalidatesTags: (_result, error, { collectionType, model, documentId }) => {
+        /**
+         * A rejected publish leaves the document as it was on the server, so there is
+         * nothing to refetch. Invalidating here re-initialises the edit view from the
+         * saved document and drops every unsaved change the editor made.
+         */
+        if (error) {
+          return [];
+        }
+
         return [
           {
             type: 'Document',
@@ -461,7 +470,17 @@ const documentApi = contentManagerApi.injectEndpoints({
           params,
         },
       }),
-      invalidatesTags: (_result, _error, { collectionType, model, documentId }) => {
+      invalidatesTags: (_result, error, { collectionType, model, documentId }) => {
+        /**
+         * A rejected save leaves the stored document untouched, and the refetch this
+         * invalidation would trigger re-initialises the form from it, so the editor
+         * loses every unsaved change. Keep the cache as it is and let the error
+         * notification carry the failure.
+         */
+        if (error) {
+          return [];
+        }
+
         return [
           {
             type: 'Document',
