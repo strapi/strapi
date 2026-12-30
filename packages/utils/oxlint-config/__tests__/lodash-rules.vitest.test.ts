@@ -23,8 +23,8 @@ afterAll(() => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-// Returns the lines reported by `strapi/no-restricted-lodash-calls`.
-const lintLines = (source: string) => {
+// Returns the lines reported by the given `strapi/*` rule.
+const lintLines = (source: string, rule = 'no-restricted-lodash-calls') => {
   const probe = path.join(root, 'probe.js');
   fs.writeFileSync(probe, source);
 
@@ -42,7 +42,7 @@ const lintLines = (source: string) => {
 
   const { diagnostics } = JSON.parse(stdout) as { diagnostics: Diagnostic[] };
   return diagnostics
-    .filter((diagnostic) => diagnostic.code === 'strapi(no-restricted-lodash-calls)')
+    .filter((diagnostic) => diagnostic.code === `strapi(${rule})`)
     .map((diagnostic) => diagnostic.labels[0].span.line)
     .sort((a, b) => a - b);
 };
@@ -88,5 +88,57 @@ describe('strapi/no-restricted-lodash-calls', () => {
     ].join('\n');
 
     expect(lintLines(source)).toEqual([]);
+  });
+
+  test('reports aliased and string-keyed destructuring of lodash', () => {
+    const source = [
+      "import _ from 'lodash';",
+      "const { 'map': m1 } = require('lodash');",
+      "const { ['map']: m2 } = require('lodash');",
+      'const { map: m3 } = _;',
+      'const { map } = _;',
+      'const { reduce } = _;',
+    ].join('\n');
+
+    expect(lintLines(source)).toEqual([2, 3, 4, 5]);
+  });
+
+  test('ignores bindings that shadow lodash', () => {
+    const source = [
+      "import _ from 'lodash';",
+      'function f(_) { return _.map(String); }',
+      'const g = () => { const _ = []; return _.map(String); };',
+      'try {} catch (_) { _.map(String); }',
+      '{ let _ = []; _.map(String); const { map } = _; }',
+      '_.map([1], String);',
+    ].join('\n');
+
+    expect(lintLines(source)).toEqual([6]);
+  });
+
+  test('resolves a lodash binding declared after its use', () => {
+    const source = [
+      'function f() { return l.map([1], String); }',
+      "var l = require('lodash');",
+      'function g() { return l.map([1], String); var l = []; }',
+    ].join('\n');
+
+    expect(lintLines(source)).toEqual([1]);
+  });
+});
+
+describe('strapi/no-lodash-fp-calls', () => {
+  test('reports lodash/fp requires and dynamic imports', () => {
+    const source = [
+      "require('lodash/fp');",
+      "require('lodash/fp.js');",
+      "require('lodash/fp/map');",
+      "import('lodash/fp');",
+      "require('lodash');",
+      "require('lodash/map');",
+      "import('lodash/fpx');",
+    ].join('\n');
+
+    expect(lintLines(source, 'no-lodash-fp-calls')).toEqual([1, 2, 3, 4]);
   });
 });
