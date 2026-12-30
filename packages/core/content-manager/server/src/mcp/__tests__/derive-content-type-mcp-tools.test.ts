@@ -2397,6 +2397,50 @@ describe('relation populate: read handlers call populateDeep and withPopulateOve
   });
 });
 
+describe('relation populate: write handlers populate the document they return', () => {
+  const populate = { categories: true };
+  const context = { userAbility: makeUserAbility(), user: mockUser };
+  const options = { draftAndPublish: true };
+  const tools = deriveDisplayedContentTypeMcpToolDefinitions(mockStrapi, [
+    baseModel({ options }),
+    baseModel({ kind: 'singleType', uid: 'api::global.global', apiID: 'global', options }),
+  ]);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockPopulateBuilder().build.mockResolvedValue(populate);
+    mockDocumentManager.findOne.mockResolvedValue({ documentId: 'doc-1' });
+    mockDocumentManager.findMany.mockResolvedValue([{ documentId: 'doc-1' }]);
+    mockDocumentManager.exists.mockResolvedValue(true);
+    mockDocumentManager.publish.mockResolvedValue([{ documentId: 'doc-1' }]);
+  });
+
+  afterEach(() => {
+    mockPopulateBuilder().build.mockResolvedValue({});
+  });
+
+  it.each([
+    ['create_article', 'create', { data: {} }],
+    ['update_article', 'update', { documentId: 'doc-1', data: {} }],
+    ['publish_article', 'publish', { documentId: 'doc-1' }],
+    ['unpublish_article', 'unpublish', { documentId: 'doc-1' }],
+    ['discard_article_draft', 'discardDraft', { documentId: 'doc-1' }],
+    ['write_global', 'create', { data: {} }],
+    ['publish_global', 'publish', {}],
+    ['unpublish_global', 'unpublish', {}],
+    ['discard_global_draft', 'discardDraft', {}],
+  ])('%s passes a populate without relation counts to %s', async (toolName, method, args) => {
+    const handler = tools
+      .find((tool) => tool.name === toolName)!
+      .createHandler(makeMinimalGlobalStrapi(), context);
+    await handler({ args, extra: mockExtra });
+
+    expect(mockDocumentManager[method].mock.lastCall!.at(-1)).toMatchObject({ populate });
+    expect(mockPopulateBuilder().populateDeep).toHaveBeenCalledWith(Infinity);
+    expect(mockPopulateBuilder().countRelations).not.toHaveBeenCalled();
+  });
+});
+
 describe('relation identity: shapeRelationsForMcp called on every op', () => {
   const { shapeRelationsForMcp: mockShapeRelations } = jest.requireMock(
     '../sanitizers/shape-relations'

@@ -19,6 +19,7 @@ import {
 /**
  * End-to-end coverage for the MCP relation-shaping output boundary:
  *  - populated relations are reduced to identity-only shape (no leaked target fields);
+ *  - create and update replies carry the relations the write stored, like `get_*`;
  *  - to-many relations (including `morphToMany`) return ARRAYS, and the outputSchema
  *    advertised in tools/list declares the same cardinality (the MCP TS SDK does not
  *    validate structuredContent server-side; strict clients validate against tools/list,
@@ -33,6 +34,8 @@ const SOURCE_UID: UID.ContentType = 'api::mcp-shape-source.mcp-shape-source';
 const LOCALIZED_UID: UID.ContentType = 'api::mcp-shape-localized.mcp-shape-localized';
 
 const CM_READ_ACTION = 'plugin::content-manager.explorer.read';
+const CM_CREATE_ACTION = 'plugin::content-manager.explorer.create';
+const CM_UPDATE_ACTION = 'plugin::content-manager.explorer.update';
 
 const EXTRA_LOCALES = [
   { code: 'fr', name: 'French (fr)' },
@@ -264,6 +267,38 @@ describe('MCP content-manager relation shaping (api)', () => {
     const serialized = JSON.stringify(response.result?.structuredContent);
     expect(serialized).not.toContain('SECRET-');
     expect(serialized).not.toContain('Target 1');
+  });
+
+  test('create and update replies list the to-many relations they stored', async () => {
+    const targets = [];
+    for (const name of ['Target 1', 'Target 2']) {
+      targets.push(await documents<Document>(ctx.server, TARGET_UID, 'create', { data: { name } }));
+    }
+    const [target1, target2] = targets;
+
+    const token = await createAdminToken([
+      readPermission(SOURCE_UID, null),
+      readPermission(TARGET_UID, ['name']),
+      { ...readPermission(SOURCE_UID, null), action: CM_CREATE_ACTION },
+      { ...readPermission(SOURCE_UID, null), action: CM_UPDATE_ACTION },
+    ]);
+    await mcp.initializeSession(token.accessKey);
+
+    const created = await mcp.callTool(token.accessKey, 'create_mcp-shape-source', {
+      data: { name: 'Source', manyTargets: { connect: [target1.documentId] } },
+    });
+    expectSuccessfulToolCall(created);
+    const createdData = created.result?.structuredContent?.data as Record<string, unknown>;
+    expect(createdData.manyTargets).toEqual([{ documentId: target1.documentId }]);
+
+    const updated = await mcp.callTool(token.accessKey, 'update_mcp-shape-source', {
+      documentId: createdData.documentId,
+      data: { manyTargets: { connect: [target2.documentId] } },
+    });
+    expectSuccessfulToolCall(updated);
+    expect(updated.result?.structuredContent?.data).toMatchObject({
+      manyTargets: [{ documentId: target1.documentId }, { documentId: target2.documentId }],
+    });
   });
 
   test('registered output schema agrees with the runtime relation shapes', async () => {

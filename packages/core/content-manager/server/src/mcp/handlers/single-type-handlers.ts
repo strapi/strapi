@@ -9,7 +9,7 @@ import { MCP_NOT_FOUND_DOCUMENT } from './constants';
 import { assertNoComponentIdsOnCreate } from '../component-ids';
 import { isContentTypeLocalized } from '../permissions';
 import { shapeRelationsForMcp } from '../sanitizers/shape-relations';
-import { ok, sanitizeFormatShape } from '../utils';
+import { buildReplyPopulate, ok, sanitizeFormatShape } from '../utils';
 
 type McpDocumentQuery = {
   populate?: unknown;
@@ -117,6 +117,7 @@ export const singleCreateOrUpdate = async (
       // into write params.
       doc = await documentManager.create(typedUid, {
         data: sanitizedData,
+        populate,
         locale: resolvedLocale,
       });
     } else {
@@ -339,6 +340,7 @@ export const createSinglePublishHandler =
       }
 
       const publishResult = await documentManager.publish(document.documentId, typedUid, {
+        populate: await buildReplyPopulate(typedUid),
         locale: resolvedLocale,
       });
 
@@ -411,8 +413,11 @@ export const createSingleUnpublishHandler =
       }
 
       return asyncPipe.pipe(
-        (doc: any) =>
-          documentManager.unpublish(doc.documentId, typedUid, { locale: resolvedLocale }),
+        async (doc: any) =>
+          documentManager.unpublish(doc.documentId, typedUid, {
+            populate: await buildReplyPopulate(typedUid),
+            locale: resolvedLocale,
+          }),
         (doc: unknown) => sanitizeFormatShape(permissionChecker, typedUid, doc)
       )(document);
     });
@@ -464,8 +469,11 @@ export const createSingleDiscardDraftHandler =
     }
 
     const discardedDocument = await asyncPipe.pipe(
-      (doc: any) =>
-        documentManager.discardDraft(doc.documentId, typedUid, { locale: resolvedLocale }),
+      async (doc: any) =>
+        documentManager.discardDraft(doc.documentId, typedUid, {
+          populate: await buildReplyPopulate(typedUid),
+          locale: resolvedLocale,
+        }),
       (doc: unknown) => sanitizeFormatShape(permissionChecker, typedUid, doc)
     )(document);
 
