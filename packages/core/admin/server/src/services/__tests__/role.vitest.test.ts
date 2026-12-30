@@ -2,7 +2,10 @@ import { describe, test, expect, expectTypeOf, vi, beforeEach, afterEach } from 
 import _ from 'lodash';
 import { queryParams, errors } from '@strapi/utils';
 import constants from '../constants';
-import { create as createPermission, toPermission } from '../../domain/permission';
+import permissionDomain, {
+  create as createPermission,
+  toPermission,
+} from '../../domain/permission';
 import roleContentType from '../../content-types/Role';
 import roleService from '../role';
 import { getPermissionsWithNestedFields } from '../content-type';
@@ -1274,6 +1277,268 @@ describe('Role', () => {
       expect(createMany).not.toHaveBeenCalled();
       expect(sendDidUpdateRolePermissions).not.toHaveBeenCalled();
       expect(syncPermissionsForRole).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('assignPermissions diff', () => {
+    type StoredPermission = Record<string, any>;
+
+    // The comparison `assignPermissions` used before it keyed each permission once: a pairwise
+    // `differenceWith` over `_.isEqual` on the normalized comparable fields. Kept here as the
+    // oracle the linear diff has to match.
+    const normalizeSets = (value: unknown): unknown => {
+      if (Array.isArray(value)) {
+        return value.every((item) => typeof item === 'string') ? [...new Set(value)].sort() : value;
+      }
+      if (_.isPlainObject(value)) {
+        return _.mapValues(value as Record<string, unknown>, normalizeSets);
+      }
+      return value;
+    };
+    const referenceEqual = (p1: StoredPermission, p2: StoredPermission) =>
+      p1.action === p2.action &&
+      _.isEqual(
+        JSON.parse(
+          JSON.stringify(
+            normalizeSets(
+              _.pick(p1, ['conditions', 'properties', 'subject', 'action', 'actionParameters'])
+            )
+          )
+        ),
+        JSON.parse(
+          JSON.stringify(
+            normalizeSets(
+              _.pick(p2, ['conditions', 'properties', 'subject', 'action', 'actionParameters'])
+            )
+          )
+        )
+      );
+    const referenceDiff = (left: StoredPermission[], right: StoredPermission[]) =>
+      _.differenceWith(left, right, referenceEqual);
+
+    const ACTIONS = [
+      { actionId: 'action-0', section: 'contentTypes', subjects: ['api::article.article'] },
+      { actionId: 'action-1', section: 'plugins' },
+      { actionId: 'action-internal', section: 'internal' },
+    ];
+
+    const run = async (wanted: any[], stored: StoredPermission[]) => {
+      const createMany = vi.fn((permissions: any[]) => Promise.resolve(permissions));
+      const deleteByIds = vi.fn();
+
+      global.strapi = {
+        admin: {
+          services: {
+            metrics: { sendDidUpdateRolePermissions: vi.fn() },
+            role: { getSuperAdmin: vi.fn(() => Promise.resolve({ id: 0 })) },
+            'api-token-admin': { syncPermissionsForRole: vi.fn() },
+            permission: {
+              findMany: vi.fn(() => Promise.resolve(stored)),
+              createMany,
+              deleteByIds,
+              actionProvider: { values: vi.fn(() => ACTIONS) },
+              conditionProvider: { has: vi.fn(() => true), values: vi.fn(() => []) },
+            },
+          },
+        },
+        eventHub: { emit: vi.fn() },
+      } as any;
+
+      await assignPermissions(1, wanted);
+
+      return {
+        added: (createMany.mock.calls[0]?.[0] ?? []) as StoredPermission[],
+        deletedIds: (deleteByIds.mock.calls[0]?.[0] ?? []) as number[],
+      };
+    };
+
+    const stored = (id: number, permission: StoredPermission) => ({
+      actionParameters: {},
+      conditions: [],
+      properties: {},
+      subject: null,
+      role: { id: 1 },
+      ...permission,
+      id,
+    });
+
+    test('Ignores key order, in nested properties too', async () => {
+      const { added, deletedIds } = await run(
+        [
+          {
+            action: 'action-0',
+            subject: 'api::article.article',
+            properties: { locales: ['en'], fields: { b: ['x'], a: ['y'] } },
+          },
+        ],
+        [
+          stored(1, {
+            subject: 'api::article.article',
+            action: 'action-0',
+            properties: { fields: { a: ['y'], b: ['x'] }, locales: ['en'] },
+          }),
+        ]
+      );
+
+      expect(added).toEqual([]);
+      expect(deletedIds).toEqual([]);
+    });
+
+    test('Ignores the order and duplicates of set-like arrays', async () => {
+      const { added, deletedIds } = await run(
+        [
+          {
+            action: 'action-0',
+            subject: 'api::article.article',
+            properties: { fields: ['b', 'a', 'b'] },
+            conditions: ['two', 'one'],
+          },
+        ],
+        [
+          stored(1, {
+            action: 'action-0',
+            subject: 'api::article.article',
+            properties: { fields: ['a', 'b'] },
+            conditions: ['one', 'two', 'one'],
+          }),
+        ]
+      );
+
+      expect(added).toEqual([]);
+      expect(deletedIds).toEqual([]);
+    });
+
+    test('Keeps null, an empty array and a missing key apart', async () => {
+      const wantedPermissions = [
+        { action: 'action-0', subject: 'api::article.article', properties: { fields: null } },
+        { action: 'action-0', subject: 'api::article.article', properties: { fields: [] } },
+        { action: 'action-0', subject: 'api::article.article', properties: {} },
+      ];
+      const storedPermissions = wantedPermissions.map((permission, index) =>
+        stored(index + 1, permission)
+      );
+
+      // Each variant matches only itself
+      const same = await run(wantedPermissions, storedPermissions);
+      expect(same.added).toEqual([]);
+      expect(same.deletedIds).toEqual([]);
+
+      // Dropping one from the wanted list deletes exactly the stored variant that is now absent
+      for (let missing = 0; missing < 3; missing += 1) {
+        const wanted = wantedPermissions.filter((_permission, index) => index !== missing);
+        const { added, deletedIds } = await run(wanted, storedPermissions);
+
+        expect(added).toEqual([]);
+        expect(deletedIds).toEqual([missing + 1]);
+      }
+    });
+
+    test('Keeps the order of arrays that do not only hold strings', async () => {
+      const { added, deletedIds } = await run(
+        [
+          {
+            action: 'action-0',
+            subject: 'api::article.article',
+            properties: { fields: [{ a: 1 }, { b: 2 }] },
+          },
+        ],
+        [
+          stored(1, {
+            action: 'action-0',
+            subject: 'api::article.article',
+            properties: { fields: [{ b: 2 }, { a: 1 }] },
+          }),
+        ]
+      );
+
+      expect(added).toHaveLength(1);
+      expect(deletedIds).toEqual([1]);
+    });
+
+    test('Treats duplicated permissions like the pairwise comparison', async () => {
+      const wanted = [
+        { action: 'action-0', subject: 'api::article.article' },
+        { action: 'action-0', subject: 'api::article.article' },
+        { action: 'action-1' },
+      ];
+      const storedPermissions = [
+        stored(1, { action: 'action-1' }),
+        stored(2, { action: 'action-1' }),
+        stored(3, { action: 'action-1', conditions: ['cond'] }),
+      ];
+
+      const { added, deletedIds } = await run(wanted, storedPermissions);
+
+      // Both duplicates are added (as before), both stored copies of the match are kept
+      expect(added.map((permission) => permission.action)).toEqual(['action-0', 'action-0']);
+      expect(deletedIds).toEqual([3]);
+    });
+
+    test('Never adds or deletes a permission with an internal action', async () => {
+      const { added, deletedIds } = await run(
+        [{ action: 'action-internal' }, { action: 'action-1' }],
+        [stored(1, { action: 'action-internal', conditions: ['stale'] })]
+      );
+
+      expect(added.map((permission) => permission.action)).toEqual(['action-1']);
+      expect(deletedIds).toEqual([]);
+    });
+
+    test('Gives the same permissions to add and delete as the pairwise comparison', async () => {
+      const wanted = [
+        { action: 'action-0', subject: 'api::article.article', properties: { fields: ['a', 'b'] } },
+        { action: 'action-0', subject: 'api::article.article', properties: { fields: ['c'] } },
+        { action: 'action-0', subject: 'api::article.article', conditions: ['x', 'y'] },
+        { action: 'action-0', subject: 'api::article.article', properties: { locales: null } },
+        { action: 'action-0', subject: 'api::article.article', properties: { locales: [] } },
+        { action: 'action-1' },
+        { action: 'action-1', actionParameters: { a: 1, b: 2 } },
+        { action: 'action-1', conditions: ['x'] },
+        { action: 'action-internal' },
+      ];
+      const storedPermissions = [
+        stored(1, {
+          action: 'action-0',
+          subject: 'api::article.article',
+          properties: { fields: ['b', 'a'] },
+        }),
+        stored(2, {
+          action: 'action-0',
+          subject: 'api::article.article',
+          properties: { fields: ['d'] },
+        }),
+        stored(3, {
+          action: 'action-0',
+          subject: 'api::article.article',
+          conditions: ['y', 'x', 'x'],
+        }),
+        stored(4, {
+          action: 'action-0',
+          subject: 'api::article.article',
+          properties: { locales: [] },
+        }),
+        stored(5, { action: 'action-1', actionParameters: { b: 2, a: 1 } }),
+        stored(6, { action: 'action-1', conditions: ['x', 'y'] }),
+        stored(7, { action: 'action-internal', conditions: ['stale'] }),
+      ];
+
+      const withRole = wanted.map((permission) =>
+        permissionDomain.create({ ...permission, role: 1 } as any)
+      );
+      const internal = new Set(['action-internal']);
+      const expectedAdded = referenceDiff(withRole, storedPermissions).filter(
+        (permission) => !internal.has(permission.action)
+      );
+      const expectedDeleted = referenceDiff(storedPermissions, withRole).filter(
+        (permission) => !internal.has(permission.action)
+      );
+
+      const { added, deletedIds } = await run(wanted, storedPermissions);
+
+      expect(expectedAdded.length).toBeGreaterThan(0);
+      expect(expectedDeleted.length).toBeGreaterThan(0);
+      expect(added).toEqual(expectedAdded);
+      expect(deletedIds).toEqual(expectedDeleted.map((permission) => permission.id));
     });
   });
 

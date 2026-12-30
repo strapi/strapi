@@ -2,7 +2,6 @@ import _, {
   cloneDeep,
   omit,
   pick,
-  differenceWith,
   differenceBy,
   isEmpty,
   isEqual,
@@ -81,6 +80,44 @@ const arePermissionsEqual = (p1: Permission, p2: Permission): boolean => {
     jsonClean(normalizeSets(pickComparableFields(p1)) as object),
     jsonClean(normalizeSets(pickComparableFields(p2)) as object)
   );
+};
+
+/**
+ * Recursively sorts object keys so that `JSON.stringify` gives the same string for two values
+ * that `isEqual` considers equal (it ignores key order, but not array order).
+ */
+const sortKeysDeep = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return value.map(sortKeysDeep);
+  }
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, sortKeysDeep((value as Record<string, unknown>)[key])])
+    );
+  }
+  return value;
+};
+
+/**
+ * A canonical key per permission, computed once: two permissions get the same key exactly when
+ * `arePermissionsEqual` holds for them.
+ */
+const getPermissionKey = (permission: Permission): string =>
+  JSON.stringify(
+    sortKeysDeep(jsonClean(normalizeSets(pickComparableFields(permission)) as object))
+  );
+
+/**
+ * Same result as `differenceWith(left, right, arePermissionsEqual)`, in linear time. The
+ * quadratic version normalizes both permissions again on every comparison, which makes syncing
+ * the super admin role (one permission per action and content type) very slow in large apps.
+ */
+const differencePermissions = <T extends Permission>(left: T[], right: Permission[]): T[] => {
+  const rightKeys = new Set(right.map(getPermissionKey));
+
+  return left.filter((permission) => !rightKeys.has(getPermissionKey(permission)));
 };
 
 /**
@@ -435,16 +472,13 @@ const assignPermissions = async (
     populate: ['role'],
   });
 
-  const permissionsToAdd = differenceWith(
-    permissionsWithRole,
-    existingPermissions,
-    arePermissionsEqual
-  ).filter((permission: Permission) => !internalActions.has(permission.action));
+  const permissionsToAdd = differencePermissions(permissionsWithRole, existingPermissions).filter(
+    (permission: Permission) => !internalActions.has(permission.action)
+  );
 
-  const permissionsToDelete = differenceWith(
+  const permissionsToDelete = differencePermissions(
     existingPermissions,
-    permissionsWithRole,
-    arePermissionsEqual
+    permissionsWithRole
   ).filter((permission: Permission) => !internalActions.has(permission.action));
 
   const permissionsToReturn = differenceBy(permissionsToDelete, existingPermissions, 'id');
