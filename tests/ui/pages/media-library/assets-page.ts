@@ -377,6 +377,28 @@ export class AssetsPage {
     await this.dropZone.dispatchEvent('drop', { dataTransfer: this.dragged });
   }
 
+  /** Scrolls the list with the mouse wheel. */
+  async scrollList(deltaY: number) {
+    await this.dropZone.hover();
+    await this.page.mouse.wheel(0, deltaY);
+  }
+
+  /**
+   * The height of the sticky header, and of the page that scrolls under it, once the header's
+   * transitions are over. Neither has a role or a name: the header is found from the heading.
+   */
+  async scrollLayout() {
+    return this.heading.evaluate(async (heading) => {
+      const transitions = document.getAnimations().filter((a) => a instanceof CSSTransition);
+      // `finished` rejects when a transition is cancelled, which ends it too.
+      await Promise.all(transitions.map((a) => a.finished.catch(() => undefined)));
+
+      const header = heading.closest('main')!.querySelector<HTMLElement>(':scope > * > :has(h1)')!;
+      const scroller = heading.closest('[data-strapi-main-content]')!;
+      return { headerHeight: header.offsetHeight, pageHeight: scroller.scrollHeight };
+    });
+  }
+
   /* --- Toolbar: sort, filters --------------------------------------------------------------- */
 
   /** Picks a sort option. The menu stays open on select, so Escape closes it. */
