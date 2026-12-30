@@ -110,7 +110,7 @@ There are two ways to add a subscriber:
 - `strapi.db.lifecycles.subscribe(subscriber)`. A function subscriber receives all events. An object subscriber has action keys (`beforeCreate`, `afterUpdate` and so on) and an optional `models` list of UIDs.
 - A `lifecycles` file next to a content-type schema, for example `src/api/article/content-types/article/lifecycles.js`. The built-in models subscriber calls it.
 
-A second built-in subscriber sets `createdAt` and `updatedAt`. Each subscriber gets its own `event.state` object, which carries data from the `before*` call to the `after*` call of the same query. `strapi.db.lifecycles.disable()` and `enable()` turn all subscribers off and on. The data-transfer package uses them.
+A second built-in subscriber sets `createdAt` and `updatedAt`. Each subscriber gets its own `event.state` object, which carries data from the `before*` call to the `after*` call of the same query. `strapi.db.lifecycles.disable()` and `enable()` turn all subscribers off and on for the whole process. `strapi.db.lifecycles.runDisabled(cb)` turns them off only for the queries made in the async context of `cb` (an `AsyncLocalStorage`), so queries made elsewhere at the same time still run them. The data-transfer local destination uses `runDisabled` around its transaction.
 
 ## Document Service middlewares
 

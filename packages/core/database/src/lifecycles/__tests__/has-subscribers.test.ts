@@ -64,3 +64,39 @@ describe('lifecycles provider hasSubscribers', () => {
     expect(lifecycles.hasSubscribers('beforeDelete', 'api::article.article')).toBe(true);
   });
 });
+
+describe('lifecycles provider runDisabled', () => {
+  it('skips the lifecycles only for the calls made inside the callback', async () => {
+    const lifecycles = createLifecyclesProvider(createDb());
+    const beforeCreate = jest.fn();
+    lifecycles.subscribe({ beforeCreate });
+
+    let releaseInside: () => void = () => undefined;
+    const inside = lifecycles.runDisabled(async () => {
+      await new Promise<void>((resolve) => {
+        releaseInside = resolve;
+      });
+      expect(lifecycles.hasSubscribers('beforeCreate', 'api::article.article')).toBe(false);
+      await lifecycles.run('beforeCreate', 'api::article.article', { params: {} });
+    });
+
+    // A concurrent call outside the callback, made while the callback is still pending
+    expect(lifecycles.hasSubscribers('beforeCreate', 'api::article.article')).toBe(true);
+    await lifecycles.run('beforeCreate', 'api::article.article', { params: {} });
+    expect(beforeCreate).toHaveBeenCalledTimes(1);
+
+    releaseInside();
+    await inside;
+    expect(beforeCreate).toHaveBeenCalledTimes(1);
+
+    await lifecycles.run('beforeCreate', 'api::article.article', { params: {} });
+    expect(beforeCreate).toHaveBeenCalledTimes(2);
+  });
+
+  it('returns the callback result', async () => {
+    const lifecycles = createLifecyclesProvider(createDb());
+
+    expect(lifecycles.runDisabled(() => 'sync')).toBe('sync');
+    await expect(lifecycles.runDisabled(async () => 'async')).resolves.toBe('async');
+  });
+});

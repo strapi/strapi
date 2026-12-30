@@ -2,8 +2,7 @@ import { transactionCommit } from '../../../../utils/transaction';
 import { createLocalStrapiDestinationProvider } from '../index';
 
 describe('local destination close', () => {
-  test('re-enables lifecycles and destroys the instance when end rejects', async () => {
-    const enable = jest.fn();
+  test('destroys the instance when end rejects', async () => {
     const destroy = jest.fn(async () => undefined);
     const provider = createLocalStrapiDestinationProvider({
       getStrapi: async () => ({}) as any,
@@ -12,7 +11,6 @@ describe('local destination close', () => {
     });
 
     provider.strapi = {
-      db: { lifecycles: { enable } },
       destroy,
     } as any;
     let rejectCommit: (error: Error) => void = () => undefined;
@@ -27,7 +25,6 @@ describe('local destination close', () => {
     const closing = provider.close();
     rejectCommit(new Error('commit failed'));
     await expect(closing).rejects.toThrow('commit failed');
-    expect(enable).toHaveBeenCalledTimes(1);
     expect(destroy).toHaveBeenCalledTimes(1);
   });
 });

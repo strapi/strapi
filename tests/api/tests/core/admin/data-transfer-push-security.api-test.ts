@@ -87,15 +87,41 @@ describe('Data transfer push security (api)', () => {
   const run = <T = unknown>(action: string, args?: Record<string, unknown>) =>
     runInServer<T>(ctx.server, 'data-transfer-push-security', action, args);
 
-  const createPushToken = async (name: string, description: string) => {
+  const createPushToken = async (
+    name: string,
+    description: string,
+    permissions: Array<'push' | 'pull'> = ['push']
+  ) => {
     const res = await rq.post('/admin/transfer/tokens', {
-      body: { name, description, permissions: ['push'], lifespan: null },
+      body: { name, description, permissions, lifespan: null },
     });
     expect(res.status).toBe(201);
     return res.body.data as { id: Data.ID; accessKey: string };
   };
 
   const pushUrl = () => `${ctx.server.url.replace(/^http/, 'ws')}/admin/transfer/runner/push`;
+  const pullUrl = () => `${ctx.server.url.replace(/^http/, 'ws')}/admin/transfer/runner/pull`;
+
+  const openSocket = async (url: string, accessKey: string) => {
+    const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${accessKey}` } });
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(
+        () => reject(new Error('Timed out opening transfer socket')),
+        RESPONSE_TIMEOUT_MS
+      );
+      ws.once('open', () => {
+        clearTimeout(timeout);
+        resolve();
+      });
+      ws.once('error', reject);
+    });
+    return ws;
+  };
+
+  const createFolderOutsideTransfer = (suffix: string) =>
+    run<{ calls: number; createdAt: string | null }>('folderCreateOutsideTransfer', {
+      data: { name: `outside-${suffix}`, path: `/outside-${suffix}` },
+    });
 
   beforeAll(async () => {
     ctx = await setupApp({
@@ -430,6 +456,58 @@ describe('Data transfer push security (api)', () => {
       await expect(
         queryDb(ctx.server, 'admin::user', 'findOne', { where: { id: creator.id } })
       ).resolves.toMatchObject({ id: creator.id });
+    } finally {
+      await closeSocket(ws);
+    }
+  });
+
+  test('keeps lifecycles on for writes outside an open pull', async () => {
+    const suffix = randomUUID();
+    const token = await createPushToken(`pull-lifecycles-${suffix}`, 'Pull lifecycles', ['pull']);
+    const ws = await openSocket(pullUrl(), token.accessKey);
+
+    try {
+      const init = await dispatch(ws, {
+        type: 'command',
+        command: 'init',
+        params: { transfer: 'pull' },
+      });
+      const transferID = (init.data as { transferID: string }).transferID;
+      await dispatch(ws, { type: 'transfer', transferID, kind: 'action', action: 'bootstrap' });
+
+      const outside = await createFolderOutsideTransfer(suffix);
+      expect(outside.calls).toBeGreaterThan(0);
+      expect(outside.createdAt).not.toBeNull();
+    } finally {
+      await closeSocket(ws);
+    }
+  });
+
+  test('keeps lifecycles on for writes outside an open push', async () => {
+    const suffix = randomUUID();
+    const token = await createPushToken(`push-lifecycles-${suffix}`, 'Push lifecycles');
+    const ws = await openSocket(pushUrl(), token.accessKey);
+
+    try {
+      await dispatch(ws, {
+        type: 'command',
+        command: 'init',
+        params: {
+          transfer: 'push',
+          options: {
+            strategy: 'restore',
+            restore: {
+              assets: false,
+              configuration: { coreStore: false, webhook: false },
+              entities: { include: [] },
+            },
+          },
+        },
+      });
+
+      const outside = await createFolderOutsideTransfer(suffix);
+      expect(outside.calls).toBeGreaterThan(0);
+      expect(outside.createdAt).not.toBeNull();
     } finally {
       await closeSocket(ws);
     }

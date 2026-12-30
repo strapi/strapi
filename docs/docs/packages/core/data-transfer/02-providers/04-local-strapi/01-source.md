@@ -11,7 +11,7 @@ This provider will retrieve data from an initialized `strapi` instance using its
 
 ## Bootstrap
 
-`bootstrap()` loads the JSONL stream packages before it reads the Strapi instance or disables database lifecycles. On a remote pull, the server runs this while the CLI engine is still bootstrapping, which is before the CLI destination `beforeTransfer()` moves or deletes local uploads. A missing package on the server fails the pull there. Later stage reads reuse that load.
+`bootstrap()` loads the JSONL stream packages before it reads the Strapi instance. The provider does not disable database lifecycles: it reads through query builder streams, which run none, and a remote pull must not turn them off for the server's other requests. On a remote pull, the server runs this while the CLI engine is still bootstrapping, which is before the CLI destination `beforeTransfer()` moves or deletes local uploads. A missing package on the server fails the pull there. Later stage reads reuse that load.
 
 ## Provider Options
 

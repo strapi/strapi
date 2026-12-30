@@ -64,8 +64,11 @@ class LocalStrapiDestinationProvider implements IDestinationProvider {
     if (!this.strapi) {
       throw new ProviderInitializationError('Could not access local strapi');
     }
-    this.strapi.db.lifecycles.disable();
-    this.transaction = utils.transaction.createTransaction(this.strapi);
+    const { strapi } = this;
+    // Every transfer write runs inside this transaction, so only those writes skip the lifecycles
+    this.transaction = strapi.db.lifecycles.runDisabled(() =>
+      utils.transaction.createTransaction(strapi)
+    );
   }
 
   // TODO: either move this to restore strategy, or restore strategy should given access to these instead of repeating the logic possibly in a different way
@@ -106,7 +109,6 @@ class LocalStrapiDestinationProvider implements IDestinationProvider {
       transaction?.end();
       await pending;
     } finally {
-      this.strapi.db.lifecycles.enable();
       // Basically `!== false` but more deterministic
       if (autoDestroy === undefined || autoDestroy === true) {
         await this.strapi?.destroy();

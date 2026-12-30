@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 import { createLocalStrapiDestinationProvider } from '../index';
 import * as restoreApi from '../strategies/restore';
 import {
@@ -50,10 +52,7 @@ describe('Local Strapi Source Destination', () => {
         getStrapi: getStrapiFactory({
           db: {
             transaction,
-            lifecycles: {
-              enable: jest.fn(),
-              disable: jest.fn(),
-            },
+            lifecycles: { runDisabled: (cb: () => unknown) => cb() },
           },
           ...strapiCommonProperties,
         }),
@@ -73,10 +72,7 @@ describe('Local Strapi Source Destination', () => {
         getStrapi: getStrapiFactory({
           db: {
             transaction,
-            lifecycles: {
-              enable: jest.fn(),
-              disable: jest.fn(),
-            },
+            lifecycles: { runDisabled: (cb: () => unknown) => cb() },
           },
           ...strapiCommonProperties,
         }),
@@ -91,6 +87,36 @@ describe('Local Strapi Source Destination', () => {
 
       expect(provider.strapi).toBeDefined();
     });
+
+    test('disables the lifecycles for the transfer writes only, not process-wide', async () => {
+      const disabledContext = new AsyncLocalStorage<true>();
+      const enable = jest.fn();
+      const disable = jest.fn();
+      const runDisabled = jest.fn((cb: () => unknown) => disabledContext.run(true, cb));
+      const provider = createLocalStrapiDestinationProvider({
+        getStrapi: getStrapiFactory({
+          db: { transaction, lifecycles: { enable, disable, runDisabled } },
+          ...strapiCommonProperties,
+        }),
+        strategy: 'restore',
+        restore: {},
+        autoDestroy: false,
+      });
+
+      await provider.bootstrap();
+
+      const insideTransfer = await provider.transaction?.attach(async () =>
+        disabledContext.getStore()
+      );
+      expect(insideTransfer).toBe(true);
+      expect(disabledContext.getStore()).toBeUndefined();
+
+      provider.transaction?.end();
+      await provider.close();
+
+      expect(disable).not.toHaveBeenCalled();
+      expect(enable).not.toHaveBeenCalled();
+    });
   });
 
   describe('Strategy', () => {
@@ -99,10 +125,7 @@ describe('Local Strapi Source Destination', () => {
         getStrapi: getStrapiFactory({
           db: {
             transaction,
-            lifecycles: {
-              enable: jest.fn(),
-              disable: jest.fn(),
-            },
+            lifecycles: { runDisabled: (cb: () => unknown) => cb() },
           },
           ...strapiCommonProperties,
         }),
@@ -122,10 +145,7 @@ describe('Local Strapi Source Destination', () => {
             getStrapi: getStrapiFactory({
               db: {
                 transaction,
-                lifecycles: {
-                  enable: jest.fn(),
-                  disable: jest.fn(),
-                },
+                lifecycles: { runDisabled: (cb: () => unknown) => cb() },
               },
             }),
             // @ts-expect-error -- Invalid strategy exercises provider validation.
@@ -164,10 +184,7 @@ describe('Local Strapi Source Destination', () => {
               transacting: jest.fn().mockReturnThis(),
             }),
           }),
-          lifecycles: {
-            enable: jest.fn(),
-            disable: jest.fn(),
-          },
+          lifecycles: { runDisabled: (cb: () => unknown) => cb() },
         },
         ...strapiCommonProperties,
       })();
@@ -304,10 +321,7 @@ describe('Local Strapi Source Destination', () => {
               transacting: jest.fn().mockReturnThis(),
             }),
           }),
-          lifecycles: {
-            enable: jest.fn(),
-            disable: jest.fn(),
-          },
+          lifecycles: { runDisabled: (cb: () => unknown) => cb() },
         },
         ...strapiCommonProperties,
       })();
@@ -345,7 +359,7 @@ describe('Local Strapi Source Destination', () => {
         getStrapi: getStrapiFactory({
           db: {
             transaction,
-            lifecycles: { enable: jest.fn(), disable: jest.fn() },
+            lifecycles: { runDisabled: (cb: () => unknown) => cb() },
           },
           ...strapiCommonProperties,
         }),
