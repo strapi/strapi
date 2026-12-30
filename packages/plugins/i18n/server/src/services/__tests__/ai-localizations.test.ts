@@ -3,6 +3,89 @@ import type { Core, Modules, Schema, UID } from '@strapi/types';
 import { createAILocalizationsService, mergeUnsupportedFields } from '../ai-localizations';
 
 describe('ai-localizations service', () => {
+  const MODEL = 'api::article.article' as UID.ContentType;
+
+  const buildSchema = (): Schema.Schema =>
+    ({
+      modelType: 'contentType',
+      uid: MODEL,
+      modelName: 'article',
+      globalId: 'Article',
+      info: { displayName: 'Article', singularName: 'article', pluralName: 'articles' },
+      options: { draftAndPublish: true },
+      pluginOptions: { i18n: { localized: true } },
+      attributes: {
+        title: {
+          type: 'string',
+          pluginOptions: { i18n: { localized: true } },
+        },
+        description: {
+          type: 'text',
+          maxLength: 80,
+          minLength: 10,
+          pluginOptions: { i18n: { localized: true } },
+        },
+      },
+    }) as unknown as Schema.Schema;
+
+  const buildMockStrapi = (schema: Schema.Schema) => {
+    const jobsService = { upsertJobForDocument: jest.fn().mockResolvedValue(undefined) };
+    const settingsService = {
+      getSettings: jest.fn().mockResolvedValue({ aiLocalizations: true }),
+    };
+    const contentTypesService = { isLocalizedContentType: jest.fn().mockReturnValue(true) };
+    const localesService = {
+      getDefaultLocale: jest.fn().mockResolvedValue('en'),
+      find: jest.fn().mockResolvedValue([{ code: 'en' }, { code: 'pt-BR' }, { code: 'fr' }]),
+    };
+
+    const documentsApi = {
+      findOne: jest.fn().mockResolvedValue({
+        documentId: 'doc1',
+        title: 'Some title',
+        description: 'Some description',
+      }),
+      update: jest.fn().mockResolvedValue({}),
+    };
+
+    const generateTranslations = jest.fn();
+
+    const mockStrapi = {
+      getModel: jest.fn(() => schema),
+      documents: jest.fn(() => documentsApi),
+      plugins: {
+        i18n: {
+          services: {
+            'ai-localization-jobs': jobsService,
+            'ai-translations': {
+              hasProvider: () => true,
+              generateTranslations,
+            },
+            settings: settingsService,
+            'content-types': contentTypesService,
+            locales: localesService,
+          },
+        },
+        'content-manager': {
+          services: {
+            'populate-builder': () => ({
+              populateDeep: () => ({ build: async () => ({}) }),
+            }),
+          },
+        },
+      },
+      ai: {
+        admin: {
+          isStrapiManagedAiEnabled: jest.fn(() => true),
+          getAiToken: jest.fn().mockResolvedValue({ token: 'test-token' }),
+        },
+      },
+      log: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), http: jest.fn() },
+    };
+
+    return { mockStrapi, jobsService, documentsApi, generateTranslations };
+  };
+
   describe('mergeUnsupportedFields', () => {
     const mockGetModel = (uid: UID.Schema): Schema.Schema | undefined => {
       const models: Record<string, unknown> = {
@@ -521,89 +604,6 @@ describe('ai-localizations service', () => {
   });
 
   describe('generateDocumentLocalizations - issue #26579 (maxLength constraints)', () => {
-    const MODEL = 'api::article.article' as UID.ContentType;
-
-    const buildSchema = (): Schema.Schema =>
-      ({
-        modelType: 'contentType',
-        uid: MODEL,
-        modelName: 'article',
-        globalId: 'Article',
-        info: { displayName: 'Article', singularName: 'article', pluralName: 'articles' },
-        options: { draftAndPublish: true },
-        pluginOptions: { i18n: { localized: true } },
-        attributes: {
-          title: {
-            type: 'string',
-            pluginOptions: { i18n: { localized: true } },
-          },
-          description: {
-            type: 'text',
-            maxLength: 80,
-            minLength: 10,
-            pluginOptions: { i18n: { localized: true } },
-          },
-        },
-      }) as unknown as Schema.Schema;
-
-    const buildMockStrapi = (schema: Schema.Schema) => {
-      const jobsService = { upsertJobForDocument: jest.fn().mockResolvedValue(undefined) };
-      const settingsService = {
-        getSettings: jest.fn().mockResolvedValue({ aiLocalizations: true }),
-      };
-      const contentTypesService = { isLocalizedContentType: jest.fn().mockReturnValue(true) };
-      const localesService = {
-        getDefaultLocale: jest.fn().mockResolvedValue('en'),
-        find: jest.fn().mockResolvedValue([{ code: 'en' }, { code: 'pt-BR' }, { code: 'fr' }]),
-      };
-
-      const documentsApi = {
-        findOne: jest.fn().mockResolvedValue({
-          documentId: 'doc1',
-          title: 'Some title',
-          description: 'Some description',
-        }),
-        update: jest.fn().mockResolvedValue({}),
-      };
-
-      const generateTranslations = jest.fn();
-
-      const mockStrapi = {
-        getModel: jest.fn(() => schema),
-        documents: jest.fn(() => documentsApi),
-        plugins: {
-          i18n: {
-            services: {
-              'ai-localization-jobs': jobsService,
-              'ai-translations': {
-                hasProvider: () => true,
-                generateTranslations,
-              },
-              settings: settingsService,
-              'content-types': contentTypesService,
-              locales: localesService,
-            },
-          },
-          'content-manager': {
-            services: {
-              'populate-builder': () => ({
-                populateDeep: () => ({ build: async () => ({}) }),
-              }),
-            },
-          },
-        },
-        ai: {
-          admin: {
-            isStrapiManagedAiEnabled: jest.fn(() => true),
-            getAiToken: jest.fn().mockResolvedValue({ token: 'test-token' }),
-          },
-        },
-        log: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), http: jest.fn() },
-      };
-
-      return { mockStrapi, jobsService, documentsApi, generateTranslations };
-    };
-
     afterEach(() => {
       jest.restoreAllMocks();
       delete (global as any).fetch;
@@ -693,6 +693,179 @@ describe('ai-localizations service', () => {
 
       const lastJobStatus = jobsService.upsertJobForDocument.mock.calls.at(-1)?.[0]?.status;
       expect(lastJobStatus).toBe('failed');
+    });
+  });
+
+  describe('generateDocumentLocalizations - overlapping runs (#29184)', () => {
+    const deferred = <T>() => {
+      let resolve!: (value: T) => void;
+      let reject!: (reason?: unknown) => void;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+
+      return { promise, resolve, reject };
+    };
+
+    const flushPromises = () =>
+      new Promise((resolve) => {
+        setImmediate(resolve);
+      });
+
+    const documentFor = (overrides: Record<string, unknown> = {}) => ({
+      documentId: 'doc1',
+      locale: 'en',
+      title: 'A title',
+      description: 'A source description that expands when translated.',
+      ...overrides,
+    });
+
+    const translationsFor = (title: string) => ({
+      localizations: [{ locale: 'pt-BR', content: { title, description: 'Descrição' } }],
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+      delete (global as any).fetch;
+    });
+
+    it('does not start a second run while a run for the same document is in flight', async () => {
+      const schema = buildSchema();
+      const { mockStrapi, generateTranslations } = buildMockStrapi(schema);
+      (global as any).strapi = mockStrapi;
+
+      const firstTranslation = deferred<ReturnType<typeof translationsFor>>();
+      generateTranslations
+        .mockReturnValueOnce(firstTranslation.promise)
+        .mockResolvedValueOnce(translationsFor('Título atualizado'));
+
+      const service = createAILocalizationsService({ strapi: mockStrapi as any });
+
+      const firstRun = service.generateDocumentLocalizations({
+        model: MODEL,
+        document: documentFor({ title: 'First save' }) as any,
+      });
+
+      await flushPromises();
+      expect(generateTranslations).toHaveBeenCalledTimes(1);
+
+      const secondRun = service.generateDocumentLocalizations({
+        model: MODEL,
+        document: documentFor({ title: 'Second save' }) as any,
+      });
+
+      await flushPromises();
+      expect(generateTranslations).toHaveBeenCalledTimes(1);
+
+      firstTranslation.resolve(translationsFor('Título'));
+
+      await Promise.all([firstRun, secondRun]);
+
+      expect(generateTranslations).toHaveBeenCalledTimes(2);
+      expect(generateTranslations.mock.calls[1][0].content.title).toBe('Second save');
+    });
+
+    it('replays only the latest save when several arrive during a run', async () => {
+      const schema = buildSchema();
+      const { mockStrapi, generateTranslations } = buildMockStrapi(schema);
+      (global as any).strapi = mockStrapi;
+
+      const firstTranslation = deferred<ReturnType<typeof translationsFor>>();
+      generateTranslations
+        .mockReturnValueOnce(firstTranslation.promise)
+        .mockResolvedValueOnce(translationsFor('Título atualizado'));
+
+      const service = createAILocalizationsService({ strapi: mockStrapi as any });
+
+      const firstRun = service.generateDocumentLocalizations({
+        model: MODEL,
+        document: documentFor({ title: 'First save' }) as any,
+      });
+
+      await flushPromises();
+
+      const secondRun = service.generateDocumentLocalizations({
+        model: MODEL,
+        document: documentFor({ title: 'Second save' }) as any,
+      });
+      const thirdRun = service.generateDocumentLocalizations({
+        model: MODEL,
+        document: documentFor({ title: 'Third save' }) as any,
+      });
+
+      await Promise.all([secondRun, thirdRun]);
+
+      firstTranslation.resolve(translationsFor('Título'));
+
+      await firstRun;
+
+      expect(generateTranslations).toHaveBeenCalledTimes(2);
+      expect(generateTranslations.mock.calls[1][0].content.title).toBe('Third save');
+    });
+
+    it('runs localizations for different documents in parallel', async () => {
+      const schema = buildSchema();
+      const { mockStrapi, generateTranslations } = buildMockStrapi(schema);
+      (global as any).strapi = mockStrapi;
+
+      const firstTranslation = deferred<ReturnType<typeof translationsFor>>();
+      const secondTranslation = deferred<ReturnType<typeof translationsFor>>();
+      generateTranslations
+        .mockReturnValueOnce(firstTranslation.promise)
+        .mockReturnValueOnce(secondTranslation.promise);
+
+      const service = createAILocalizationsService({ strapi: mockStrapi as any });
+
+      const firstRun = service.generateDocumentLocalizations({
+        model: MODEL,
+        document: documentFor({ documentId: 'doc1' }) as any,
+      });
+      const secondRun = service.generateDocumentLocalizations({
+        model: MODEL,
+        document: documentFor({ documentId: 'doc2' }) as any,
+      });
+
+      await flushPromises();
+      expect(generateTranslations).toHaveBeenCalledTimes(2);
+
+      firstTranslation.resolve(translationsFor('Título 1'));
+      secondTranslation.resolve(translationsFor('Título 2'));
+
+      await Promise.all([firstRun, secondRun]);
+    });
+
+    it('replays the queued save when the active run fails', async () => {
+      const schema = buildSchema();
+      const { mockStrapi, jobsService, generateTranslations } = buildMockStrapi(schema);
+      (global as any).strapi = mockStrapi;
+
+      const firstTranslation = deferred<ReturnType<typeof translationsFor>>();
+      generateTranslations
+        .mockReturnValueOnce(firstTranslation.promise)
+        .mockResolvedValueOnce(translationsFor('Título atualizado'));
+
+      const service = createAILocalizationsService({ strapi: mockStrapi as any });
+
+      const firstRun = service.generateDocumentLocalizations({
+        model: MODEL,
+        document: documentFor({ title: 'First save' }) as any,
+      });
+
+      await flushPromises();
+
+      const secondRun = service.generateDocumentLocalizations({
+        model: MODEL,
+        document: documentFor({ title: 'Second save' }) as any,
+      });
+
+      firstTranslation.reject(new Error('provider failed'));
+
+      await expect(firstRun).rejects.toThrow('provider failed');
+      await secondRun;
+
+      expect(generateTranslations).toHaveBeenCalledTimes(2);
+      expect(jobsService.upsertJobForDocument.mock.calls.at(-1)?.[0]?.status).toBe('completed');
     });
   });
 
