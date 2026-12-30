@@ -1,6 +1,7 @@
 import { join } from 'path';
 import type { Readable } from 'stream';
 import type { Core } from '@strapi/types';
+import { file as fileUtils } from '@strapi/utils';
 
 import type { IAsset, StageTotalsEstimate } from '../../../types';
 
@@ -8,7 +9,10 @@ import { getFileStatsForTransfer, signUploadFileForTransfer } from './assets';
 
 type UploadFileRecord = IAsset['metadata'];
 
-/** Strapi stores byte size on each file record; use for remote totals to avoid per-URL HTTP. */
+/**
+ * Strapi stores each file record's `size` in kilobytes (`bytesToKbytes` in the upload plugin).
+ * Remote totals use it to avoid per-URL HTTP; convert it back to bytes with `kbytesToBytes`.
+ */
 function hasReliableDbSize(size: unknown): size is number {
   return typeof size === 'number' && Number.isFinite(size) && size >= 0;
 }
@@ -34,7 +38,7 @@ function remoteRowCanUseDbOnly(file: UploadFileRecord): boolean {
  * skipping missing files with ENOENT like the stream does. Used for transfer progress totals / ETA.
  *
  * - **Local (`provider === 'local'`):** `stat` on disk (source of truth; matches ENOENT skips).
- * - **Remote:** sum `size` from DB when present on main and every format; otherwise sign + `fetch` / `Content-Length` like before.
+ * - **Remote:** sum `size` (KB, converted to bytes) from DB when present on main and every format; otherwise sign + `fetch` / `Content-Length` like before.
  */
 export async function estimateAssetTotals(strapi: Core.Strapi): Promise<StageTotalsEstimate> {
   let totalBytes = 0;
@@ -90,11 +94,11 @@ export async function estimateAssetTotals(strapi: Core.Strapi): Promise<StageTot
 
     // Remote: prefer DB sizes (fast); fall back to signed URL + HTTP where `size` is missing.
     if (remoteRowCanUseDbOnly(file)) {
-      totalBytes += file.size;
+      totalBytes += fileUtils.kbytesToBytes(file.size);
       totalCount += 1;
       if (file.formats) {
         for (const format of Object.keys(file.formats)) {
-          totalBytes += file.formats[format].size;
+          totalBytes += fileUtils.kbytesToBytes(file.formats[format].size);
           totalCount += 1;
         }
       }
@@ -104,7 +108,7 @@ export async function estimateAssetTotals(strapi: Core.Strapi): Promise<StageTot
     await signUploadFileForTransfer(strapi, file);
 
     if (hasReliableDbSize(file.size)) {
-      totalBytes += file.size;
+      totalBytes += fileUtils.kbytesToBytes(file.size);
       totalCount += 1;
     } else {
       try {
@@ -130,7 +134,7 @@ export async function estimateAssetTotals(strapi: Core.Strapi): Promise<StageTot
         const fileFormatFilepath = fileFormat.url;
 
         if (hasReliableDbSize(fileFormat.size)) {
-          totalBytes += fileFormat.size;
+          totalBytes += fileUtils.kbytesToBytes(fileFormat.size);
           totalCount += 1;
         } else {
           try {
