@@ -154,14 +154,18 @@ const didUpdateCalls = () =>
   mockTrackUsage.mock.calls.filter(([event]) => event === 'didUpdateCTBSchema');
 
 describe('CTB | DataManagerProvider | didUpdateCTBSchema', () => {
+  const spies: Array<{ mockRestore(): void }> = [];
+
   // This package has no global MSW setup; scope the mock server to this file.
   beforeAll(() => server.listen({ onUnhandledRequest: 'bypass' }));
   afterEach(() => {
     server.resetHandlers();
     mockTrackUsage.mockClear();
     mockToggleNotification.mockClear();
-    mockWatchRestart.mockClear();
-    jest.restoreAllMocks();
+    mockWatchRestart.mockReset().mockResolvedValue(undefined);
+    for (const spy of spies.splice(0).reverse()) {
+      spy.mockRestore();
+    }
   });
   afterAll(() => server.close());
 
@@ -172,6 +176,7 @@ describe('CTB | DataManagerProvider | didUpdateCTBSchema', () => {
     // Override only the save request, after the initial schema has loaded.
     if (failure) {
       const fetch = jest.spyOn(global, 'fetch');
+      spies.push(fetch);
       if (failure instanceof Response) {
         fetch.mockResolvedValueOnce(failure);
       } else {
@@ -200,7 +205,7 @@ describe('CTB | DataManagerProvider | didUpdateCTBSchema', () => {
       generic,
     ],
   ])('shows one save notification for %s', async (_case, failure, message) => {
-    jest.spyOn(console, 'error').mockImplementation(() => {});
+    spies.push(jest.spyOn(console, 'error').mockImplementation(() => {}));
     await save(200, failure);
 
     expect(mockToggleNotification).toHaveBeenCalledTimes(1);
@@ -210,7 +215,7 @@ describe('CTB | DataManagerProvider | didUpdateCTBSchema', () => {
   });
 
   it('keeps restart failures separate from save request failures', async () => {
-    jest.spyOn(console, 'error').mockImplementation(() => {});
+    spies.push(jest.spyOn(console, 'error').mockImplementation(() => {}));
     mockWatchRestart.mockRejectedValueOnce(new TypeError('Failed to fetch'));
 
     await save(200);
