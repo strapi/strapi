@@ -115,5 +115,33 @@ describeIfFeature(
 
       expect(await getStage(created.documentId, 'en')).toMatchObject({ id: secondStage.id });
     });
+
+    test('Every locale of a duplicate in all locales starts at the default stage', async () => {
+      const created = await documents<Entry>(ctx.server, articleUid, 'create', {
+        data: { title: 'Article EN' },
+      });
+      await documents(ctx.server, articleUid, 'update', {
+        documentId: created.documentId,
+        locale: 'fr',
+        data: { title: 'Article FR' },
+      });
+      for (const locale of ['en', 'fr']) {
+        await queryDb(ctx.server, articleUid, 'update', {
+          where: { documentId: created.documentId, locale, publishedAt: null },
+          data: { [ENTITY_STAGE_ATTRIBUTE]: secondStage.id },
+        });
+        expect(await getStage(created.documentId, locale)).toMatchObject({ id: secondStage.id });
+      }
+
+      const res = await rq.post(
+        `/content-manager/collection-types/${articleUid}/auto-clone/${created.documentId}/all-locales`,
+        { body: {} }
+      );
+
+      expect(res.status).toBe(200);
+      const { documentId } = res.body.data;
+      expect(await getStage(documentId, 'en')).toMatchObject({ id: defaultStage.id });
+      expect(await getStage(documentId, 'fr')).toMatchObject({ id: defaultStage.id });
+    });
   }
 );

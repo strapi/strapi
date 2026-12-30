@@ -110,13 +110,23 @@ interface DialogOptions {
   title: string;
   content?: React.ReactNode;
   /**
+   * Replaces the cancel and confirm buttons.
+   */
+  footer?: React.ReactNode;
+  /**
    * When set, centers a warning icon above the dialog body (bulk publish / delete pattern).
    */
   bodyIcon?: 'danger' | 'default';
   variant?: ButtonProps['variant'];
   confirmLabel?: string;
-  loading?: ButtonProps['loading'];
-  onConfirm?: () => void | Promise<void>;
+  /**
+   * Shows the confirm button as loading. The dialog can't be closed meanwhile.
+   */
+  loading?: boolean;
+  /**
+   * Resolve to `false` to keep the dialog open, e.g. to show an error.
+   */
+  onConfirm?: () => void | boolean | Promise<void | boolean>;
   onCancel?: () => void | Promise<void>;
 }
 
@@ -595,6 +605,7 @@ const DocumentActionConfirmDialog = ({
   onConfirm,
   title,
   content,
+  footer,
   bodyIcon,
   confirmLabel,
   isOpen,
@@ -604,6 +615,10 @@ const DocumentActionConfirmDialog = ({
   const { formatMessage } = useIntl();
 
   const handleClose = async () => {
+    if (loading) {
+      return;
+    }
+
     if (onCancel) {
       await onCancel();
     }
@@ -636,26 +651,30 @@ const DocumentActionConfirmDialog = ({
         <Dialog.Header>{title}</Dialog.Header>
         <Dialog.Body>{dialogBody}</Dialog.Body>
         <Dialog.Footer>
-          <Dialog.Cancel>
-            <Button variant="tertiary" fullWidth>
-              {formatMessage({
-                id: 'app.components.Button.cancel',
-                defaultMessage: 'Cancel',
-              })}
-            </Button>
-          </Dialog.Cancel>
-          <Button
-            onClick={handleConfirm}
-            variant={variant}
-            fullWidth
-            loading={loading || isPending}
-          >
-            {confirmLabel ??
-              formatMessage({
-                id: 'app.components.Button.confirm',
-                defaultMessage: 'Confirm',
-              })}
-          </Button>
+          {footer ?? (
+            <>
+              <Dialog.Cancel>
+                <Button variant="tertiary" fullWidth disabled={loading}>
+                  {formatMessage({
+                    id: 'app.components.Button.cancel',
+                    defaultMessage: 'Cancel',
+                  })}
+                </Button>
+              </Dialog.Cancel>
+              <Button
+                onClick={handleConfirm}
+                variant={variant}
+                fullWidth
+                loading={loading || isPending}
+              >
+                {confirmLabel ??
+                  formatMessage({
+                    id: 'app.components.Button.confirm',
+                    defaultMessage: 'Confirm',
+                  })}
+              </Button>
+            </>
+          )}
         </Dialog.Footer>
       </Dialog.Content>
     </Dialog.Root>

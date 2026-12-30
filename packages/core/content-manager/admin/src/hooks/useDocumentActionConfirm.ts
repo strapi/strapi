@@ -1,7 +1,10 @@
 import * as React from 'react';
 
 interface UseDocumentActionConfirmOptions {
-  onConfirm?: () => void | Promise<void>;
+  /**
+   * Resolve to `false` to keep the dialog open, e.g. to show an error.
+   */
+  onConfirm?: () => void | boolean | Promise<void | boolean>;
   onClose: () => void;
   isOpen: boolean | undefined;
 }
@@ -31,9 +34,13 @@ const useDocumentActionConfirm = ({
     setIsPending(true);
 
     try {
-      if (onConfirm) {
-        await onConfirm();
+      const result = await onConfirm?.();
+
+      if (result === false) {
+        status.current = 'idle';
+        return;
       }
+
       // Keep success locked until the dialog closes, including its closing render.
       status.current = 'confirmed';
       onClose();

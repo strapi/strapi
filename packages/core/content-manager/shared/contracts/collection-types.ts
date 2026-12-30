@@ -93,7 +93,7 @@ export declare namespace Create {
   }
 }
 
-export type ProhibitedCloningField = [fieldNames: string[], 'unique' | 'relation'];
+export type ProhibitedCloningField = [fieldNames: string[], 'unique' | 'relation' | 'permission'];
 
 /**
  * POST /collection-types/:model/auto-clone/:sourceId
@@ -115,6 +115,36 @@ export declare namespace AutoClone {
       'BadRequestError',
       string,
       { prohibitedFields: ProhibitedCloningField[] }
+    >;
+  }
+}
+
+/**
+ * POST /collection-types/:model/auto-clone/:sourceId/all-locales
+ */
+export declare namespace AutoCloneAllLocales {
+  export interface Request {
+    body: {};
+    query: {
+      locale?: string | null;
+    };
+  }
+
+  export interface Params {
+    model: string;
+    sourceId: Modules.Documents.ID;
+  }
+
+  export interface Response {
+    data: Document;
+    meta: {
+      clonedLocales: string[];
+      skippedLocales: string[];
+    };
+    error?: errors.ApplicationError<
+      string,
+      string,
+      { prohibitedFields?: ProhibitedCloningField[]; locale?: string }
     >;
   }
 }

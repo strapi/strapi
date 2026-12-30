@@ -8,6 +8,7 @@ import { SINGLE_TYPES } from '../constants/collections';
 import { contentManagerApi } from './api';
 
 import type {
+  AutoCloneAllLocales,
   Clone,
   Create,
   Delete,
@@ -36,6 +37,32 @@ const documentApi = contentManagerApi.injectEndpoints({
     >({
       query: ({ model, sourceId, params }) => ({
         url: `/content-manager/collection-types/${model}/auto-clone/${sourceId}`,
+        method: 'POST',
+        config: {
+          params,
+        },
+      }),
+      invalidatesTags: (_result, error, { model }) => {
+        if (error) {
+          return [];
+        }
+
+        return [
+          { type: 'Document', id: `${model}_LIST` },
+          'RecentDocumentList',
+          'CountDocuments',
+          'UpcomingReleasesList',
+        ];
+      },
+    }),
+    autoCloneDocumentAllLocales: builder.mutation<
+      AutoCloneAllLocales.Response,
+      AutoCloneAllLocales.Params & {
+        params?: AutoCloneAllLocales.Request['query'];
+      }
+    >({
+      query: ({ model, sourceId, params }) => ({
+        url: `/content-manager/collection-types/${model}/auto-clone/${sourceId}/all-locales`,
         method: 'POST',
         config: {
           params,
@@ -582,7 +609,7 @@ const documentApi = contentManagerApi.injectEndpoints({
      * locales list — a separate slice so content-manager does not import `@strapi/i18n`.
      */
     getI18nLocales: builder.query<
-      Array<{ id: number | string; code: string; isDefault: boolean }>,
+      Array<{ id: number | string; code: string; name: string; isDefault: boolean }>,
       void
     >({
       query: () => '/i18n/locales',
@@ -603,6 +630,7 @@ const documentApi = contentManagerApi.injectEndpoints({
 
 const {
   useAutoCloneDocumentMutation,
+  useAutoCloneDocumentAllLocalesMutation,
   useCloneDocumentMutation,
   useCreateDocumentMutation,
   useDeleteDocumentMutation,
@@ -627,6 +655,7 @@ const {
 
 export {
   useAutoCloneDocumentMutation,
+  useAutoCloneDocumentAllLocalesMutation,
   useCloneDocumentMutation,
   useCreateDocumentMutation,
   useDeleteDocumentMutation,
