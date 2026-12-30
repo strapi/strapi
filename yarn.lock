@@ -4580,6 +4580,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@isaacs/nonrecursive-glob-match@npm:^1.1.13":
+  version: 1.1.14
+  resolution: "@isaacs/nonrecursive-glob-match@npm:1.1.14"
+  checksum: 10c0/34808cc6563d1768c67ee57347c6dc49cbc62c27d7e436282c33b825ea25e13cccf31eb40b655cae99ed821da43d3d9d05bbb4b247ddeae4ecfb10df73d33aa9
+  languageName: node
+  linkType: hard
+
 "@istanbuljs/load-nyc-config@npm:^1.0.0":
   version: 1.1.0
   resolution: "@istanbuljs/load-nyc-config@npm:1.1.0"
@@ -9043,7 +9050,7 @@ __metadata:
     jsonwebtoken: "npm:9.0.3"
     jwks-rsa: "npm:3.1.0"
     lodash: "npm:4.18.1"
-    minimatch: "npm:11.0.11"
+    minimatch: "npm:11.0.25"
     open: "npm:11.0.4"
     ora: "npm:5.4.1"
     pkg-up: "npm:3.1.0"
@@ -22581,13 +22588,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"minimatch@npm:11.0.11":
-  version: 11.0.11
-  resolution: "minimatch@npm:11.0.11"
+"minimatch@npm:11.0.25":
+  version: 11.0.25
+  resolution: "minimatch@npm:11.0.25"
   dependencies:
-    "@isaacs/nonrecursive-glob-match": "npm:^1.1.0"
-    brace-expansion: "npm:^5.0.12"
-  checksum: 10c0/84efdfafe202130b5be9bdb7ab972e25309706a9a1a58f333c6bf316479e774e8243dd67a4c488330249ae19a0d42b73d42a264682e273926c26ded4e8ec55d5
+    "@isaacs/nonrecursive-glob-match": "npm:^1.1.13"
+    brace-expansion: "npm:^5.1.6"
+  checksum: 10c0/8e0627f89d172b1fda538a4eaa3d7b963b46397176dfbe17f441afc04d41996856ad7a7c92414d07c4c579ca2f3f194591e27cf01abc9514ba3773062989bcb9
   languageName: node
   linkType: hard
 
@@ -27027,7 +27034,7 @@ __metadata:
     jest-watch-typeahead: "npm:2.2.2"
     lint-staged: "npm:16.4.0"
     lodash: "npm:4.18.1"
-    minimatch: "npm:11.0.11"
+    minimatch: "npm:11.0.25"
     npm-run-all: "npm:4.1.5"
     nx: "npm:24.1.1"
     oxlint: "npm:1.72.0"
