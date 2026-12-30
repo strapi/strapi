@@ -364,6 +364,29 @@ describe('Paged pagination info util', () => {
       total,
     });
   });
+
+  test.each([-1, 0])('Transforms start with a limit of %s to a single page', (limit) => {
+    const total = 100;
+    const paginationInfo = transformPagedPaginationInfo({ start: 10, limit }, total);
+
+    expect(paginationInfo).toEqual({
+      page: 1,
+      pageSize: total,
+      pageCount: 1,
+      total,
+    });
+  });
+
+  test('Transforms start with an unlimited limit and no results to an empty page', () => {
+    const paginationInfo = transformPagedPaginationInfo({ start: 0, limit: -1 }, 0);
+
+    expect(paginationInfo).toEqual({
+      page: 1,
+      pageSize: 0,
+      pageCount: 0,
+      total: 0,
+    });
+  });
 });
 
 describe('Offset pagination info util', () => {
