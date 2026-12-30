@@ -132,6 +132,29 @@ describe('Content types registry', () => {
   });
 
   describe('after the database models are built', () => {
+    test('warns when draft and publish changes after the database models are built', () => {
+      const strapi = createStrapi();
+      const contentTypes = contentTypesRegistry(strapi);
+      contentTypes.add('api::article', { article: definition('article') });
+      markDatabaseModelsBuilt(strapi);
+      contentTypes.extend('api::article.article', (schema) => {
+        schema.options = { ...schema.options, draftAndPublish: true };
+        return schema;
+      });
+      expect(strapi.log.warn).toHaveBeenCalledWith(lateExtendWarning('api::article.article'));
+    });
+
+    test('does not warn when an unrelated content type option changes', () => {
+      const strapi = createStrapi();
+      const contentTypes = contentTypesRegistry(strapi);
+      contentTypes.add('api::article', { article: definition('article') });
+      markDatabaseModelsBuilt(strapi);
+      contentTypes.extend('api::article.article', (schema) => {
+        schema.options = { ...schema.options, populateCreatorFields: true };
+        return schema;
+      });
+      expect(strapi.log.warn).not.toHaveBeenCalled();
+    });
     test('warns once per content type added, and still adds it', () => {
       const strapi = createStrapi();
       const contentTypes = contentTypesRegistry(strapi);

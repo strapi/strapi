@@ -142,15 +142,15 @@ type Options = Modules.Documents.Params.Pick<UID.ContentType, 'populate:object'>
  * Extracts the sort direction for the 'status' field from a sort parameter.
  * Returns 'ASC', 'DESC', or null if status is not being sorted.
  *
- * The sort param can be a string ('status:ASC'), an array (['status:ASC']),
+ * The sort param can be a string ('status' or 'status:ASC'), an array (['status:ASC']),
  * or an object ({ status: 'ASC' }).
  */
 const extractStatusSortOrder = (sort: unknown): 'ASC' | 'DESC' | null => {
   if (!sort) return null;
 
   if (typeof sort === 'string') {
-    const match = sort.match(/(?:^|,)\s*status:(ASC|DESC)\s*(?:,|$)/i);
-    return match ? (match[1].toUpperCase() as 'ASC' | 'DESC') : null;
+    const match = sort.match(/(?:^|,)\s*status(?::(ASC|DESC))?\s*(?:,|$)/i);
+    return match ? ((match[1] ?? 'ASC').toUpperCase() as 'ASC' | 'DESC') : null;
   }
 
   if (Array.isArray(sort)) {
@@ -180,13 +180,15 @@ const removeStatusFromSort = (sort: unknown): unknown => {
     const cleaned = sort
       .split(',')
       .map((s) => s.trim())
-      .filter((s) => !/^status:(ASC|DESC)$/i.test(s))
+      .filter((s) => !/^status(?::(ASC|DESC))?$/i.test(s))
       .join(',');
     return cleaned || undefined;
   }
 
   if (Array.isArray(sort)) {
-    const cleaned = sort.filter((item) => extractStatusSortOrder(item) === null);
+    const cleaned = sort
+      .map((item) => (extractStatusSortOrder(item) ? removeStatusFromSort(item) : item))
+      .filter((item) => item !== undefined);
     return cleaned.length ? cleaned : undefined;
   }
 
@@ -325,19 +327,19 @@ export default {
       return ctx.forbidden();
     }
 
-    // Extract and remove 'status' sort before sanitization/validation, since status
-    // is not a real schema attribute and would be rejected by the permission checker.
-    // It is re-added after sanitization so the DB layer can handle it via a CASE expression.
+    // Draft and publish types sort by virtual publication status. Extract that sort
+    // before sanitization and restore it afterwards for the database CASE expression.
+    // On other types, custom status sorts must pass through field permission checks.
     const hasPublicationStatusFilter =
       query.status !== undefined ||
       query.hasPublishedVersion !== undefined ||
       query.publicationStatusFilter !== undefined;
-    const rawStatusSortOrder = extractStatusSortOrder(query.sort);
+    const hasDraftAndPublish = contentTypes.hasDraftAndPublish(strapi.getModel(model));
+    const rawStatusSortOrder = hasDraftAndPublish ? extractStatusSortOrder(query.sort) : null;
     // Disable status sort when a publication status filter is active — all results share the
     // same status, making the sort a no-op.
     const statusSortOrder = hasPublicationStatusFilter ? null : rawStatusSortOrder;
-    // Always strip 'status' from the sort before passing to the document service / permission
-    // checker — it is not a real schema attribute and would be rejected by validation.
+    // Strip the publication-status sort before checking permissions. Keep all other sorts.
     const queryWithoutStatusSort = rawStatusSortOrder
       ? { ...query, sort: removeStatusFromSort(query.sort) }
       : query;
@@ -414,8 +416,6 @@ export default {
       findPageParams as Parameters<typeof documentManager.findPage>[0],
       model
     );
-
-    const hasDraftAndPublish = contentTypes.hasDraftAndPublish(strapi.getModel(model));
 
     const statusByDocumentId = hasDraftAndPublish
       ? indexByDocumentId(await documentMetadata.getManyAvailableStatus(model, documents))

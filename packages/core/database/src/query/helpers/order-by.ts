@@ -33,7 +33,9 @@ export const buildStatusSortExpression = (
   tableAlias: string,
   isI18n = false
 ): knex.Knex.Raw => {
-  const localeCondition = isI18n ? ` AND sub.locale = ${tableAlias}.locale` : '';
+  const localeCondition = isI18n
+    ? ` AND (sub.locale = ${tableAlias}.locale OR (sub.locale IS NULL AND ${tableAlias}.locale IS NULL))`
+    : '';
 
   return db.connection.raw(
     `CASE WHEN NOT EXISTS(SELECT 1 FROM ?? sub WHERE sub.document_id = ${tableAlias}.document_id AND sub.published_at IS NOT NULL${localeCondition}) THEN 0 WHEN ${tableAlias}.updated_at > (SELECT MAX(sub.updated_at) FROM ?? sub WHERE sub.document_id = ${tableAlias}.document_id AND sub.published_at IS NOT NULL${localeCondition}) THEN 1 ELSE 2 END`,
@@ -79,7 +81,7 @@ export const processOrderBy = (orderBy: OrderBy, ctx: OrderByCtx): OrderByValue[
   const { attributes } = meta;
 
   if (typeof orderBy === 'string') {
-    if (orderBy === 'status') {
+    if (orderBy === 'status' && (meta.draftAndPublish || !attributes.status)) {
       if (!attributes.publishedAt || !attributes.documentId) {
         throw new Error(
           `Cannot order by status on model ${uid}: missing publishedAt or documentId`
@@ -108,7 +110,7 @@ export const processOrderBy = (orderBy: OrderBy, ctx: OrderByCtx): OrderByValue[
     return Object.entries(orderBy).flatMap(([key, direction]) => {
       const value = orderBy[key];
 
-      if (key === 'status') {
+      if (key === 'status' && (meta.draftAndPublish || !attributes.status)) {
         if (!attributes.publishedAt || !attributes.documentId) {
           throw new Error(
             `Cannot order by status on model ${uid}: missing publishedAt or documentId`

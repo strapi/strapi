@@ -78,6 +78,7 @@ const pickDefined = (value: object, keys: string[]) => omitBy(pick(value, keys),
  */
 const databaseShapeOf = (contentType: Struct.ContentTypeSchema) => ({
   ...pickDefined(contentType, DATABASE_CONTENT_TYPE_KEYS),
+  draftAndPublish: contentType.options?.draftAndPublish === true,
   attributes: mapValues(contentType.attributes, (attribute) =>
     pickDefined(attribute, DATABASE_ATTRIBUTE_KEYS)
   ),
