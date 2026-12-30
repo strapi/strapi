@@ -1,7 +1,7 @@
 import type { Core, UID } from '@strapi/types';
 import { async, errors } from '@strapi/utils';
 import { pick, isEqual } from 'lodash';
-import type { StagePermission } from '../../../shared/contracts/review-workflows';
+import type { Stage, StagePermission } from '../../../shared/contracts/review-workflows';
 import { STAGE_MODEL_UID, ENTITY_STAGE_ATTRIBUTE, ERRORS } from '../constants/workflows';
 import { getService } from '../utils';
 
@@ -387,16 +387,15 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
   };
 };
 
-const normalizeStageForDiff = (stage: {
-  name?: string;
-  color?: string;
-  fromPermissions?: unknown[];
-  toPermissions?: unknown[];
-}) => ({
-  ...pick(stage, ['name', 'color']),
-  fromPermissions: stage.fromPermissions ?? [],
-  toPermissions: stage.toPermissions ?? [],
-});
+// Saved stages have a single `permissions` list. A submitted role list is always a change, even an
+// empty one, which removes all the roles. Lists that did not change are not submitted.
+const hasStageChanged = (
+  srcStage: Pick<Stage, 'name' | 'color'>,
+  destStage: Pick<Stage, 'name' | 'color' | 'fromPermissions' | 'toPermissions'>
+) =>
+  !isEqual(pick(srcStage, ['name', 'color']), pick(destStage, ['name', 'color'])) ||
+  destStage.fromPermissions !== undefined ||
+  destStage.toPermissions !== undefined;
 
 /**
  * Compares two arrays of stages and returns an object indicating the differences.
@@ -427,7 +426,7 @@ function getDiffBetweenStages(sourceStages: any, comparisonStages: any) {
 
       if (!srcStage) {
         acc.created.push(stageToCompare);
-      } else if (!isEqual(normalizeStageForDiff(srcStage), normalizeStageForDiff(stageToCompare))) {
+      } else if (hasStageChanged(srcStage, stageToCompare)) {
         acc.updated.push(stageToCompare);
       }
       return acc;
