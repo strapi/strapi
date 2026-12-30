@@ -2,6 +2,7 @@
 import { renderHook } from '@testing-library/react';
 import { IntlProvider } from 'react-intl';
 
+import { useAuth } from '../../../../../admin/src/features/Auth';
 import { useGetAiUsageQuery } from '../../services/ai';
 import { useAIAvailability } from '../useAIAvailability';
 import { useAIUsageWarning } from '../useAIUsageWarning';
@@ -24,6 +25,10 @@ jest.mock('react-router-dom', () => {
 });
 
 const toggleNotification = jest.fn();
+
+jest.mock('../../../../../admin/src/features/Auth', () => ({
+  useAuth: jest.fn((_name, selector) => selector({ user: { id: 1 } })),
+}));
 
 jest.mock('../../../../../admin/src/features/Notifications', () => {
   return {
@@ -56,6 +61,7 @@ const setup = (threshold?: number) =>
 describe('useAIUsageWarning', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    window.localStorage.clear();
   });
 
   it('should not display notification when AI is not available', () => {
@@ -288,6 +294,90 @@ describe('useAIUsageWarning', () => {
       type: 'danger',
       message: "You've exhausted your AI credits. No additional credits available.",
       timeout: 5000,
+    });
+  });
+
+  describe('across page reloads', () => {
+    const loadPageWith = (cmsAiCreditsUsed: number, currentTermStart = '2026-01-01') => {
+      // @ts-expect-error – mock
+      useGetAiUsageQuery.mockImplementation(() => ({
+        data: {
+          subscription: { ...baseAIUsageData.subscription, currentTermStart },
+          cmsAiCreditsUsed,
+        },
+        isLoading: false,
+        error: null,
+      }));
+
+      const { unmount } = setup();
+      unmount();
+    };
+
+    afterEach(() => {
+      // @ts-expect-error – mock
+      useGetAiUsageQuery.mockImplementation(() => ({
+        data: baseAIUsageData,
+        isLoading: false,
+        error: null,
+      }));
+    });
+
+    it.each([800, 900, 1000])(
+      'should not repeat the warning for %s used credits after a reload',
+      (used) => {
+        loadPageWith(used);
+        loadPageWith(used);
+
+        expect(toggleNotification).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    it('should warn again when a higher threshold is crossed', () => {
+      loadPageWith(800);
+      loadPageWith(900);
+      loadPageWith(1000);
+      loadPageWith(1000);
+
+      expect(toggleNotification).toHaveBeenCalledTimes(3);
+    });
+
+    it('should warn again in a new billing period', () => {
+      loadPageWith(800, '2026-01-01');
+      loadPageWith(800, '2026-02-01');
+
+      expect(toggleNotification).toHaveBeenCalledTimes(2);
+    });
+
+    it('should warn again after usage drops below 70%', () => {
+      loadPageWith(800);
+      loadPageWith(100);
+      loadPageWith(800);
+
+      expect(toggleNotification).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ['saving', 'setItem', 800],
+      ['resetting', 'removeItem', 100],
+    ] as const)('should not crash when %s the warnings throws', (_action, method, used) => {
+      const spy = jest.spyOn(window.localStorage, method).mockImplementation(() => {
+        throw new Error('Storage is unavailable');
+      });
+
+      expect(() => loadPageWith(used)).not.toThrow();
+      expect(spy).toHaveBeenCalled();
+
+      spy.mockRestore();
+    });
+
+    it('should keep the warnings of each user separate', () => {
+      loadPageWith(800);
+
+      // @ts-expect-error – mock
+      useAuth.mockImplementationOnce((_name, selector) => selector({ user: { id: 2 } }));
+      loadPageWith(800);
+
+      expect(toggleNotification).toHaveBeenCalledTimes(2);
     });
   });
 });
