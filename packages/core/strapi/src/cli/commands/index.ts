@@ -1,5 +1,3 @@
-import { buildStrapiCloudCommands as cloudCommands } from '@strapi/cloud-cli';
-
 import { command as createAdminUser } from './admin/create-user';
 import { command as deleteAdminUser } from './admin/delete-user';
 import { command as activeAdminUser } from './admin/active-user';
@@ -70,8 +68,15 @@ export const commands: StrapiCommand[] = [
   transferCommand,
   openAPICommand,
   enterpriseCommand,
-  /**
-   * Cloud
-   */
-  cloudCommands,
 ];
+
+/**
+ * Loaded only when the CLI doesn't run one of the commands above (a cloud command, the help or an
+ * unknown command): `@strapi/cloud-cli` pulls in its HTTP and auth clients and saves its config
+ * file when it builds its commands, which `strapi develop` and `strapi start` don't need.
+ */
+export const cloudCommands: StrapiCommand = async (params) => {
+  const { buildStrapiCloudCommands } = await import('@strapi/cloud-cli');
+
+  return buildStrapiCloudCommands(params);
+};
