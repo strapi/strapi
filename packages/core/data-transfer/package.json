@@ -85,7 +85,7 @@
     "@types/ws": "^8.18.2",
     "jest": "29.6.0",
     "knex": "3.3.0",
-    "koa": "2.16.4",
+    "koa": "3.3.1",
     "rimraf": "6.1.5",
     "typescript": "5.9.3",
     "vitest": "catalog:",
