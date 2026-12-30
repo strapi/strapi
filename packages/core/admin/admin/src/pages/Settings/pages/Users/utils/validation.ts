@@ -15,9 +15,13 @@ const COMMON_USER_SCHEMA = {
     id: translatedErrors.required.id,
     defaultMessage: 'This field is required',
   }),
+  /**
+   * An emptied username is sent as `null` so the API clears it. `undefined` would be
+   * dropped from the request body and the previous username would be kept.
+   */
   username: yup
     .string()
-    .transform((value) => (value === '' ? undefined : value))
+    .transform((value) => (value === '' ? null : value))
     .nullable(),
   password: yup
     .string()
