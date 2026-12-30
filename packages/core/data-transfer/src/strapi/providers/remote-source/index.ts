@@ -27,6 +27,7 @@ import {
   trimTrailingSlash,
   type RetryMessageOptions,
 } from '../utils';
+import { closeWebSocket } from '../../../utils/close-websocket';
 
 /**
  * Pull server answers `assets` step `start` only after `estimateAssetTotals` (DB stream; remote sizes from DB when complete, else HTTP like `createAssetsStream`).
@@ -604,16 +605,7 @@ class RemoteStrapiSourceProvider implements ISourceProvider {
   async close() {
     await this.dispatcher?.dispatchTransferAction('close');
 
-    await new Promise<void>((resolve) => {
-      const { ws } = this;
-
-      if (!ws || ws.CLOSED) {
-        resolve();
-        return;
-      }
-
-      ws.on('close', () => resolve()).close();
-    });
+    await closeWebSocket(this.ws);
   }
 
   async getSchemas() {
