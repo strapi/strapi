@@ -79,8 +79,9 @@ const resolveBaseConfig = async (ctx: BuildContext, nodeEnv: 'development' | 'pr
         // Plugins must use the admin copy of @strapi/strapi, or they read other React contexts (#27933)
         ...Object.fromEntries(getStrapiAdminEntries().map(([key, file]) => [`${key}$`, file])),
         // Force a single CodeMirror instance (resolved from design-system's closure) so the JSON
-        // custom field does not crash on cross-copy instanceof checks. Tolerant: unresolvable
-        // optional/transitive CodeMirror packages are skipped
+        // custom field does not crash on cross-copy instanceof checks, and a single copy of the
+        // Radix overlay packages so closing a dialog unlocks the page (#28531). Tolerant:
+        // unresolvable optional/transitive packages are skipped
         ...Object.fromEntries(buildSingletonAliasEntries()),
         '@radix-ui/react-tooltip': getModulePath('@radix-ui/react-tooltip'),
       },

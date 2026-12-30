@@ -66,6 +66,17 @@ describe('buildSingletonAliasEntries (tolerant CodeMirror resolution)', () => {
     }
   });
 
+  it('resolves the singletons from the @strapi/design-system copy of @strapi/admin (#28531)', () => {
+    buildSingletonAliasEntries();
+
+    for (const mod of ADMIN_VITE_SINGLETON_MODULES) {
+      expect(getModulePathFromMock).toHaveBeenCalledWith(
+        '/resolved/admin/@strapi/design-system',
+        mod
+      );
+    }
+  });
+
   it('never lets an unresolvable singleton crash buildAdminViteResolveAliases', () => {
     expect(() => buildAdminViteResolveAliases()).not.toThrow();
 

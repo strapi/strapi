@@ -21,15 +21,15 @@ export const getPackageDir = (packageName: string): string => {
 };
 
 /**
- * Resolve a module to its package root from a host package's dependency context.
+ * Resolve a module to its package root from the dependency context of the package in `hostDir`.
  * Ensures pnpm's strict node_modules structure can resolve packages when bundling
  * plugin chunks, and lets callers pin a module to whichever package actually owns it
  * (e.g. CodeMirror from @strapi/design-system's closure).
  *
  * @internal
  */
-export const getModulePathFrom = (hostPackage: string, mod: string): string => {
-  const modulePath = resolveFrom(getPackageDir(hostPackage), mod);
+export const getModulePathFrom = (hostDir: string, mod: string): string => {
+  const modulePath = resolveFrom(hostDir, mod);
   const pkg = readPkgUp.sync({ cwd: path.dirname(modulePath) });
   return pkg ? path.dirname(pkg.path) : modulePath;
 };
@@ -43,4 +43,5 @@ export const getModulePathFrom = (hostPackage: string, mod: string): string => {
  *
  * @internal
  */
-export const getModulePath = (mod: string): string => getModulePathFrom('@strapi/admin', mod);
+export const getModulePath = (mod: string): string =>
+  getModulePathFrom(getPackageDir('@strapi/admin'), mod);
