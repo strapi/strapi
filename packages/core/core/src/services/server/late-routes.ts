@@ -18,6 +18,11 @@ const routerEntriesOf = (routes: ModuleRoutes): Array<[string | undefined, Core.
 const warnAboutModuleRoutes = (strapi: Core.Strapi, owner: string, routes: ModuleRoutes) => {
   for (const [routerKey, routerRoutes] of routerEntriesOf(routes)) {
     for (const route of routerRoutes) {
+      // A hole (e.g. `delete routes[i]`), which `server.initRouting()` skips, is not a route
+      if (route === undefined) {
+        continue;
+      }
+
       // `server.initRouting()` gives every route it registers an `info`
       if (route.info !== undefined) {
         continue;
