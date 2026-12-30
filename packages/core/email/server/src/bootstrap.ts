@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import type { Core } from '@strapi/types';
 import type { ProviderCapabilities } from '../../shared/types';
 import type { EmailConfig, SendOptions } from './types';
@@ -20,7 +21,10 @@ interface EmailProviderModule {
 }
 
 const createProvider = (emailConfig: EmailConfig) => {
-  const providerName = emailConfig.provider.toLowerCase();
+  // Paths can be case-sensitive, provider names are not.
+  const providerName = isAbsolute(emailConfig.provider)
+    ? emailConfig.provider
+    : emailConfig.provider.toLowerCase();
   let provider: EmailProviderModule;
 
   let modulePath: string;

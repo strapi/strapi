@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import _ from 'lodash';
 import sharp from 'sharp';
 
@@ -68,7 +69,11 @@ export async function register({ strapi }: { strapi: Core.Strapi }) {
 const createProvider = (config: Config) => {
   const { providerOptions, actionOptions = {} } = config;
 
-  const providerName = String(config.provider ?? '').toLowerCase();
+  const configuredProvider = String(config.provider ?? '');
+  // Paths can be case-sensitive, provider names are not.
+  const providerName = isAbsolute(configuredProvider)
+    ? configuredProvider
+    : configuredProvider.toLowerCase();
   // Documents what the module should be: `require` returns `any`, so nothing is checked here.
   let provider: Providers.Upload.Factory<
     Config['providerOptions'],
