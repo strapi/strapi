@@ -8,6 +8,8 @@ import { AILocalizationJobs } from '../../../shared/contracts/ai-localization-jo
 import { useGetAILocalizationJobsByDocumentQuery } from '../services/aiLocalizationJobs';
 import { getTranslation } from '../utils/getTranslation';
 
+import { useShouldFetchAILocalizationJobs } from './useShouldFetchAILocalizationJobs';
+
 interface UseAILocalizationJobsPollingOptions {
   documentId?: string;
   model?: string;
@@ -32,14 +34,20 @@ export const useAILocalizationJobsPolling = ({
    * Due to a limitation with RTK query it is not possible to dynamically update the polling interval
    * @see https://github.com/reduxjs/redux-toolkit/issues/1651
    */
-  const { data: initialJobData } = useGetAILocalizationJobsByDocumentQuery({
-    documentId: documentId!,
-    model: model!,
-    collectionType: collectionType!,
-  });
+  const shouldFetch = useShouldFetchAILocalizationJobs({ documentId, collectionType });
+
+  const { data: initialJobData } = useGetAILocalizationJobsByDocumentQuery(
+    {
+      documentId: documentId!,
+      model: model!,
+      collectionType: collectionType!,
+    },
+    { skip: !shouldFetch }
+  );
 
   const shouldPoll =
-    initialJobData?.data?.status === 'processing' || previousJobStatus === 'processing';
+    shouldFetch &&
+    (initialJobData?.data?.status === 'processing' || previousJobStatus === 'processing');
   const { data: jobData } = useGetAILocalizationJobsByDocumentQuery(
     { documentId: documentId!, model: model!, collectionType: collectionType! },
     {
