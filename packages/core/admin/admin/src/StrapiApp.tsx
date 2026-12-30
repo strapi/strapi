@@ -317,6 +317,25 @@ class StrapiApp {
           .map((loc) => normalizeAdminLocale(loc)) || [];
 
       this.configurations.locales = uniq(['en', ...extraLocales]);
+
+      // Locales that are not a key of `languageNativeNames` never reach the language dropdown.
+      const supportedLocales = Object.keys(languageNativeNames);
+
+      this.configurations.locales.forEach((locale) => {
+        if (supportedLocales.includes(locale)) {
+          return;
+        }
+
+        const similarLocale = supportedLocales.find(
+          (supported) => supported.toLowerCase() === locale.toLowerCase()
+        );
+
+        console.warn(
+          similarLocale
+            ? `Admin locale "${locale}" is not supported and will be ignored. Did you mean "${similarLocale}"?`
+            : `Admin locale "${locale}" is not supported by the admin panel and will be ignored, even if custom translations are provided.`
+        );
+      });
     }
 
     if (customConfig.auth?.logo) {

@@ -653,6 +653,45 @@ describe('ADMIN | new StrapiApp', () => {
       expect(app.configurations.locales).toEqual(['en', 'da']);
     });
 
+    describe('unsupported locales', () => {
+      let warnSpy: jest.SpyInstance;
+
+      beforeEach(() => {
+        warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      });
+
+      afterEach(() => {
+        warnSpy.mockRestore();
+      });
+
+      it('suggests the supported locale when only the casing differs', () => {
+        new StrapiApp({ config: { locales: ['zh-hans'] } });
+
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining('Admin locale "zh-hans" is not supported')
+        );
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Did you mean "zh-Hans"?'));
+      });
+
+      it('warns once for each locale the admin does not support and says it will be ignored', () => {
+        new StrapiApp({ config: { locales: ['fr', 'xx-YY', 'zh_Hans'] } });
+
+        const ignored = (locale: string) =>
+          `Admin locale "${locale}" is not supported by the admin panel and will be ignored, even if custom translations are provided.`;
+
+        expect(warnSpy).toHaveBeenCalledTimes(2);
+        expect(warnSpy).toHaveBeenCalledWith(ignored('xx-YY'));
+        expect(warnSpy).toHaveBeenCalledWith(ignored('zh_Hans'));
+      });
+
+      it('does not warn for supported locales', () => {
+        new StrapiApp({ config: { locales: ['en', 'fr', 'zh-Hans', 'dk'] } });
+
+        expect(warnSpy).not.toHaveBeenCalled();
+      });
+    });
+
     it('should override the authLogo', () => {
       const app = new StrapiApp({ config: { auth: { logo: 'fr' } } });
 
