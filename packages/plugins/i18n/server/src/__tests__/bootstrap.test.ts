@@ -59,6 +59,7 @@ describe('i18n bootstrap document middleware', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    findOne.mockReset();
     getServiceMock.mockImplementation((name: string) => services[name]);
     findOne.mockResolvedValue({ id: 9, shared: 'value' });
 
@@ -316,6 +317,92 @@ describe('i18n bootstrap document middleware', () => {
 
     expect(findOne).toHaveBeenCalledTimes(4);
     expect(syncNonLocalizedAttributes).toHaveBeenCalled();
+  });
+
+  it('syncs the draft, then the published change, when update publishes in the same call', async () => {
+    const next = jest.fn(async () => ({ id: 9 }));
+    const publishedAt = '2026-01-01T00:00:00.000Z';
+    const publishedRow = { documentId: 'doc-1', locale: 'fr', publishedAt, shared: 'new' };
+    const draftRow = { documentId: 'doc-1', locale: 'fr', publishedAt: null, shared: 'new' };
+    findOne
+      .mockResolvedValueOnce({ documentId: 'doc-1', locale: 'fr', publishedAt, shared: 'old' })
+      .mockResolvedValueOnce({
+        documentId: 'doc-1',
+        locale: 'fr',
+        publishedAt: null,
+        shared: 'old',
+      })
+      .mockResolvedValueOnce(publishedRow)
+      .mockResolvedValueOnce(draftRow);
+
+    await middleware(
+      {
+        action: 'update',
+        contentType: schema,
+        params: { locale: 'fr', documentId: 'doc-1', status: 'published' },
+      },
+      next
+    );
+
+    expect(findOne).toHaveBeenNthCalledWith(1, {
+      where: { documentId: 'doc-1', locale: 'fr', publishedAt: { $ne: null } },
+      populate: ['shared'],
+    });
+    expect(findOne).toHaveBeenNthCalledWith(2, {
+      where: { documentId: 'doc-1', locale: 'fr', publishedAt: { $null: true } },
+      populate: ['shared'],
+    });
+    expect(findOne).toHaveBeenNthCalledWith(4, {
+      where: { documentId: 'doc-1', locale: 'fr', publishedAt: null },
+      populate: ['shared'],
+    });
+    expect(syncNonLocalizedAttributes).toHaveBeenCalledTimes(2);
+    expect(syncNonLocalizedAttributes).toHaveBeenNthCalledWith(1, draftRow, schema, ['shared']);
+    expect(syncNonLocalizedAttributes).toHaveBeenNthCalledWith(2, publishedRow, schema, ['shared']);
+  });
+
+  it('syncs only the draft when update publishes a new locale that inherits the published values', async () => {
+    const next = jest.fn(async () => ({ id: 9 }));
+    const publishedRow = { documentId: 'doc-1', locale: 'fr', shared: 'live' };
+    const draftRow = { documentId: 'doc-1', locale: 'fr', shared: 'new' };
+    findOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ documentId: 'doc-1', locale: 'en', shared: 'live' })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ documentId: 'doc-1', locale: 'en', shared: 'live' })
+      .mockResolvedValueOnce(publishedRow)
+      .mockResolvedValueOnce(draftRow);
+
+    await middleware(
+      {
+        action: 'update',
+        contentType: schema,
+        params: { locale: 'fr', documentId: 'doc-1', status: 'published' },
+      },
+      next
+    );
+
+    expect(syncNonLocalizedAttributes).toHaveBeenCalledTimes(1);
+    expect(syncNonLocalizedAttributes).toHaveBeenCalledWith(draftRow, schema, ['shared']);
+  });
+
+  it('compares only the written row when update publishes a type without draft and publish', async () => {
+    const next = jest.fn(async () => ({ id: 9 }));
+    findOne
+      .mockResolvedValueOnce({ documentId: 'doc-1', locale: 'fr', shared: 'old' })
+      .mockResolvedValueOnce({ documentId: 'doc-1', locale: 'fr', shared: 'new' });
+
+    await middleware(
+      {
+        action: 'update',
+        contentType: { ...schema, options: { draftAndPublish: false } },
+        params: { locale: 'fr', documentId: 'doc-1', status: 'published' },
+      },
+      next
+    );
+
+    expect(findOne).toHaveBeenCalledTimes(2);
+    expect(syncNonLocalizedAttributes).toHaveBeenCalledTimes(1);
   });
 
   it('syncs when a first publish differs from the published sibling', async () => {
