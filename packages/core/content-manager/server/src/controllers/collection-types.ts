@@ -359,6 +359,8 @@ export default {
 
     const { locale, status } = await getDocumentLocaleAndStatus(queryForValidation, model);
 
+    const hasDraftAndPublish = contentTypes.hasDraftAndPublish(strapi.getModel(model));
+
     const paramsForDocumentService = omit(permissionQuery, ['publicationStatusFilter']) as Record<
       string,
       unknown
@@ -367,7 +369,9 @@ export default {
       ...paramsForDocumentService,
       populate,
       locale,
-      status,
+      // Without Draft & Publish, the status only applies to relations. Load the draft versions of
+      // related entries, as the edit view does, so entries without a published version are counted.
+      status: hasDraftAndPublish ? status : 'draft',
     };
 
     if (query.publicationFilter !== undefined) {
@@ -414,8 +418,6 @@ export default {
       findPageParams as Parameters<typeof documentManager.findPage>[0],
       model
     );
-
-    const hasDraftAndPublish = contentTypes.hasDraftAndPublish(strapi.getModel(model));
 
     const statusByDocumentId = hasDraftAndPublish
       ? indexByDocumentId(await documentMetadata.getManyAvailableStatus(model, documents))
