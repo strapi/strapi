@@ -1,5 +1,5 @@
 import get from 'lodash/get';
-import * as yup from 'yup';
+import * as z from 'zod/v4';
 
 import { CheckboxConfirmation } from './components/CheckboxConfirmation';
 import {
@@ -155,8 +155,8 @@ export default {
 
       ctbFormsAPI.extendContentType({
         validator: () => ({
-          i18n: yup.object().shape({
-            localized: yup.bool(),
+          i18n: z.object({
+            localized: z.boolean().optional(),
           }),
         }),
         form: {

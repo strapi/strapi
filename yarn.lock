@@ -9599,7 +9599,6 @@ __metadata:
     react-redux: "npm:8.1.3"
     react-router-dom: "npm:6.30.6"
     styled-components: "npm:6.4.1"
-    yup: "npm:0.32.9"
     zod: "npm:4.6.7"
   peerDependencies:
     "@strapi/admin": ^5.0.0
