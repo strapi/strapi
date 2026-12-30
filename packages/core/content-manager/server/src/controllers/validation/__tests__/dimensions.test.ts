@@ -83,12 +83,11 @@ describe('getDocumentDimensions', () => {
     });
   });
 
-  test("default status to published if the model does'nt have draft and publish enabled", async () => {
+  test("doesn't default status if the model doesn't have draft and publish enabled", async () => {
     await expect(
       getDocumentLocaleAndStatus({ locale: 'en' }, modelWithoutDraftAndPublishUID)
     ).resolves.toEqual({
       locale: 'en',
-      status: 'published',
     });
   });
 

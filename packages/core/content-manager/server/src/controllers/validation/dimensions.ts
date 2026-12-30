@@ -1,4 +1,4 @@
-import { z, contentTypes } from '@strapi/utils';
+import { z } from '@strapi/utils';
 import type { UID } from '@strapi/types';
 import { validateZodAsync } from '../../validation/zod';
 
@@ -15,7 +15,7 @@ const statusSchema = z.enum(['draft', 'published'], { error: 'Invalid status' })
 /**
  * From a request or query object, validates and returns the locale and status of the document.
  * A null or empty locale means no locale, so it is returned as undefined, like an absent one.
- * If the status is not provided and Draft & Publish is disabled, it defaults to 'published'.
+ * If the status is not provided, it is left undefined and the Document Service applies its default.
  */
 export const getDocumentLocaleAndStatus = async (
   request: any,
@@ -25,10 +25,9 @@ export const getDocumentLocaleAndStatus = async (
   const { allowMultipleLocales } = opts;
   const { locale, status: providedStatus, ...rest } = request || {};
 
-  const defaultStatus = contentTypes.hasDraftAndPublish(strapi.getModel(model))
-    ? undefined
-    : 'published';
-  const status = providedStatus !== undefined ? providedStatus : defaultStatus;
+  // Do not default the status for models without Draft & Publish: a status filter on the root
+  // query also applies to populated Draft & Publish relations, which would hide draft relations.
+  const status = providedStatus;
 
   const schema = z.object({
     locale: allowMultipleLocales ? multipleLocaleSchema : singleLocaleSchema,
