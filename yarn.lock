@@ -9813,7 +9813,7 @@ __metadata:
     "@types/node": "npm:22.20.0"
     cross-env: "npm:^7.0.3"
     eslint-config-custom: "npm:5.68.0"
-    graphql: "npm:^16.8.1"
+    graphql: "npm:^16.16.0"
     graphql-depth-limit: "npm:^1.1.0"
     graphql-scalars: "npm:2.0.1"
     koa: "npm:2.16.4"
@@ -18522,10 +18522,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"graphql@npm:^16.13.2, graphql@npm:^16.8.1":
-  version: 16.14.0
-  resolution: "graphql@npm:16.14.0"
-  checksum: 10c0/baaa368fcfeb7bf2cdf94b9f31bf916e97eaa9e7e82148a7046f31cbd49b760b38190f22393b024cbdd9ca0f4f46287515de0136b6a0cc164074b36ad7b50618
+"graphql@npm:^16.13.2, graphql@npm:^16.16.0":
+  version: 16.16.0
+  resolution: "graphql@npm:16.16.0"
+  checksum: 10c0/880cba8c07151afd6caa61ca1ac10c405f30d647d1f2e4f4abbdad64d770655b06177e5da5b674e3f2f551cce0695eb0d51d6f3d451f85d488d10043fb021a3c
   languageName: node
   linkType: hard
 
