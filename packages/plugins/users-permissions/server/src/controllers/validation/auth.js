@@ -122,15 +122,17 @@ const createChangePasswordSchema = (config) =>
     })
     .noUnknown();
 
+// A strict yup object schema accepts a missing value, so validate an absent body as empty.
+const validateBody = (schema) => (payload) => validateYupSchema(schema)(payload ?? {});
+
 module.exports = {
-  validateCallbackBody: validateYupSchema(callbackSchema),
-  validateRegisterBody: (payload, config) =>
-    validateYupSchema(createRegisterSchema(config))(payload),
-  validateSendEmailConfirmationBody: validateYupSchema(sendEmailConfirmationSchema),
-  validateEmailConfirmationBody: validateYupSchema(validateEmailConfirmationSchema),
-  validateForgotPasswordBody: validateYupSchema(forgotPasswordSchema),
+  validateCallbackBody: validateBody(callbackSchema),
+  validateRegisterBody: (payload, config) => validateBody(createRegisterSchema(config))(payload),
+  validateSendEmailConfirmationBody: validateBody(sendEmailConfirmationSchema),
+  validateEmailConfirmationBody: validateBody(validateEmailConfirmationSchema),
+  validateForgotPasswordBody: validateBody(forgotPasswordSchema),
   validateResetPasswordBody: (payload, config) =>
-    validateYupSchema(createResetPasswordSchema(config))(payload),
+    validateBody(createResetPasswordSchema(config))(payload),
   validateChangePasswordBody: (payload, config) =>
-    validateYupSchema(createChangePasswordSchema(config))(payload),
+    validateBody(createChangePasswordSchema(config))(payload),
 };
