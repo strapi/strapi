@@ -1,7 +1,16 @@
 import * as React from 'react';
 
 import { FormErrors, Table, useTable } from '@strapi/admin/strapi-admin';
-import { Box, Typography, IconButton, Flex, Tooltip, Status, Modal } from '@strapi/design-system';
+import {
+  Box,
+  Typography,
+  IconButton,
+  Flex,
+  Loader,
+  Tooltip,
+  Status,
+  Modal,
+} from '@strapi/design-system';
 import { Pencil, CheckCircle, CrossCircle, ArrowsCounterClockwise } from '@strapi/icons';
 import { stringify } from 'qs';
 import { type MessageDescriptor, useIntl, PrimitiveType } from 'react-intl';
@@ -16,6 +25,7 @@ import { LocaleStatus } from './CMHeaderActions';
 import type { Modules } from '@strapi/types';
 
 const EMPTY_VALIDATION_ERRORS: NonNullable<BulkLocaleActionModalProps['validationErrors']> = {};
+const EMPTY_LOCALES: string[] = [];
 
 type Status = Modules.Documents.Params.PublicationStatus.Kind | 'modified';
 
@@ -189,6 +199,8 @@ interface BulkLocaleActionModalProps {
   }[];
   localesMetadata: Locale[];
   validationErrors?: LocaleValidationErrors;
+  /** Locales whose draft is still being loaded, so it is not known yet if they can be published */
+  loadingLocales?: string[];
   action: 'bulk-publish' | 'bulk-unpublish';
 }
 
@@ -197,6 +209,7 @@ const BulkLocaleActionModal = ({
   rows,
   localesMetadata,
   validationErrors = EMPTY_VALIDATION_ERRORS,
+  loadingLocales = EMPTY_LOCALES,
   action,
 }: BulkLocaleActionModalProps) => {
   const { formatMessage } = useIntl();
@@ -221,7 +234,8 @@ const BulkLocaleActionModal = ({
       ({ locale }) =>
         (currentStatusByLocale[locale] === 'draft' ||
           currentStatusByLocale[locale] === 'modified') &&
-        !localesWithErrors.includes(locale)
+        !localesWithErrors.includes(locale) &&
+        !loadingLocales.includes(locale)
     ).length;
 
     const withErrorsCount = localesWithErrors.length;
@@ -295,7 +309,20 @@ const BulkLocaleActionModal = ({
                     </Box>
                   </Table.Cell>
                   <Table.Cell>
-                    <EntryValidationText validationErrors={error} status={status} action={action} />
+                    {loadingLocales.includes(locale) ? (
+                      <Loader small>
+                        {formatMessage({
+                          id: getTranslation('CMEditViewBulkLocale.checking'),
+                          defaultMessage: 'Checking the required fields',
+                        })}
+                      </Loader>
+                    ) : (
+                      <EntryValidationText
+                        validationErrors={error}
+                        status={status}
+                        action={action}
+                      />
+                    )}
                   </Table.Cell>
                   <Table.Cell>
                     <IconButton
