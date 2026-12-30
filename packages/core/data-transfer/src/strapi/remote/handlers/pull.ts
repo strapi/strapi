@@ -22,6 +22,33 @@ const VALID_TRANSFER_ACTIONS = ['bootstrap', 'close', 'getMetadata', 'getSchemas
 
 type PullTransferAction = (typeof VALID_TRANSFER_ACTIONS)[number];
 
+/**
+ * Tracks the byte length of `JSON.stringify(items)` for an array that only grows by `add`,
+ * so a batch can be measured in O(1) per item instead of re-serializing the whole batch.
+ *
+ * `JSON.stringify([a, b])` is `'[' + JSON.stringify(a) + ',' + JSON.stringify(b) + ']'`,
+ * where an item that serializes to `undefined` is written as `null`.
+ */
+export const createJsonArrayByteLengthCounter = () => {
+  let byteLength = 2; // '[]'
+  let count = 0;
+
+  return {
+    add(item: unknown) {
+      const json = JSON.stringify(item) ?? 'null';
+      byteLength += Buffer.byteLength(json) + (count > 0 ? 1 : 0);
+      count += 1;
+    },
+    reset() {
+      byteLength = 2;
+      count = 0;
+    },
+    get byteLength() {
+      return byteLength;
+    },
+  };
+};
+
 export interface PullHandler extends Handler {
   provider?: ILocalStrapiSourceProvider;
 
@@ -189,7 +216,7 @@ export const createPullController = handlerControllerFactory<Partial<PullHandler
     let batch = [] as Client.GetTransferPullStreamData<Stage>;
     const stream = this.streams?.[stage];
 
-    const batchLength = () => Buffer.byteLength(JSON.stringify(batch));
+    const batchLength = createJsonArrayByteLengthCounter();
 
     const maybeConfirm = async (data: any) => {
       try {
@@ -213,6 +240,7 @@ export const createPullController = handlerControllerFactory<Partial<PullHandler
         id,
       });
       batch = [];
+      batchLength.reset();
     };
 
     try {
@@ -223,7 +251,8 @@ export const createPullController = handlerControllerFactory<Partial<PullHandler
       for await (const chunk of stream) {
         if (stage !== 'assets') {
           batch.push(chunk);
-          if (batchLength() >= batchSize) {
+          batchLength.add(chunk);
+          if (batchLength.byteLength >= batchSize) {
             await sendBatch();
           }
         } else {
