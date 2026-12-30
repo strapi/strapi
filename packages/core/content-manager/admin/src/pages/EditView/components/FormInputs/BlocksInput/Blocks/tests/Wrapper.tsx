@@ -20,9 +20,10 @@ const defaultBaseEditor = createEditor();
 interface WrapperProps {
   children: React.ReactNode;
   baseEditor?: Editor;
+  disabled?: boolean;
 }
 
-const Wrapper = ({ children, baseEditor = defaultBaseEditor }: WrapperProps) => {
+const Wrapper = ({ children, baseEditor = defaultBaseEditor, disabled = false }: WrapperProps) => {
   const [editor] = React.useState(() => withReact(baseEditor));
 
   const blocks: BlocksStore = {
@@ -42,7 +43,7 @@ const Wrapper = ({ children, baseEditor = defaultBaseEditor }: WrapperProps) => 
           <BlocksEditorProvider
             blocks={blocks}
             modifiers={modifiers}
-            disabled={false}
+            disabled={disabled}
             name="blocks"
             setLiveText={() => {}}
             isExpandedMode={false}
