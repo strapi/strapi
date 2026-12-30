@@ -786,6 +786,26 @@ describe('createPermissionChecker', () => {
       expect(updateValuesWithPermissions(scope, true, checker)).toEqual({ en: true, fr: false });
     });
 
+    it('counts a component named conditions when choosing the widest held permission', () => {
+      const scope = { title: false, conditions: { status: false, description: false } };
+      const checker = createBulkPermissionChecker({
+        userPermissions: [
+          read({ fields: ['details.title'] }, [IS_CREATOR]),
+          read({ fields: ['details.conditions'] }, [SAME_ROLE]),
+        ],
+        action: READ,
+        subject: SUBJECT,
+        actionForm: { properties: { fields: { details: scope } }, conditions: {} },
+        scope,
+        scopePath: ['properties', 'fields', 'details'],
+        value: true,
+      })!;
+
+      expect(checker(['title'])).toBe(false);
+      expect(checker(['conditions', 'status'])).toBe(true);
+      expect(checker(['conditions', 'description'])).toBe(true);
+    });
+
     it('lets the user untick any value they hold', () => {
       const ticked = {
         properties: { fields: { title: true, body: true }, locales: { en: true, fr: true } },

@@ -8,7 +8,9 @@ import { Permissions, type PermissionsAPI } from '../Permissions';
 
 import layout from './test-data.json';
 
+import type { SubjectProperty } from '../../../../../../../../shared/contracts/permissions';
 import type { Permission as AuthPermission } from '../../../../../../features/Auth';
+import type { UID } from '@strapi/types';
 
 const COLUMN_HEADERS = ['Create', 'Read', 'Update', 'Delete', 'Publish'];
 
@@ -182,7 +184,7 @@ describe('Permissions', () => {
 // ---------------------------------------------------------------------------
 
 const READ_ACTION = 'plugin::content-manager.explorer.read';
-const ARTICLE_UID = 'api::article.article';
+const ARTICLE_UID: UID.ContentType = 'api::article.article';
 
 const i18nLayout = {
   conditions: [],
@@ -1595,6 +1597,151 @@ describe('Permissions — role editing with userPermissions (non super admin)', 
           locales: ['en'],
         });
       });
+    });
+  });
+});
+
+describe('Permissions — bulk selection of fields named conditions', () => {
+  const UPDATE_ACTION = 'plugin::content-manager.explorer.update';
+  const IS_CREATOR = 'admin::is-creator';
+  const TERMS_FIELDS = ['details.terms.conditions.status', 'details.terms.conditions.description'];
+  const ALL_FIELDS = ['details.conditions', ...TERMS_FIELDS];
+  const DETAILS_CHECKBOX = 'Select details Update permission';
+  const TERMS_CHECKBOX = 'Select details terms Update permission';
+
+  const field = (value: string, children?: SubjectProperty[]): SubjectProperty => ({
+    value,
+    label: value,
+    children,
+  });
+
+  const nestedLayout: React.ComponentProps<typeof Permissions>['layout'] = {
+    conditions: [{ id: IS_CREATOR, displayName: 'Is creator', category: 'default' }],
+    sections: {
+      collectionTypes: {
+        actions: [
+          {
+            actionId: UPDATE_ACTION,
+            label: 'Update',
+            applyToProperties: ['fields'],
+            subjects: [ARTICLE_UID],
+          },
+        ],
+        subjects: [
+          {
+            uid: ARTICLE_UID,
+            label: 'article',
+            properties: [
+              field('fields', [
+                field('details', [
+                  field('conditions'),
+                  field('terms', [field('conditions', [field('status'), field('description')])]),
+                ]),
+              ]),
+            ],
+          },
+        ],
+      },
+      singleTypes: { actions: [], subjects: [] },
+      plugins: [],
+      settings: [],
+    },
+  };
+
+  const permission = (fields: string[]): AuthPermission => ({
+    action: UPDATE_ACTION,
+    subject: ARTICLE_UID,
+    properties: { fields },
+    conditions: [IS_CREATOR],
+  });
+
+  const expectSentPermission = (
+    ref: React.RefObject<PermissionsAPI>,
+    fields: string[],
+    conditions: string[]
+  ) => {
+    const { permissionsToSend } = ref.current!.getPermissions();
+    expect(permissionsToSend).toEqual([
+      {
+        action: UPDATE_ACTION,
+        subject: ARTICLE_UID,
+        properties: { fields: expect.arrayContaining(fields) },
+        conditions,
+      },
+    ]);
+    expect(permissionsToSend[0].properties.fields).toHaveLength(fields.length);
+  };
+
+  describe.each([
+    { mode: 'Role', userPermissions: undefined, inheritConditions: false, conditions: [] },
+    {
+      mode: 'Admin token',
+      userPermissions: [permission(['details'])],
+      inheritConditions: true,
+      conditions: [IS_CREATOR],
+    },
+  ])('$mode', ({ userPermissions, inheritConditions, conditions }) => {
+    const renderWithGroups = async (groups: string[], heldPermissions = userPermissions) => {
+      const ref = React.createRef<PermissionsAPI>();
+      const { user } = render(
+        <Permissions
+          ref={ref}
+          layout={nestedLayout}
+          userPermissions={heldPermissions}
+          inheritConditions={inheritConditions}
+        />
+      );
+
+      for (const group of groups) {
+        await user.click(screen.getByRole('button', { name: group }));
+      }
+
+      return { ref, user };
+    };
+
+    it.each([
+      { name: 'Select all Update permissions', groups: [] },
+      { name: 'Select all Article permissions', groups: [] },
+      { name: 'Select Update article permission', groups: [] },
+      { name: 'Select all details permissions', groups: ['Article'] },
+      { name: DETAILS_CHECKBOX, groups: ['Article'] },
+    ])('$name selects and clears all nested fields', async ({ name, groups }) => {
+      const { ref, user } = await renderWithGroups(groups);
+      const checkbox = screen.getByRole('checkbox', { name });
+      await user.click(checkbox);
+
+      expect(checkbox).toBeChecked();
+      expectSentPermission(ref, ALL_FIELDS, conditions);
+
+      await user.click(checkbox);
+
+      expect(checkbox).not.toBeChecked();
+      expect(ref.current!.getPermissions().permissionsToSend).toEqual([]);
+    });
+
+    it('leaves details partially checked when only the terms group is selected', async () => {
+      const { ref, user } = await renderWithGroups(['Article', 'details']);
+      const terms = screen.getByRole('checkbox', { name: TERMS_CHECKBOX });
+      await user.click(terms);
+
+      expect(terms).toBeChecked();
+      expect(screen.getByRole('checkbox', { name: DETAILS_CHECKBOX })).toBePartiallyChecked();
+      expectSentPermission(ref, TERMS_FIELDS, conditions);
+
+      await user.click(terms);
+
+      expect(terms).not.toBeChecked();
+      expect(ref.current!.getPermissions().permissionsToSend).toEqual([]);
+    });
+
+    it('keeps the group partially checked when only one descendant can be granted', async () => {
+      const fields = [TERMS_FIELDS[0]];
+      const { ref, user } = await renderWithGroups(['Article', 'details'], [permission(fields)]);
+      const terms = screen.getByRole('checkbox', { name: TERMS_CHECKBOX });
+      await user.click(terms);
+
+      expect(terms).toBePartiallyChecked();
+      expectSentPermission(ref, fields, [IS_CREATOR]);
     });
   });
 });

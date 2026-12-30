@@ -1,5 +1,35 @@
 import { updateValues, updateValuesWithPermissions } from '../updateValues';
 
+describe('nested fields named conditions', () => {
+  it.each([true, false])('sets field values to %s and preserves action conditions', (value) => {
+    const action = (selected: boolean) => ({
+      conditions: { 'admin::is-creator': true },
+      properties: {
+        fields: {
+          details: {
+            conditions: selected,
+            terms: { conditions: { status: selected } },
+          },
+        },
+      },
+    });
+
+    expect(updateValues(action(!value), value)).toStrictEqual(action(value));
+    expect(updateValuesWithPermissions(action(!value), value, () => true)).toStrictEqual(
+      action(value)
+    );
+  });
+
+  it.each([true, false])('only sets authorized descendants to %s', (value) => {
+    const group = { terms: { conditions: { status: !value, description: !value } } };
+    const checker = (path: string[]) => path.join('.') === 'terms.conditions.status';
+
+    expect(updateValuesWithPermissions(group, value, checker, [], true)).toStrictEqual({
+      terms: { conditions: { status: value, description: !value } },
+    });
+  });
+});
+
 describe('updateValues', () => {
   it('should not update the conditions values of given object', () => {
     const simpleObject = {

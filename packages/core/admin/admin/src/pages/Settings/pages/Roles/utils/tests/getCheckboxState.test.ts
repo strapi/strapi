@@ -1,6 +1,20 @@
 import { getCheckboxState } from '../getCheckboxState';
 
 describe('getCheckboxState', () => {
+  it('includes a component whose only attribute is named conditions', () => {
+    expect(getCheckboxState({ conditions: { status: true } }, true)).toEqual({
+      hasAllActionsSelected: true,
+      hasSomeActionsSelected: false,
+    });
+  });
+
+  it('includes conditions fields when computing a partially selected component', () => {
+    expect(getCheckboxState({ name: true, conditions: false }, true)).toEqual({
+      hasAllActionsSelected: false,
+      hasSomeActionsSelected: true,
+    });
+  });
+
   it('should return an object with all the keys set to false if the object is empty', () => {
     const expected = { hasAllActionsSelected: false, hasSomeActionsSelected: false };
 

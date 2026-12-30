@@ -285,7 +285,10 @@ const ActionRow = ({
 
               const data = get(modifiedData, checkboxName, {});
 
-              const { hasAllActionsSelected, hasSomeActionsSelected } = getCheckboxState(data);
+              const { hasAllActionsSelected, hasSomeActionsSelected } = getCheckboxState(
+                data,
+                propertyName === 'fields'
+              );
               const userHasPermission = checkUserHasGroupPermission(
                 actionId,
                 subject,
@@ -585,8 +588,10 @@ const SubActionRow = ({
                         );
                       }
 
-                      const { hasAllActionsSelected, hasSomeActionsSelected } =
-                        getCheckboxState(checkboxValue);
+                      const { hasAllActionsSelected, hasSomeActionsSelected } = getCheckboxState(
+                        checkboxValue,
+                        propertyName === 'fields'
+                      );
                       const userHasPermission = checkUserHasGroupPermission(
                         actionId,
                         subject,

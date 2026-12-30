@@ -170,6 +170,12 @@ The permissions are modified in the admin panel (on the [edit page](http://local
 
 A permission contains all needed information for the backend and the frontend to prevent users to perform non-permitted action.
 
+### Fields named `conditions`
+
+The [permissions editor](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/pages/Settings/pages/Roles/components/Permissions.tsx) for roles and admin tokens uses the action's `conditions` to store RBAC rules. Under `properties.fields`, `conditions` can be a field or component name at any depth.
+
+For example, selecting the `details` component [updates](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/pages/Settings/pages/Roles/utils/updateValues.ts) each field the user can grant, including `details.conditions.status`. The [parent checkbox](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/pages/Settings/pages/Roles/utils/getCheckboxState.ts) stays partially checked if only some fields are selected.
+
 ### Permission ceiling
 
 A user can only hand on permissions they hold themselves. The rules live in `server/src/domain/permission/ceiling.ts`.

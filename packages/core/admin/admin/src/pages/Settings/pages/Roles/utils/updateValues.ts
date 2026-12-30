@@ -19,7 +19,7 @@ const updateValues = (
     }
 
     if (isObject(value)) {
-      return { ...acc, [key]: updateValues(value, valueToSet, key === 'fields') };
+      return { ...acc, [key]: updateValues(value, valueToSet, isFieldUpdate || key === 'fields') };
     }
 
     acc[key] = valueToSet;
@@ -29,9 +29,8 @@ const updateValues = (
 };
 
 /**
- * Permission-aware version of updateValues.
- * When permissionChecker is undefined (Role editing), behaves like updateValues.
- * When permissionChecker is provided (Admin Token editing), filters leaf updates based on permissions.
+ * Bulk updates for roles and admin tokens check each leaf against the user's permissions.
+ * Within properties.fields, even a nested key named conditions is a field.
  */
 const updateValuesWithPermissions = (
   obj: object,
@@ -60,7 +59,7 @@ const updateValuesWithPermissions = (
           valueToSet,
           permissionChecker,
           newPath,
-          key === 'fields'
+          isFieldUpdate || key === 'fields'
         ),
       };
     }
