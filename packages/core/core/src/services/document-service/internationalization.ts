@@ -1,6 +1,6 @@
 import type { Struct, Modules, Schema } from '@strapi/types';
 import { errors, contentTypes } from '@strapi/utils';
-import { assign, curry } from 'lodash';
+import { assign, cloneDeep, curry, isEmpty } from 'lodash';
 
 type Transform = (
   contentType: Struct.SingleTypeSchema | Struct.CollectionTypeSchema,
@@ -161,6 +161,18 @@ export type CopyNonLocalizedFieldsOptions = {
   strategy?: 'fill' | 'replace';
 };
 
+const hasNonLocalizedComponents = (
+  contentType: Struct.SingleTypeSchema | Struct.CollectionTypeSchema,
+  data: Record<string, unknown>
+) =>
+  strapi.localization
+    .getNonLocalizedAttributes(contentType)
+    .some(
+      (name) =>
+        ['component', 'dynamiczone'].includes(contentType.attributes[name].type) &&
+        !isEmpty(data[name])
+    );
+
 const statusWhere = (
   contentType: Struct.SingleTypeSchema | Struct.CollectionTypeSchema,
   status: 'draft' | 'published'
@@ -230,9 +242,14 @@ const copyNonLocalizedFields = async (
     return normalizeMediaIds(contentType, { ...dataToCreate, ...copied });
   }
 
-  const mergedData = { ...dataToCreate };
+  const versions = hasNonLocalizedComponents(contentType, dataToCreate)
+    ? await query.findMany({ where: { documentId }, populate: attributesToPopulate })
+    : [];
+
+  const mergedData = cloneDeep(dataToCreate);
   strapi.localization.fillNonLocalizedAttributes(mergedData, existingEntry, {
     model: contentType.uid,
+    versions,
   });
   return normalizeMediaIds(contentType, mergedData);
 };

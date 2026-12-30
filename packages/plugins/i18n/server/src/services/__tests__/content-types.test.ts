@@ -1,4 +1,4 @@
-import type { Struct } from '@strapi/types';
+import type { Struct, UID } from '@strapi/types';
 import { errors } from '@strapi/utils';
 import contentTypesServiceFactory from '../content-types';
 
@@ -877,6 +877,185 @@ describe('content-types service', () => {
       fillNonLocalizedAttributes(entry, { name: 'en' }, { model: 'missing' });
 
       expect(entry).toEqual({ name: null });
+    });
+  });
+
+  describe('fillNonLocalizedAttributes - relations of the components', () => {
+    const blockUid: UID.Component = 'shared.block';
+    const teaserUid: UID.Component = 'shared.teaser';
+
+    const block = {
+      attributes: {
+        heading: { type: 'string' },
+        page: { type: 'relation', relation: 'manyToOne', target: 'api::page.page' },
+        pages: { type: 'relation', relation: 'manyToMany', target: 'api::page.page' },
+        related: { type: 'relation', relation: 'morphToMany' },
+      },
+    };
+    const models: Record<string, unknown> = {
+      article: {
+        attributes: {
+          shared: { type: 'component', component: blockUid, repeatable: false },
+          blocks: { type: 'component', component: blockUid, repeatable: true },
+          zone: { type: 'dynamiczone', components: [blockUid, teaserUid] },
+        },
+      },
+      [blockUid]: block,
+      [teaserUid]: block,
+    };
+
+    const draftA = { id: 1, documentId: 'a' };
+    const publishedA = { id: 2, documentId: 'a' };
+    const b = { id: 3, documentId: 'b' };
+
+    const fill = (
+      entry: Record<string, unknown>,
+      relatedEntry: Record<string, unknown>,
+      versions?: Record<string, unknown>[]
+    ) => {
+      fillNonLocalizedAttributes(entry, relatedEntry, { model: 'article', versions });
+
+      return entry;
+    };
+
+    beforeEach(() => {
+      global.strapi = { getModel: (uid: string) => models[uid], components: models } as any;
+    });
+
+    it.each([
+      [undefined, b],
+      [{}, b],
+      [{ connect: [], disconnect: [] }, b],
+      [{ disconnect: [{ documentId: 'b' }] }, { connect: [], disconnect: [{ documentId: 'b' }] }],
+      [{ connect: [{ documentId: 'a' }] }, { connect: [{ documentId: 'a' }] }],
+      [{ set: [] }, { set: [] }],
+      [null, null],
+      [1, 1],
+      ['a', 'a'],
+      [{ id: 1 }, { id: 1 }],
+      [{ documentId: 'a' }, { documentId: 'a' }],
+    ])('resolves a to-one relation sent as %j', (page, expected) => {
+      expect(fill({ shared: { id: 7, page } }, { shared: { id: 7, page: b } })).toEqual({
+        shared: { id: 7, page: expected },
+      });
+    });
+
+    it.each([
+      [undefined, [draftA, publishedA, b]],
+      [{}, [draftA, publishedA, b]],
+      [{ connect: [], disconnect: [] }, [draftA, publishedA, b]],
+      [
+        { connect: [{ documentId: 'c' }] },
+        { connect: [draftA, publishedA, b, { documentId: 'c' }] },
+      ],
+      [{ connect: [{ documentId: 'a' }] }, { connect: [b, { documentId: 'a' }] }],
+      [{ disconnect: [{ documentId: 'a' }] }, { connect: [b], disconnect: [{ documentId: 'a' }] }],
+      [{ disconnect: [{ id: 1 }] }, { connect: [b], disconnect: [{ id: 1 }] }],
+      [{ disconnect: ['a'] }, { connect: [b], disconnect: ['a'] }],
+      [{ disconnect: 2 }, { connect: [b], disconnect: 2 }],
+      [
+        { disconnect: [{ id: { toString: 'x', valueOf: 'x' } }] },
+        {
+          connect: [draftA, publishedA, b],
+          disconnect: [{ id: { toString: 'x', valueOf: 'x' } }],
+        },
+      ],
+      [{ set: [] }, { set: [] }],
+      [null, null],
+      [[], []],
+      [['c'], ['c']],
+    ])('resolves a to-many relation sent as %j', (pages, expected) => {
+      const relatedEntry = { shared: { id: 7, pages: [draftA, publishedA, b] } };
+
+      expect(fill({ shared: { id: 7, pages } }, relatedEntry)).toEqual({
+        shared: { id: 7, pages: expected },
+      });
+    });
+
+    it.each([
+      [{ connect: [], disconnect: [] }, [{ ...b, __type: 'api::page.page' }]],
+      [{ connect: [{ documentId: 'a' }] }, { connect: [{ documentId: 'a' }] }],
+      [{ disconnect: [{ documentId: 'b' }] }, { disconnect: [{ documentId: 'b' }] }],
+    ])('resolves a polymorphic relation sent as %j', (related, expected) => {
+      const relatedEntry = { shared: { id: 7, related: [{ ...b, __type: 'api::page.page' }] } };
+
+      expect(fill({ shared: { id: 7, related } }, relatedEntry)).toEqual({
+        shared: { id: 7, related: expected },
+      });
+    });
+
+    it.each([
+      ['disconnected', { disconnect: [{ id: 2 }] }, [b]],
+      ['connected again', { connect: [{ id: 2 }] }, [b, { id: 2 }]],
+    ])('finds a link %s by the row id of another version', (_change, pages, connect) => {
+      const relatedEntry = { shared: { id: 7, pages: [draftA, b] } };
+      const versions = [relatedEntry, { shared: null }, { shared: { id: 8, pages: [publishedA] } }];
+
+      expect(fill({ shared: { id: 7, pages } }, relatedEntry, versions)).toEqual({
+        shared: { id: 7, pages: { ...pages, connect } },
+      });
+    });
+
+    it('keeps the connect of a component sent without the id of an existing one', () => {
+      const pages = { connect: [{ documentId: 'a' }], disconnect: [] };
+
+      expect(fill({ shared: { pages } }, { shared: { id: 7, pages: [b] } })).toEqual({
+        shared: { pages },
+      });
+    });
+
+    it('fills nothing in a single component that the related entry does not have', () => {
+      const versions = [{ shared: { id: 7, page: b } }];
+
+      expect(fill({ shared: { id: 7, heading: 'fr' } }, { shared: null }, versions)).toEqual({
+        shared: { id: 7, heading: 'fr' },
+      });
+    });
+
+    describe('list items', () => {
+      const relatedEntry = {
+        blocks: [{ id: 1, page: draftA }],
+        zone: [{ __component: blockUid, id: 1, page: draftA }],
+      };
+      const versions = [
+        relatedEntry,
+        { blocks: [{ id: 2, page: publishedA }] },
+        { blocks: [{ id: 3, page: b }] },
+      ];
+
+      it.each([
+        ['the related entry', 1, { id: 1, page: draftA }],
+        ['its published version', 2, { id: 2, page: publishedA }],
+        ['another locale', '3', { id: '3', page: b }],
+      ])('are filled when they have an id of %s', (_source, id, expected) => {
+        expect(fill({ blocks: [{ id }] }, relatedEntry, versions).blocks).toEqual([expected]);
+      });
+
+      it.each([{ id: 4 }, {}, { id: null }, { id: { toString: 'x', valueOf: 'x' } }])(
+        'are kept as sent when no version has their id (%j)',
+        (item) => {
+          expect(fill({ blocks: [{ ...item }] }, relatedEntry, versions).blocks).toEqual([item]);
+        }
+      );
+
+      it('are not filled from another component with the same id', () => {
+        const zone = [
+          { __component: teaserUid, id: 1 },
+          { __component: blockUid, id: 1 },
+        ];
+
+        expect(fill({ zone }, relatedEntry, versions).zone).toEqual([
+          { __component: teaserUid, id: 1 },
+          { __component: blockUid, id: 1, page: draftA },
+        ]);
+      });
+
+      it('are only filled from the related entry without versions', () => {
+        expect(fill({ blocks: [{ id: 2 }, { id: 1 }] }, relatedEntry).blocks).toEqual([
+          { id: 2 },
+          { id: 1, page: draftA },
+        ]);
+      });
     });
   });
 
