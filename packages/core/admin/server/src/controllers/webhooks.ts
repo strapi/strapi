@@ -1,4 +1,3 @@
-import isLocalhostIp from 'is-localhost-ip';
 import type { Context } from 'koa';
 import _ from 'lodash';
 
@@ -29,23 +28,8 @@ const webhookValidator = yup
       .string()
       .matches(urlRegex, 'url must be a valid URL')
       .required()
-      .test(
-        'is-public-url',
-        "Url is not supported because it isn't reachable over the public internet",
-        async (url) => {
-          if (process.env.NODE_ENV !== 'production') {
-            return true;
-          }
-
-          try {
-            const parsedUrl = new URL(url!);
-            const isLocalUrl = await isLocalhostIp(parsedUrl.hostname);
-            return !isLocalUrl;
-          } catch {
-            return false;
-          }
-        }
-      ),
+      // The regex accepts some URLs that can't be parsed, such as one with a port above 65535
+      .test('is-parsable-url', 'url must be a valid URL', (url) => !url || URL.canParse(url)),
     headers: yup.lazy((data) => {
       if (typeof data !== 'object') {
         return yup.object().required();
@@ -76,6 +60,22 @@ const updateWebhookValidator = webhookValidator.shape({
 });
 
 type ContentTypeEvents = Modules.WebhookStore.Webhook['contentTypeEvents'];
+
+/**
+ * Applies the destination checks in `server.webhooks.destinationChecks`. In production the three
+ * block options are on by default; elsewhere every check is off unless an operator turns it on.
+ * The details name the option that blocks the URL, which the admin uses to show a translated
+ * message.
+ */
+const validateDestination = async (url: string) => {
+  const blocked = await strapi.get('webhookRunner').checkDestination(url);
+
+  if (blocked) {
+    const { message, ...details } = blocked;
+
+    throw new errors.ApplicationError(message, details);
+  }
+};
 
 /**
  * Content types already saved on the webhook are not checked, so that a webhook can still be
@@ -116,6 +116,7 @@ export default {
 
     await validateYupSchema(webhookValidator)(body);
     validateContentTypes(body.contentTypeEvents);
+    await validateDestination(body.url);
 
     const webhook = await strapi.get('webhookStore').createWebhook(body);
 
@@ -139,6 +140,12 @@ export default {
     }
 
     validateContentTypes(body.contentTypeEvents, webhook.contentTypeEvents);
+
+    // A webhook saved before a check was turned on can still be edited, or disabled, as long as
+    // its URL stays the same
+    if (body.url !== undefined && body.url !== webhook.url) {
+      await validateDestination(body.url);
+    }
 
     const updatedWebhook = await strapi.get('webhookStore').updateWebhook(id, {
       ...webhook,
