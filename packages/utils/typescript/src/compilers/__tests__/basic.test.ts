@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { run } from '../basic';
+import { createState, run } from '../basic';
 
 describe('basic compiler', () => {
   let appDir: string;
@@ -66,5 +66,56 @@ describe('basic compiler', () => {
         JSON.parse
       )
     ).resolves.toEqual(groups);
+  });
+
+  describe('with a state reused across runs', () => {
+    const writeApp = async (source: string) => {
+      await writeFile(join(appDir, 'src', 'index.ts'), source);
+    };
+
+    beforeEach(async () => {
+      appDir = await mkdtemp(join(tmpdir(), 'strapi-typescript-compiler-'));
+      await mkdir(join(appDir, 'src'), { recursive: true });
+      await writeFile(
+        join(appDir, 'tsconfig.json'),
+        JSON.stringify({
+          compilerOptions: {
+            module: 'commonjs',
+            noEmitOnError: true,
+            outDir: 'dist',
+            rootDir: '.',
+            strict: true,
+            target: 'ES2022',
+          },
+          include: ['src/**/*.ts'],
+        })
+      );
+    });
+
+    const readOutput = () => readFile(join(appDir, 'dist', 'src', 'index.js'), 'utf8');
+
+    test('emits the files that changed since the previous run', async () => {
+      const state = createState();
+
+      await writeApp('export const value = 1;\n');
+      run(join(appDir, 'tsconfig.json'), {}, state);
+      await expect(readOutput()).resolves.toContain('value = 1');
+
+      await writeApp('export const value = 22;\n');
+      run(join(appDir, 'tsconfig.json'), {}, state);
+      await expect(readOutput()).resolves.toContain('value = 22');
+    });
+
+    test('reports type errors added since the previous run', async () => {
+      const state = createState();
+
+      await writeApp('export const value: number = 1;\n');
+      run(join(appDir, 'tsconfig.json'), { ignoreDiagnostics: true }, state);
+
+      await writeApp("export const value: number = 'one';\n");
+      expect(() => run(join(appDir, 'tsconfig.json'), {}, state)).toThrow(
+        'TypeScript compilation failed'
+      );
+    });
   });
 });
