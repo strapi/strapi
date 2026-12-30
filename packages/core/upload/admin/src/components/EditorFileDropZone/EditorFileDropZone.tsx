@@ -10,7 +10,12 @@ import { useMediaLibraryPermissions } from '../../hooks/useMediaLibraryPermissio
 import { useTracking } from '../../hooks/useTracking';
 import { useUploadFilesMutation } from '../../services/api';
 import { useGetUploadSettingsQuery } from '../../services/settings';
-import { filterAllowedFiles, type AllowedMediaType } from '../../utils/allowedMediaTypes';
+import {
+  filterAllowedFiles,
+  isMediaTypeAllowed,
+  type AllowedMediaType,
+} from '../../utils/allowedMediaTypes';
+import { batchUntilSettled } from '../../utils/batchUntilSettled';
 import { getTranslationKey } from '../../utils/translations';
 import { typeFromMime } from '../../utils/typeFromMime';
 
@@ -154,7 +159,34 @@ export const EditorFileDropZone = ({
       return;
     }
 
-    const onFileUploaded = onDropFiles(event);
+    const insertFile = onDropFiles(event);
+    // `filterAllowedFiles` lets through files whose browser mime is ambiguous or
+    // missing, so the mime the server stored decides what reaches the editor.
+    const notInserted = batchUntilSettled((refused: File[]) =>
+      toggleNotification({
+        type: 'warning',
+        timeout: 4000,
+        message: formatMessage(
+          {
+            id: getTranslationKey('content-manager.input.notification.not-attached'),
+            defaultMessage:
+              '{fileNames} {count, plural, one {was} other {were}} added to the Media Library, but this field only accepts {fileTypes}.',
+          },
+          {
+            fileNames: refused.map((file) => file.name).join(', '),
+            count: refused.length,
+            fileTypes: (allowedTypes ?? []).join(', '),
+          }
+        ),
+      })
+    );
+    const onFileUploaded = (file: File) => {
+      if (isMediaTypeAllowed(allowedTypes, file.mime)) {
+        insertFile(file);
+      } else {
+        notInserted.add(file);
+      }
+    };
 
     const assetsCountByType = allowedFiles.reduce<Record<string, number>>((acc, file) => {
       const type = typeFromMime(file.type);
@@ -190,6 +222,8 @@ export const EditorFileDropZone = ({
       // Errors reach the user through the progress dialog, which the mutation
       // populates itself.
     }
+
+    notInserted.settle();
   };
 
   return (
