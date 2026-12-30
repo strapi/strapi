@@ -18,6 +18,7 @@ import { formatDocumentWithMetadata } from './utils/metadata';
 import { indexByDocumentId } from './utils/document-status';
 import { getPopulateForLocalizations, buildDeepPopulate } from '../services/utils/populate';
 import { EMPTY_DRAFT_RELATION_COUNTS } from '../services/utils/draft-relations';
+import { getLocaleFilter } from './utils/locale';
 
 /**
  * Returns documentIds for (documentId, locale) that have both draft and published,
@@ -631,7 +632,8 @@ export default {
       .populateFromQuery(permissionQuery)
       .build();
 
-    const { locale } = await getDocumentLocaleAndStatus(ctx.query, model);
+    const { locale: requestedLocale } = await getDocumentLocaleAndStatus(ctx.query, model);
+    const locale = getLocaleFilter(model, requestedLocale);
 
     // Find locales to delete
     const documentLocales = await documentManager.findLocales(id, model, { populate, locale });
@@ -850,9 +852,10 @@ export default {
       return ctx.forbidden();
     }
 
-    const { locale } = await getDocumentLocaleAndStatus(body, model, {
+    const { locale: requestedLocale } = await getDocumentLocaleAndStatus(body, model, {
       allowMultipleLocales: true,
     });
+    const locale = getLocaleFilter(model, requestedLocale);
 
     const entities = await documentManager.findLocales(documentIds, model, {
       locale,
@@ -995,7 +998,8 @@ export default {
       .populateFromQuery(permissionQuery)
       .build();
 
-    const { locale } = await getDocumentLocaleAndStatus(body, model);
+    const { locale: requestedLocale } = await getDocumentLocaleAndStatus(body, model);
+    const locale = getLocaleFilter(model, requestedLocale);
 
     const documentLocales = await documentManager.findLocales(documentIds, model, {
       populate,
