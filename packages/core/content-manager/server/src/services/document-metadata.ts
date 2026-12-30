@@ -17,7 +17,7 @@ export interface DocumentVersion {
 }
 
 // Scalar fields that can be used in a DB `select`
-const AVAILABLE_STATUS_SCALAR_FIELDS = [
+export const AVAILABLE_STATUS_SCALAR_FIELDS = [
   'id',
   'documentId',
   'locale',
