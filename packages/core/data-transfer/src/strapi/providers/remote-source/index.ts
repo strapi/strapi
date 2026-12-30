@@ -24,6 +24,7 @@ import { ILocalStrapiSourceProviderOptions } from '../local-source';
 import {
   createDispatcher,
   connectToWebsocket,
+  closeWebSocket,
   trimTrailingSlash,
   type RetryMessageOptions,
 } from '../utils';
@@ -602,18 +603,11 @@ class RemoteStrapiSourceProvider implements ISourceProvider {
   }
 
   async close() {
-    await this.dispatcher?.dispatchTransferAction('close');
-
-    await new Promise<void>((resolve) => {
-      const { ws } = this;
-
-      if (!ws || ws.CLOSED) {
-        resolve();
-        return;
-      }
-
-      ws.on('close', () => resolve()).close();
-    });
+    try {
+      await this.dispatcher?.dispatchTransferAction('close');
+    } finally {
+      await closeWebSocket(this.ws);
+    }
   }
 
   async getSchemas() {

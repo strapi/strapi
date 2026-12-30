@@ -263,6 +263,21 @@ export const connectToWebsocket = (
   });
 };
 
+export const closeWebSocket = (ws: WebSocket | null | undefined): Promise<void> => {
+  return new Promise((resolve) => {
+    if (!ws || ws.readyState === ws.CLOSED) {
+      resolve();
+      return;
+    }
+
+    ws.once('close', () => resolve());
+
+    if (ws.readyState !== ws.CLOSING) {
+      ws.close();
+    }
+  });
+};
+
 export const trimTrailingSlash = (input: string): string => {
   return input.replace(/\/$/, '');
 };
