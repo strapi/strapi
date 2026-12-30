@@ -46,6 +46,15 @@ export default class SqliteDialect extends Dialect {
   }
 
   async initialize(nativeConnection: unknown) {
+    // Read integers exactly: without this, better-sqlite3 rounds a biginteger above 2^53.
+    // Results are converted back by `normalizeSafeIntegers` (see connection.ts).
+    const driverConnection = nativeConnection as {
+      defaultSafeIntegers?: (enabled: boolean) => void;
+    };
+    if (typeof driverConnection?.defaultSafeIntegers === 'function') {
+      driverConnection.defaultSafeIntegers(true);
+    }
+
     await this.db.connection.raw('pragma foreign_keys = on').connection(nativeConnection);
   }
 
