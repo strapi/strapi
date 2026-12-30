@@ -259,40 +259,26 @@ const DocumentActions = ({ actions }: DocumentActionsProps) => {
     return null;
   }
 
-  const addHintTooltip = (action: Action, children: React.ReactNode) => {
-    if (action.disabled) {
-      return children;
-    }
-
-    const hint =
-      action.type === 'publish'
-        ? formatMessage({
-            id: 'content-manager.containers.EditView.publishHint',
-            defaultMessage: 'Ctrl / Cmd + Shift + Enter to publish',
-          })
-        : formatMessage({
-            id: 'content-manager.containers.EditView.saveHint',
-            defaultMessage: 'Ctrl / Cmd + Enter to save',
-          });
-
-    return (
-      <Tooltip label={hint}>
-        <Flex width="100%">{children}</Flex>
-      </Tooltip>
-    );
-  };
+  const getHint = (action: Action) =>
+    action.type === 'publish'
+      ? formatMessage({
+          id: 'content-manager.containers.EditView.publishHint',
+          defaultMessage: 'Ctrl / Cmd + Shift + Enter to publish',
+        })
+      : formatMessage({
+          id: 'content-manager.containers.EditView.saveHint',
+          defaultMessage: 'Ctrl / Cmd + Enter to save',
+        });
 
   const primaryActionContent = (
     <>
       <Flex flex={1} alignItems="stretch" direction="column">
-        {addHintTooltip(
-          primaryAction,
-          <DocumentActionButton
-            {...primaryAction}
-            variant={primaryAction.variant || 'default'}
-            buttonType={primaryAction.type === 'publish' ? undefined : 'submit'}
-          />
-        )}
+        <DocumentActionButton
+          {...primaryAction}
+          variant={primaryAction.variant || 'default'}
+          buttonType={primaryAction.type === 'publish' ? undefined : 'submit'}
+          hint={getHint(primaryAction)}
+        />
       </Flex>
 
       {restActions.length > 0 ? (
@@ -316,23 +302,19 @@ const DocumentActions = ({ actions }: DocumentActionsProps) => {
         <Flex flex={1} order={{ initial: -1, large: 0 }} alignItems="stretch" direction="column">
           {secondaryAction.type === 'publish' ? (
             <tours.contentManager.Publish>
-              {addHintTooltip(
-                secondaryAction,
-                <DocumentActionButton
-                  {...secondaryAction}
-                  variant={secondaryAction.variant || 'secondary'}
-                />
-              )}
-            </tours.contentManager.Publish>
-          ) : (
-            addHintTooltip(
-              secondaryAction,
               <DocumentActionButton
                 {...secondaryAction}
                 variant={secondaryAction.variant || 'secondary'}
-                buttonType="submit"
+                hint={getHint(secondaryAction)}
               />
-            )
+            </tours.contentManager.Publish>
+          ) : (
+            <DocumentActionButton
+              {...secondaryAction}
+              variant={secondaryAction.variant || 'secondary'}
+              buttonType="submit"
+              hint={getHint(secondaryAction)}
+            />
           )}
         </Flex>
       ) : null}
@@ -347,9 +329,17 @@ const DocumentActions = ({ actions }: DocumentActionsProps) => {
 interface DocumentActionButtonProps extends Omit<Action, 'type'> {
   buttonType?: 'button' | 'submit' | 'reset';
   type?: DocumentActionDescription['type'];
+  /**
+   * Keyboard shortcut shown in a tooltip on the button.
+   */
+  hint?: string;
 }
 
-const DocumentActionButton = ({ buttonType = 'button', ...action }: DocumentActionButtonProps) => {
+const DocumentActionButton = ({
+  buttonType = 'button',
+  hint,
+  ...action
+}: DocumentActionButtonProps) => {
   const [dialogId, setDialogId] = React.useState<string | null>(null);
   const { toggleNotification } = useNotification();
 
@@ -398,22 +388,33 @@ const DocumentActionButton = ({ buttonType = 'button', ...action }: DocumentActi
     setDialogId(null);
   };
 
+  const button = (
+    <Button
+      flex="auto"
+      startIcon={action.icon}
+      disabled={action.disabled}
+      onClick={handleClick(action)}
+      justifyContent="center"
+      variant={action.variant || 'default'}
+      paddingTop="7px"
+      paddingBottom="7px"
+      loading={action.loading}
+      type={buttonType}
+    >
+      {action.label}
+    </Button>
+  );
+
   return (
     <>
-      <Button
-        flex="auto"
-        startIcon={action.icon}
-        disabled={action.disabled}
-        onClick={handleClick(action)}
-        justifyContent="center"
-        variant={action.variant || 'default'}
-        paddingTop="7px"
-        paddingBottom="7px"
-        loading={action.loading}
-        type={buttonType}
-      >
-        {action.label}
-      </Button>
+      {hint && !action.disabled ? (
+        // The dialogs stay outside, otherwise focus moving into them opens the tooltip.
+        <Tooltip label={hint}>
+          <Flex width="100%">{button}</Flex>
+        </Tooltip>
+      ) : (
+        button
+      )}
       {action.dialog?.type === 'dialog' ? (
         <DocumentActionConfirmDialog
           {...action.dialog}
