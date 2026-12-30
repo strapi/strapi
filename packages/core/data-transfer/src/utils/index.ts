@@ -5,6 +5,7 @@ export * as stream from './stream';
 export * as json from './json';
 export * as schema from './schema';
 export * as transaction from './transaction';
+export * as lifecycles from './lifecycles';
 export * as middleware from './middleware';
 export * as diagnostics from './diagnostic';
 export { createCappedWarningReporter, DEFAULT_DETAILED_WARNING_LIMIT } from './capped-warnings';

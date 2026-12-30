@@ -46,6 +46,8 @@ class LocalStrapiDestinationProvider implements IDestinationProvider {
 
   #diagnostics?: IDiagnosticReporter;
 
+  #releaseLifecycles?: () => void;
+
   /**
    * The entities mapper is used to map old entities to their new IDs
    */
@@ -64,7 +66,11 @@ class LocalStrapiDestinationProvider implements IDestinationProvider {
     if (!this.strapi) {
       throw new ProviderInitializationError('Could not access local strapi');
     }
-    this.strapi.db.lifecycles.disable();
+    // A provider keeps at most one hold, even if it is bootstrapped again. Take the new hold before
+    // releasing the old one so the lifecycles do not come back on in between.
+    const releasePrevious = this.#releaseLifecycles;
+    this.#releaseLifecycles = utils.lifecycles.disableLifecycles(this.strapi);
+    releasePrevious?.();
     this.transaction = utils.transaction.createTransaction(this.strapi);
   }
 
@@ -97,8 +103,8 @@ class LocalStrapiDestinationProvider implements IDestinationProvider {
 
   async close(): Promise<void> {
     const { autoDestroy } = this.options;
-    assertValidStrapi(this.strapi);
     try {
+      assertValidStrapi(this.strapi);
       // end() only signals the loop. The commit finishes on the promise.
       const transaction = this.transaction as
         (Transaction & Partial<utils.transaction.TransactionCommit>) | undefined;
@@ -106,7 +112,8 @@ class LocalStrapiDestinationProvider implements IDestinationProvider {
       transaction?.end();
       await pending;
     } finally {
-      this.strapi.db.lifecycles.enable();
+      this.#releaseLifecycles?.();
+      this.#releaseLifecycles = undefined;
       // Basically `!== false` but more deterministic
       if (autoDestroy === undefined || autoDestroy === true) {
         await this.strapi?.destroy();

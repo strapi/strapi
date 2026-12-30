@@ -37,6 +37,8 @@ export interface PullHandler extends Handler {
   createReadableStreamForStep(step: TransferStage): Promise<void>;
 
   flush(stage: TransferStage, id: string): Promise<void> | void;
+
+  closeProvider(): Promise<void>;
 }
 
 export const createPullController = handlerControllerFactory<Partial<PullHandler>>((proto) => ({
@@ -46,6 +48,26 @@ export const createPullController = handlerControllerFactory<Partial<PullHandler
 
   verifyAuth(this: PullHandler) {
     return proto.verifyAuth.call(this, TRANSFER_KIND);
+  },
+
+  /**
+   * Closes the local source provider so it releases its hold on the database lifecycles. Closing a
+   * provider that was already closed through the `close` action is a no-op for the lifecycles.
+   */
+  async closeProvider(this: PullHandler) {
+    try {
+      await this.provider?.close();
+    } catch (error) {
+      strapi?.log.error(
+        `[Data transfer] Failed to close the pull provider: ${(error as Error)?.message}`
+      );
+    }
+  },
+
+  async onClose(this: PullHandler) {
+    // The client can drop the socket without sending `close` or `end`.
+    await this.closeProvider();
+    this.cleanup();
   },
 
   cleanup(this: PullHandler) {
@@ -399,6 +421,7 @@ export const createPullController = handlerControllerFactory<Partial<PullHandler
       throw new ProviderTransferError('Bad transfer ID provided');
     }
 
+    await this.closeProvider();
     this.cleanup();
 
     return { ok: true };
