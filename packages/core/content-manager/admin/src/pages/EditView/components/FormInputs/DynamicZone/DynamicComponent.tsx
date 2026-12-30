@@ -35,8 +35,7 @@ const EMPTY_DYNAMIC_COMPONENTS_BY_CATEGORY: NonNullable<
 > = {};
 
 interface DynamicComponentProps
-  extends
-    Pick<UseDragAndDropOptions, 'onGrabItem' | 'onDropItem' | 'onCancel'>,
+  extends Pick<UseDragAndDropOptions, 'onGrabItem' | 'onDropItem' | 'onCancel'>,
     Pick<ComponentPickerProps, 'dynamicComponentsByCategory'> {
   componentUid?: string;
   disabled?: boolean;
@@ -89,7 +88,7 @@ const DynamicComponent = ({
     edit: { components },
   } = useDocumentLayout(currentDocumentMeta.model);
 
-  const { mainField = 'id' } = componentUid ? (components[componentUid]?.settings ?? {}) : {};
+  const { mainField = 'id' } = componentUid ? components[componentUid]?.settings ?? {} : {};
 
   const mainFieldValue = useForm('DynamicComponent', (state) =>
     getIn(state.values, `${name}.${index}.${mainField}`)
@@ -458,6 +457,12 @@ const DynamicComponentFields = React.memo(
                         id: `content-manager.components.${componentUid}.${field.name}`,
                         defaultMessage: field.label,
                       }),
+                      placeholder: field.placeholder
+                        ? formatMessage({
+                            id: `content-manager.components.${componentUid}.${field.name}.placeholder`,
+                            defaultMessage: field.placeholder,
+                          })
+                        : field.placeholder,
                     };
 
                     return (
