@@ -1222,6 +1222,34 @@ describe('Relations', () => {
       expect(screen.queryByText('Policy Failed')).not.toBeInTheDocument();
     });
 
+    it('renders saved relations as plain text when user lacks explorer.read', async () => {
+      jest.mocked(useRBAC).mockImplementation(() => ({
+        isLoading: false,
+        allowedActions: { canRead: false },
+        permissions: [],
+      }));
+
+      render({});
+
+      expect(await screen.findByText('Relation entity 1')).toBeInTheDocument();
+      expect(screen.getAllByRole('listitem')).toHaveLength(3);
+      expect(screen.queryByRole('button', { name: /Relation entity/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /Relation entity/ })).not.toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(3);
+    });
+
+    it('keeps saved relations openable while permissions are loading', async () => {
+      jest.mocked(useRBAC).mockImplementation(() => ({
+        isLoading: true,
+        allowedActions: { canRead: false },
+        permissions: [],
+      }));
+
+      render({});
+
+      expect(await screen.findByRole('button', { name: 'Relation entity 1' })).toBeInTheDocument();
+    });
+
     it('fetches the target document to refresh temporary relation when user has explorer.read', async () => {
       let documentFetchCount = 0;
 

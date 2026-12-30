@@ -430,6 +430,8 @@ const RelationsField = React.forwardRef<HTMLDivElement, RelationsFieldProps>(
     const { allowedActions: targetAllowedActions, isLoading: isLoadingTargetPermissions } =
       useRBAC(targetReadPermissions);
     const canReadTargetModel = !isLoadingTargetPermissions && Boolean(targetAllowedActions.canRead);
+    // Keep the link while permissions load, so it doesn't flash as plain text
+    const canOpenRelations = isLoadingTargetPermissions || canReadTargetModel;
 
     return (
       <Flex
@@ -478,6 +480,7 @@ const RelationsField = React.forwardRef<HTMLDivElement, RelationsFieldProps>(
           documentParams={currentDocumentMeta.params}
           mainField={props.mainField}
           canReadTargetModel={canReadTargetModel}
+          canOpenRelations={canOpenRelations}
         />
         {isError ? (
           <Typography variant="pi" textColor="danger600">
@@ -971,6 +974,7 @@ interface RelationsListProps extends Pick<RelationsFieldProps, 'disabled' | 'nam
   documentParams?: DocumentMeta['params'];
   mainField?: MainField;
   canReadTargetModel?: boolean;
+  canOpenRelations: boolean;
 }
 
 const RelationsList = ({
@@ -984,6 +988,7 @@ const RelationsList = ({
   documentParams,
   mainField,
   canReadTargetModel = false,
+  canOpenRelations,
 }: RelationsListProps) => {
   const ariaDescriptionId = React.useId();
   const { formatMessage } = useIntl();
@@ -1208,6 +1213,7 @@ const RelationsList = ({
       targetModel,
       mainField,
       canReadTargetModel,
+      canOpenRelations,
     }),
     [
       ariaDescriptionId,
@@ -1224,6 +1230,7 @@ const RelationsList = ({
       targetModel,
       mainField,
       canReadTargetModel,
+      canOpenRelations,
     ]
   );
 
@@ -1311,6 +1318,7 @@ interface ListItemProps extends Pick<ListChildComponentProps, 'style' | 'index'>
     documentParams?: DocumentMeta['params'];
     mainField?: MainField;
     canReadTargetModel: boolean;
+    canOpenRelations: boolean;
   };
 }
 
@@ -1340,6 +1348,7 @@ const ListItem = React.memo(({ data, index, style }: ListItemProps) => {
     documentParams,
     mainField,
     canReadTargetModel,
+    canOpenRelations,
   } = data;
   const isDesktop = useIsDesktop();
 
@@ -1466,7 +1475,11 @@ const ListItem = React.memo(({ data, index, style }: ListItemProps) => {
             ) : null}
             <Flex width="100%" minWidth={0} gap={4} justifyContent="space-between">
               <Box flex={1} minWidth={0} paddingTop={1} paddingBottom={1}>
-                <RelationModalRenderer relation={documentMeta}>{label}</RelationModalRenderer>
+                {canOpenRelations ? (
+                  <RelationModalRenderer relation={documentMeta}>{label}</RelationModalRenderer>
+                ) : (
+                  <Typography ellipsis>{label}</Typography>
+                )}
               </Box>
               {status ? <DocumentStatus status={status} /> : null}
             </Flex>
