@@ -16,7 +16,8 @@ module.exports = ({ nexus, strapi }) => {
     type: nonNull(responseName),
 
     args: {
-      id: nonNull('ID'),
+      id: 'ID',
+      documentId: 'ID',
     },
 
     description: 'Delete an existing user',
@@ -24,7 +25,25 @@ module.exports = ({ nexus, strapi }) => {
     async resolve(parent, args, context) {
       const { koaContext } = context;
 
-      koaContext.params = { id: args.id };
+      if (!args.id && !args.documentId) {
+        throw new Error('Either id or documentId must be provided');
+      }
+
+      let id = args.id;
+
+      if (args.documentId) {
+        // The REST controller addresses users by numeric id, so resolve the
+        // documentId to the entry id first. documentId wins when both are
+        // provided. Unknown documentIds fall back to the raw value so the
+        // controller keeps its current behavior.
+        const user = await strapi.db
+          .query(usersPermissionsUserUID)
+          .findOne({ where: { documentId: args.documentId }, select: ['id'] });
+
+        id = user ? user.id : args.documentId;
+      }
+
+      koaContext.params = { id };
 
       await strapi.plugin('users-permissions').controller('user').destroy(koaContext);
 
