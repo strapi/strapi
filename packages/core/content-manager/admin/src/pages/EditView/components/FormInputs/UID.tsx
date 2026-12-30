@@ -50,11 +50,13 @@ interface UIDInputProps extends Omit<InputProps, 'type'> {
 
 const UIDInput = React.forwardRef<HTMLInputElement, UIDInputProps>(
   ({ hint, label, labelAction, name, required, attribute = EMPTY_ATTRIBUTE, ...props }, ref) => {
-    const { currentDocumentMeta } = useDocumentContext('UIDInput');
+    const { currentDocument, currentDocumentMeta } = useDocumentContext('UIDInput');
     const allFormValues = useForm('InputUID', (form) => form.values);
     const [availability, setAvailability] = React.useState<CheckUIDAvailability.Response>();
     const [showRegenerate, setShowRegenerate] = React.useState(false);
     const isCloning = useMatch(CLONE_PATH) !== null;
+    // A clone is a new document, so the value of the document it copies is taken
+    const documentId = isCloning ? undefined : currentDocument.document?.documentId;
     const field = useField<string>(name);
     const debouncedValue = useDebounce(field.value, 300);
     const hasChanged = debouncedValue !== field.initialValue;
@@ -80,6 +82,7 @@ const UIDInput = React.forwardRef<HTMLInputElement, UIDInputProps>(
           id: currentDocumentMeta.documentId ?? '',
           ...allFormValues,
         },
+        documentId,
         params,
       },
       {
@@ -114,6 +117,7 @@ const UIDInput = React.forwardRef<HTMLInputElement, UIDInputProps>(
           contentTypeUID: currentDocumentMeta.model,
           field: name,
           data: { id: currentDocumentMeta.documentId ?? '', ...allFormValues },
+          documentId,
           params,
         });
 
@@ -145,6 +149,7 @@ const UIDInput = React.forwardRef<HTMLInputElement, UIDInputProps>(
         contentTypeUID: currentDocumentMeta.model,
         field: name,
         value: trimmedDebouncedValue,
+        documentId,
         params,
       },
       {
