@@ -447,10 +447,15 @@ const FilterBadge = ({
 };
 
 // Tighten the gap above the badges when the sticky header is in its compact
-// (scrolled) state, matching the header's own shrink.
+// (scrolled) state, matching the header's own shrink. Like it, only from medium
+// up: on mobile the header doesn't stick.
 const BadgesRoot = styled(Flex)<{ $compact: boolean }>`
-  padding-top: ${({ theme, $compact }) => ($compact ? theme.spaces[1] : theme.spaces[6])};
+  padding-top: ${({ theme }) => theme.spaces[6]};
   transition: padding-top 0.2s ease;
+
+  ${({ theme }) => theme.breakpoints.medium} {
+    padding-top: ${({ theme, $compact }) => ($compact ? theme.spaces[1] : theme.spaces[6])};
+  }
 `;
 
 interface FilterBadgesProps {

@@ -107,7 +107,12 @@ const ClearSelectionOnChange = ({ listQueryKey }: ClearSelectionOnChangeProps) =
 // off the rows), like the sticky headers elsewhere in the admin. Horizontal
 // padding stays responsive (passed as props); only the vertical rhythm + shadow
 // change here so they can animate.
-const StickyHeader = styled(Box)<{ $compact: boolean }>`
+//
+// What the header loses in height it gets back as a bottom margin. The page must
+// keep its height: a list that barely overflows would otherwise stop scrolling
+// once the header shrinks, which grows the header back and moves the rows, even
+// under a click.
+const StickyHeader = styled(Box)<{ $compact: boolean; $hasBadges: boolean }>`
   position: sticky;
   top: 0;
   z-index: 2;
@@ -119,6 +124,7 @@ const StickyHeader = styled(Box)<{ $compact: boolean }>`
   padding: ${({ theme }) => `${theme.spaces[6]} ${theme.spaces[4]}`};
   transition:
     padding 0.2s ease,
+    margin-bottom 0.2s ease,
     background 0.2s ease,
     box-shadow 0.2s ease;
 
@@ -135,10 +141,16 @@ const StickyHeader = styled(Box)<{ $compact: boolean }>`
      mobile it scrolls away with the list, so shrinking it mid-scroll animated a
      header the user could no longer see — the transition read as a glitch on the
      way back up rather than as the header settling. */
-  ${({ $compact, theme }) =>
+  ${({ $compact, $hasBadges, theme }) =>
     $compact &&
     css`
       ${theme.breakpoints.medium} {
+        /* Header padding + Toolbar margin + FilterBadges padding */
+        margin-bottom: calc(
+          2 * (${theme.spaces[6]} - ${theme.spaces[3]}) +
+            (${theme.spaces[5]} - ${theme.spaces[2]}) +
+            ${$hasBadges ? `(${theme.spaces[6]} - ${theme.spaces[1]})` : '0px'}
+        );
         padding-top: ${theme.spaces[3]};
         padding-bottom: ${theme.spaces[3]};
         padding-left: ${theme.spaces[4]};
@@ -453,7 +465,10 @@ export const AssetsPage = () => {
                       onImportFiles={handleFileSelect}
                       onImportFromUrl={() => setIsUrlDialogOpen(true)}
                     />
-                    <StickyHeader $compact={isHeaderCompact}>
+                    <StickyHeader
+                      $compact={isHeaderCompact}
+                      $hasBadges={listFilters.filters.length > 0}
+                    >
                       <TitleRow>
                         <Flex alignItems="center" minWidth={0}>
                           {showFolderBreadcrumb ? (
