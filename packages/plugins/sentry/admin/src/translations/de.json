@@ -1,0 +1,5 @@
+{
+  "plugin.description.long": "Sendet Strapi-Fehlerereignisse an Sentry.",
+  "plugin.description.short": "Sendet Strapi-Fehlerereignisse an Sentry.",
+  "plugin.name": "Sentry"
+}

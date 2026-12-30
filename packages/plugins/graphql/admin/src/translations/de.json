@@ -1,0 +1,5 @@
+{
+  "plugin.description.long": "Fügt einen GraphQL-Endpunkt mit Standard-API-Methoden hinzu.",
+  "plugin.description.short": "Fügt einen GraphQL-Endpunkt mit Standard-API-Methoden hinzu.",
+  "plugin.name": "GraphQL"
+}
