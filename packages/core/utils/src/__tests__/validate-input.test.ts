@@ -1,7 +1,7 @@
 import * as z from 'zod/v4';
 import { createAPIValidators } from '../validate';
 import { ValidationError } from '../errors';
-import { articleModel, getModel } from './test-fixtures';
+import { articleModel, getModel, pageModel } from './test-fixtures';
 
 describe('validateInput', () => {
   const validators = createAPIValidators({ getModel });
@@ -17,6 +17,51 @@ describe('validateInput', () => {
     const input = { title: 'x' };
 
     await expect(validators.input(input, schema)).resolves.not.toThrow();
+  });
+
+  describe('non-writable attributes', () => {
+    it('throws for a non-writable root attribute', async () => {
+      const input = { title: 'x', parentSystemCode: 'y' };
+
+      await expect(validators.input(input, pageModel)).rejects.toThrow(
+        'Invalid key parentSystemCode'
+      );
+    });
+
+    it.each([
+      ['a component', { metadata: { id: 1, systemCode: 'x' } }, 'metadata.systemCode'],
+      [
+        'a nested component',
+        { metadata: { code: { systemCode: 'x' } } },
+        'metadata.code.systemCode',
+      ],
+      [
+        'a repeatable component',
+        { codes: [{ label: 'a' }, { systemCode: 'x' }] },
+        'codes.systemCode',
+      ],
+      [
+        'a dynamic zone component',
+        { blocks: [{ __component: 'shared.code', systemCode: 'x' }] },
+        'blocks.systemCode',
+      ],
+    ])('throws for a non-writable attribute inside %s', async (_, input, path) => {
+      const error = await validators.input(input, pageModel).catch((e) => e);
+
+      expect(error).toBeInstanceOf(ValidationError);
+      expect(error.details).toMatchObject({ key: 'systemCode', path });
+    });
+
+    it('accepts writable attributes and ids inside components and dynamic zones', async () => {
+      const input = {
+        title: 'x',
+        metadata: { id: 1, publicNote: 'note', code: { id: 2, label: 'a' } },
+        codes: [{ id: 3, label: 'b' }],
+        blocks: [{ __component: 'shared.metadata', id: 4, publicNote: 'note' }],
+      };
+
+      await expect(validators.input(input, pageModel)).resolves.not.toThrow();
+    });
   });
 
   /**

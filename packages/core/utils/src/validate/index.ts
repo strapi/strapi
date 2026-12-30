@@ -98,6 +98,8 @@ const createAPIValidators = (opts: APIOptions) => {
       },
       // non-writable attributes
       traverseEntity(visitors.throwRestrictedFields(nonWritableAttributes), { schema, getModel }),
+      // non-writable attributes of components and dynamic zone entries
+      traverseEntity(visitors.throwNonWritableComponentFields, { schema, getModel }),
       // unrecognized attributes (allowedExtraRootKeys = registered input param keys)
       traverseEntity(visitors.throwUnrecognizedFields, {
         schema,

@@ -90,6 +90,8 @@ const createAPISanitizers = (opts: APIOptions) => {
       (value: Record<string, unknown>) => omit(value, constants.DOC_ID_ATTRIBUTE),
       // Remove non-writable attributes
       traverseEntity(visitors.removeRestrictedFields(nonWritableAttributes), { schema, getModel }),
+      // Remove non-writable attributes of components and dynamic zone entries
+      traverseEntity(visitors.removeNonWritableComponentFields, { schema, getModel }),
     ];
 
     if (strictParams) {
