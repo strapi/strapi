@@ -14,12 +14,23 @@ const SINGULAR: Record<AllowedMediaType, string> = {
   audios: 'audio',
 };
 
+const allowedKinds = (allowedTypes: AllowedMediaType[] | null | undefined): Set<string> =>
+  new Set(
+    (allowedTypes ?? [])
+      .map((type) => SINGULAR[type])
+      .filter((type): type is string => Boolean(type))
+  );
+
 /**
  * Whether a mime type satisfies a field's `allowedTypes`.
  *
  * No `allowedTypes` means the field takes anything. A file with no mime is only
  * allowed where `files` is, since nothing places it in one of the three media
  * kinds.
+ *
+ * This is strict: it takes the mime at face value, so it is the check for a
+ * mime the server stored after sniffing the content. The browser's guess
+ * cannot use it for ambiguous containers; see `filterAllowedFiles`.
  */
 export const isMediaTypeAllowed = (
   allowedTypes: AllowedMediaType[] | null | undefined,
@@ -29,9 +40,7 @@ export const isMediaTypeAllowed = (
     return true;
   }
 
-  const singularTypes = new Set(
-    allowedTypes.map((type) => SINGULAR[type]).filter((type): type is string => Boolean(type))
-  );
+  const singularTypes = allowedKinds(allowedTypes);
   const kind = mime?.split('/')[0];
 
   if (!kind) {
@@ -45,8 +54,39 @@ export const isMediaTypeAllowed = (
   return singularTypes.has(kind);
 };
 
-/** The subset of `files` this field accepts, in the order they were given. */
+/**
+ * Mimes the browser reports for containers it cannot tell apart. Browsers
+ * guess the MIME from the extension, and Chrome maps `.ogg` to `audio/ogg`
+ * whether the file holds Vorbis audio or Theora video.
+ */
+const AMBIGUOUS_MIME_KINDS: Record<string, string[]> = {
+  'audio/ogg': ['video', 'audio'],
+};
+
+/**
+ * The subset of `files` this field accepts, in the order they were given.
+ *
+ * Runs on the browser's extension-based guess, so a file whose container is
+ * ambiguous passes whenever any kind it could be is allowed. The server
+ * sniffs the real content on upload, and the stored mime is enforced when
+ * the file is attached to the field.
+ */
 export const filterAllowedFiles = (
   allowedTypes: AllowedMediaType[] | null | undefined,
   files: globalThis.File[]
-): globalThis.File[] => files.filter((file) => isMediaTypeAllowed(allowedTypes, file.type));
+): globalThis.File[] =>
+  files.filter((file) => {
+    if (isMediaTypeAllowed(allowedTypes, file.type)) {
+      return true;
+    }
+
+    const kinds = AMBIGUOUS_MIME_KINDS[file.type];
+
+    if (!kinds || !allowedTypes || allowedTypes.length === 0) {
+      return false;
+    }
+
+    const singularTypes = allowedKinds(allowedTypes);
+
+    return kinds.some((kind) => singularTypes.has(kind));
+  });

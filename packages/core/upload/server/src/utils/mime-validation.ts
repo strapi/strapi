@@ -312,6 +312,12 @@ export async function validateFile(
     };
   }
 
+  // The .ogg container may hold video even though MIME lookup and the browser
+  // report audio/ogg. Prefer positively detected Ogg video, after the allow/deny checks.
+  if (fileExt === '.ogg' && detectedMime === 'video/ogg') {
+    return validateAllowBanLists(detectedMime, fileName, declaredMimeType, detectedMime, config);
+  }
+
   // Use detected type when defined and (no extension, or detected matches extension, or declared is generic).
   const detectedMatchesExtension =
     detectedMime &&
