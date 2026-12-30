@@ -44,7 +44,7 @@ const DynamicZoneLabel = ({
           </Flex>
           {hint && (
             <Box paddingTop={1} maxWidth="35.6rem">
-              <Typography variant="pi" textColor="neutral600" ellipsis>
+              <Typography variant="pi" textColor="neutral600">
                 {hint}
               </Typography>
             </Box>
