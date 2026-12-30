@@ -98,6 +98,7 @@ describe('Role CRUD End to End', () => {
                   ],
                   "label": "Read",
                   "subjects": [
+                    "plugin::users-permissions.role",
                     "plugin::users-permissions.user",
                   ],
                 },
@@ -183,6 +184,39 @@ describe('Role CRUD End to End', () => {
                     },
                   ],
                   "uid": "plugin::users-permissions.user",
+                },
+                {
+                  "label": "role",
+                  "properties": [
+                    {
+                      "children": [
+                        {
+                          "label": "name",
+                          "required": true,
+                          "value": "name",
+                        },
+                        {
+                          "label": "description",
+                          "value": "description",
+                        },
+                        {
+                          "label": "type",
+                          "value": "type",
+                        },
+                        {
+                          "label": "permissions",
+                          "value": "permissions",
+                        },
+                        {
+                          "label": "users",
+                          "value": "users",
+                        },
+                      ],
+                      "label": "Fields",
+                      "value": "fields",
+                    },
+                  ],
+                  "uid": "plugin::users-permissions.role",
                 },
               ],
             ],
@@ -697,6 +731,7 @@ describe('Role CRUD End to End', () => {
                   ],
                   "label": "Read",
                   "subjects": [
+                    "plugin::users-permissions.role",
                     "plugin::users-permissions.user",
                   ],
                 },
@@ -774,6 +809,7 @@ describe('Role CRUD End to End', () => {
                   ],
                   "label": "Read",
                   "subjects": [
+                    "plugin::users-permissions.role",
                     "plugin::users-permissions.user",
                   ],
                 },
@@ -859,6 +895,39 @@ describe('Role CRUD End to End', () => {
                     },
                   ],
                   "uid": "plugin::users-permissions.user",
+                },
+                {
+                  "label": "role",
+                  "properties": [
+                    {
+                      "children": [
+                        {
+                          "label": "name",
+                          "required": true,
+                          "value": "name",
+                        },
+                        {
+                          "label": "description",
+                          "value": "description",
+                        },
+                        {
+                          "label": "type",
+                          "value": "type",
+                        },
+                        {
+                          "label": "permissions",
+                          "value": "permissions",
+                        },
+                        {
+                          "label": "users",
+                          "value": "users",
+                        },
+                      ],
+                      "label": "Fields",
+                      "value": "fields",
+                    },
+                  ],
+                  "uid": "plugin::users-permissions.role",
                 },
               ],
             ],
@@ -1271,6 +1340,7 @@ describe('Role CRUD End to End', () => {
                   ],
                   "label": "Read",
                   "subjects": [
+                    "plugin::users-permissions.role",
                     "plugin::users-permissions.user",
                   ],
                 },
