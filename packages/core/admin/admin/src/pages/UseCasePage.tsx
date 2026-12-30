@@ -79,36 +79,36 @@ const UseCasePage = () => {
   const { hasAdmin } = parse(location.search, { ignoreQueryPrefix: true });
   const isOther = role === 'other';
 
-  const handleSubmit = async (event: React.FormEvent, skipPersona: boolean) => {
+  const handleSubmit = (event: React.FormEvent, skipPersona: boolean) => {
     event.preventDefault();
-    try {
-      await fetch(`${process.env.STRAPI_ANALYTICS_URL || 'https://analytics.strapi.io'}/register`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          email,
-          username: firstname,
-          firstAdmin: Boolean(!hasAdmin),
-          persona: {
-            role: skipPersona ? undefined : role,
-            otherRole: skipPersona ? undefined : otherRole,
-          },
-        }),
-      });
 
-      toggleNotification({
-        type: 'success',
-        message: formatMessage({
-          id: 'Usecase.notification.success.project-created',
-          defaultMessage: 'Project has been successfully created',
-        }),
-      });
-      navigate('/');
-    } catch {
+    // Not awaited: an ad blocker or a firewall can fail or hang this request, and the admin must not wait for it
+    fetch(`${process.env.STRAPI_ANALYTICS_URL || 'https://analytics.strapi.io'}/register`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        email,
+        username: firstname,
+        firstAdmin: Boolean(!hasAdmin),
+        persona: {
+          role: skipPersona ? undefined : role,
+          otherRole: skipPersona ? undefined : otherRole,
+        },
+      }),
+    }).catch(() => {
       // Silent
-    }
+    });
+
+    toggleNotification({
+      type: 'success',
+      message: formatMessage({
+        id: 'Usecase.notification.success.project-created',
+        defaultMessage: 'Project has been successfully created',
+      }),
+    });
+    navigate('/');
   };
 
   return (

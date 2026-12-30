@@ -191,6 +191,8 @@ These bypass `Tracking.tsx` but hit the same analytics host:
 | `POST /register`     | `UseCasePage.tsx`             | First-admin persona registration (email, role) |
 | `POST /submit-nps`   | `NpsSurvey.tsx`               | NPS survey responses — see [NPS](./nps.md)     |
 
+`UseCasePage.tsx` does not await the `/register` request. If an ad blocker or a firewall blocks it, or it hangs, the onboarding still goes on to the dashboard.
+
 ---
 
 ## Volume and rate limiting
