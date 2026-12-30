@@ -1,9 +1,12 @@
+import { createRequire } from 'node:module';
 import fse from 'fs-extra';
 import { defaultsDeep } from 'lodash';
 import { koaBody, KoaBodyMiddlewareOptions } from 'koa-body';
 import mime from 'mime-types';
 import type Koa from 'koa';
 import type { Core } from '@strapi/types';
+
+import { getMultipartFileName } from '../utils/multipart-filename';
 
 export type Config = KoaBodyMiddlewareOptions;
 
@@ -19,6 +22,33 @@ const getMaxFileSize = (config: Config) => {
   const limit = Number(config.formidable?.maxFileSize);
 
   return Number.isFinite(limit) ? limit : DEFAULT_MAX_FILE_SIZE;
+};
+
+let usesLinearFileNameParsing = false;
+
+/**
+ * koa-body parses multipart requests with its own copy of formidable, whose filename reader
+ * (`IncomingForm.prototype._getFileName`) takes time that grows with the square of the
+ * Content-Disposition header's length. It is replaced, once per process, with one that follows
+ * the same rules in linear time. The method is internal to formidable: if a later version drops
+ * it, nothing is replaced.
+ *
+ * Remove once koa-body depends on a formidable release with a linear filename reader
+ * (node-formidable/formidable#1127).
+ */
+const useLinearFileNameParsing = () => {
+  if (usesLinearFileNameParsing) {
+    return;
+  }
+
+  const formidable = createRequire(require.resolve('koa-body'))('formidable');
+  const prototype = formidable?.IncomingForm?.prototype;
+
+  if (prototype && typeof prototype._getFileName === 'function') {
+    prototype._getFileName = getMultipartFileName;
+  }
+
+  usesLinearFileNameParsing = true;
 };
 
 function ensureFileMimeType(file: any): void {
@@ -41,6 +71,8 @@ function sortFilesAsSent(ctx: Koa.Context, sentOrder: Map<unknown, number>) {
 
 const bodyMiddleware: Core.MiddlewareFactory<Config> = (config, { strapi }) => {
   const bodyConfig: Config = defaultsDeep({}, config, defaults);
+
+  useLinearFileNameParsing();
 
   let gqlEndpoint: string | undefined;
   if (strapi.plugin('graphql')) {
