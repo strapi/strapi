@@ -1,0 +1,34 @@
+name: 'Packed app smoke test'
+
+# Publishes the built packages to a throwaway local registry (Verdaccio), scaffolds apps with
+# create-strapi-app from it, then builds and boots them. This catches broken tarballs and install
+# problems that the monorepo's workspace links hide. Nothing is published to npm and no secrets
+# are used, so it also works on fork PRs.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'scripts/packed-app/**'
+      - '.github/workflows/packed-app-smoke-test.yml'
+
+permissions:
+  contents: read # to fetch code (actions/checkout)
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke-test:
+    name: 'Packed app smoke test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+      - name: Monorepo install
+        uses: ./.github/actions/yarn-nm-install
+      - name: Publish to a local registry, then scaffold and boot apps
+        run: ./scripts/packed-app/smoke-test.sh
