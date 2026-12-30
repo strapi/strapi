@@ -272,7 +272,12 @@ const Form = React.forwardRef<HTMLFormElement, FormProps>(
      */
     const validate = React.useCallback(
       async (shouldSetErrors: boolean = true, options: Record<string, string> = {}) => {
-        setErrors({});
+        // A silent validation must not touch the errors on screen. Clearing
+        // here would wipe errors a previous validate(true) had shown, even
+        // though the caller asked to leave them alone.
+        if (shouldSetErrors) {
+          setErrors({});
+        }
 
         const valuesToValidate = valuesRef.current;
 
