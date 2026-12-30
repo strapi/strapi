@@ -1,12 +1,12 @@
 import path from 'path';
 import zlib from 'zlib';
 import { Readable, Writable } from 'stream';
+import { pipeline } from 'stream/promises';
 import { rm, createWriteStream } from 'fs-extra';
 import tar from 'tar-stream';
 
 import { createEncryptionCipher } from '../../../utils/encryption';
 import { errorFromUnknown } from '../../../utils/unknown-error';
-import { loadStreamDeps } from '../../../utils/esm-deps';
 import { createJsonlWriteStream } from '../../../utils/jsonl-write-stream';
 import type {
   IAsset,
@@ -60,11 +60,13 @@ class LocalFileDestinationProvider implements IDestinationProvider {
 
   #providersMetadata: { source?: IMetadata; destination?: IMetadata } = {};
 
-  #archive: { stream?: tar.Pack; pipeline?: Stream } = {};
+  #archiveStream?: tar.Pack;
 
-  #archiveReady: Promise<void> = Promise.resolve();
+  #archiveDone: Promise<void> = Promise.resolve();
 
   #archiveError?: Error;
+
+  #archiveOpened = false;
 
   #diagnostics?: IDiagnosticReporter;
 
@@ -121,17 +123,15 @@ class LocalFileDestinationProvider implements IDestinationProvider {
       throw new Error("Can't encrypt without a key");
     }
 
-    this.#archive.stream = tar.pack();
+    this.#archiveError = undefined;
+    this.#archiveOpened = false;
+
+    const archiveStream = tar.pack();
+    this.#archiveStream = archiveStream;
 
     const outStream = createWriteStream(this.#archivePath);
-
-    outStream.on('error', (err: NodeJS.ErrnoException) => {
-      if (err.code === 'ENOSPC') {
-        throw new ProviderTransferError(
-          "Your server doesn't have space to proceed with the import."
-        );
-      }
-      throw err;
+    outStream.once('open', () => {
+      this.#archiveOpened = true;
     });
 
     const archiveTransforms: Stream[] = [];
@@ -144,19 +144,43 @@ class LocalFileDestinationProvider implements IDestinationProvider {
       archiveTransforms.push(createEncryptionCipher(encryption.key));
     }
 
-    const archiveStream = this.#archive.stream;
-    this.#archiveError = undefined;
-    this.#archiveReady = loadStreamDeps()
-      .then(({ chain }) => {
-        this.#archive.pipeline = chain([archiveStream, ...archiveTransforms, outStream]);
-      })
-      .catch((error: unknown) => {
-        this.#archiveError = errorFromUnknown(error);
-        archiveStream.destroy();
-        outStream.destroy();
-      });
+    const recordArchiveError = (error: unknown) => {
+      if (!this.#archiveError) {
+        const err = errorFromUnknown(error) as NodeJS.ErrnoException;
+        this.#archiveError =
+          err.code === 'ENOSPC'
+            ? new ProviderTransferError(
+                "Your server doesn't have space to proceed with the import."
+              )
+            : err;
+      }
+    };
+
+    const archiveStreams: Stream[] = [archiveStream, ...archiveTransforms, outStream].filter(
+      Boolean
+    );
+    // Registered before pipeline() so #archiveError is set before pipeline destroys sibling streams.
+    for (const stream of archiveStreams) {
+      stream.once('error', recordArchiveError);
+    }
+
+    // pipeline() destroys every stream in the chain on error and resolves only after outStream closes.
+    this.#archiveDone = pipeline(archiveStreams).catch(recordArchiveError);
 
     this.results.file = { path: this.#archivePath };
+  }
+
+  #getArchiveError(): Error | undefined {
+    return this.#archiveError;
+  }
+
+  async #removeOpenedArchive(): Promise<void> {
+    if (!this.#archiveOpened) {
+      return;
+    }
+
+    this.#archiveOpened = false;
+    await rm(this.#archivePath, { force: true });
   }
 
   async close() {
@@ -165,31 +189,51 @@ class LocalFileDestinationProvider implements IDestinationProvider {
     }
 
     this.#closed = true;
-    await this.#archiveReady;
-    if (this.#archiveError) {
-      throw this.#archiveError;
-    }
 
-    const { stream, pipeline } = this.#archive;
+    try {
+      const initialError = this.#getArchiveError();
+      if (initialError) {
+        throw initialError;
+      }
 
-    if (!stream) {
-      return;
-    }
+      const stream = this.#archiveStream;
 
-    await this.#writeMetadata();
-    stream.finalize();
+      if (!stream) {
+        return;
+      }
 
-    if (pipeline && !pipeline.closed) {
-      await new Promise<void>((resolve, reject) => {
-        pipeline.on('close', resolve).on('error', reject);
-      });
+      try {
+        await this.#writeMetadata();
+        stream.finalize();
+      } catch (error) {
+        // Tear down the archive stream so pipeline() destroys outStream and #archiveDone settles.
+        const cause = this.#getArchiveError() ?? errorFromUnknown(error);
+        if (!stream.destroyed) {
+          stream.destroy(cause);
+        }
+        throw cause;
+      }
+
+      await this.#archiveDone;
+
+      const archiveError = this.#getArchiveError();
+      if (archiveError) {
+        throw archiveError;
+      }
+    } catch (error) {
+      await this.#archiveDone;
+      await this.#removeOpenedArchive();
+      throw this.#getArchiveError() ?? error;
     }
   }
 
   async rollback(): Promise<void> {
     this.#reportInfo('rolling back');
-    await this.close();
-    await rm(this.#archivePath, { force: true });
+    try {
+      await this.close();
+    } finally {
+      await this.#removeOpenedArchive();
+    }
   }
 
   getMetadata() {
@@ -201,23 +245,26 @@ class LocalFileDestinationProvider implements IDestinationProvider {
     const metadata = this.#providersMetadata.source;
 
     if (metadata) {
-      await new Promise((resolve) => {
-        const outStream = this.#getMetadataStream();
-        const data = JSON.stringify(metadata, null, 2);
+      const outStream = this.#getMetadataStream();
+      const data = JSON.stringify(metadata, null, 2);
 
-        Readable.from(data).pipe(outStream).on('close', resolve);
-      });
+      await pipeline(Readable.from([data]), outStream);
     }
   }
 
   #getMetadataStream() {
-    const { stream } = this.#archive;
+    const stream = this.#archiveStream;
 
     if (!stream) {
       throw new Error('Archive stream is unavailable');
     }
 
-    return createTarEntryStream(stream, () => 'metadata.json');
+    return createTarEntryStream(
+      stream,
+      () => 'metadata.json',
+      undefined,
+      () => this.#archiveError
+    );
   }
 
   createSchemasWriteStream(): Writable {
@@ -237,32 +284,41 @@ class LocalFileDestinationProvider implements IDestinationProvider {
   }
 
   #createJsonlWriteStream(stage: string): Writable {
-    if (!this.#archive.stream) {
+    if (!this.#archiveStream) {
       throw new Error('Archive stream is unavailable');
     }
 
     this.#reportInfo(`creating ${stage} write stream`);
     const filePathFactory = createFilePathFactory(stage);
     const entryStream = createTarEntryStream(
-      this.#archive.stream,
+      this.#archiveStream,
       filePathFactory,
-      this.options.file.maxSizeJsonl
+      this.options.file.maxSizeJsonl,
+      () => this.#archiveError
     );
 
     return createJsonlWriteStream(entryStream);
   }
 
   createAssetsWriteStream(): Writable {
-    const { stream: archiveStream } = this.#archive;
+    const archiveStream = this.#archiveStream;
 
     if (!archiveStream) {
       throw new Error('Archive stream is unavailable');
     }
 
+    const getArchiveError = () => this.#archiveError;
+
     this.#reportInfo('creating assets write stream');
     return new Writable({
       objectMode: true,
       write(data: IAsset, _encoding, callback) {
+        const existingError = getArchiveError();
+        if (existingError) {
+          callback(existingError);
+          return;
+        }
+
         // always write tar files with posix paths so we have a standard format for paths regardless of system
         const entryPath = path.posix.join('assets', 'uploads', data.filename);
 
@@ -282,18 +338,36 @@ class LocalFileDestinationProvider implements IDestinationProvider {
         });
 
         if (!entry) {
-          callback(new Error(`Failed to created an asset tar entry for ${entryPath}`));
+          callback(
+            getArchiveError() ?? new Error(`Failed to created an asset tar entry for ${entryPath}`)
+          );
           return;
         }
 
         data.stream.pipe(entry);
 
+        // A failed archive destroys the entry without an 'error' event, so 'close' must settle too.
+        // Only the first outcome counts.
+        let settled = false;
+        const settle = (error?: Error | null) => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          callback(error);
+        };
+
         entry
           .on('finish', () => {
-            callback(null);
+            settle(null);
           })
           .on('error', (error) => {
-            callback(error);
+            settle(getArchiveError() ?? error);
+          })
+          .on('close', () => {
+            settle(
+              getArchiveError() ?? new Error(`Archive closed before ${entryPath} was written`)
+            );
           });
       },
     });
