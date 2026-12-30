@@ -6,9 +6,12 @@ import { ALLOWED_QUERY_PARAM_KEYS } from '../content-api-constants';
 import {
   type RouteLike,
   getExtraQueryKeysFromRoute,
-  getExtraRootKeysFromRouteBody,
+  getAllowedExtraRootKeysOfBody,
+  getParsedQueryKeys,
+  getParsedRootKeysOfBody,
 } from '../content-api-route-params';
 import { pipe as pipeAsync } from '../async';
+import { safeParseRouteParam } from '../safe-parse-route-param';
 import { throwInvalidKey } from './utils';
 
 import * as visitors from './visitors';
@@ -79,7 +82,7 @@ const createAPIValidators = (opts: APIOptions) => {
       return;
     }
 
-    const allowedExtraRootKeys = getExtraRootKeysFromRouteBody(route);
+    const allowedExtraRootKeys = getAllowedExtraRootKeysOfBody(route);
 
     const nonWritableAttributes = getNonWritableAttributes(schema);
 
@@ -135,11 +138,12 @@ const createAPIValidators = (opts: APIOptions) => {
         if (typeof bodySchema === 'object' && 'shape' in bodySchema) {
           const shape = (bodySchema as { shape: Record<string, z.ZodTypeAny> }).shape;
           const dataObj = data as Record<string, unknown>;
+          const parsedKeys = getParsedRootKeysOfBody(route);
           for (const key of Object.keys(shape)) {
-            if (key === 'data' || !(key in dataObj)) continue;
+            if (key === 'data' || !(key in dataObj) || parsedKeys.includes(key)) continue;
             const zodSchema = shape[key];
             if (zodSchema && typeof (zodSchema as z.ZodTypeAny).parse === 'function') {
-              const result = (zodSchema as z.ZodTypeAny).safeParse(dataObj[key]);
+              const result = await safeParseRouteParam(zodSchema as z.ZodTypeAny, dataObj[key]);
               if (!result.success) {
                 throw new ValidationError(
                   (result.error?.message as string) ?? 'Validation failed',
@@ -191,11 +195,12 @@ const createAPIValidators = (opts: APIOptions) => {
       // Validate extra query keys from route's request schema with Zod (throw on failure)
       const routeQuerySchema = route?.request?.query;
       if (routeQuerySchema) {
+        const parsedKeys = getParsedQueryKeys(route);
         for (const key of extraQueryKeys) {
-          if (key in query) {
+          if (key in query && !parsedKeys.includes(key)) {
             const zodSchema = routeQuerySchema[key];
             if (zodSchema && typeof (zodSchema as z.ZodTypeAny).parse === 'function') {
-              const result = (zodSchema as z.ZodTypeAny).safeParse(query[key]);
+              const result = await safeParseRouteParam(zodSchema as z.ZodTypeAny, query[key]);
               if (!result.success) {
                 throw new ValidationError(
                   (result.error?.message as string) ?? 'Invalid query param',
