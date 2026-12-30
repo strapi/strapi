@@ -29,8 +29,11 @@ describe('global proxy', () => {
     strapi.configureGlobalProxy();
   });
 
-  afterAll(() => {
-    proxy.close();
+  afterAll(async () => {
+    proxy.closeAllConnections();
+    await new Promise((resolve) => {
+      proxy.close(resolve);
+    });
   });
 
   it('sends the server name of the target in the TLS handshake', async () => {
