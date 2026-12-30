@@ -289,7 +289,11 @@ describe('createOAuthConnectMiddleware', () => {
       expect.stringContaining('http://localhost:3000/custom-cb')
     );
     expect(ctx.redirect).not.toHaveBeenCalledWith(expect.stringContaining('access_token'));
-    expect(ctx.session.grant).toEqual({ response: { access_token: 'tok' } });
+    expect(ctx.session.grant).toEqual({
+      provider: 'google',
+      issuedAt: expect.any(Number),
+      response: { access_token: 'tok' },
+    });
   });
 
   test('keeps only the provider-specific token fields in the server session', async () => {
@@ -328,7 +332,11 @@ describe('createOAuthConnectMiddleware', () => {
 
     await mw(ctx, jest.fn());
 
-    expect(ctx.session.grant).toEqual({ response: { id_token: idToken } });
+    expect(ctx.session.grant).toEqual({
+      provider: 'cognito',
+      issuedAt: expect.any(Number),
+      response: { id_token: idToken },
+    });
     expect(ctx.redirect).toHaveBeenCalledWith('http://localhost:3000/cb');
   });
 

@@ -91,6 +91,8 @@ const preserveGrantDynamic = (ctx) => {
 const redirectWithSessionResponse = (ctx, callbackUrl, provider, tokenResponse) => {
   const grantResponse = oauth2.tokensToQueryPayload(provider, tokenResponse);
   ctx.session.grant = {
+    provider: provider.name,
+    issuedAt: Date.now(),
     response: trimGrantSessionResponse(grantResponse, provider.name),
   };
 
