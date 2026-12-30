@@ -1,4 +1,5 @@
 import { pruneSchema } from '@graphql-tools/utils';
+import type { GraphQLSchema } from 'graphql';
 import { makeSchema } from 'nexus';
 import type * as Nexus from 'nexus';
 import type { Core, Struct } from '@strapi/types';
@@ -52,14 +53,17 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
       shadowCRUD();
     }
 
-    // Build a merged schema from both Nexus types & SDL type definitions
-    const schema = buildMergedSchema({ registry });
+    // Build the schema of Strapi's own types, given to extension factories as `baseSchema`
+    const baseSchema = buildBaseSchema({ registry });
+
+    // Build a merged schema from Nexus types, SDL type definitions & extension schemas
+    const schema = buildMergedSchema({ registry, baseSchema });
 
     // Generate the extension configuration for the content API.
     // This extension instance needs to be generated after the Nexus schema's
     // generation, so that configurations created during types definitions
     // can be registered before being used in the wrap resolvers operation
-    const extension = extensionService.generate({ typeRegistry: registry });
+    const extension = extensionService.generate({ typeRegistry: registry, baseSchema });
 
     // Add the extension's resolvers to the final schema
     const schemaWithResolvers = addResolversToSchema({
@@ -108,28 +112,46 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
   const isBuiltInQueryField = (fieldName: string) =>
     builtInQueryFields.has(fieldName) || fieldName.endsWith('_connection');
 
-  const buildMergedSchema = ({ registry }: { registry: TypeRegistry }) => {
-    // Capture the built-in (shadow CRUD) query fields from a schema built with only the
-    // registry's own types, before any extension-registered types/typeDefs are merged in,
-    // so isBuiltInQueryField can tell shadow CRUD fields apart from custom extension resolvers.
-    const shadowCRUDSchema = makeSchema({ types: [registry.definitions] });
-    const shadowCRUDQueryFields = shadowCRUDSchema.getQueryType()?.getFields() ?? {};
-    builtInQueryFields = new Set(Object.keys(shadowCRUDQueryFields));
-
-    // Here we extract types, plugins & typeDefs from a temporary generated
+  const buildMergedSchema = ({
+    registry,
+    baseSchema,
+  }: {
+    registry: TypeRegistry;
+    baseSchema: GraphQLSchema;
+  }): GraphQLSchema => {
+    // Here we extract types, typeDefs & schemas from a temporary generated
     // extension since there won't be any addition allowed after schemas generation
-    const { types, typeDefs = [] } = extensionService.generate({ typeRegistry: registry });
+    const {
+      types,
+      typeDefs = [],
+      schemas = [],
+    } = extensionService.generate({ typeRegistry: registry, baseSchema });
 
     // Nexus schema built with user-defined & shadow CRUD auto generated Nexus types
     const nexusSchema = makeSchema({ types: [registry.definitions, types] });
 
-    // Merge type definitions with the Nexus schema
+    // Merge type definitions & extension schemas with the Nexus schema
     return mergeSchemas({
       typeDefs,
       // Give access to the shadowCRUD & nexus based types
-      // Note: This is necessary so that types defined in SDL can reference types defined with Nexus
-      schemas: [nexusSchema],
+      // Note: This is necessary so that types defined in SDL can reference types defined with Nexus.
+      // Extension schemas come first so that, when they include Strapi types (eg. reused from
+      // `baseSchema`), the resolvers of the Nexus schema win for the fields Strapi defines.
+      schemas: [...schemas, nexusSchema],
     });
+  };
+
+  const buildBaseSchema = ({ registry }: { registry: TypeRegistry }): GraphQLSchema => {
+    // A schema built with only the registry's own types, before any extension-registered
+    // types/typeDefs/schemas are merged in
+    const baseSchema = makeSchema({ types: [registry.definitions] });
+
+    // Capture the built-in (shadow CRUD) query fields so isBuiltInQueryField
+    // can tell shadow CRUD fields apart from custom extension resolvers.
+    const shadowCRUDQueryFields = baseSchema.getQueryType()?.getFields() ?? {};
+    builtInQueryFields = new Set(Object.keys(shadowCRUDQueryFields));
+
+    return baseSchema;
   };
 
   const shadowCRUD = () => {

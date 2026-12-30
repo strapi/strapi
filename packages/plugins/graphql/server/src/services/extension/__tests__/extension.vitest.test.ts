@@ -1,6 +1,14 @@
+import { GraphQLObjectType, GraphQLSchema, GraphQLString } from 'graphql';
 import type { Core } from '@strapi/types';
 import { describe, expect, it, vi } from 'vitest';
 import createExtension from '../extension';
+
+const createSchema = (field: string) =>
+  new GraphQLSchema({
+    query: new GraphQLObjectType({ name: 'Query', fields: { [field]: { type: GraphQLString } } }),
+  });
+
+const baseSchema = createSchema('base');
 
 describe('GraphQL extension merging', () => {
   it('preserves resolver and policy precedence without mutating registered configurations', () => {
@@ -26,7 +34,7 @@ describe('GraphQL extension merging', () => {
       .use(first)
       .use(second);
 
-    const result = extension.generate({ typeRegistry: {} });
+    const result = extension.generate({ typeRegistry: {}, baseSchema });
 
     expect(result.resolvers).toEqual({ Query: { article: secondResolver } });
     expect(result.resolversConfig).toEqual({
@@ -38,6 +46,32 @@ describe('GraphQL extension merging', () => {
     });
     expect(second.resolversConfig['Query.article'].auth).toBe(true);
     expect(second.resolversConfig['Query.article'].policies).toEqual(['second', 'additional']);
-    expect(extension.generate({ typeRegistry: {} })).toEqual(result);
+    expect(extension.generate({ typeRegistry: {}, baseSchema })).toEqual(result);
+  });
+
+  it('collects schemas in registration order and gives factories the base schema', () => {
+    const first = createSchema('first');
+    const second = createSchema('second');
+    const typeRegistry = {};
+    const factory = vi.fn(() => ({ schemas: [second] }));
+
+    const extension = createExtension({ strapi: {} as Core.Strapi })
+      .use({ schemas: [first] })
+      .use(factory);
+
+    const result = extension.generate({ typeRegistry, baseSchema });
+
+    expect(result.schemas).toEqual([first, second]);
+    expect(factory).toHaveBeenCalledWith(expect.objectContaining({ typeRegistry, baseSchema }));
+  });
+
+  it('rejects schemas that are not GraphQL schemas', () => {
+    const extension = createExtension({ strapi: {} as Core.Strapi }).use({
+      schemas: [{ query: {} } as unknown as GraphQLSchema],
+    });
+
+    expect(() => extension.generate({ typeRegistry: {}, baseSchema })).toThrow(
+      'to be a GraphQL schema'
+    );
   });
 });
