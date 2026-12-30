@@ -2,6 +2,8 @@ import type { Modules, UID } from '@strapi/types';
 
 import { formatDocumentWithMetadata } from '../controllers/utils/metadata';
 import type { GetMetadataOptions } from '../services/document-metadata';
+import { getPopulateForLocalizations } from '../services/utils/populate';
+import { getService } from '../utils';
 import { shapeRelationsForMcp } from './sanitizers/shape-relations';
 import type { RequiredOnCreate } from './schemas';
 
@@ -59,6 +61,16 @@ export const sanitizeFormatShape = async (
   const shapedData = await shapeRelationsForMcp(uid, formatted.data as Record<string, unknown>);
   return { ...formatted, data: shapedData };
 };
+
+/**
+ * Populate for the document a write tool returns, the same one `get_*` reads with.
+ * Without it the document manager only counts to-many relations, and a count is shaped to `[]`.
+ */
+export const buildReplyPopulate = (uid: UID.ContentType) =>
+  getService('populate-builder')(uid)
+    .populateDeep(Infinity)
+    .withPopulateOverride(getPopulateForLocalizations(uid))
+    .build();
 
 /** Wraps a plain object into the dual-representation MCP tool return value (text + structuredContent). */
 export const ok = (

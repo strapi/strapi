@@ -14,7 +14,7 @@ import {
 import { assertNoComponentIdsOnCreate } from '../component-ids';
 import { isContentTypeLocalized } from '../permissions';
 import { shapeRelationsForMcp } from '../sanitizers/shape-relations';
-import { ok, sanitizeFormatShape } from '../utils';
+import { buildReplyPopulate, ok, sanitizeFormatShape } from '../utils';
 
 type McpDocumentQuery = {
   populate?: unknown;
@@ -241,6 +241,7 @@ export const createCollectionCreateHandler =
     const result = await strapi.db.transaction(async () => {
       const document = await documentManager.create(uid, {
         data: sanitizedData,
+        populate: await buildReplyPopulate(uid),
         locale: resolvedLocale,
         status,
       });
@@ -322,7 +323,11 @@ export const createCollectionUpdateHandler =
       const updatedDocument = await documentManager.update(
         documentVersion?.documentId ?? documentId,
         uid,
-        { data: sanitizedData, locale: resolvedLocale }
+        {
+          data: sanitizedData,
+          populate: await buildReplyPopulate(uid),
+          locale: resolvedLocale,
+        }
       );
 
       return sanitizeFormatShape(permissionChecker, uid, updatedDocument);
@@ -431,6 +436,7 @@ export const createCollectionPublishHandler =
       }
 
       const publishResult = await documentManager.publish(document.documentId, uid, {
+        populate: await buildReplyPopulate(uid),
         locale: resolvedLocale,
       });
 
@@ -503,7 +509,10 @@ export const createCollectionUnpublishHandler =
         await documentManager.discardDraft(document.documentId, uid, { locale: resolvedLocale });
       }
 
-      return documentManager.unpublish(document.documentId, uid, { locale: resolvedLocale });
+      return documentManager.unpublish(document.documentId, uid, {
+        populate: await buildReplyPopulate(uid),
+        locale: resolvedLocale,
+      });
     });
 
     const result = await sanitizeFormatShape(permissionChecker, uid, unpublishedDocument);
@@ -555,7 +564,11 @@ export const createCollectionDiscardDraftHandler =
     }
 
     const discardedDocument = await asyncPipe.pipe(
-      (doc: any) => documentManager.discardDraft(doc.documentId, uid, { locale: resolvedLocale }),
+      async (doc: any) =>
+        documentManager.discardDraft(doc.documentId, uid, {
+          populate: await buildReplyPopulate(uid),
+          locale: resolvedLocale,
+        }),
       (doc: unknown) => sanitizeFormatShape(permissionChecker, uid, doc)
     )(document);
 
