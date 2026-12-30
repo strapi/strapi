@@ -4,7 +4,6 @@ import { ConfirmDialog } from '@strapi/admin/strapi-admin';
 import { Box, Flex, IconButton, Typography, Link, Badge, Dialog } from '@strapi/design-system';
 import { ChevronDown, Drag, Lock, Pencil, Trash } from '@strapi/icons';
 import get from 'lodash/get';
-import upperFirst from 'lodash/upperFirst';
 import { useIntl } from 'react-intl';
 import { Link as NavLink } from 'react-router-dom';
 import { styled } from 'styled-components';
@@ -270,7 +269,7 @@ const MemoizedRow = memo((props: Omit<AttributeRowProps, 'style'>) => {
                         tag={NavLink}
                         to={`/plugins/content-type-builder/content-types/${targetContentType.uid}`}
                       >
-                        {upperFirst(targetContentType.info.displayName)}
+                        {targetContentType.info.displayName}
                       </Link>
                     )}
                     {isPluginContentType &&
@@ -427,7 +426,7 @@ const ComponentLink = ({ uid }: { uid: UID.Component }) => {
         tag={NavLink}
         to={`/plugins/content-type-builder/component-categories/${type.category}/${type.uid}`}
       >
-        {upperFirst(type.info.displayName)}
+        {type.info.displayName}
       </Link>
       )
     </>

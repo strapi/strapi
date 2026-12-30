@@ -114,12 +114,12 @@ export const FormModalHeader = ({
 
   if (modalType === 'addComponentToDynamicZone') {
     icon = 'dynamiczone';
-    headers.push({ label: dynamicZoneTarget });
+    headers.push({ label: upperFirst(dynamicZoneTarget) });
   }
 
   if (modalType === 'attribute' || modalType === 'customField') {
     icon = attributeType;
-    headers.push({ label: attributeName });
+    headers.push({ label: upperFirst(attributeName) });
   }
 
   return (
@@ -142,8 +142,6 @@ export const FormModalHeader = ({
 
         <Breadcrumbs label={headers.map(({ label }) => label).join(',')}>
           {headers.map(({ label, info }, index, arr) => {
-            label = upperFirst(label);
-
             if (!label) {
               return null;
             }
@@ -151,7 +149,7 @@ export const FormModalHeader = ({
             const key = `${label}.${index}`;
 
             if (info?.category) {
-              label = `${label} (${upperFirst(info.category)} - ${upperFirst(info.name)})`;
+              label = `${label} (${upperFirst(info.category)} - ${info.name})`;
             }
 
             return (
