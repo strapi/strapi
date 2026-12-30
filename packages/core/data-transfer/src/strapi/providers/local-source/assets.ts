@@ -113,6 +113,8 @@ export const createAssetsStream = (
       // Create a query builder instance (default type is 'select')
       // Fetch all columns
       .select('*')
+      // Ensure deterministic order for pagination
+      .orderBy('id')
       // Get a readable stream
       .stream();
 

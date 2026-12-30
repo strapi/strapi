@@ -1,3 +1,6 @@
+import { mkdtemp, mkdir, rm } from 'fs/promises';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import { createLocalStrapiDestinationProvider } from '../index';
 import * as restoreApi from '../strategies/restore';
 import {
@@ -159,10 +162,10 @@ describe('Local Strapi Source Destination', () => {
           query,
           transaction,
           queryBuilder: jest.fn().mockReturnValue({
-            select: jest.fn().mockReturnValue({
-              stream: jest.fn().mockReturnValue([]),
-              transacting: jest.fn().mockReturnThis(),
-            }),
+            select: jest.fn().mockReturnThis(),
+            orderBy: jest.fn().mockReturnThis(),
+            stream: jest.fn().mockReturnValue([]),
+            transacting: jest.fn().mockReturnThis(),
           }),
           lifecycles: {
             enable: jest.fn(),
@@ -299,10 +302,10 @@ describe('Local Strapi Source Destination', () => {
           query,
           transaction,
           queryBuilder: jest.fn().mockReturnValue({
-            select: jest.fn().mockReturnValue({
-              stream: jest.fn().mockReturnValue([]),
-              transacting: jest.fn().mockReturnThis(),
-            }),
+            select: jest.fn().mockReturnThis(),
+            orderBy: jest.fn().mockReturnThis(),
+            stream: jest.fn().mockReturnValue([]),
+            transacting: jest.fn().mockReturnThis(),
           }),
           lifecycles: {
             enable: jest.fn(),
@@ -328,6 +331,88 @@ describe('Local Strapi Source Destination', () => {
       await provider.beforeTransfer();
 
       expect(deleteAllSpy).toBeCalledTimes(1);
+    });
+    test('Should order asset cleanup stream by id when restoring assets', async () => {
+      const publicDir = await mkdtemp(join(tmpdir(), 'strapi-dest-assets-'));
+      await mkdir(join(publicDir, 'uploads'), { recursive: true });
+
+      try {
+        const orderBy = jest.fn().mockReturnThis();
+        const deleteAsset = jest.fn();
+        const assetRow = { id: 1, hash: 'test-hash', ext: '.jpg', url: '/uploads/test.jpg' };
+
+        const deleteMany = jest.fn(() => jest.fn().mockResolvedValue({ count: 0 }));
+        const query = jest.fn((uid) => ({
+          deleteMany: deleteMany(uid),
+          findMany: jest.fn(async () => []),
+        }));
+
+        const strapi = getStrapiFactory({
+          contentTypes: getContentTypes(),
+          query,
+          getModel: jest.fn((uid: string) => getContentTypes()[uid]),
+          get() {
+            return {
+              get() {
+                return getStrapiModels();
+              },
+            };
+          },
+          plugins: {
+            upload: {
+              provider: {
+                delete: deleteAsset,
+              },
+            },
+          },
+          plugin: jest.fn(() => ({
+            provider: {
+              delete: deleteAsset,
+            },
+          })),
+          db: {
+            query,
+            transaction,
+            queryBuilder: jest.fn().mockReturnValue({
+              select: jest.fn().mockReturnThis(),
+              orderBy,
+              stream: jest.fn().mockReturnValue([assetRow]),
+              transacting: jest.fn().mockReturnThis(),
+            }),
+            lifecycles: {
+              enable: jest.fn(),
+              disable: jest.fn(),
+            },
+          },
+          ...strapiCommonProperties,
+          dirs: {
+            static: {
+              public: publicDir,
+            },
+          },
+        })();
+
+        setGlobalStrapi(strapi);
+
+        const provider = createLocalStrapiDestinationProvider({
+          getStrapi: () => strapi,
+          strategy: 'restore',
+          restore: {
+            assets: true,
+            entities: {
+              exclude: [],
+            },
+          },
+        });
+
+        await provider.bootstrap();
+        await provider.beforeTransfer();
+
+        expect(orderBy).toHaveBeenCalledWith('id');
+        expect(deleteAsset).toHaveBeenCalledWith(assetRow);
+      } finally {
+        await rm(publicDir, { recursive: true, force: true });
+      }
     });
   });
 
