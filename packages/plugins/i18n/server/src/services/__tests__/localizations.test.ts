@@ -85,7 +85,7 @@ global.strapi = {
   ),
 } as any;
 
-const findMany = jest.fn(() => [{ id: 1, locale: 'fr' }]);
+const findMany = jest.fn((): object[] => [{ id: 1, locale: 'fr' }]);
 const update = jest.fn();
 global.strapi.db.query = () => {
   return { findMany, update } as any;
@@ -121,6 +121,114 @@ describe('localizations service', () => {
           where: { documentId: 'Doc1', locale: { $eq: 'fr' }, publishedAt: null },
         })
       );
+    });
+
+    describe('dates of the other locales', () => {
+      const draftAndPublishModel = {
+        ...model,
+        options: { draftAndPublish: true },
+      } as unknown as Schema.ContentType;
+
+      const syncedAt = '2026-01-01T12:00:00.000Z';
+      const publishedRow = {
+        id: 2,
+        locale: 'fr',
+        title: 'published',
+        stars: 5,
+        publishedAt: '2026-01-01T10:00:00.000Z',
+        updatedAt: '2026-01-01T10:00:00.000Z',
+      };
+      const draftRow = {
+        id: 1,
+        locale: 'fr',
+        title: 'draft',
+        stars: 5,
+        publishedAt: null,
+        updatedAt: '2026-01-01T11:00:00.000Z',
+      };
+
+      const queryBuilder = {
+        where: jest.fn().mockReturnThis(),
+        update: jest.fn().mockReturnThis(),
+        execute: jest.fn(),
+      };
+      const original = { documents: global.strapi.documents, queryBuilder: strapi.db.queryBuilder };
+
+      const mockRows = (draft: typeof draftRow) =>
+        findMany
+          .mockReturnValueOnce([publishedRow])
+          .mockReturnValueOnce([draft])
+          .mockReturnValueOnce([draft, { ...publishedRow, updatedAt: syncedAt }]);
+
+      const sync = (publishedAt: string | null, contentType = draftAndPublishModel) =>
+        syncNonLocalizedAttributes(
+          { id: 3, documentId: 'Doc1', locale: defaultLocale, stars: 5, publishedAt },
+          contentType
+        );
+
+      beforeAll(() => {
+        global.strapi.db.queryBuilder = jest.fn(() => queryBuilder) as any;
+        global.strapi.documents = Object.assign(
+          () => ({
+            updateComponents: jest.fn(),
+            omitComponentData: jest.fn(() => ({})),
+          }),
+          { utils: { transformData: jest.fn(async (data) => data) } }
+        ) as any;
+      });
+
+      afterAll(() => {
+        global.strapi.documents = original.documents;
+        global.strapi.db.queryBuilder = original.queryBuilder;
+      });
+
+      beforeEach(() => {
+        jest.clearAllMocks();
+      });
+
+      test('Dates a draft with unpublished edits just after its published row', async () => {
+        mockRows(draftRow);
+
+        await sync(syncedAt);
+
+        const updatedAt = new Date('2026-01-01T12:00:00.001Z');
+        expect(queryBuilder.where).toHaveBeenCalledWith({ id: 1, updatedAt: { $lt: updatedAt } });
+        expect(queryBuilder.update).toHaveBeenCalledWith({ updatedAt });
+        expect(queryBuilder.execute).toHaveBeenCalledTimes(1);
+      });
+
+      test('Leaves the date of a draft with the content of its published row', async () => {
+        mockRows({ ...draftRow, title: publishedRow.title });
+
+        await sync(syncedAt);
+
+        expect(findMany).toHaveBeenCalledTimes(3);
+        expect(global.strapi.db.queryBuilder).not.toHaveBeenCalled();
+      });
+
+      test('Does not load the content of a draft older than its published row', async () => {
+        findMany
+          .mockReturnValueOnce([publishedRow])
+          .mockReturnValueOnce([{ ...draftRow, updatedAt: '2026-01-01T09:00:00.000Z' }]);
+
+        await sync(syncedAt);
+
+        expect(findMany).toHaveBeenCalledTimes(2);
+        expect(global.strapi.db.queryBuilder).not.toHaveBeenCalled();
+      });
+
+      test.each([
+        ['the sync of a draft', [draftRow], null, draftAndPublishModel],
+        ['a type without draft and publish', [publishedRow], syncedAt, model],
+        ['a document with no other published locale', [], syncedAt, draftAndPublishModel],
+      ])('Does not load the drafts for %s', async (_name, rows, publishedAt, contentType) => {
+        findMany.mockReturnValueOnce(rows);
+
+        await sync(publishedAt, contentType);
+
+        expect(findMany).toHaveBeenCalledTimes(1);
+        expect(global.strapi.db.queryBuilder).not.toHaveBeenCalled();
+      });
     });
 
     describe('shared components holding relations', () => {
