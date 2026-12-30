@@ -1,8 +1,8 @@
 // undici's internal files, imported directly to skip undici's main entry (see modules/npm/package.ts)
-declare module 'undici/lib/dispatcher/proxy-agent.js' {
-  import { ProxyAgent } from 'undici';
+declare module 'undici/lib/dispatcher/env-http-proxy-agent.js' {
+  import { EnvHttpProxyAgent } from 'undici';
 
-  export default ProxyAgent;
+  export default EnvHttpProxyAgent;
 }
 
 declare module 'undici/lib/dispatcher/dispatcher1-wrapper.js' {
