@@ -114,6 +114,14 @@ const CONTENT_MANAGER_SCHEMA_CACHE_TAGS = [
 const invalidateContentManagerSchemaCaches = () =>
   adminApi.util.invalidateTags(CONTENT_MANAGER_SCHEMA_CACHE_TAGS as never);
 
+// A failed fetch and a malformed response can both throw TypeError. Only recognize the
+// network failure messages from Chromium, Firefox and WebKit.
+const FETCH_NETWORK_ERRORS = new Set([
+  'Failed to fetch',
+  'NetworkError when attempting to fetch resource.',
+  'Load failed',
+]);
+
 const DataManagerProvider = ({ children }: DataManagerProviderProps) => {
   const dispatch = useDispatch();
   const state = useSelector(selectState);
@@ -332,8 +340,10 @@ const DataManagerProvider = ({ children }: DataManagerProviderProps) => {
 
     lockAppWithAutoreload();
 
+    let saveAccepted = false;
     try {
       await fetchClient.post(`/content-type-builder/update-schema`, { data: requestData });
+      saveAccepted = true;
 
       if (isSendingContentTypes) {
         // Note: didCreateGuidedTourCollectionType doesn't accept properties
@@ -359,9 +369,20 @@ const DataManagerProvider = ({ children }: DataManagerProviderProps) => {
       });
     } catch (err) {
       console.error({ err });
+      const networkError =
+        !saveAccepted && err instanceof TypeError && FETCH_NETWORK_ERRORS.has(err.message);
+
       toggleNotification({
         type: 'danger',
-        message: formatMessage({ id: 'notification.error', defaultMessage: 'An error occurred' }),
+        message: formatMessage(
+          networkError
+            ? {
+                id: getTrad('notification.error.save-network'),
+                defaultMessage:
+                  'Could not confirm the save. Check your connection and make sure Strapi is running.',
+              }
+            : { id: 'notification.error', defaultMessage: 'An error occurred' }
+        ),
       });
 
       trackUsage('didUpdateCTBSchema', {

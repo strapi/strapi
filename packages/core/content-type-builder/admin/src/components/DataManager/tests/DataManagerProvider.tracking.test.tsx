@@ -17,6 +17,8 @@ import { reducer } from '../reducer';
 import { useDataManager } from '../useDataManager';
 
 const mockTrackUsage = jest.fn();
+const mockToggleNotification = jest.fn();
+const mockWatchRestart = jest.fn(() => Promise.resolve());
 
 // In the app, @strapi/content-manager adds these tags, which a successful save invalidates
 adminApi.enhanceEndpoints({
@@ -37,6 +39,7 @@ jest.mock('../../CTBSession/ctbSession', () => ({
 // The provider reads the registered plugin's form API to build the request
 jest.mock('@strapi/admin/strapi-admin', () => ({
   ...jest.requireActual('@strapi/admin/strapi-admin'),
+  useNotification: () => ({ toggleNotification: mockToggleNotification }),
   useStrapiApp: (_name: string, selector: (state: unknown) => unknown) =>
     selector({
       getPlugin: () => ({
@@ -47,7 +50,7 @@ jest.mock('@strapi/admin/strapi-admin', () => ({
 
 // The real watcher polls until the server restarts, which never happens here
 jest.mock('../useServerRestartWatcher', () => ({
-  useServerRestartWatcher: () => () => Promise.resolve(),
+  useServerRestartWatcher: () => mockWatchRestart,
 }));
 
 const UID = 'api::article.article';
@@ -156,15 +159,65 @@ describe('CTB | DataManagerProvider | didUpdateCTBSchema', () => {
   afterEach(() => {
     server.resetHandlers();
     mockTrackUsage.mockClear();
+    mockToggleNotification.mockClear();
+    mockWatchRestart.mockClear();
+    jest.restoreAllMocks();
   });
   afterAll(() => server.close());
 
-  const save = async (updateSchemaStatus: number) => {
+  const save = async (updateSchemaStatus: number, failure?: Error | Response) => {
     const { user } = setup(updateSchemaStatus);
     await user.click(await screen.findByRole('button', { name: 'add' }));
+
+    // Override only the save request, after the initial schema has loaded.
+    if (failure) {
+      const fetch = jest.spyOn(global, 'fetch');
+      if (failure instanceof Response) {
+        fetch.mockResolvedValueOnce(failure);
+      } else {
+        fetch.mockRejectedValueOnce(failure);
+      }
+    }
+
     await user.click(screen.getByRole('button', { name: 'save' }));
     await screen.findByText('saved:true');
   };
+
+  const network =
+    'Could not confirm the save. Check your connection and make sure Strapi is running.';
+  const generic = 'An error occurred';
+
+  it.each<[string, Error | Response, string]>([
+    ['Chromium', new TypeError('Failed to fetch'), network],
+    ['Firefox', new TypeError('NetworkError when attempting to fetch resource.'), network],
+    ['WebKit', new TypeError('Load failed'), network],
+    ['cancelled request', new DOMException('Aborted', 'AbortError'), generic],
+    ['request timeout', new DOMException('Timed out', 'TimeoutError'), generic],
+    ['malformed error body', new Response('null', { status: 422 }), generic],
+    [
+      'validation',
+      HttpResponse.json({ error: { message: 'Failed to fetch' } }, { status: 400 }),
+      generic,
+    ],
+  ])('shows one save notification for %s', async (_case, failure, message) => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    await save(200, failure);
+
+    expect(mockToggleNotification).toHaveBeenCalledTimes(1);
+    expect(mockToggleNotification).toHaveBeenCalledWith({ type: 'danger', message });
+    expect(mockWatchRestart).not.toHaveBeenCalled();
+    expect(didUpdateCalls()[0][1]).toMatchObject({ success: false });
+  });
+
+  it('keeps restart failures separate from save request failures', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockWatchRestart.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+    await save(200);
+
+    expect(mockWatchRestart).toHaveBeenCalledTimes(1);
+    expect(mockToggleNotification).toHaveBeenCalledWith({ type: 'danger', message: generic });
+  });
 
   it('sends one event with success false when the save fails', async () => {
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
