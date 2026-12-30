@@ -1,4 +1,5 @@
 import _, { PropertyName } from 'lodash';
+import { withOptions } from '@strapi/utils';
 
 type Sanitizer = (value: unknown) => unknown;
 
@@ -10,8 +11,11 @@ const sanitizersRegistry = () => {
       return _.get(sanitizers, path, []);
     },
 
-    add(path: PropertyName, sanitizer: Sanitizer) {
-      this.get(path).push(sanitizer);
+    /**
+     * A sanitizer gets the schema alone. With `{ withOptions: true }` it also gets `{ auth, action }`.
+     */
+    add(path: PropertyName, sanitizer: Sanitizer, options: { withOptions?: boolean } = {}) {
+      this.get(path).push(options.withOptions === true ? withOptions(sanitizer) : sanitizer);
       return this;
     },
 

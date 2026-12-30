@@ -1,7 +1,7 @@
-import { isObject } from 'lodash';
-import { errors } from '@strapi/utils';
 import type { Core, Struct, Utils, UID } from '@strapi/types';
 import type Koa from 'koa';
+
+import { createWriteGuard } from './write-guard';
 
 interface Options {
   contentType: Struct.CollectionTypeSchema;
@@ -15,6 +15,7 @@ const createCollectionTypeController = ({
   contentType,
 }: Options): Utils.PartialWithThis<Core.CoreAPI.Controller.CollectionType> => {
   const uid = contentType.uid as UID.Service;
+  const guard = createWriteGuard(contentType);
 
   // TODO: transform into a class
   return {
@@ -48,22 +49,27 @@ const createCollectionTypeController = ({
      * Create a record.
      */
     async create(ctx) {
-      await this.validateQuery(ctx);
-      const sanitizedQuery = await this.sanitizeQuery(ctx);
+      const entity = await guard.write(ctx, {
+        action: 'create',
 
-      const { body = {} as any } = ctx.request;
+        // The status the write resolved to is put in the query before it is validated and
+        // sanitized: a caller without `publish` writes a draft
+        prepareQuery: async (step) => {
+          guard.putStatusInQuery(ctx, step);
+          await this.validateQuery(ctx);
 
-      if (!isObject(body.data)) {
-        throw new errors.ValidationError('Missing "data" payload in the request body');
-      }
+          return this.sanitizeQuery(ctx);
+        },
 
-      await this.validateInput(body.data, ctx);
+        prepareInput: async () => {
+          const data = guard.bodyData(ctx);
 
-      const sanitizedInputData = await this.sanitizeInput(body.data, ctx);
+          guard.markInputAction(ctx, 'create');
 
-      const entity = await strapi.service(uid).create({
-        ...sanitizedQuery,
-        data: sanitizedInputData,
+          await this.validateInput(data, ctx);
+
+          return this.sanitizeInput(data, ctx);
+        },
       });
 
       const sanitizedEntity = await this.sanitizeOutput(entity, ctx);
@@ -76,23 +82,30 @@ const createCollectionTypeController = ({
      * Update a record.
      */
     async update(ctx: Koa.Context) {
-      const { id } = ctx.params;
-      await this.validateQuery(ctx);
-      const sanitizedQuery = await this.sanitizeQuery(ctx);
+      const entity = await guard.write(ctx, {
+        action: 'update',
+        documentId: ctx.params.id,
 
-      const { body = {} as any } = ctx.request;
+        prepareQuery: async (step) => {
+          guard.putStatusInQuery(ctx, step);
+          await this.validateQuery(ctx);
 
-      if (!isObject(body.data)) {
-        throw new errors.ValidationError('Missing "data" payload in the request body');
-      }
+          return this.sanitizeQuery(ctx);
+        },
 
-      await this.validateInput(body.data, ctx);
+        prepareInput: async (step) => {
+          const data = guard.bodyData(ctx);
 
-      const sanitizedInputData = await this.sanitizeInput(body.data, ctx);
+          if (step.creates) {
+            guard.markCreates(ctx);
+          }
 
-      const entity = await strapi.service(uid).update(id, {
-        ...sanitizedQuery,
-        data: sanitizedInputData,
+          guard.markInputAction(ctx, 'update');
+
+          await this.validateInput(data, ctx);
+
+          return this.sanitizeInput(data, ctx);
+        },
       });
 
       const sanitizedEntity = await this.sanitizeOutput(entity, ctx);
@@ -104,11 +117,16 @@ const createCollectionTypeController = ({
      * Destroy a record.
      */
     async delete(ctx) {
-      const { id } = ctx.params;
-      await this.validateQuery(ctx);
-      const sanitizedQuery = await this.sanitizeQuery(ctx);
+      await guard.write(ctx, {
+        action: 'delete',
+        documentId: ctx.params.id,
 
-      await strapi.service(uid).delete(id, sanitizedQuery);
+        prepareQuery: async () => {
+          await this.validateQuery(ctx);
+
+          return this.sanitizeQuery(ctx);
+        },
+      });
 
       ctx.status = 204;
     },

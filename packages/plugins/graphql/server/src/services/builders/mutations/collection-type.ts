@@ -2,6 +2,8 @@ import { extendType, nonNull, idArg } from 'nexus';
 import type * as Nexus from 'nexus';
 import type { Struct } from '@strapi/types';
 import type { Context } from '../../types';
+import { createWriteGuard, isSubjectAware, requestedStatus, stringArg } from '../permissions';
+import { respondToWrite } from '../nested-output';
 
 export default ({ strapi }: Context) => {
   const { service: getService } = strapi.plugin('graphql');
@@ -16,6 +18,20 @@ export default ({ strapi }: Context) => {
     getContentTypeInputName,
     getTypeName,
   } = naming;
+
+  /** The data of a write for the caller, as the Content API validates and sanitizes it */
+  const validateAndSanitize = async (
+    contentType: Struct.ContentTypeSchema,
+    data: Record<string, unknown>,
+    options: Record<string, unknown>
+  ) => {
+    await strapi.contentAPI.validate.input(data, contentType, options as never);
+
+    return (await strapi.contentAPI.sanitize.input(data, contentType, options as never)) as Record<
+      string,
+      unknown
+    >;
+  };
 
   const addCreateMutation = (
     t: Nexus.blocks.ObjectDefinitionBlock<'Mutation'>,
@@ -41,17 +57,59 @@ export default ({ strapi }: Context) => {
         data: nonNull(getContentTypeInputName(contentType)),
       },
 
-      async resolve(parent, args, context) {
+      async resolve(parent, args, context, info) {
         const { auth } = context.state;
 
-        // Sanitize input data
-        const sanitizedInputData = await strapi.contentAPI.sanitize.input(args.data, contentType, {
-          auth,
+        if (!isSubjectAware(strapi, context)) {
+          // Sanitize input data
+          const sanitizedInputData = await strapi.contentAPI.sanitize.input(
+            args.data,
+            contentType,
+            {
+              auth,
+            }
+          );
+
+          return strapi.documents!(uid).create({
+            ...args,
+            data: sanitizedInputData,
+          });
+        }
+
+        const guard = createWriteGuard(strapi, contentType);
+        const locale = stringArg(args.locale);
+        let status: 'draft' | 'published' | undefined;
+
+        const { data: _data, status: _status, locale: _locale, ...rest } = args;
+
+        // The checks of the write (an empty body would make an entry with no owner, a caller
+        // without `publish` writes a draft, the data is judged in the transaction that writes it)
+        // are `permissions.write`'s
+        const entity = await guard.write(auth, {
+          action: 'create',
+          locale,
+          status: requestedStatus(args.status, info),
+          params: rest,
+
+          async prepareInput(step) {
+            status = step.status;
+
+            // The relations the response selects are read in that status: judged before the write
+            await guard.assertSelectionDrafts(auth, step.status, info);
+
+            return validateAndSanitize(contentType, args.data, {
+              auth,
+              action: 'create',
+              ...(locale === undefined ? {} : { locale }),
+            });
+          },
         });
 
-        return strapi.documents!(uid).create({
-          ...args,
-          data: sanitizedInputData,
+        return respondToWrite(strapi, contentType, 'create', entity, {
+          status,
+          locale,
+          context,
+          info,
         });
       },
     });
@@ -81,19 +139,58 @@ export default ({ strapi }: Context) => {
         data: nonNull(getContentTypeInputName(contentType)),
       },
 
-      async resolve(parent, args, context) {
+      async resolve(parent, args, context, info) {
         const { auth } = context.state;
 
         const { data, ...restParams } = args;
 
-        // Sanitize input data
-        const sanitizedInputData = await strapi.contentAPI.sanitize.input(data, contentType, {
-          auth,
+        if (!isSubjectAware(strapi, context)) {
+          // Sanitize input data
+          const sanitizedInputData = await strapi.contentAPI.sanitize.input(data, contentType, {
+            auth,
+          });
+
+          return strapi.documents!(uid).update({
+            ...restParams,
+            data: sanitizedInputData,
+          });
+        }
+
+        const guard = createWriteGuard(strapi, contentType);
+        const { documentId } = args;
+        const locale = stringArg(args.locale);
+        let status: 'draft' | 'published' | undefined;
+
+        const { status: _status, locale: _locale, ...rest } = restParams;
+
+        const entity = await guard.write(auth, {
+          action: 'update',
+          documentId,
+          locale,
+          status: requestedStatus(args.status, info),
+          params: rest,
+
+          async prepareInput(step) {
+            status = step.status;
+
+            // The relations the response selects are read in that status: judged before the write
+            await guard.assertSelectionDrafts(auth, step.status, info);
+
+            return validateAndSanitize(contentType, data, {
+              auth,
+              action: 'update',
+              documentId,
+              ...(locale === undefined ? {} : { locale }),
+              ...(step.creates ? { creates: true } : {}),
+            });
+          },
         });
 
-        return strapi.documents!(uid).update({
-          ...restParams,
-          data: sanitizedInputData,
+        return respondToWrite(strapi, contentType, 'update', entity, {
+          status,
+          locale,
+          context,
+          info,
         });
       },
     });
@@ -122,8 +219,22 @@ export default ({ strapi }: Context) => {
         documentId: nonNull(idArg()),
       },
 
-      async resolve(parent, args) {
+      async resolve(parent, args, context) {
         const { documentId } = args;
+
+        if (isSubjectAware(strapi, context)) {
+          const locale = stringArg(args.locale);
+
+          // The Document Service's `delete` ignores filters: every version it removes must be the
+          // caller's, in the locale it removes (the one asked for, or the default locale)
+          await createWriteGuard(strapi, contentType).write(context.state.auth, {
+            action: 'delete',
+            documentId,
+            locale,
+          });
+
+          return { documentId };
+        }
 
         await strapi.documents!(uid).delete({ documentId });
 

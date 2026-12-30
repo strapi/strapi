@@ -12,6 +12,7 @@ import { selectAdminPermissions } from '../selectors';
 import { PermissionMap } from '../types/permissions';
 
 import { useEnterprise } from './useEnterprise';
+import { useFetchClient } from './useFetchClient';
 
 import type {
   StrapiAppSetting,
@@ -67,6 +68,7 @@ const useSettingsMenu = (): {
     isLoading: true,
     menu: [],
   });
+  const { get } = useFetchClient();
   const isLoadingAuth = useAuth('useSettingsMenu', (state) => state.isLoading);
   const checkUserHasPermission = useAuth(
     'useSettingsMenu',
@@ -133,11 +135,23 @@ const useSettingsMenu = (): {
         linkIndex: number;
       }
 
+      const shouldDisplay = async (link: {
+        shouldDisplay?: IStrapiAppSettingLink['shouldDisplay'];
+      }) => {
+        try {
+          return (await link.shouldDisplay?.({ get })) ?? true;
+        } catch {
+          return true;
+        }
+      };
+
       const buildMenuPermissions = (sections: SettingsMenuSectionWithDisplayedLinks[]) =>
         Promise.all(
           sections.reduce<Promise<MenuLinkPermission>[]>((acc, section, sectionIndex) => {
             const linksWithPermissions = section.links.map(async (link, linkIndex) => ({
-              hasPermission: (await checkUserHasPermission(link.permissions)).length > 0,
+              hasPermission:
+                (await checkUserHasPermission(link.permissions)).length > 0 &&
+                (await shouldDisplay(link)),
               sectionIndex,
               linkIndex,
             }));
@@ -208,6 +222,7 @@ const useSettingsMenu = (): {
     shouldUpdateStrapi,
     addPermissions,
     checkUserHasPermission,
+    get,
     adminUserId,
     isLoadingAuth,
     permissions,

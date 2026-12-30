@@ -1,0 +1,7 @@
+{
+  "name": "@strapi/provider-end-users-fixture",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A provider package for the end-users API tests, named by its path in `providers`.",
+  "main": "index.js"
+}
