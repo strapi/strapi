@@ -4,18 +4,26 @@ import type { Core } from '@strapi/types';
 
 import { Transaction, TransactionCallback } from '../types/utils';
 
-/** Settled database transaction. `end()` does not return it; `close()` awaits it. */
+/**
+ * @deprecated Use `commit()` on the transaction. Settles with the commit like `commit()`, but
+ * does not stop accepting work. Kept so existing callers of `utils.transaction` keep working.
+ */
 export const transactionCommit = Symbol('transactionCommit');
 
+/** @deprecated Use `commit()` on the transaction. */
 export type TransactionCommit = {
   [transactionCommit]: () => Promise<void>;
 };
 
-export const createTransaction = (strapi: Core.Strapi): Transaction & TransactionCommit => {
+export const createTransaction = (
+  strapi: Core.Strapi
+): Transaction & { commit(): Promise<void> } & TransactionCommit => {
   const fns: { fn: TransactionCallback; uuid: string }[] = [];
 
   let done = false;
   let started = false;
+  let rolledBack = false;
+  let rollbackRequested = false;
   let failure: unknown;
   let resume: null | (() => void) = null;
 
@@ -35,6 +43,10 @@ export const createTransaction = (strapi: Core.Strapi): Transaction & Transactio
     }
 
     if (!started) {
+      // A rollback requested before the start failed is settled here, so nothing is committed.
+      if (rollbackRequested) {
+        rolledBack = true;
+      }
       e.emit('rollback_failed');
     }
 
@@ -62,12 +74,13 @@ export const createTransaction = (strapi: Core.Strapi): Transaction & Transactio
   const settled = strapi.db.transaction(async ({ trx, rollback }) => {
     started = true;
 
-    e.once('rollback', async () => {
+    const runRollback = async () => {
       e.removeAllListeners('close');
       e.removeAllListeners('spawn');
 
       try {
         await rollback();
+        rolledBack = true;
         e.emit('rollback_completed');
       } catch {
         e.emit('rollback_failed');
@@ -75,7 +88,14 @@ export const createTransaction = (strapi: Core.Strapi): Transaction & Transactio
         done = true;
         resume?.();
       }
-    });
+    };
+
+    if (rollbackRequested) {
+      await runRollback();
+      return;
+    }
+
+    e.once('rollback', runRollback);
 
     while (!done) {
       while (fns.length) {
@@ -101,10 +121,26 @@ export const createTransaction = (strapi: Core.Strapi): Transaction & Transactio
     }
   });
 
-  // A commit failure must reject attach() as well. end() does not wait for it.
+  // A commit failure must reject attach() as well, and commit() rejects with it.
   settled.catch((error) => {
     failPending(error);
   });
+
+  const commit = (): Promise<void> => {
+    e.emit('close');
+
+    return Promise.resolve(settled).then(
+      () => undefined,
+      (error) => {
+        // Nothing is committed after a successful rollback. A failed start was already reported by attach().
+        if (rolledBack) {
+          return undefined;
+        }
+
+        throw error;
+      }
+    );
+  };
 
   return {
     async attach<T = undefined>(callback: TransactionCallback): Promise<T | undefined> {
@@ -133,15 +169,22 @@ export const createTransaction = (strapi: Core.Strapi): Transaction & Transactio
       return e.emit('close');
     },
 
-    [transactionCommit]() {
-      return Promise.resolve(settled).then(() => undefined);
-    },
+    commit,
+
+    [transactionCommit]: (): Promise<void> => Promise.resolve(settled).then(() => undefined),
 
     rollback() {
       if (failure && !started) {
+        rolledBack = true;
         return Promise.resolve(false);
       }
 
+      // Already ended or rolled back: nothing is left to roll back.
+      if (done) {
+        return Promise.resolve(false);
+      }
+
+      rollbackRequested = true;
       return new Promise<boolean>((resolve) => {
         e.once('rollback_failed', () => resolve(false));
         e.once('rollback_completed', () => resolve(true));
