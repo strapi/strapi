@@ -158,6 +158,7 @@ test.describe('Copy components from existing entries', () => {
      * The block is saved with the target, and so is its relation.
      */
     await page.reload();
+    await dynamicZone.addComponentButton.waitFor();
     await expect(dynamicZone.item(`component - ${BLOCK_TEXT}`)).toBeVisible();
 
     /**
