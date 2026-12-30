@@ -1,6 +1,7 @@
 import { render, waitFor, screen, server } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 
+import { useInitQuery } from '../../services/admin';
 import { useConfiguration, ConfigurationProvider } from '../Configuration';
 
 const TestComponent = () => {
@@ -93,5 +94,44 @@ describe('ConfigurationProvider', () => {
     await screen.findByText('Saved');
 
     expect(screen.getByText('http://localhost:1337/uploads/michka.svg')).toBeInTheDocument();
+  });
+});
+
+describe('ConfigurationProvider when /admin/init fails', () => {
+  afterEach(() => {
+    server.restoreHandlers();
+  });
+
+  it('does not refetch init in a loop', async () => {
+    let initRequests = 0;
+    server.use(
+      http.get('/admin/init', () => {
+        initRequests += 1;
+        // Succeed eventually, so a regression fails the assertion instead of hanging the test.
+        return initRequests > 10
+          ? HttpResponse.json({ data: { hasAdmin: true } })
+          : HttpResponse.error();
+      })
+    );
+
+    const InitConsumer = () => {
+      useInitQuery();
+      return null;
+    };
+
+    render(
+      <ConfigurationProvider
+        defaultAuthLogo={'strapi.jpg'}
+        defaultMenuLogo={'strapi.jpg'}
+        showReleaseNotification={false}
+      >
+        <InitConsumer />
+      </ConfigurationProvider>
+    );
+
+    await waitFor(() => expect(screen.queryByText('Loading content.')).not.toBeInTheDocument());
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    expect(initRequests).toBeLessThanOrEqual(2);
   });
 });
