@@ -273,6 +273,7 @@ describe('getFetchClient', () => {
         Promise.resolve({
           status: 404,
           ok: false,
+          text: () => Promise.resolve(''),
         })
       );
 
@@ -281,6 +282,71 @@ describe('getFetchClient', () => {
       await expect(fetchClient.get('/api/export', { responseType: 'blob' })).rejects.toMatchObject({
         name: 'FetchError',
         status: 404,
+      });
+    });
+
+    it.each(['text', 'blob', 'arrayBuffer'] as const)(
+      'should surface a JSON server error envelope when responseType is %s',
+      async (responseType) => {
+        const errorBody = {
+          data: null,
+          error: {
+            status: 400,
+            name: 'BadRequestError',
+            message: 'Type is required',
+            details: {},
+          },
+        };
+
+        (window.fetch as jest.Mock).mockImplementationOnce(() =>
+          Promise.resolve({
+            status: 400,
+            ok: false,
+            text: () => Promise.resolve(JSON.stringify(errorBody)),
+          })
+        );
+
+        const fetchClient = getFetchClient();
+
+        await expect(
+          fetchClient.get('/lms/reports/download', { responseType })
+        ).rejects.toMatchObject({
+          name: 'FetchError',
+          status: 400,
+          message: 'Type is required',
+          response: { data: errorBody },
+        });
+      }
+    );
+
+    it.each([
+      ['plain text', 'Bad Gateway'],
+      ['HTML', '<html><body>Bad Gateway</body></html>'],
+      ['an empty body', ''],
+      ['malformed JSON', '{"error":'],
+      ['a missing error', '{"message":"Bad Gateway"}'],
+      ['a null body', 'null'],
+      ['a JSON string', '"Bad Gateway"'],
+      ['an array', '[]'],
+      ['a null error', '{"error":null}'],
+      ['a string error', '{"error":"Bad Gateway"}'],
+      ['an array error', '{"error":[]}'],
+    ])('should keep a generic server error for %s', async (_description, body) => {
+      (window.fetch as jest.Mock).mockImplementationOnce(() =>
+        Promise.resolve({
+          status: 502,
+          ok: false,
+          text: () => Promise.resolve(body),
+        })
+      );
+
+      const fetchClient = getFetchClient();
+
+      await expect(fetchClient.get('/api/export', { responseType: 'blob' })).rejects.toMatchObject({
+        name: 'FetchError',
+        status: 502,
+        message: 'Server Error',
+        response: undefined,
       });
     });
 
@@ -946,7 +1012,8 @@ describe('getFetchClient', () => {
           Promise.resolve({
             status: 401,
             ok: false,
-            json: () => Promise.resolve({ error: { message: 'Unauthorized', status: 401 } }),
+            text: () =>
+              Promise.resolve(JSON.stringify({ error: { message: 'Unauthorized', status: 401 } })),
           })
         )
         .mockImplementationOnce(() =>
