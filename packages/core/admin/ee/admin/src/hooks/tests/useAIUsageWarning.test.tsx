@@ -356,6 +356,20 @@ describe('useAIUsageWarning', () => {
       expect(toggleNotification).toHaveBeenCalledTimes(2);
     });
 
+    it.each([
+      ['saving', 'setItem', 800],
+      ['resetting', 'removeItem', 100],
+    ] as const)('should not crash when %s the warnings throws', (_action, method, used) => {
+      const spy = jest.spyOn(window.localStorage, method).mockImplementation(() => {
+        throw new Error('Storage is unavailable');
+      });
+
+      expect(() => loadPageWith(used)).not.toThrow();
+      expect(spy).toHaveBeenCalled();
+
+      spy.mockRestore();
+    });
+
     it('should keep the warnings of each user separate', () => {
       loadPageWith(800);
 

@@ -61,10 +61,14 @@ export function useAIUsageWarning(threshold: number = 0.8) {
     const warningLevels = readWarningLevels(storageKey, period);
     const markAsShown = (level: number) => {
       warningLevels.add(level);
-      window.localStorage.setItem(
-        storageKey,
-        JSON.stringify({ period, levels: [...warningLevels] })
-      );
+      try {
+        window.localStorage.setItem(
+          storageKey,
+          JSON.stringify({ period, levels: [...warningLevels] })
+        );
+      } catch {
+        // Storage is unavailable: the warning may show again after a reload
+      }
     };
 
     if (percentUsed >= 1 && !warningLevels.has(100)) {
@@ -110,7 +114,11 @@ export function useAIUsageWarning(threshold: number = 0.8) {
 
     // Reset warnings if usage drops significantly (e.g., below 70%)
     if (percentUsed < 0.7) {
-      window.localStorage.removeItem(storageKey);
+      try {
+        window.localStorage.removeItem(storageKey);
+      } catch {
+        // Storage is unavailable: nothing to reset
+      }
     }
   }, [data, isLoading, error, threshold, toggleNotification, isAIEnabled, isAuthPage, userId]);
 }
