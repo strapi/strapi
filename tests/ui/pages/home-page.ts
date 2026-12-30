@@ -2,7 +2,12 @@ import { expect, type Locator, type Page } from '@playwright/test';
 
 import { Navigation } from '../components';
 
+import { twoFrames } from './frames';
 import { escapeRegExp } from './regexp';
+import { adminResponse } from './responses';
+
+/** The endpoint of the user's widget layout. */
+const LAYOUT = /^\/admin\/homepage\/layout$/;
 
 /** Home: the greeting, the guided tour overview and the widgets. */
 export class HomePage {
@@ -28,6 +33,18 @@ export class HomePage {
   async goto(firstname: string) {
     await this.page.goto('/admin');
     await expect(this.greeting(firstname)).toBeVisible();
+  }
+
+  /**
+   * Reloads the page and returns once it shows the saved widget layout. Until the layout loads,
+   * the page shows the default widgets, so a check right after a reload could see those.
+   */
+  async reload() {
+    // Wait for the layout from here only: the page also fetches it after each save.
+    await this.page.reload({ waitUntil: 'commit' });
+    const layout = await adminResponse(this.page, 'GET', LAYOUT);
+    await layout.finished();
+    await twoFrames(this.page);
   }
 
   /** Through the Home link of the main navigation. */
@@ -82,11 +99,16 @@ export class HomePage {
     return this.widgetRow(title, index).getByRole('gridcell', { name });
   }
 
-  /** Removes a widget from the page, with its Delete button (shown on hover). */
+  /**
+   * Removes a widget from the page, with its Delete button (shown on hover). Returns once the
+   * layout is saved: the page removes the widget before that.
+   */
   async deleteWidget(title: string) {
     const widget = this.widget(title);
     await widget.hover();
+    const saved = adminResponse(this.page, 'PUT', LAYOUT);
     await widget.getByRole('button', { name: 'Delete', exact: true }).click();
+    await saved;
   }
 
   /** Opens the "Add Widget" dialog. */
@@ -98,6 +120,13 @@ export class HomePage {
   /** A widget the "Add Widget" dialog offers, by its title. */
   addableWidget(title: string) {
     return this.addWidgetDialog.getByRole('button', { name: `Select ${title} widget` });
+  }
+
+  /** Adds a widget from the open "Add Widget" dialog. Returns once the layout is saved. */
+  async addWidget(title: string) {
+    const saved = adminResponse(this.page, 'PUT', LAYOUT);
+    await this.addableWidget(title).click();
+    await saved;
   }
 
   /** Closes the "Add Widget" dialog with its Cancel button. */

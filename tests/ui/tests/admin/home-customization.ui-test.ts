@@ -38,14 +38,21 @@ test.describe('Homepage Widget Customization', () => {
     // Verify widget is removed
     await expect(profileWidget).not.toBeVisible();
 
+    // Still removed after a reload: the layout was saved. The other widgets are there.
+    await home.reload();
+    await expect(home.widget('Project statistics')).toBeVisible();
+    await expect(profileWidget).not.toBeVisible();
+
     // Now add it back through the modal
     await home.openAddWidget();
-    await home.addableWidget('Profile').click();
+    await home.addWidget('Profile');
 
     // Verify the modal is closed
     await expect(home.addWidgetDialog).not.toBeVisible();
 
-    // Verify the Profile widget is visible again
+    // Verify the Profile widget is visible again, and still there after a reload
+    await expect(profileWidget).toBeVisible();
+    await home.reload();
     await expect(profileWidget).toBeVisible();
   });
 });
