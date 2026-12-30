@@ -13,6 +13,16 @@ interface CustomInterval {
   threshold: number;
 }
 
+/**
+ * A custom interval only applies when every unit larger than its own is zero,
+ * otherwise e.g. "1 month, 7 days, 0 hours" would count as less than 1 hour.
+ */
+const isWithinCustomInterval = (interval: Duration, { unit, threshold }: CustomInterval) => {
+  const largerUnits = intervals.slice(0, Math.max(intervals.indexOf(unit), 0));
+
+  return largerUnits.every((larger) => !interval[larger]) && (interval[unit] ?? 0) < threshold;
+};
+
 interface RelativeTimeProps extends React.ComponentPropsWithoutRef<'time'> {
   timestamp: Date;
   customIntervals?: CustomInterval[];
@@ -63,8 +73,8 @@ const RelativeTime = React.forwardRef<HTMLTimeElement, RelativeTimeProps>(
     const relativeTime = isPast(timestamp) ? -value : value;
 
     // Display custom text if interval is less than the threshold
-    const customInterval = customIntervals.find(
-      (custom) => interval[custom.unit] < custom.threshold
+    const customInterval = customIntervals.find((custom) =>
+      isWithinCustomInterval(interval, custom)
     );
 
     const displayText = customInterval

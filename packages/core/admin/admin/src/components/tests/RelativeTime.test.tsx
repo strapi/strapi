@@ -47,6 +47,30 @@ describe('RelativeTime', () => {
     expect(screen.getByRole('time')).toHaveTextContent('now');
   });
 
+  it('displays the custom interval text when within the threshold', () => {
+    spiedDateNow = setDateNow(1443686400000); // 2015-10-01 08:00:00
+    render(
+      <RelativeTime
+        timestamp={new Date('2015-10-01 07:35:00')}
+        customIntervals={[{ unit: 'hours', threshold: 1, text: 'last hour' }]}
+      />
+    );
+
+    expect(screen.getByRole('time')).toHaveTextContent('last hour');
+  });
+
+  it('ignores the custom interval when a larger unit is non-zero', () => {
+    spiedDateNow = setDateNow(1443686400000); // 2015-10-01 08:00:00
+    render(
+      <RelativeTime
+        timestamp={new Date('2015-08-24 07:35:00')}
+        customIntervals={[{ unit: 'hours', threshold: 1, text: 'last hour' }]}
+      />
+    );
+
+    expect(screen.getByRole('time')).toHaveTextContent('last month');
+  });
+
   // Regression for https://github.com/strapi/strapi/issues/27382
   it('does not throw when the timestamp is an invalid Date', () => {
     render(<RelativeTime timestamp={new Date('')} />);
