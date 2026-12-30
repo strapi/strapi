@@ -272,7 +272,9 @@ const Form = React.forwardRef<HTMLFormElement, FormProps>(
      */
     const validate = React.useCallback(
       async (shouldSetErrors: boolean = true, options: Record<string, string> = {}) => {
-        setErrors({});
+        if (shouldSetErrors) {
+          setErrors({});
+        }
 
         const valuesToValidate = valuesRef.current;
 
