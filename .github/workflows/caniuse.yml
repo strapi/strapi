@@ -22,7 +22,7 @@ jobs:
           git config --global user.email "action@github.com"
           git config --global user.name "GitHub Action"
       - name: Update Browserslist database and create PR if applies
-        uses: c2corg/browserslist-update-action@a76abb476199caea5399f9e28ff3f16e491ec566 # v2.5.0
+        uses: c2corg/browserslist-update-action@e564a36e4d7b96f7bc3e955ade0cbc659bae8e58 # v3.0.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           branch: browserslist-update
