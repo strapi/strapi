@@ -1,5 +1,5 @@
 {
-  "plugin.description.long": "Skicka felkoder från strapi som Sentry-events.",
-  "plugin.description.short": "Skicka felkoder från strapi som Sentry-events.",
+  "plugin.description.long": "Skicka felhändelser från Strapi till Sentry.",
+  "plugin.description.short": "Skicka felhändelser från Strapi till Sentry.",
   "plugin.name": "Sentry"
 }

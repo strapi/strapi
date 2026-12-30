@@ -1,0 +1,20 @@
+{
+  "Plugin.name": "Driftsätt",
+  "Homepage.title": "Driftsätt med Strapi Cloud",
+  "Homepage.subTitle": "Drifta ditt Strapi-projekt på vår hanterade molnplattform med automatiserade driftsättningar och globalt CDN.",
+  "Homepage.features.cdn": "Globalt CDN",
+  "Homepage.features.pushToDeploy": "Push to deploy",
+  "Homepage.features.customDomain": "Egna domäner",
+  "Homepage.deploy.title": "Välj önskad driftsättningsmetod",
+  "Homepage.deploy.ariaLabel": "Driftsättningsalternativ",
+  "Homepage.deploy.git.badge": "Rekommenderas",
+  "Homepage.deploy.git.title": "Driftsätt på Strapi Cloud",
+  "Homepage.deploy.git.subTitle": "Driftsätt ett GitHub- eller GitLab-projekt direkt i Strapi Cloud",
+  "Homepage.deploy.git.button": "Driftsätt på Strapi Cloud",
+  "Homepage.deploy.cli.title": "Driftsätt via CLI",
+  "Homepage.deploy.cli.subTitle": "Använd kommandoraden för att koppla ditt projekt till ett befintligt projekt i Strapi Cloud och driftsätt dina ändringar direkt från CLI.",
+  "Homepage.deploy.cli.ariaLabel": "Pakethanterare",
+  "Homepage.deploy.cli.copy": "Kopiera",
+  "Homepage.deploy.cli.copySuccess": "Kommandot har kopierats till urklipp",
+  "Homepage.deploy.documentation": "Har du problem? Läs vår dokumentation"
+}
