@@ -91,7 +91,7 @@
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "react-router-dom": "6.30.6",
-    "styled-components": "6.4.1",
+    "styled-components": "6.6.0",
     "tsconfig": "5.68.0",
     "typescript": "5.9.3",
     "vitest": "catalog:",
