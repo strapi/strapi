@@ -195,6 +195,8 @@ describe('Upload | extensions | entity-manager', () => {
   describe('signEntityMedia | richtext and blocks', () => {
     const BUCKET_URL = 'https://my-bucket.s3.eu-west-1.amazonaws.com';
     const FRESH_SIGNATURE = 'X-Amz-Signature=fresh&X-Amz-Expires=900';
+    /** The same signature inside an HTML attribute, where `&` is written as `&amp;`. */
+    const FRESH_SIGNATURE_HTML = FRESH_SIGNATURE.replace(/&/g, '&amp;');
 
     let signFileUrls: any;
 
@@ -377,7 +379,7 @@ describe('Upload | extensions | entity-manager', () => {
         expect(result.richtext).toBe('![alt](/uploads/photo.png?v=1)');
       });
 
-      test('signs raw html src and href urls owned by the provider', async () => {
+      test('signs raw html src and href urls owned by the provider, writing & as &amp;', async () => {
         const entity = {
           richtext:
             `<img src="${BUCKET_URL}/photo_abc123.png?X-Amz-Signature=expired" width="200">\n` +
@@ -388,8 +390,8 @@ describe('Upload | extensions | entity-manager', () => {
         const result: any = await signEntityMedia(entity, modelUID);
 
         expect(result.richtext).toBe(
-          `<img src="${BUCKET_URL}/photo_abc123.png?${FRESH_SIGNATURE}" width="200">\n` +
-            `<a href='${BUCKET_URL}/doc_abc123.pdf?${FRESH_SIGNATURE}'>doc</a>\n` +
+          `<img src="${BUCKET_URL}/photo_abc123.png?${FRESH_SIGNATURE_HTML}" width="200">\n` +
+            `<a href='${BUCKET_URL}/doc_abc123.pdf?${FRESH_SIGNATURE_HTML}'>doc</a>\n` +
             '<img src="https://example.com/x.png?w=1">'
         );
       });
@@ -402,7 +404,7 @@ describe('Upload | extensions | entity-manager', () => {
         const result: any = await signEntityMedia(entity, modelUID);
 
         expect(result.richtext).toBe(
-          `<img src="${BUCKET_URL}/a.png?${FRESH_SIGNATURE}"> then ![b](${BUCKET_URL}/b.png?${FRESH_SIGNATURE}) then <a href="${BUCKET_URL}/c.pdf?${FRESH_SIGNATURE}">c</a>`
+          `<img src="${BUCKET_URL}/a.png?${FRESH_SIGNATURE_HTML}"> then ![b](${BUCKET_URL}/b.png?${FRESH_SIGNATURE}) then <a href="${BUCKET_URL}/c.pdf?${FRESH_SIGNATURE_HTML}">c</a>`
         );
       });
 
@@ -415,7 +417,7 @@ describe('Upload | extensions | entity-manager', () => {
         const result: any = await signEntityMedia(entity, modelUID);
 
         expect(result.richtext).toBe(
-          `![a](${url}?${FRESH_SIGNATURE}) ![b](${url}?${FRESH_SIGNATURE}) <img src="${url}?${FRESH_SIGNATURE}">`
+          `![a](${url}?${FRESH_SIGNATURE}) ![b](${url}?${FRESH_SIGNATURE}) <img src="${url}?${FRESH_SIGNATURE_HTML}">`
         );
         expect(signFileUrls).toHaveBeenCalledTimes(1);
       });

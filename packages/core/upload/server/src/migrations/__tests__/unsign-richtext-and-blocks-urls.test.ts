@@ -355,6 +355,26 @@ describe('Upload | migrations | unsign-richtext-and-blocks-urls', () => {
     );
   });
 
+  test('rewrites raw html src urls whose params are separated by &amp;', async () => {
+    const rows = {
+      'api::article.article': [
+        {
+          id: 1,
+          body: `<img src="${BUCKET_URL}/photo_abc123.png?X-Amz-Signature=expired&amp;X-Amz-Expires=900" width="200">`,
+          content: null,
+        },
+      ],
+    };
+    const { db, query } = createFakeDb(rows);
+    setupStrapi({ query });
+
+    await unsignRichtextAndBlocksUrls.up(trx, db);
+
+    expect(rows['api::article.article'][0].body).toBe(
+      `<img src="${BUCKET_URL}/photo_abc123.png" width="200">`
+    );
+  });
+
   test('migrates component tables too, and skips schemas without richtext or blocks', async () => {
     const rows = {
       'default.section': [
