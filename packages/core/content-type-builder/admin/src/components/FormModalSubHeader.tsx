@@ -30,9 +30,13 @@ export const getModalTitleSubHeader = ({
         }`
       );
     case 'attribute': {
+      // Only the component attribute has steps. The modal passes `undefined` (not `null`) for the
+      // other types, so check for a value rather than for `null`.
+      const hasStep = step !== undefined && step !== null && step !== 'null';
+
       return getTrad(
         `modalForm.sub-header.attribute.${actionType}${
-          step !== 'null' && step !== null && actionType !== 'edit' ? '.step' : ''
+          hasStep && actionType !== 'edit' ? '.step' : ''
         }`
       );
     }
