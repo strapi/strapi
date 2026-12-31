@@ -76,4 +76,27 @@ describe('SettingsPage', () => {
 
     await waitFor(() => expect(queryByText('Loading content.')).not.toBeInTheDocument());
   });
+
+  it('should show an error and not save when the password takes more than 72 bytes', async () => {
+    const onUpdate = jest.fn();
+    server.use(
+      http.put('*/updateSettings', () => {
+        onUpdate();
+        return HttpResponse.json({ ok: true });
+      })
+    );
+
+    const { getByRole, getByLabelText, queryByText, findByText } = render(<SettingsPage />);
+
+    await waitFor(() => expect(queryByText('Loading content.')).not.toBeInTheDocument());
+
+    fireEvent.click(getByRole('checkbox', { name: 'Restricted Access' }));
+    fireEvent.change(getByLabelText('Password'), {
+      target: { value: `Aa1${'b'.repeat(70)}` },
+    });
+    fireEvent.click(getByRole('button', { name: 'Save' }));
+
+    await findByText('components.Input.error.contain.maxBytes');
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
 });

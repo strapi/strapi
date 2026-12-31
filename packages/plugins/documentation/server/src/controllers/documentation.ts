@@ -19,6 +19,11 @@ const validation = {
         .string()
         .min(8)
         // eslint-disable-next-line no-template-curly-in-string -- Yup interpolates ${path} at validation time.
+        .test('required-byte-size', '${path} must be less than 73 bytes', (value) => {
+          // bcrypt has a max length of 72 bytes (not characters!)
+          return !value || new TextEncoder().encode(value).length <= 72;
+        })
+        // eslint-disable-next-line no-template-curly-in-string -- Yup interpolates ${path} at validation time.
         .matches(/[a-z]/, '${path} must contain at least one lowercase character')
         // eslint-disable-next-line no-template-curly-in-string -- Yup interpolates ${path} at validation time.
         .matches(/[A-Z]/, '${path} must contain at least one uppercase character')
