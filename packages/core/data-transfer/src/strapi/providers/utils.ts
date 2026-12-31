@@ -54,6 +54,8 @@ export const createDispatcher = (
       const uuid = randomUUID();
       const payload = { ...message, uuid };
       let numberOfTimesMessageWasSent = 0;
+      let interval: ReturnType<typeof setInterval> | undefined;
+      let settled = false;
 
       if (options.attachTransfer) {
         Object.assign(payload, { transferID: state.transfer?.id });
@@ -72,30 +74,47 @@ export const createDispatcher = (
       const stringifiedPayload = stringifyTransferWebSocketPayload(
         payload as Record<string, unknown>
       );
-      ws.send(stringifiedPayload, (error) => {
-        if (error) {
-          reject(error);
-        }
-      });
-      const { retryMessageMaxRetries, retryMessageTimeout } = {
-        ...retryMessageOptions,
-        ...options.retryOverrides,
-      };
-      const sendPeriodically = () => {
-        if (numberOfTimesMessageWasSent <= retryMessageMaxRetries) {
-          numberOfTimesMessageWasSent += 1;
-          ws.send(stringifiedPayload, (error) => {
-            if (error) {
-              reject(error);
-            }
-          });
-        } else {
-          reject(new ProviderError('error', 'Request timed out'));
-        }
-      };
-      const interval = setInterval(sendPeriodically, retryMessageTimeout);
 
-      const onResponse = (raw: RawData) => {
+      function cleanup() {
+        if (interval !== undefined) {
+          clearInterval(interval);
+          interval = undefined;
+        }
+        ws.off('message', onResponse);
+        ws.off('close', onClose);
+      }
+
+      function fail(error: unknown) {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        reject(error);
+      }
+
+      function succeed(value: U | null) {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        resolve(value);
+      }
+
+      function send() {
+        ws.send(stringifiedPayload, (error) => {
+          if (error) {
+            fail(error);
+          }
+        });
+      }
+
+      function onClose() {
+        fail(new ProviderError('error', 'WebSocket connection closed'));
+      }
+
+      function onResponse(raw: RawData) {
         const response: Server.Message<U> = JSON.parse(raw.toString());
         if (message.type === 'command') {
           reportInfo?.(
@@ -108,7 +127,6 @@ export const createDispatcher = (
           );
         }
         if (response.uuid === uuid) {
-          clearInterval(interval);
           if (response.error) {
             const message = response.error.message;
             const details = response.error.details?.details as ProviderErrorDetails;
@@ -121,15 +139,34 @@ export const createDispatcher = (
             } else if (step === 'initialization') {
               error = new ProviderInitializationError(message);
             }
-            return reject(error);
+            return fail(error);
           }
-          resolve(response.data ?? null);
-        } else {
-          ws.once('message', onResponse);
+          return succeed(response.data ?? null);
         }
-      };
+        ws.once('message', onResponse);
+      }
 
+      // Listen before sending so a fast response or close cannot be missed.
       ws.once('message', onResponse);
+      ws.once('close', onClose);
+
+      send();
+      if (settled) {
+        return;
+      }
+
+      const { retryMessageMaxRetries, retryMessageTimeout } = {
+        ...retryMessageOptions,
+        ...options.retryOverrides,
+      };
+      interval = setInterval(() => {
+        if (numberOfTimesMessageWasSent <= retryMessageMaxRetries) {
+          numberOfTimesMessageWasSent += 1;
+          send();
+        } else {
+          fail(new ProviderError('error', 'Request timed out'));
+        }
+      }, retryMessageTimeout);
     });
   };
 
