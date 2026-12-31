@@ -106,6 +106,45 @@ describe('Documentation plugin | Documentation controller', () => {
     });
   });
 
+  describe('updateSettings', () => {
+    const createSettingsContext = (password: string) =>
+      ({
+        request: { body: { restrictedAccess: true, password } },
+        send: vi.fn(),
+      }) as unknown as Koa.Context;
+
+    const mockStore = () => {
+      const set = vi.fn();
+      global.strapi = { store: vi.fn(() => ({ set })) } as any;
+      return set;
+    };
+
+    test.each([
+      ['73 single-byte characters', `Aa1${'b'.repeat(70)}`],
+      ['fewer than 73 characters that take 73 bytes', `Aa1${'b'.repeat(4)}${'é'.repeat(33)}`],
+    ])('rejects a password with %s', async (_, password) => {
+      const set = mockStore();
+
+      await expect(documentation.updateSettings(createSettingsContext(password))).rejects.toThrow(
+        'password must be less than 73 bytes'
+      );
+
+      expect(set).not.toHaveBeenCalled();
+    });
+
+    test('stores a hash of a password that takes exactly 72 bytes', async () => {
+      const set = mockStore();
+      const password = `Aa1${'b'.repeat(69)}`;
+
+      await documentation.updateSettings(createSettingsContext(password));
+
+      const { key, value } = set.mock.calls[0][0];
+      expect(key).toBe('config');
+      expect(value.restrictedAccess).toBe(true);
+      expect(await bcrypt.compare(password, value.password)).toBe(true);
+    });
+  });
+
   describe('index', () => {
     const createIndexContext = () =>
       ({

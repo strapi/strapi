@@ -29,6 +29,10 @@ const schema = yup.object().shape({
       ? initSchema
           .required(translatedErrors.required.id)
           .min(8)
+          .test('max-bytes', 'components.Input.error.contain.maxBytes', (value?: string) => {
+            // bcrypt has a max length of 72 bytes (not characters!)
+            return !value || new TextEncoder().encode(value).length <= 72;
+          })
           .matches(/[a-z]/, 'components.Input.error.contain.lowercase')
           .matches(/[A-Z]/, 'components.Input.error.contain.uppercase')
           .matches(/\d/, 'components.Input.error.contain.number')
