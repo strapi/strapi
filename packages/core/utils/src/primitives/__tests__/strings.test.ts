@@ -1,6 +1,7 @@
 import {
   isEqual,
   getCommonPath,
+  isCamelCase,
   toRegressedEnumValue,
   toGraphQLEnumName,
   joinBy,
@@ -37,6 +38,21 @@ describe('string-formatting', () => {
     test.each(tests)('%p has common path: %p', (a, expectedResult) => {
       const result = getCommonPath(...a);
       expect(result).toBe(expectedResult);
+    });
+  });
+
+  describe('isCamelCase', () => {
+    test.each([
+      ['a', true],
+      ['x', true],
+      ['ab', true],
+      ['aB0', true],
+      ['', false],
+      ['A', false],
+      ['Ab', false],
+      ['a-b', false],
+    ])('%s => %s', (value, expectedResult) => {
+      expect(isCamelCase(value)).toBe(expectedResult);
     });
   });
 
