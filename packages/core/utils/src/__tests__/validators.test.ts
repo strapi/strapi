@@ -1,6 +1,17 @@
-import { strapiID } from '../yup';
+import { strapiID, string } from '../yup';
 
 describe('validators', () => {
+  describe('isCamelCase', () => {
+    test.each([
+      ['a', true],
+      ['A', false],
+    ])('string().isCamelCase(): %s => %s', async (value, expectedResult) => {
+      const result = await string().isCamelCase().isValid(value);
+
+      expect(result).toBe(expectedResult);
+    });
+  });
+
   describe('strapiID', () => {
     test.each([
       [0, true],

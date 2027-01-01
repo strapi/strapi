@@ -37,7 +37,7 @@ const getCommonPath = (...paths: string[]) => {
 };
 
 const isEqual = (a: unknown, b: unknown) => String(a) === String(b);
-const isCamelCase = (value: string) => /^[a-z][a-zA-Z0-9]+$/.test(value);
+const isCamelCase = (value: string) => /^[a-z][a-zA-Z0-9]*$/.test(value);
 const isKebabCase = (value: string) => /^([a-z][a-z0-9]*)(-[a-z0-9]+)*$/.test(value);
 const startsWithANumber = (value: string) => /^[0-9]/.test(value);
 
