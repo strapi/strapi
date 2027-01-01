@@ -144,7 +144,6 @@ export const listHandler = (
   listType: string
 ) => {
   const doc = editor.current.getDoc();
-  const insertion = listType === 'BulletList' ? '- ' : '1. ';
 
   if (doc.somethingSelected()) {
     const selections = doc.listSelections();
@@ -164,8 +163,10 @@ export const listHandler = (
         for (let i = pos[0]; i <= pos[1]; i++) {
           if (remove) {
             // Don't remove if the line doesn't start with a bullet point or a number
-            if (doc.getLine(i).match(regexIsItemFromList) !== null) {
-              doc.replaceRange('', { line: i, ch: 0 }, { line: i, ch: insertion.length });
+            const listMarker = doc.getLine(i).match(regexIsItemFromList);
+
+            if (listMarker !== null) {
+              doc.replaceRange('', { line: i, ch: 0 }, { line: i, ch: listMarker[0].length });
             }
           } else {
             const lineInsertion = listType === 'BulletList' ? '- ' : `${i - pos[0] + 1}. `;
