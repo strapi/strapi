@@ -39,16 +39,17 @@ export const logToolDefinition = makeMcpToolDefinition({
           : message;
 
       // 2. Remove control characters (including ANSI escape codes), keeping a space where a
-      // newline or tab was so the words around it stay apart.
-      // This regex matches: \x00-\x1F (C0 controls), \x7F (DEL), \x80-\x9F (C1 controls)
-      // and ANSI escape sequences (\x1B[ followed by parameters and command)
+      // whitespace control was so the words around it stay apart.
+      // The first pass drops the non-whitespace controls (\x00-\x08, \x0E-\x1F, \x7F-\x9F) and the
+      // ANSI escape sequences (\x1B[ followed by parameters and command); the second collapses the
+      // whitespace controls (tab, newline, vertical tab, form feed, carriage return) into one space.
       sanitizedMessage = sanitizedMessage
         // eslint-disable-next-line no-control-regex
         .replace(/\x1B\[[0-9;]*[A-Za-z]/g, '') // Remove ANSI escape sequences
         // eslint-disable-next-line no-control-regex
-        .replace(/[\t\n\r]+/g, ' ') // Keep the words around a newline or tab apart
+        .replace(/[\x00-\x08\x0E-\x1F\x7F-\x9F]/g, '') // Remove the non-whitespace control characters
         // eslint-disable-next-line no-control-regex
-        .replace(/[\x00-\x1F\x7F-\x9F]/g, ''); // Remove the remaining control characters
+        .replace(/[\t\n\v\f\r]+/g, ' '); // Collapse the whitespace controls into one space
 
       // 3. Trim whitespace
       sanitizedMessage = sanitizedMessage.trim();
