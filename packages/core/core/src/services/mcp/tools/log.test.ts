@@ -36,6 +36,15 @@ describe('mcp log tool', () => {
     );
   });
 
+  it('keeps the words apart around a vertical tab and a form feed', async () => {
+    expect(await loggedMessage('first\u000bsecond')).toBe('first second');
+    expect(await loggedMessage('first\u000csecond')).toBe('first second');
+  });
+
+  it('does not leave a double space when a removed control sits between newlines', async () => {
+    expect(await loggedMessage('first\n\u0000\nsecond')).toBe('first second');
+  });
+
   it('trims the message', async () => {
     expect(await loggedMessage('  padded  ')).toBe('padded');
   });
