@@ -27,6 +27,7 @@ const ButtonBox = styled(Box)`
   width: 100%;
   border: none;
   position: relative;
+  cursor: pointer;
 `;
 
 interface NestedTFooterProps extends TFooterProps {
