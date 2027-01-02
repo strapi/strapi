@@ -125,6 +125,14 @@ describe('Env helper', () => {
       process.env.ARRAY_VAR = '  "firstValue" , SecondValue  "';
       expect(envHelper.array('ARRAY_VAR')).toEqual(['firstValue', 'SecondValue  ']);
     });
+
+    test('Drops empty entries from trailing and doubled commas', () => {
+      process.env.ARRAY_VAR = 'firstValue,secondValue,';
+      expect(envHelper.array('ARRAY_VAR')).toEqual(['firstValue', 'secondValue']);
+
+      process.env.ARRAY_VAR = 'firstValue,,secondValue';
+      expect(envHelper.array('ARRAY_VAR')).toEqual(['firstValue', 'secondValue']);
+    });
   });
 
   describe('env with date cast', () => {
