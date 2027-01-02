@@ -76,7 +76,7 @@ function array(key: string, defaultValue?: string[]): string[] | undefined {
 
   return value.split(',').map((v) => {
     return v.replace(/^ +| +$/g, '').replace(/^"+|"+$/g, '');
-  });
+  }).filter((v) => v.length > 0);
 }
 
 function date(key: string, defaultValue: Date): Date;
