@@ -244,9 +244,9 @@ The SDK does not convert a prompt's `argsSchema` to JSON Schema at registration.
 
 ## Built-in tools (core)
 
-| Tool  | Access        | Purpose                                                                                                                                                                                           |
-| ----- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `log` | `devModeOnly` | Writes a sanitized message to `strapi.log` at a given level; used for local debugging of MCP clients. Input is length-capped and stripped of control/ANSI characters and newlines before logging. |
+| Tool  | Access        | Purpose                                                                                                                                                                                                                                                                                        |
+| ----- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `log` | `devModeOnly` | Writes a sanitized message to `strapi.log` at a given level; used for local debugging of MCP clients. Input is length-capped, each run of line breaks and tabs becomes one space (the message stays on one line), and ANSI sequences and other control characters are stripped before logging. |
 
 Source: `packages/core/core/src/services/mcp/tools/log.ts`.
 
