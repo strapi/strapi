@@ -38,19 +38,19 @@ export const logToolDefinition = makeMcpToolDefinition({
           ? `${message.substring(0, MAX_MESSAGE_LENGTH)}...[truncated]`
           : message;
 
-      // 2. Remove control characters (including ANSI escape codes)
+      // 2. Remove control characters (including ANSI escape codes), keeping a space where a
+      // newline or tab was so the words around it stay apart.
       // This regex matches: \x00-\x1F (C0 controls), \x7F (DEL), \x80-\x9F (C1 controls)
       // and ANSI escape sequences (\x1B[ followed by parameters and command)
       sanitizedMessage = sanitizedMessage
         // eslint-disable-next-line no-control-regex
         .replace(/\x1B\[[0-9;]*[A-Za-z]/g, '') // Remove ANSI escape sequences
         // eslint-disable-next-line no-control-regex
-        .replace(/[\x00-\x1F\x7F-\x9F]/g, ''); // Remove control characters
+        .replace(/[\t\n\r]+/g, ' ') // Keep the words around a newline or tab apart
+        // eslint-disable-next-line no-control-regex
+        .replace(/[\x00-\x1F\x7F-\x9F]/g, ''); // Remove the remaining control characters
 
-      // 3. Replace newlines with spaces to prevent fake log entry injection
-      sanitizedMessage = sanitizedMessage.replace(/[\r\n]+/g, ' ');
-
-      // 4. Trim whitespace
+      // 3. Trim whitespace
       sanitizedMessage = sanitizedMessage.trim();
 
       // Map level to appropriate logger method
