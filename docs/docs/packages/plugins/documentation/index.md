@@ -26,6 +26,13 @@ The `documentation` service ([`services/documentation.ts`](https://github.com/st
 
 The file goes to `<extensions dir>/documentation/documentation/<version>/`. In production, the extensions dir is `<distDir>/src/extensions`. Otherwise it is `<appDir>/src/extensions`.
 
+`generateFullDoc` also writes the generated `paths` of each API and each documented plugin to a separate file. These files do not contain the overrides or the changes from `mutateDocumentation`, and nothing in the plugin reads them. `deleteDocumentation(version)` removes them with the full document.
+
+- API: `<api dir>/<api>/documentation/<version>/<api>.json`. The api dir is `<distDir>/src/api` in production. Otherwise it is `<appDir>/src/api`.
+- Plugin: `<extensions dir>/<plugin>/documentation/<version>/<plugin>.json`.
+
+APIs and plugins that an override excludes from generation get no file. This includes `upload` and `users-permissions`, which exclude themselves. An API also gets no file when the api dir has no folder with its name, for example when the folder is `my thing` and the API name is `my-thing`. A new `my-thing` folder could load as an empty API in place of the real one.
+
 ### Bootstrap
 
 `bootstrap` registers four RBAC actions with `admin::permission`: `plugin::documentation.read`, `settings.update`, `settings.regenerate` and `settings.read`. It seeds `{ restrictedAccess: false }` in the plugin store. Outside production, it also calls `generateFullDoc()`, so a new `info.version` creates a new version at the next start.

@@ -173,6 +173,16 @@ const createService = ({ strapi }: { strapi: Core.Strapi }) => {
           if (newApiPath) {
             draft.paths = { ...draft.paths, ...newApiPath };
           }
+
+          const apiDocPath = this.getApiDocumentationPath(api);
+
+          // Strapi loads every folder of the api directory as an api, under a normalized name. When an
+          // api has no folder of that name, creating it could load an empty api in place of the real one
+          if (api.getter === 'plugin' || (await fs.pathExists(path.dirname(apiDocPath)))) {
+            const apiDocJsonPath = path.join(apiDocPath, version, `${api.name}.json`);
+            await fs.ensureFile(apiDocJsonPath);
+            await fs.writeJson(apiDocJsonPath, newApiPath, { spaces: 2 });
+          }
         }
 
         // When overrides are present update the generatedDocumentation
